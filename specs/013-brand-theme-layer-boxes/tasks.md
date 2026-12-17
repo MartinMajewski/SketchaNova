@@ -113,6 +113,7 @@
   - `LICENSE-BRAND`: the covered files are `assets/icons/scene-tree/arc.svg`.
   Test: none (documents). Do not add a logo or a brand icon. If one becomes necessary, stop and ask the coordinator.
 - [x] T027 [P] [US3] Update `docs/architecture.md`: `theme.rs` (brand tokens, fonts), `hand_cursor.rs` (painted hand cursors in the system pointer colours), and the icon sources (Phosphor and `arc.svg`). Test: none (document).
+- [x] T032 [US3] Replace the 6 colour emoji glyphs of the ribbon (Insert from Sketch, Measure, Ruler, Gear, Trim, Fix) with Phosphor `download-simple`, `ruler`, `pencil-ruler`, `gear`, `scissors`, `anchor` (user decision 2026-12-17). Vendor the 6 files as in T002. Add the roles in `scene_tree_icons.rs` and map them in `Role::for_command`. Add the test `ribbon_commands_have_no_colour_emoji`. No command changes its location, so `catalogue.rs` and the command catalogue contract stay as they are.
 
 **Checkpoint**: All user stories are complete.
 

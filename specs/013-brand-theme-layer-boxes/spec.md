@@ -25,6 +25,7 @@
   3. Arc has no Phosphor equivalent. The SketchCraft arc SVG stays and is redrawn in the Phosphor design language: a 256-unit grid, a 16-unit stroke, round caps and joins, and the same optical size. The same rule applies to each other SketchCraft SVG without a Phosphor equivalent.
   4. The system cursors that SketchCraft sets (Grab and Grabbing of spec 011 and spec 012, the pointing hand, and each other system cursor shape that SketchCraft replaces) become Phosphor hand shapes that the app paints. Their fill and outline follow the pointer colour setting of the operating system. The user has a green pointer fill, so the Phosphor hand must show a green fill. The standard arrow pointer stays the system cursor.
   5. Phosphor (MIT) gets an `ATTRIBUTION.md` row and a `NOTICE` line. The redrawn arc SVG stays under `LICENSE-BRAND`.
+- Q: Which ribbon glyphs change in this feature? → A (user decision, 2026-12-17): Only the 6 colour emoji glyphs of the ribbon become Phosphor regular icons. All other ribbon glyphs stay and move to a later spec.
 
 ## User Scenarios & Testing
 
@@ -147,6 +148,12 @@ The user wants SketchCraft to use the same corporate design as www.martinmajewsk
 | Circle | SketchCraft SVG | Phosphor `circle` |
 | Polygon | SketchCraft SVG | Phosphor `hexagon` |
 | Arc | SketchCraft SVG | SketchCraft SVG, redrawn in the Phosphor design language |
+| Ribbon command Insert from Sketch | emoji `📥` | Phosphor `download-simple` |
+| Ribbon command Measure | emoji `📏` | Phosphor `ruler` |
+| Ribbon command Ruler | emoji `📐` | Phosphor `pencil-ruler` |
+| Ribbon command Gear | emoji `⚙` | Phosphor `gear` |
+| Ribbon command Trim | emoji `✂` | Phosphor `scissors` |
+| Ribbon command Fix | emoji `⚓` | Phosphor `anchor` |
 | Grab, Grabbing, pointing hand cursors | system cursors | Phosphor `hand`, `hand-grabbing`, `hand-pointing`, painted by the app in the system pointer colours |
 | Standard arrow pointer | system cursor | no change |
 | Tool cursor badges (spec 009) | SketchCraft SVGs | the same icons as the rows above |
@@ -243,6 +250,7 @@ The disclosure pill text (`+k`, `−`) is a count, not a glyph. It keeps its tex
 
 ## Assumptions
 
+- The other ribbon glyphs (text and symbol glyphs that are not colour emoji) are out of scope. They move to a later spec. The ribbon, the search and the tool cursor badge show the 6 new icons through the icon texture path of specs 008 and 009.
 - The width step stays `x = 4` points. The user asked for the same increment as before.
 - "Topmost layers" means all rows at depth `0`: root layers and root groups.
 - "Group box" in item 2 means the box container of the highlighted row. The highlighted row is a layer row, or a collapsed group row that holds the layer.

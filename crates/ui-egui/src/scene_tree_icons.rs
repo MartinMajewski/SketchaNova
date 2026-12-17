@@ -27,6 +27,13 @@ pub(super) enum Role {
     Add,
     Close,
     Grip,
+    /// The ribbon commands that had a colour emoji (spec 013).
+    InsertFromSketch,
+    Measure,
+    Ruler,
+    Gear,
+    Trim,
+    Fix,
 }
 
 impl Role {
@@ -35,7 +42,15 @@ impl Role {
     }
 
     fn for_command(command: &Command) -> Option<Self> {
-        Self::geometry(command.label)
+        Self::geometry(command.label).or(match command.label {
+            "Insert from Sketch" => Some(Self::InsertFromSketch),
+            "Measure" => Some(Self::Measure),
+            "Ruler" => Some(Self::Ruler),
+            "Gear" => Some(Self::Gear),
+            "Trim" => Some(Self::Trim),
+            "Fix" => Some(Self::Fix),
+            _ => None,
+        })
     }
 
     fn geometry(kind: &str) -> Option<Self> {
@@ -71,6 +86,12 @@ impl Role {
             Self::Add => phosphor!("plus"),
             Self::Close => phosphor!("x"),
             Self::Grip => phosphor!("dots-six-vertical"),
+            Self::InsertFromSketch => phosphor!("download-simple"),
+            Self::Measure => phosphor!("ruler"),
+            Self::Ruler => phosphor!("pencil-ruler"),
+            Self::Gear => phosphor!("gear"),
+            Self::Trim => phosphor!("scissors"),
+            Self::Fix => phosphor!("anchor"),
         }
     }
 
@@ -190,26 +211,51 @@ mod tests {
     const SAMPLE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="white" d="M3 3H13V13H3Z"/></svg>"#;
 
     #[test]
-    fn only_draw_commands_use_their_exact_masters() {
+    fn only_listed_commands_use_their_exact_icons() {
         let cases = [
             ("Point", Role::Point),
             ("Line", Role::Line),
             ("Circle", Role::Circle),
             ("Arc", Role::Arc),
             ("Polygon", Role::Polygon),
+            ("Insert from Sketch", Role::InsertFromSketch),
+            ("Measure", Role::Measure),
+            ("Ruler", Role::Ruler),
+            ("Gear", Role::Gear),
+            ("Trim", Role::Trim),
+            ("Fix", Role::Fix),
         ];
         let mut matched = 0;
         for workspace in crate::catalogue::CATALOGUE {
             for (_, category, command) in workspace.commands() {
                 let expected = cases.iter().find(|(label, _)| *label == command.label);
                 assert_eq!(Role::for_command(command), expected.map(|(_, role)| *role));
-                if expected.is_some() {
-                    assert_eq!(category.name, "Draw");
+                if let Some((label, _)) = expected {
+                    if ["Point", "Line", "Circle", "Arc", "Polygon"].contains(label) {
+                        assert_eq!(category.name, "Draw");
+                    }
                     matched += 1;
                 }
             }
         }
         assert_eq!(matched, cases.len());
+    }
+
+    #[test]
+    fn ribbon_commands_have_no_colour_emoji() {
+        // The pictographs of the emoji planes and three symbols that fonts show as colour emoji.
+        let is_colour_emoji = |c: char| c as u32 >= 0x1F000 || matches!(c, '⚙' | '✂' | '⚓');
+        for workspace in crate::catalogue::CATALOGUE {
+            for (_, _, command) in workspace.commands() {
+                if command.icon.chars().any(is_colour_emoji) {
+                    assert!(
+                        command_texture(&Context::default(), command).is_some(),
+                        "{} has a colour emoji and no icon",
+                        command.label
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -308,7 +354,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 21);
+        assert_eq!(svgs.len(), 27);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();
