@@ -130,7 +130,7 @@ struct IconCache {
     handles: BTreeMap<&'static str, Option<TextureHandle>>,
 }
 
-fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
+pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
     let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(pixels, pixels)?;
     let scale = tiny_skia::Transform::from_scale(

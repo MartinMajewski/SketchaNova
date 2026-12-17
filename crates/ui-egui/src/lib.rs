@@ -4,6 +4,7 @@ mod canvas;
 mod cards;
 mod catalogue;
 mod control;
+mod hand_cursor;
 mod insert_tool;
 mod layers;
 mod line_tool;
@@ -351,6 +352,7 @@ pub struct SketchApp {
     about_open: bool,
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
+    pointer_colours: hand_cursor::PointerColours,
     quit_confirmed: bool,
     /// The active layer tool and the index of its tab.
     layer_tool: Option<(usize, LayerTool)>,
@@ -378,6 +380,7 @@ impl SketchApp {
             ribbon_height: 90.0,
             about_open: false,
             modal: None,
+            pointer_colours: hand_cursor::PointerColours::read(),
             quit_confirmed: false,
             layer_tool: None,
             line_tool: None,
@@ -956,6 +959,19 @@ impl eframe::App for SketchApp {
             && page.refresh_projections()
         {
             ctx.request_repaint();
+        }
+        // A hand cursor is painted, not drawn by the system (FR-029).
+        if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
+            && let Some(pointer) = ctx.input(|i| i.pointer.hover_pos())
+        {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+            let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("hand cursor"));
+            hand_cursor::paint_hand(
+                &ctx.layer_painter(layer),
+                pointer,
+                hand,
+                self.pointer_colours,
+            );
         }
     }
 }
@@ -2255,6 +2271,76 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Moves the pointer to `pos` and returns the output of the last of three frames.
+    fn hover_at(app: &mut SketchApp, ctx: &egui::Context, pos: egui::Pos2) -> egui::FullOutput {
+        frame_events(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        frame_events(app, ctx, vec![]);
+        frame_events(app, ctx, vec![])
+    }
+
+    /// The meshes of the size of a hand.
+    fn hand_images(output: &egui::FullOutput) -> Vec<&egui::epaint::Mesh> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh)
+                    if (mesh.calc_bounds().width() - 20.0).abs() < 0.01
+                        && (mesh.calc_bounds().height() - 20.0).abs() < 0.01 =>
+                {
+                    Some(mesh.as_ref())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A pointer on the grab area of the lowest Layers row.
+    fn grab_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
+        frame_events(app, ctx, vec![]);
+        let output = frame_events(app, ctx, vec![]);
+        role_images(&output, ctx, scene_tree_icons::Role::Grip)
+            .into_iter()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("a grip icon")
+    }
+
+    #[test]
+    fn hand_cursor_replaces_the_system_hand() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let pos = grab_pos(&mut app, &ctx);
+        let output = hover_at(&mut app, &ctx, pos);
+        assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert_eq!(hand_images(&output).len(), 2);
+    }
+
+    #[test]
+    fn default_cursor_stays_the_system_arrow() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let output = hover_at(&mut app, &ctx, egui::pos2(640.0, 4.0));
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::Default
+        );
+        assert!(hand_images(&output).is_empty());
+    }
+
+    #[test]
+    fn hand_uses_the_pointer_colours() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let green = egui::Color32::from_rgb(0, 255, 0);
+        app.pointer_colours.fill = green;
+        let pos = grab_pos(&mut app, &ctx);
+        let output = hover_at(&mut app, &ctx, pos);
+        let hands = hand_images(&output);
+        assert_eq!(hands.len(), 2);
+        assert_eq!(hands[0].vertices[0].color, green);
+        assert_eq!(hands[1].vertices[0].color, app.pointer_colours.outline);
     }
 
     #[test]
