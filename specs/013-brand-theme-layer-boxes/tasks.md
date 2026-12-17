@@ -107,12 +107,12 @@
 
 ### Licence files and documents
 
-- [ ] T026 [P] [US3] Update the licence files per research Decision 9 and FR-019:
+- [x] T026 [P] [US3] Update the licence files per research Decision 9 and FR-019:
   - `ATTRIBUTION.md`: a row for Phosphor Icons 2.1.1 (MIT) with `assets/icons/phosphor/`; a row for the MartinMajewski.net design tokens v1.2.0 with `crates/ui-egui/src/theme.rs`; the SolidCraft row keeps only the constraint colour; the scene tree artwork row lists only `arc.svg`.
   - `NOTICE`: a line for Phosphor Icons (MIT) and a line for the MartinMajewski.net brand colours; the artwork text names only `arc.svg`.
   - `LICENSE-BRAND`: the covered files are `assets/icons/scene-tree/arc.svg`.
   Test: none (documents). Do not add a logo or a brand icon. If one becomes necessary, stop and ask the coordinator.
-- [ ] T027 [P] [US3] Update `docs/architecture.md`: `theme.rs` (brand tokens, fonts), `hand_cursor.rs` (painted hand cursors in the system pointer colours), and the icon sources (Phosphor and `arc.svg`). Test: none (document).
+- [x] T027 [P] [US3] Update `docs/architecture.md`: `theme.rs` (brand tokens, fonts), `hand_cursor.rs` (painted hand cursors in the system pointer colours), and the icon sources (Phosphor and `arc.svg`). Test: none (document).
 
 **Checkpoint**: All user stories are complete.
 

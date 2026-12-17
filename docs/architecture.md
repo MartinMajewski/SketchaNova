@@ -58,7 +58,9 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
-- `theme.rs`: all colour and card tokens (dark theme), applied one time to egui `Visuals`.
+- `theme.rs`: all colour and card tokens (dark theme, brand values v1.2.0), applied one time to egui `Visuals`. It also puts Arial first in the font list if the system has it.
+- `scene_tree_icons.rs`: SVG icons rasterized to textures. The sources are the Phosphor files in `assets/icons/phosphor/` and the own file `assets/icons/scene-tree/arc.svg`.
+- `hand_cursor.rs`: the hand cursors (`Grab`, `Grabbing`, `PointingHand`) are painted from Phosphor icons in the pointer colours of the system. On macOS, the pointer colours come from the `defaults` tool.
 - State: `SketchApp { tabs: Vec<Tab>, active, ribbon, ribbon_height, about_open, modal, quit_confirmed, layer_tool }`.
 - Each `Tab` has its `Project`, the `saved` copy (a different project shows "●"), the file `path`, `upgraded_from`, the current page, the selection, the active layer of each page and the `View` (camera, grid and snap settings).
 - `layer_tool` is the active tool that depends on the layer tree: Project (`project_tool.rs`) or Insert from Sketch (`insert_tool.rs`). While it is active, the lock rules of `lock_reason` disable the layer and page changes.
