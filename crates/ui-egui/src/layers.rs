@@ -127,7 +127,28 @@ fn disclosure_pill(ui: &mut egui::Ui, open: bool, count: usize) -> bool {
     .inner
 }
 
+/// The highlight of a box (spec 013). The row hover wins over the reference highlight.
+#[derive(Clone, Copy, PartialEq)]
+enum Highlight {
+    None,
+    /// The reference layer under the pointer on the canvas, or the source of a projection.
+    Reference,
+    /// The row under the pointer in this panel.
+    RowHover,
+}
+
+impl Highlight {
+    fn colours(self) -> Option<(egui::Color32, egui::Color32)> {
+        match self {
+            Highlight::None => None,
+            Highlight::Reference => Some((T.reference_fill, T.reference_edge)),
+            Highlight::RowHover => Some((T.row_hover_fill, T.row_hover_edge)),
+        }
+    }
+}
+
 struct BoxSpec {
+    highlight: Highlight,
     depth: usize,
     bottom_border: f32,
     bottom_id: egui::Id,
@@ -179,8 +200,14 @@ fn row_box(
     let (box_rect, _) =
         ui.allocate_exact_size(egui::vec2(full_width, total_height), egui::Sense::empty());
 
+    let highlight = if !spec.dragging && ui.rect_contains_pointer(box_rect) {
+        Highlight::RowHover
+    } else {
+        spec.highlight
+    };
+    let (fill, edge) = highlight.colours().unwrap_or((T.panel, T.border));
     ui.painter()
-        .set(bg_idx, egui::Shape::rect_filled(box_rect, 0.0, T.panel));
+        .set(bg_idx, egui::Shape::rect_filled(box_rect, 0.0, fill));
 
     let grab_rect = egui::Rect::from_min_max(
         egui::pos2(
@@ -247,7 +274,7 @@ fn row_box(
             (T.text_dim, false)
         }
     } else {
-        (T.border, false)
+        (edge, false)
     };
     let left_color = T.text_dim;
 
@@ -267,7 +294,7 @@ fn row_box(
             egui::pos2(box_rect.right(), box_rect.top() + top_border),
         ),
         0.0,
-        T.border,
+        edge,
     );
     painter.rect_filled(
         egui::Rect::from_min_max(
@@ -275,7 +302,7 @@ fn row_box(
             box_rect.max,
         ),
         0.0,
-        T.border,
+        edge,
     );
     painter.rect_filled(bottom_rect, 0.0, bottom_color);
 
@@ -315,7 +342,7 @@ fn toggle(
 }
 
 /// True if `nodes` hold the layer `id`, also inside groups. A collapsed group that holds the
-/// underlined layer gets the underline in its place (FR-065, FR-067).
+/// reference layer gets the highlight in its place (FR-065, FR-067).
 fn holds(nodes: &[LayerNode], id: Id) -> bool {
     nodes.iter().any(|n| match n {
         LayerNode::Layer(l) => l.id == id,
@@ -346,9 +373,9 @@ struct Rows<'a> {
     selection: &'a [ElementRef],
     selected_layers: &'a BTreeSet<Id>,
     menu_target: Option<Id>,
-    /// The layer to underline: the reference layer under the pointer, or the source of a
-    /// selected projected element.
-    underline: Option<Id>,
+    /// The layer with the reference highlight: the reference layer under the pointer, or the
+    /// source of a selected projected element. It is visible and on this page.
+    reference: Option<Id>,
     /// While a layer tool waits for a sketch: each layer, with the reason if it cannot be
     /// chosen (FR-035, FR-062).
     choose: Option<BTreeMap<Id, Option<String>>>,
@@ -419,6 +446,11 @@ fn layer_ui(
     let layer_box = row_box(
         ui,
         BoxSpec {
+            highlight: if rows.reference == Some(layer.id) {
+                Highlight::Reference
+            } else {
+                Highlight::None
+            },
             depth,
             bottom_border,
             bottom_id: ui.make_persistent_id(("layer_bottom", layer.id)),
@@ -437,10 +469,7 @@ fn layer_ui(
                 rows.lock,
             );
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
-            let mut name = RichText::new(&layer.name).strong().size(size + 1.0);
-            if rows.underline == Some(layer.id) {
-                name = name.underline();
-            }
+            let name = RichText::new(&layer.name).strong().size(size + 1.0);
             let refused = rows
                 .choose
                 .as_ref()
@@ -550,6 +579,7 @@ fn layer_ui(
             let elem_box = row_box(
                 ui,
                 BoxSpec {
+                    highlight: Highlight::None,
                     depth: depth + 1,
                     bottom_border: THIN_BORDER,
                     bottom_id: ui.make_persistent_id(("element_bottom", layer.id, e.id)),
@@ -648,10 +678,16 @@ fn nodes_ui(
                 } else {
                     collapsed_parent_bottom_width(child_count)
                 };
-                let underline = !is_open && rows.underline.is_some_and(|u| holds(&g.children, u));
+                // The outermost visible collapsed group takes the highlight of a layer inside.
+                let reference = !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
                 let group_box = row_box(
                     ui,
                     BoxSpec {
+                        highlight: if reference {
+                            Highlight::Reference
+                        } else {
+                            Highlight::None
+                        },
                         depth,
                         bottom_border,
                         bottom_id: ui.make_persistent_id(("group_bottom", g.id)),
@@ -669,10 +705,7 @@ fn nodes_ui(
                             "Lock / unlock group",
                             rows.lock,
                         );
-                        let mut name = RichText::new(&g.name).strong().italics();
-                        if underline {
-                            name = name.underline();
-                        }
+                        let name = RichText::new(&g.name).strong().italics();
                         let mut r = row_label(ui, false, Role::Group, name, None);
                         if child_count > 0 && rows.choose.is_none() {
                             r = r.on_hover_text(if is_open {
@@ -1143,7 +1176,9 @@ pub fn show(
         selection,
         selected_layers,
         menu_target: layer_menu.as_ref().map(|menu| menu.target),
-        underline: hover_layer.or(source),
+        reference: hover_layer
+            .or(source)
+            .filter(|id| page.layers().iter().any(|v| v.layer.id == *id && v.visible)),
         choose,
         choose_tip,
         source: chosen,
@@ -1322,6 +1357,17 @@ mod tests {
     use super::*;
     use sketchcraft_doc::{Group, Ids};
 
+    /// The fills of a box: normal, reference highlight and row hover.
+    const BOX_FILLS: [egui::Color32; 3] = [T.panel, T.reference_fill, T.row_hover_fill];
+    /// The colours of the edge strips of a box, also under a highlight.
+    const BORDER_FILLS: [egui::Color32; 5] = [
+        T.border,
+        T.text_dim,
+        T.text,
+        T.reference_edge,
+        T.row_hover_edge,
+    ];
+
     struct Panel {
         ctx: egui::Context,
         tab: Tab,
@@ -1396,12 +1442,40 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|entry| match &entry.shape {
-                    egui::Shape::Rect(rect) if rect.fill == T.panel && rect.rect.contains(pos) => {
+                    egui::Shape::Rect(rect)
+                        if BOX_FILLS.contains(&rect.fill) && rect.rect.contains(pos) =>
+                    {
                         Some(rect.rect)
                     }
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("Missing box container for {label}"))
+        }
+
+        /// The fill of the box of a row.
+        fn box_fill(&self, label: &str) -> egui::Color32 {
+            let pos = self.pos(label);
+            self.output
+                .shapes
+                .iter()
+                .find_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(rect)
+                        if BOX_FILLS.contains(&rect.fill) && rect.rect.contains(pos) =>
+                    {
+                        Some(rect.fill)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing box container for {label}"))
+        }
+
+        /// The number of boxes with this fill.
+        fn boxes_with(&self, fill: egui::Color32) -> usize {
+            self.output
+                .shapes
+                .iter()
+                .filter(|entry| matches!(&entry.shape, egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.width() > 200.0))
+                .count()
         }
 
         fn row_left_border(&self, label: &str) -> (f32, egui::Color32) {
@@ -1411,7 +1485,7 @@ mod tests {
                 .iter()
                 .find_map(|entry| match &entry.shape {
                     egui::Shape::Rect(rect)
-                        if [T.border, T.text_dim, T.text].contains(&rect.fill)
+                        if BORDER_FILLS.contains(&rect.fill)
                             && (rect.rect.left() - box_rect.left()).abs() < 0.01
                             && (rect.rect.top() - box_rect.top()).abs() < 0.01
                             && (rect.rect.bottom() - box_rect.bottom()).abs() < 0.01 =>
@@ -1434,7 +1508,7 @@ mod tests {
                 .iter()
                 .find_map(|entry| match &entry.shape {
                     egui::Shape::Rect(rect)
-                        if [T.border, T.text_dim, T.text].contains(&rect.fill)
+                        if BORDER_FILLS.contains(&rect.fill)
                             && (rect.rect.left() - box_rect.left()).abs() < 0.01
                             && (rect.rect.right() - box_rect.right()).abs() < 0.01
                             && (rect.rect.bottom() - box_rect.bottom()).abs() < 0.01 =>
@@ -2015,35 +2089,12 @@ mod tests {
             assert_eq!(panel.tab.active_layer(), active);
         }
         assert_eq!(panel.icon_tint("Axis X"), T.text_dim);
-        assert!(
-            panel
-                .labels("Centre lines")
-                .next()
-                .unwrap()
-                .galley
-                .job
-                .sections[0]
-                .format
-                .underline
-                .width
-                > 0.0
-        );
+        // The layer is hidden at first: it gets no highlight.
+        panel.hover(egui::pos2(390.0, 590.0));
+        assert_eq!(panel.box_fill("Centre lines"), T.panel);
         panel.double_click(panel.pos("Reference"));
         assert_eq!(panel.labels("Centre lines").count(), 0);
         assert_eq!(panel.image("Reference").texture_id, folder);
-        assert!(
-            panel
-                .labels("Reference")
-                .next()
-                .unwrap()
-                .galley
-                .job
-                .sections[0]
-                .format
-                .underline
-                .width
-                > 0.0
-        );
         assert!(panel.tab.expanded_layers.contains(&centre));
         panel.double_click(panel.icon_pos("Reference"));
         assert_eq!(panel.labels("Axis X").count(), 1);
@@ -2063,6 +2114,13 @@ mod tests {
         assert_eq!(effective(&panel), (true, false));
         assert_eq!(panel.labels("Axis X").count(), 1);
         assert_eq!(panel.tab.active_layer(), active);
+        // Now the layer is visible: its box has the highlight, and then the collapsed group.
+        panel.hover(egui::pos2(390.0, 590.0));
+        assert_eq!(panel.box_fill("Centre lines"), T.reference_fill);
+        panel.double_click(panel.pos("Reference"));
+        panel.hover(egui::pos2(390.0, 590.0));
+        assert_eq!(panel.labels("Centre lines").count(), 0);
+        assert_eq!(panel.box_fill("Reference"), T.reference_fill);
     }
 
     #[test]
@@ -2415,6 +2473,7 @@ mod tests {
 
         // Opening a collapsed group returns its bottom border to the thin 1.0 pt width.
         panel.double_click(panel.pos("Three Children"));
+        panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.row_bottom_border("Three Children"), (1.0, T.border));
     }
 
@@ -2897,6 +2956,7 @@ mod tests {
         // Single-click [+4] pill opens Holes without changing active layer or selection.
         panel.press(panel.control("Holes", "+"));
         assert_eq!(panel.labels("Hole A").count(), 1);
+        panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.row_bottom_border("Holes"), (1.0, T.border));
         panel.control("Holes", "−");
         panel.control("Holes", "4");
@@ -2921,6 +2981,7 @@ mod tests {
         assert_eq!(panel.labels("Show contents").count(), 1);
         panel.press(holes_bottom);
         assert_eq!(panel.labels("Hole A").count(), 1);
+        panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.row_bottom_border("Holes"), (1.0, T.border));
         assert_eq!(panel.tab.active_layer(), Some(outline));
         assert_eq!(panel.tab.selected_layers, expected_selected);
@@ -3016,5 +3077,180 @@ mod tests {
         let bar = panel.preview_bar().unwrap();
         assert!((bar.left() - (panel_left + 8.0)).abs() < 0.01);
         panel.press_escape();
+    }
+
+    const AWAY: egui::Pos2 = egui::pos2(390.0, 590.0);
+
+    fn underlined(panel: &Panel) -> bool {
+        panel.output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.job.sections.iter().any(|s| s.format.underline.width > 0.0))
+        })
+    }
+
+    #[test]
+    fn reference_highlight_fills_the_full_box() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        panel.hover(AWAY);
+        let before = (
+            panel.row_left_border_width("Holes"),
+            panel.row_bottom_border_height("Holes"),
+        );
+        panel.tab.hover_layer = Some(panel.layer("Holes"));
+        panel.hover(AWAY);
+        let rect = panel.row_box_rect("Holes");
+        assert_eq!(panel.box_fill("Holes"), T.reference_fill);
+        let fills: Vec<_> = panel
+            .output
+            .shapes
+            .iter()
+            .filter_map(|e| match &e.shape {
+                egui::Shape::Rect(r) if r.fill == T.reference_fill => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fills, [rect]);
+        // The edges take the edge colour. The widths do not change.
+        assert_eq!(panel.row_left_border("Holes").0, before.0);
+        assert_eq!(panel.row_bottom_border_height("Holes"), before.1);
+        assert_eq!(panel.row_left_border("Holes").1, T.text_dim);
+    }
+
+    #[test]
+    fn canvas_hover_highlights_the_reference_layer_box() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        panel.tab.hover_layer = Some(panel.layer("Holes"));
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Holes"), T.reference_fill);
+        assert_eq!(panel.box_fill("Outline"), T.panel);
+        assert!(!underlined(&panel));
+    }
+
+    #[test]
+    fn reference_highlight_moves_to_the_collapsed_group() {
+        let mut project = sketchcraft_doc::Project::new("Group");
+        let inner = Layer::new(&mut project.ids, "Inner Layer");
+        let inner_id = inner.id;
+        let node = group(&mut project.ids, "Outer", vec![LayerNode::Layer(inner)]);
+        let LayerNode::Group(g) = &node else {
+            unreachable!()
+        };
+        let group_id = g.id;
+        project.pages[0].layers.push(node);
+        let mut panel = Panel::new(project);
+        panel.tab.closed_groups.insert(group_id);
+        panel.tab.hover_layer = Some(inner_id);
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Outer"), T.reference_fill);
+        assert_eq!(panel.labels("Inner Layer").count(), 0);
+        assert_eq!(panel.boxes_with(T.reference_fill), 1);
+        assert!(!underlined(&panel));
+        // When the group is open, the layer row takes it.
+        panel.tab.closed_groups.clear();
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Inner Layer"), T.reference_fill);
+        assert_eq!(panel.box_fill("Outer"), T.panel);
+    }
+
+    #[test]
+    fn projection_source_gets_the_reference_highlight() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let holes = panel.layer("Holes");
+        let sketch = &panel.tab.project.pages[0].layer(holes).unwrap().sketch;
+        let projected = sketch
+            .elements
+            .iter()
+            .find(|e| e.link.is_some())
+            .unwrap()
+            .id;
+        panel.tab.selection = vec![ElementRef {
+            layer: holes,
+            element: projected,
+        }];
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Outline"), T.reference_fill);
+        assert_eq!(panel.box_fill("Holes"), T.panel);
+        assert!(!underlined(&panel));
+    }
+
+    #[test]
+    fn reference_highlight_is_on_one_box_only() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.reference_fill), 0);
+        for name in ["Outline", "Holes", "Construction"] {
+            panel.tab.hover_layer = Some(panel.layer(name));
+            panel.hover(AWAY);
+            assert_eq!(panel.boxes_with(T.reference_fill), 1, "{name}");
+        }
+        // A hidden layer, and a layer of a different page, get no highlight.
+        let id = panel.layer("Holes");
+        panel.tab.project.pages[0].layer_mut(id).unwrap().visible = false;
+        panel.tab.hover_layer = Some(id);
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.reference_fill), 0);
+        let other = panel.tab.project.pages[1].layers()[0].layer.id;
+        panel.tab.hover_layer = Some(other);
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.reference_fill), 0);
+    }
+
+    #[test]
+    fn row_hover_highlights_group_layer_and_geometry_rows() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        panel.double_click(panel.pos("Centre lines"));
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.row_hover_fill), 0);
+        for name in ["Reference", "Centre lines", "Axis X"] {
+            panel.hover(panel.pos(name));
+            assert_eq!(panel.box_fill(name), T.row_hover_fill, "{name}");
+            assert_eq!(panel.boxes_with(T.row_hover_fill), 1, "{name}");
+        }
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.row_hover_fill), 0);
+    }
+
+    #[test]
+    fn row_hover_wins_over_reference() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        panel.tab.hover_layer = Some(panel.layer("Holes"));
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Holes"), T.reference_fill);
+        panel.hover(panel.pos("Holes"));
+        assert_eq!(panel.box_fill("Holes"), T.row_hover_fill);
+        assert_eq!(panel.boxes_with(T.reference_fill), 0);
+    }
+
+    #[test]
+    fn no_row_hover_during_a_drag() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        panel.drag_start(panel.grab_pos("Holes"));
+        assert!(panel.tab.layer_drag.is_some());
+        panel.drag_move(panel.row_box_rect("Outline").center());
+        assert_eq!(panel.boxes_with(T.row_hover_fill), 0);
+        panel.press_escape();
+    }
+
+    #[test]
+    fn selection_look_shows_inside_a_highlighted_box() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        crate::theme::apply(&panel.ctx, &T);
+        let outline = panel.layer("Outline");
+        panel.press(panel.icon_pos("Outline"));
+        assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
+        panel.tab.hover_layer = Some(outline);
+        for (hover, fill) in [
+            (AWAY, T.reference_fill),
+            (panel.pos("Outline"), T.row_hover_fill),
+        ] {
+            panel.hover(hover);
+            assert_eq!(panel.box_fill("Outline"), fill);
+            let pos = panel.pos("Outline");
+            assert!(panel.output.shapes.iter().any(|entry| {
+                matches!(&entry.shape, egui::Shape::Rect(rect)
+                    if rect.rect.contains(pos) && rect.fill == T.accent_soft)
+            }));
+            assert_eq!(panel.icon_tint("Outline"), T.accent);
+        }
     }
 }

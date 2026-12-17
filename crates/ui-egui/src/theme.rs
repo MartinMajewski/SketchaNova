@@ -35,21 +35,21 @@ pub struct Tokens {
     pub candidate: Color32,
     /// Destructive actions and warning marks only (spec 013, FR-023).
     #[allow(dead_code)]
-    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    // No control uses `danger` yet (spec 013, FR-023).
     pub danger: Color32,
     /// The fill and the edge of the reference highlight of a Layers panel box.
     #[allow(dead_code)]
-    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    // No control uses `danger` yet (spec 013, FR-023).
     pub reference_fill: Color32,
     #[allow(dead_code)]
-    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    // No control uses `danger` yet (spec 013, FR-023).
     pub reference_edge: Color32,
     /// The fill and the edge of the box under the pointer in the Layers panel.
     #[allow(dead_code)]
-    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    // No control uses `danger` yet (spec 013, FR-023).
     pub row_hover_fill: Color32,
     #[allow(dead_code)]
-    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    // No control uses `danger` yet (spec 013, FR-023).
     pub row_hover_edge: Color32,
     /// The corner radius of widgets, in points.
     pub widget_radius: u8,

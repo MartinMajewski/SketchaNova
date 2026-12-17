@@ -54,18 +54,17 @@
 
 **Independent Test**: The spec US2 independent test.
 
-- [ ] T007 [US2] Add the `Highlight` value (`None`, `Reference`) to `BoxSpec` in `crates/ui-egui/src/layers.rs` per [data-model.md](data-model.md) `Highlight`. In `row_box`, reserve a shape slot with `painter.add(Shape::Noop)` before the content, then set it to the fill and paint the thin top, right and bottom edges in the edge colour (research Decision 8, FR-009). Add the test `reference_highlight_fills_the_full_box`: the fill rectangle equals the box rectangle, and the left and bottom border widths do not change.
-- [ ] T008 [US2] Replace `Rows.underline` with `Rows.reference` in `crates/ui-egui/src/layers.rs`. Remove both `.underline()` calls. Give `Highlight::Reference` to the layer row, or to the outermost visible collapsed group that holds it (FR-006 to FR-008). Change `a_group_preserves_child_disclosure_and_inherited_controls` to check the highlight in place of the underline. Add these tests:
+- [x] T007 [US2] Add the `Highlight` value (`None`, `Reference`) to `BoxSpec` in `crates/ui-egui/src/layers.rs` per [data-model.md](data-model.md) `Highlight`. In `row_box`, reserve a shape slot with `painter.add(Shape::Noop)` before the content, then set it to the fill and paint the thin top, right and bottom edges in the edge colour (research Decision 8, FR-009). Add the test `reference_highlight_fills_the_full_box`: the fill rectangle equals the box rectangle, and the left and bottom border widths do not change.
+- [x] T008 [US2] Replace `Rows.underline` with `Rows.reference` in `crates/ui-egui/src/layers.rs`. Remove both `.underline()` calls. Give `Highlight::Reference` to the layer row, or to the outermost visible collapsed group that holds it (FR-006 to FR-008). Change `a_group_preserves_child_disclosure_and_inherited_controls` to check the highlight in place of the underline. Add these tests:
   - `canvas_hover_highlights_the_reference_layer_box`: `tab.hover_layer` set to a root layer gives `reference_fill` on its box and no underlined text in the frame.
   - `reference_highlight_moves_to_the_collapsed_group`: the same layer inside a collapsed group gives the highlight on the group box only.
   - `projection_source_gets_the_reference_highlight`: a selected projected element gives the highlight on its source layer.
   - `reference_highlight_is_on_one_box_only`: in each test above, exactly one box has `reference_fill` (FR-011). A hover layer that is hidden or on a different page gives no highlight (spec edge case).
-- [ ] T009 [US2] Add `Highlight::RowHover` in `crates/ui-egui/src/layers.rs`. In `row_box`, after the layout, the box gets `RowHover` if the pointer is in the box rectangle and `rows.dragging` is false. `RowHover` wins over `Reference` (FR-020 to FR-022). Add these tests:
+- [x] T009 [US2] Add `Highlight::RowHover` in `crates/ui-egui/src/layers.rs`. In `row_box`, after the layout, the box gets `RowHover` if the pointer is in the box rectangle and `rows.dragging` is false. `RowHover` wins over `Reference` (FR-020 to FR-022). Add these tests:
   - `row_hover_highlights_group_layer_and_geometry_rows`: a hover on each row type gives `row_hover_fill` on that box only.
   - `row_hover_wins_over_reference`: a hover on the reference box gives `row_hover_fill`.
   - `no_row_hover_during_a_drag`: during a grab-area drag, no box has `row_hover_fill`.
-- [ ] T010 [US2] Add the test `selection_look_shows_inside_a_highlighted_box` in `crates/ui-egui/src/layers.rs`: the selected and active layer with each highlight still has the `accent_soft` label fill and the `accent` name tint (FR-010, scenario 5).
-- [ ] T011 [P] [US2] Add the test `layer_highlights_differ` in `crates/ui-egui/src/theme.rs` with the fill and edge rules of [contracts/theme-tokens.md](contracts/theme-tokens.md) "Rules" (FR-010, FR-021, SC-007). It runs against the final values; if T012 is not done, `accent_soft` is still `#213e5c`, which also passes.
+- [x] T010 [US2] Add the test `selection_look_shows_inside_a_highlighted_box` in `crates/ui-egui/src/layers.rs`: the selected and active layer with each highlight still has the `accent_soft` label fill and the `accent` name tint (FR-010, scenario 5).
 
 **Checkpoint**: US1 and US2 are complete and testable alone.
 
@@ -80,6 +79,7 @@
 ### Tokens and font
 
 - [ ] T012 [US3] Set all `DARK` values in `crates/ui-egui/src/theme.rs` per [contracts/theme-tokens.md](contracts/theme-tokens.md), with `widget_radius` `7`. Keep `sheet`, `sheet_shadow`, `grid_minor`, `grid_major` and `axis` (FR-024). Add the test `brand_values`: each row of the contract table has its value.
+- [ ] T011 [US2] Add the test `layer_highlights_differ` in `crates/ui-egui/src/theme.rs` with the fill and edge rules of [contracts/theme-tokens.md](contracts/theme-tokens.md) "Rules" (FR-010, FR-021, SC-007). The contract distances hold only with the brand values of T012, so this task comes after T012.
 - [ ] T013 [US3] Replace `candidate_differs_from_the_other_geometry_colours` with `canvas_geometry_looks_differ` in `crates/ui-egui/src/theme.rs`: each pair of selection, constraint, projected, lost, candidate and `sketchcraft_doc` construction colour has a distance above `90` (FR-017, SC-005). Add the test `text_contrast`: `text` and `text_dim` on `panel`, `card`, `panel_raised`, `accent_soft`, `reference_fill` and `row_hover_fill` have a WCAG ratio of at least `4.5` (SC-006).
 - [ ] T014 [US3] Add `theme::fonts(paths: &[&str]) -> FontDefinitions` in `crates/ui-egui/src/theme.rs` per research Decision 6. Call `ctx.set_fonts(theme::fonts(ARIAL_PATHS))` one time next to `theme::apply` in `crates/ui-egui/src/lib.rs`. Add the test `fonts_fall_back_without_arial`: a list of paths that do not exist gives the egui default proportional family (FR-016).
 
