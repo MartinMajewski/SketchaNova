@@ -1,7 +1,7 @@
 //! Left panel: the layer tree of the page and the elements of each sketch, with visibility and
 //! lock toggles. A click on a layer name makes its sketch the active sketch.
 use crate::project_tool::reason;
-use crate::scene_tree_icons::Role;
+use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, LayerTool, Tab, ToolKind, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
 use sketchcraft_doc::{ElementRef, Id, Layer, LayerNode};
@@ -243,15 +243,9 @@ fn row_box(
     } else {
         T.text_dim
     };
-    let center = grab_rect.center();
-    for dy in [-4.0_f32, 0.0, 4.0] {
-        for dx in [-2.5_f32, 2.5] {
-            let dot = egui::Rect::from_center_size(
-                egui::pos2(center.x + dx, center.y + dy),
-                egui::vec2(2.0, 2.0),
-            );
-            ui.painter().rect_filled(dot, 0.0, grip_color);
-        }
+    if let Some(handle) = Role::Grip.texture(ui.ctx()) {
+        let rect = egui::Rect::from_center_size(grab_rect.center(), egui::Vec2::splat(16.0));
+        crate::scene_tree_icons::paint(ui.painter(), rect, &handle, grip_color);
     }
 
     let bottom_rect = egui::Rect::from_min_max(
@@ -313,30 +307,29 @@ fn row_box(
     }
 }
 
-/// A glyph toggle. `lock` disables it with the reason as tooltip (FR-070).
+/// An icon toggle. `lock` disables it with the reason as tooltip (FR-070).
 fn toggle(
     ui: &mut egui::Ui,
     on: &mut bool,
-    on_glyph: &str,
-    off_glyph: &str,
+    on_role: Role,
+    off_role: Role,
     tip: &str,
     lock: Option<&str>,
 ) {
-    let color = if *on {
-        T.text
+    let (role, color) = if *on {
+        (on_role, T.text)
     } else {
-        T.text_dim.gamma_multiply(0.5)
+        (off_role, T.text_dim.gamma_multiply(0.5))
     };
-    let glyph = if *on { on_glyph } else { off_glyph };
-    if ui
-        .add_enabled(
-            lock.is_none(),
-            egui::Button::new(RichText::new(glyph).color(color)).frame(false),
-        )
-        .on_hover_text(tip)
-        .on_disabled_hover_text(lock.unwrap_or_default())
-        .clicked()
-    {
+    let clicked = ui
+        .add_enabled_ui(lock.is_none(), |ui| {
+            icon_button(ui, role, color, tip)
+                .on_hover_text(tip)
+                .on_disabled_hover_text(lock.unwrap_or_default())
+                .clicked()
+        })
+        .inner;
+    if clicked {
         *on = !*on;
     }
 }
@@ -459,12 +452,19 @@ fn layer_ui(
             grab_lock: rows.lock,
         },
         |ui| {
-            toggle(ui, &mut layer.visible, "👁", "–", "Show / hide layer", None);
+            toggle(
+                ui,
+                &mut layer.visible,
+                Role::Show,
+                Role::Hide,
+                "Show / hide layer",
+                None,
+            );
             toggle(
                 ui,
                 &mut layer.locked,
-                "🔒",
-                "·",
+                Role::Lock,
+                Role::Unlock,
                 "Lock / unlock layer",
                 rows.lock,
             );
@@ -588,7 +588,14 @@ fn layer_ui(
                     grab_lock: elem_grab_lock,
                 },
                 |ui| {
-                    toggle(ui, &mut e.visible, "👁", "–", "Show / hide", None);
+                    toggle(
+                        ui,
+                        &mut e.visible,
+                        Role::Show,
+                        Role::Hide,
+                        "Show / hide",
+                        None,
+                    );
                     let tint = (!(shown && e.visible)).then_some(T.text_dim);
                     let kind = e.shape.kind();
                     if row_label(
@@ -696,12 +703,19 @@ fn nodes_ui(
                         grab_lock: rows.lock,
                     },
                     |ui| {
-                        toggle(ui, &mut g.visible, "👁", "–", "Show / hide group", None);
+                        toggle(
+                            ui,
+                            &mut g.visible,
+                            Role::Show,
+                            Role::Hide,
+                            "Show / hide group",
+                            None,
+                        );
                         toggle(
                             ui,
                             &mut g.locked,
-                            "🔒",
-                            "·",
+                            Role::Lock,
+                            Role::Unlock,
                             "Lock / unlock group",
                             rows.lock,
                         );
@@ -1128,12 +1142,14 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     side_header(ui, "Layers", |ui| {
-        if ui
-            .add_enabled(lock.is_none(), egui::Button::new("+").small())
-            .on_hover_text("Add layer")
-            .on_disabled_hover_text(lock.unwrap_or_default())
-            .clicked()
-        {
+        let add = ui
+            .add_enabled_ui(lock.is_none(), |ui| {
+                icon_button(ui, Role::Add, T.text, "Add layer")
+                    .on_hover_text("Add layer")
+                    .on_disabled_hover_text(lock.unwrap_or_default())
+            })
+            .inner;
+        if add.clicked() {
             let name = format!("Layer {}", page.layers().len() + 1);
             page.layers
                 .push(LayerNode::Layer(Layer::new(&mut project.ids, name)));
@@ -1652,8 +1668,40 @@ mod tests {
             }
         }
 
+        /// The centre of an icon of `role` that is not a row icon, at height `y`.
+        fn role_pos(&self, role: Role, y: Option<f32>) -> Option<egui::Pos2> {
+            let id = role.texture(&self.ctx)?.id();
+            self.output.shapes.iter().find_map(|shape| {
+                let egui::Shape::Mesh(mesh) = &shape.shape else {
+                    return None;
+                };
+                let centre = mesh.calc_bounds().center();
+                (mesh.texture_id == id && y.is_none_or(|y| (centre.y - y).abs() < 3.0))
+                    .then_some(centre)
+            })
+        }
+
+        /// The Add layer button in the panel header.
+        fn add_pos(&self) -> egui::Pos2 {
+            self.role_pos(Role::Add, None).expect("Missing Add icon")
+        }
+
+        /// A control of a row. The glyphs "👁", "–", "🔒" and "·" name the icons Show, Hide,
+        /// Lock and Unlock. Other values are texts.
         fn control(&self, row: &str, glyph: &str) -> egui::Pos2 {
             let row = self.pos(row);
+            let role = match glyph {
+                "👁" => Some(Role::Show),
+                "–" => Some(Role::Hide),
+                "🔒" => Some(Role::Lock),
+                "·" => Some(Role::Unlock),
+                _ => None,
+            };
+            if let Some(role) = role {
+                return self
+                    .role_pos(role, Some(row.y))
+                    .unwrap_or_else(|| panic!("Missing {glyph} at {row:?}"));
+            }
             self.labels(glyph)
                 .map(|text| text.pos + text.galley.size() / 2.0)
                 .find(|pos| (pos.y - row.y).abs() < 3.0)
@@ -1946,6 +1994,24 @@ mod tests {
     }
 
     #[test]
+    fn layers_panel_shows_no_emoji_glyphs() {
+        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        panel.refresh();
+        for shape in &panel.output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let text = text.galley.text();
+                assert!(
+                    !["👁", "🔒", "–", "·", "⠿"].iter().any(|g| text.contains(g)),
+                    "text glyph {text:?}"
+                );
+            }
+        }
+        panel.add_pos();
+        panel.control("Features", "👁");
+        panel.control("Features", "·");
+    }
+
+    #[test]
     fn row_icons_follow_roles_through_rename_and_disclosure() {
         use crate::scene_tree_icons::Role;
 
@@ -1967,7 +2033,7 @@ mod tests {
         assert_eq!(panel.labels("Axis X").count(), 0);
         assert_eq!(panel.image("Centre lines").texture_id, sheet);
 
-        panel.press(panel.pos("+"));
+        panel.press(panel.add_pos());
         let name = format!("Layer {}", panel.tab.project.pages[0].layers().len());
         panel.control(&name, "0");
         let empty = panel.layer(&name);
@@ -2161,7 +2227,7 @@ mod tests {
             assert_eq!(panel.labels(&refusal).count(), 1);
             panel.hover(panel.icon_pos("Outline"));
             assert_eq!(panel.labels(tip).count(), 1);
-            panel.press(panel.pos("+"));
+            panel.press(panel.add_pos());
             panel.press(panel.control("Outline", "·"));
             panel.press(panel.icon_pos("Left edge"));
             panel.press(panel.icon_pos("Holes"));
@@ -2257,7 +2323,7 @@ mod tests {
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
 
         let previous_count = panel.tab.project.pages[0].layers().len();
-        panel.press(panel.pos("+"));
+        panel.press(panel.add_pos());
         let new_name = format!("Layer {}", previous_count + 1);
         panel.control(&new_name, "0");
         assert_eq!(panel.labels("▸").count(), 0);

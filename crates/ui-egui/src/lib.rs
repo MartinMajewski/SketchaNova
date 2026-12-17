@@ -415,10 +415,14 @@ impl SketchApp {
                         if label.clicked() {
                             activate = Some(i);
                         }
-                        if ui
-                            .small_button("×")
-                            .on_hover_text("Close project")
-                            .clicked()
+                        if scene_tree_icons::icon_button(
+                            ui,
+                            scene_tree_icons::Role::Close,
+                            theme::DARK.text_dim,
+                            "Close project",
+                        )
+                        .on_hover_text("Close project")
+                        .clicked()
                         {
                             close = Some(i);
                         }
@@ -427,7 +431,15 @@ impl SketchApp {
             if let Some(i) = activate {
                 self.activate_project(i);
             }
-            if ui.button("+").on_hover_text("New project").clicked() {
+            if scene_tree_icons::icon_button(
+                ui,
+                scene_tree_icons::Role::Add,
+                theme::DARK.text,
+                "New project",
+            )
+            .on_hover_text("New project")
+            .clicked()
+            {
                 self.new_project();
             }
             if let Some(i) = close {
@@ -2224,6 +2236,47 @@ mod tests {
         assert_eq!(sel, vec![r(2)]);
         select(&mut sel, None, false);
         assert!(sel.is_empty());
+    }
+
+    /// The centres of the images in `output` that use the texture of `role`.
+    fn role_images(
+        output: &egui::FullOutput,
+        ctx: &egui::Context,
+        role: scene_tree_icons::Role,
+    ) -> Vec<egui::Pos2> {
+        let id = role.texture(ctx).map(|handle| handle.id());
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if Some(mesh.texture_id) == id => {
+                    Some(mesh.calc_bounds().center())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tab_bar_shows_icons_not_text_glyphs() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let close = role_images(&output, &ctx, Role::Close);
+        let add = role_images(&output, &ctx, Role::Add);
+        assert_eq!(close.len(), app.tabs.len());
+        assert!(!add.is_empty());
+        let in_bar = |pos: egui::Pos2| (pos.y - close[0].y).abs() < 6.0;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let centre = text.pos + text.galley.size() / 2.0;
+                assert!(
+                    !(in_bar(centre) && matches!(text.galley.text(), "+" | "×")),
+                    "text glyph in the tab bar"
+                );
+            }
+        }
     }
 
     #[test]

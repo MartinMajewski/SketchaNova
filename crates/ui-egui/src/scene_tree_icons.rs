@@ -1,4 +1,5 @@
 use crate::catalogue::Command;
+use crate::theme::DARK as T;
 use egui::emath::GuiRounding as _;
 
 use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
@@ -18,6 +19,14 @@ pub(super) enum Role {
     Circle,
     Arc,
     Polygon,
+    /// The controls of the Layers panel, the cards and the project tab bar (spec 013).
+    Show,
+    Hide,
+    Lock,
+    Unlock,
+    Add,
+    Close,
+    Grip,
 }
 
 impl Role {
@@ -41,15 +50,27 @@ impl Role {
     }
 
     fn svg(self) -> &'static str {
+        macro_rules! phosphor {
+            ($name:literal) => {
+                include_str!(concat!("../../../assets/icons/phosphor/", $name, ".svg"))
+            };
+        }
         match self {
-            Self::Group => include_str!("../../../assets/icons/scene-tree/group.svg"),
-            Self::Layer => include_str!("../../../assets/icons/scene-tree/layer.svg"),
-            Self::Geometry => include_str!("../../../assets/icons/scene-tree/geometry.svg"),
-            Self::Point => include_str!("../../../assets/icons/scene-tree/point.svg"),
-            Self::Line => include_str!("../../../assets/icons/scene-tree/line.svg"),
-            Self::Circle => include_str!("../../../assets/icons/scene-tree/circle.svg"),
+            Self::Group => phosphor!("folder"),
+            Self::Layer => phosphor!("file"),
+            Self::Geometry => phosphor!("shapes"),
+            Self::Point => phosphor!("dot-outline"),
+            Self::Line => phosphor!("line-segment"),
+            Self::Circle => phosphor!("circle"),
             Self::Arc => include_str!("../../../assets/icons/scene-tree/arc.svg"),
-            Self::Polygon => include_str!("../../../assets/icons/scene-tree/polygon.svg"),
+            Self::Polygon => phosphor!("hexagon"),
+            Self::Show => phosphor!("eye"),
+            Self::Hide => phosphor!("eye-slash"),
+            Self::Lock => phosphor!("lock"),
+            Self::Unlock => phosphor!("lock-open"),
+            Self::Add => phosphor!("plus"),
+            Self::Close => phosphor!("x"),
+            Self::Grip => phosphor!("dots-six-vertical"),
         }
     }
 
@@ -67,6 +88,24 @@ impl Role {
         let handle = self.texture(ui.ctx())?;
         Some(atom(ui, handle, tint))
     }
+}
+
+/// A frameless icon button. `name` is the accessible name. The caller adds the tooltip. A
+/// disabled `ui` gives a disabled button.
+pub(super) fn icon_button(ui: &mut Ui, role: Role, tint: Color32, name: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(SIZE + 6.0, SIZE + 4.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    if let Some(handle) = role.texture(ui.ctx()) {
+        let tint = if response.hovered() { T.text } else { tint };
+        paint(
+            ui.painter(),
+            Rect::from_center_size(rect.center(), vec2(SIZE, SIZE)),
+            &handle,
+            tint,
+        );
+    }
+    response
 }
 
 pub(super) fn command_texture(ctx: &Context, command: &Command) -> Option<TextureHandle> {
@@ -153,35 +192,17 @@ mod tests {
     #[test]
     fn only_draw_commands_use_their_exact_masters() {
         let cases = [
-            (
-                "Point",
-                include_str!("../../../assets/icons/scene-tree/point.svg"),
-            ),
-            (
-                "Line",
-                include_str!("../../../assets/icons/scene-tree/line.svg"),
-            ),
-            (
-                "Circle",
-                include_str!("../../../assets/icons/scene-tree/circle.svg"),
-            ),
-            (
-                "Arc",
-                include_str!("../../../assets/icons/scene-tree/arc.svg"),
-            ),
-            (
-                "Polygon",
-                include_str!("../../../assets/icons/scene-tree/polygon.svg"),
-            ),
+            ("Point", Role::Point),
+            ("Line", Role::Line),
+            ("Circle", Role::Circle),
+            ("Arc", Role::Arc),
+            ("Polygon", Role::Polygon),
         ];
         let mut matched = 0;
         for workspace in crate::catalogue::CATALOGUE {
             for (_, category, command) in workspace.commands() {
                 let expected = cases.iter().find(|(label, _)| *label == command.label);
-                assert_eq!(
-                    Role::for_command(command).map(Role::svg),
-                    expected.map(|(_, svg)| *svg)
-                );
+                assert_eq!(Role::for_command(command), expected.map(|(_, role)| *role));
                 if expected.is_some() {
                     assert_eq!(category.name, "Draw");
                     matched += 1;
@@ -259,13 +280,42 @@ mod tests {
                         a
                     })
                     .collect();
-                assert!(alpha.contains(&255), "{role:?} has no opaque ink");
+                assert!(alpha.iter().any(|a| *a > 128), "{role:?} has no ink");
+                // The Phosphor files use the full 256 grid. Only the own artwork keeps a margin.
                 for i in 0..side {
                     for edge in [i, side * (side - 1) + i, i * side, i * side + side - 1] {
-                        assert_eq!(alpha[edge], 0, "{role:?} has ink on an edge");
+                        if role == Role::Arc {
+                            assert_eq!(alpha[edge], 0, "{role:?} has ink on an edge");
+                        }
                     }
                 }
                 assert!(masks.insert(alpha), "{role:?} repeats a mask");
+            }
+        }
+    }
+
+    #[test]
+    fn phosphor_files_rasterize_white() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/phosphor");
+        let mut svgs = vec![("arc.svg".to_owned(), Role::Arc.svg().to_owned())];
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "svg") {
+                svgs.push((
+                    path.display().to_string(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+        assert_eq!(svgs.len(), 21);
+        for (name, svg) in svgs {
+            let image = rasterize(&svg, 32).unwrap();
+            let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();
+            assert!(!ink.is_empty(), "{name} has no ink");
+            for p in ink {
+                let [r, g, b, a] = p.to_array();
+                assert_eq!([r, g, b], [a; 3], "{name} is not white");
             }
         }
     }
