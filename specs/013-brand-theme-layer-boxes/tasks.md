@@ -122,9 +122,9 @@
 
 **Purpose**: Gates, licence check, desktop evidence and merge.
 
-- [ ] T028 Run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. All must pass. Record the test count in `specs/013-brand-theme-layer-boxes/verification.md`.
-- [ ] T029 Confirm that `Cargo.lock` did not change (`git diff main -- Cargo.lock` is empty). If it changed, run `scripts/third-party-licenses.sh` and `scripts/third-party-licenses.sh --check`. Record the result in `specs/013-brand-theme-layer-boxes/verification.md`.
-- [ ] T030 Run `cargo run -p sketchcraft` and do the 7 desktop checks of [quickstart.md](quickstart.md). Save a screenshot of each check in `specs/013-brand-theme-layer-boxes/evidence/` and record the results in `specs/013-brand-theme-layer-boxes/verification.md`.
+- [x] T028 Run `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`. All must pass. Record the test count in `specs/013-brand-theme-layer-boxes/verification.md`.
+- [x] T029 Confirm that `Cargo.lock` did not change (`git diff main -- Cargo.lock` is empty). If it changed, run `scripts/third-party-licenses.sh` and `scripts/third-party-licenses.sh --check`. Record the result in `specs/013-brand-theme-layer-boxes/verification.md`.
+- [x] T030 Run `cargo run -p sketchcraft` and do the 7 desktop checks of [quickstart.md](quickstart.md). Save a screenshot of each check in `specs/013-brand-theme-layer-boxes/evidence/` and record the results in `specs/013-brand-theme-layer-boxes/verification.md`.
 - [ ] T031 After the user accepts the desktop evidence, set the **Status** of `specs/013-brand-theme-layer-boxes/spec.md` to "Implemented", commit, and merge `013-brand-theme-layer-boxes` into `main` with `git merge --no-ff`. Do not push unless the user asks.
 
 ---
