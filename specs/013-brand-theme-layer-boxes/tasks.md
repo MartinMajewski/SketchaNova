@@ -30,7 +30,7 @@
 
 **CRITICAL**: Complete Phase 2 before a US2 or US3 task starts. US1 does not need it.
 
-- [ ] T003 Add the fields `danger`, `reference_fill`, `reference_edge`, `row_hover_fill`, `row_hover_edge` (`Color32`) and `widget_radius` (`u8`) to `Tokens` in `crates/ui-egui/src/theme.rs` per [data-model.md](data-model.md) `Tokens`. Give `DARK` the values of [contracts/theme-tokens.md](contracts/theme-tokens.md) for these six fields. Set `widget_radius` to `5` here; T012 changes it to `7`. Use `t.widget_radius` in `apply` in place of `CornerRadius::same(5)`. Test: `cargo test -p sketchcraft-ui-egui` passes unchanged (no look change).
+- [x] T003 Add the fields `danger`, `reference_fill`, `reference_edge`, `row_hover_fill`, `row_hover_edge` (`Color32`) and `widget_radius` (`u8`) to `Tokens` in `crates/ui-egui/src/theme.rs` per [data-model.md](data-model.md) `Tokens`. Give `DARK` the values of [contracts/theme-tokens.md](contracts/theme-tokens.md) for these six fields. Set `widget_radius` to `5` here; T012 changes it to `7`. Use `t.widget_radius` in `apply` in place of `CornerRadius::same(5)`. Test: `cargo test -p sketchcraft-ui-egui` passes unchanged (no look change).
 
 ---
 

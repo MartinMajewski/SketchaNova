@@ -33,6 +33,26 @@ pub struct Tokens {
     pub lost: Color32,
     /// Project tool candidates (research D20).
     pub candidate: Color32,
+    /// Destructive actions and warning marks only (spec 013, FR-023).
+    #[allow(dead_code)]
+    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    pub danger: Color32,
+    /// The fill and the edge of the reference highlight of a Layers panel box.
+    #[allow(dead_code)]
+    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    pub reference_fill: Color32,
+    #[allow(dead_code)]
+    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    pub reference_edge: Color32,
+    /// The fill and the edge of the box under the pointer in the Layers panel.
+    #[allow(dead_code)]
+    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    pub row_hover_fill: Color32,
+    #[allow(dead_code)]
+    // Read from the Layers panel highlights (spec 013, US2); `danger` has no use yet.
+    pub row_hover_edge: Color32,
+    /// The corner radius of widgets, in points.
+    pub widget_radius: u8,
 }
 
 pub const DARK: Tokens = Tokens {
@@ -60,6 +80,12 @@ pub const DARK: Tokens = Tokens {
     projected: Color32::from_rgb(142, 98, 214),
     lost: Color32::from_rgb(168, 84, 84),
     candidate: Color32::from_rgb(38, 166, 154),
+    danger: Color32::from_rgb(255, 51, 51),
+    reference_fill: Color32::from_rgb(11, 51, 70),
+    reference_edge: Color32::from_rgb(199, 238, 255),
+    row_hover_fill: Color32::from_rgb(42, 48, 55),
+    row_hover_edge: Color32::from_rgb(90, 100, 110),
+    widget_radius: 5,
 };
 
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
@@ -77,7 +103,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
     v.menu_corner_radius = CornerRadius::same(t.card_radius);
     v.window_corner_radius = CornerRadius::same(t.card_radius);
     v.popup_shadow = crate::cards::shadow(t);
-    let r = CornerRadius::same(5);
+    let r = CornerRadius::same(t.widget_radius);
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
