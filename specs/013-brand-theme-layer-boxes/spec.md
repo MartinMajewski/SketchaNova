@@ -122,7 +122,7 @@ The user wants SketchCraft to use the same corporate design as www.martinmajewsk
 | `lost` | `#a85454` | `semantic.danger` | `#ff3333` |
 | `candidate` | `#26a69a` | `semantic.success` | `#4fd58a` |
 | `constraint` | `#c16358` | none | keep `#c16358` |
-| new: reference highlight fill (Story 2) | none | `semantic.hover` | `#c7eeff` at alpha `0x14`, or stronger if the contrast check fails |
+| new: reference highlight fill (Story 2) | none | `ramp.ice.900` (stronger than `semantic.hover`, see research Decision 5) | `#0b3346` |
 | new: reference highlight edge (Story 2) | none | `core.line` | `#c7eeff` |
 | new: row-hover highlight fill (Story 2) | none | `ramp.graphite.300` | `#2a3037` |
 | new: row-hover highlight edge (Story 2) | none | `ramp.graphite.500` | `#5a646e` |
