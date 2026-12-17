@@ -81,12 +81,9 @@ struct RowHit {
     bottom_exits: Vec<ExitSlot>,
 }
 
+/// The left border of a row: one step for the root and one more step for each depth (spec 013).
 fn left_border_width(depth: usize) -> f32 {
-    if depth == 0 {
-        THIN_BORDER
-    } else {
-        depth as f32 * DEPTH_STEP
-    }
+    (depth + 1) as f32 * DEPTH_STEP
 }
 
 fn collapsed_parent_bottom_width(direct_children: usize) -> f32 {
@@ -252,11 +249,7 @@ fn row_box(
     } else {
         (T.border, false)
     };
-    let left_color = if spec.depth >= 1 {
-        T.text_dim
-    } else {
-        T.border
-    };
+    let left_color = T.text_dim;
 
     let painter = ui.painter();
     // Paint four independent sharp edge strips so left and bottom widths and contrast vary per row.
@@ -1054,7 +1047,7 @@ fn paint_preview_bar(
             depth, preview_y, ..
         } => (depth, preview_y),
     };
-    let left = (panel_left + (depth as f32) * DEPTH_STEP).min(panel_right - 8.0);
+    let left = (panel_left + (depth + 1) as f32 * DEPTH_STEP).min(panel_right - 8.0);
     let bar = egui::Rect::from_min_max(
         egui::pos2(left, preview_y - PREVIEW_BAR_HALF),
         egui::pos2(panel_right, preview_y + PREVIEW_BAR_HALF),
@@ -1335,6 +1328,8 @@ mod tests {
         tool: Option<LayerTool>,
         blocked: Option<ToolKind>,
         output: egui::FullOutput,
+        /// The width of the screen in points.
+        width: f32,
     }
 
     impl Panel {
@@ -1345,6 +1340,7 @@ mod tests {
                 tool: None,
                 blocked: None,
                 output: egui::FullOutput::default(),
+                width: 400.0,
             };
             panel.refresh();
             panel
@@ -1354,7 +1350,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(400.0, 600.0),
+                    egui::vec2(self.width, 600.0),
                 )),
                 time: Some(self.ctx.input(|input| input.time + dt)),
                 events: [vec![egui::Event::ModifiersChanged(modifiers)], events].concat(),
@@ -2199,7 +2195,7 @@ mod tests {
         panel.control("Holes", "4");
         assert_eq!(panel.labels("Hole A").count(), 0);
         assert!(panel.control(second, "👁").x > panel.control("Outline", "👁").x);
-        assert_eq!(panel.row_left_border_width(second), 4.0);
+        assert_eq!(panel.row_left_border_width(second), 8.0);
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
 
         let previous_count = panel.tab.project.pages[0].layers().len();
@@ -2315,13 +2311,13 @@ mod tests {
         assert_eq!(panel.labels("▾").count(), 0);
 
         let rows = [
-            ("Group D0", 1.0_f32),
-            ("Group D1", 4.0),
-            ("Group D2", 8.0),
-            ("Depth 3 Layer", 12.0),
-            ("Depth 4 Geom", 16.0),
-            ("Root Layer", 1.0),
-            ("Root Geom", 4.0),
+            ("Group D0", 4.0_f32),
+            ("Group D1", 8.0),
+            ("Group D2", 12.0),
+            ("Depth 3 Layer", 16.0),
+            ("Depth 4 Geom", 20.0),
+            ("Root Layer", 4.0),
+            ("Root Geom", 8.0),
         ];
         let first_box = panel.row_box_rect("Group D0");
         assert!(first_box.width() > 350.0);
@@ -2335,14 +2331,9 @@ mod tests {
                 (rect.right() - first_box.right()).abs() < 0.01,
                 "{label} right mismatch"
             );
-            let expected_color = if expected_left > THIN_BORDER {
-                T.text_dim
-            } else {
-                T.border
-            };
             assert_eq!(
                 panel.row_left_border(label),
-                (expected_left, expected_color),
+                (expected_left, T.text_dim),
                 "{label}"
             );
             assert_eq!(panel.row_bottom_border(label), (1.0, T.border), "{label}");
@@ -2564,27 +2555,27 @@ mod tests {
         );
         panel.drag_move(root_top);
         let bar = panel.preview_bar().unwrap();
-        assert!((bar.left() - panel.row_box_rect("Group A").left()).abs() < 0.01);
+        assert!((bar.left() - (panel.row_box_rect("Group A").left() + DEPTH_STEP)).abs() < 0.01);
         panel.drag_end(root_top);
-        assert_eq!(panel.row_left_border_width("Inner"), 1.0);
+        assert_eq!(panel.row_left_border_width("Inner"), 4.0);
         assert!(panel.pos("Inner").y < panel.pos("Group A").y);
         // Group A stays as an empty group.
         assert_eq!(panel.labels("Group A").count(), 1);
         // Expand Inner to confirm its Leaf child moved with it.
         panel.double_click(panel.pos("Inner"));
         assert_eq!(panel.labels("Leaf").count(), 1);
-        assert_eq!(panel.row_left_border_width("Leaf"), 4.0);
+        assert_eq!(panel.row_left_border_width("Leaf"), 8.0);
 
         // Drag Inner into empty Group B (middle zone).
         let group_b_center = panel.row_box_rect("Group B").center();
         panel.drag_start(panel.grab_pos("Inner"));
         panel.drag_move(group_b_center);
         let bar = panel.preview_bar().unwrap();
-        let expected_left = panel.row_box_rect("Group B").left() + DEPTH_STEP;
+        let expected_left = panel.row_box_rect("Group B").left() + 2.0 * DEPTH_STEP;
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.drag_end(group_b_center);
-        assert_eq!(panel.row_left_border_width("Inner"), 4.0);
-        assert_eq!(panel.row_left_border_width("Leaf"), 8.0);
+        assert_eq!(panel.row_left_border_width("Inner"), 8.0);
+        assert_eq!(panel.row_left_border_width("Leaf"), 12.0);
 
         // Descendant cycle refusal: dragging Group B over its descendant Inner shows no preview.
         let inner_mid = panel.row_box_rect("Inner").center();
@@ -2603,12 +2594,12 @@ mod tests {
         panel.drag_start(panel.grab_pos("Group A"));
         panel.drag_move(egui::pos2(panel_left + 4.0, leaf_bottom));
         let root_bar = panel.preview_bar().unwrap();
-        assert!((root_bar.left() - panel_left).abs() < 0.01);
+        assert!((root_bar.left() - (panel_left + DEPTH_STEP)).abs() < 0.01);
         panel.drag_move(egui::pos2(panel_left + 80.0, leaf_bottom));
         let deep_bar = panel.preview_bar().unwrap();
-        assert!((deep_bar.left() - (panel_left + 2.0 * DEPTH_STEP)).abs() < 0.01);
+        assert!((deep_bar.left() - (panel_left + 3.0 * DEPTH_STEP)).abs() < 0.01);
         panel.drag_end(egui::pos2(panel_left + 80.0, leaf_bottom));
-        assert_eq!(panel.row_left_border_width("Group A"), 8.0);
+        assert_eq!(panel.row_left_border_width("Group A"), 12.0);
 
         // Active layer tool disables grab areas and refuses drag start.
         panel.blocked = Some(ToolKind::Project);
@@ -2694,14 +2685,14 @@ mod tests {
 
         // Open Closed Group and extract Source to the very top of the page root.
         panel.double_click(panel.pos("Closed Group"));
-        assert_eq!(panel.row_left_border_width("Source"), 4.0);
+        assert_eq!(panel.row_left_border_width("Source"), 8.0);
         let top_y = panel.row_box_rect("Closed Group").top() + 1.0;
         let drop_top = egui::pos2(panel.row_box_rect("Closed Group").left() + 6.0, top_y);
         panel.drag_start(panel.grab_pos("Source"));
         panel.drag_move(drop_top);
         panel.drag_end(drop_top);
 
-        assert_eq!(panel.row_left_border_width("Source"), 1.0);
+        assert_eq!(panel.row_left_border_width("Source"), 4.0);
         assert!(panel.pos("Source").y < panel.pos("Closed Group").y);
         assert_eq!(panel.tab.active_layer(), Some(source_id));
         panel.tab.project.pages[0].refresh_projections();
@@ -2806,7 +2797,7 @@ mod tests {
         panel.drag_start(panel.grab_pos("Back"));
         panel.drag_move(top_of_front);
         let bar = panel.preview_bar().unwrap();
-        let expected_left = panel.row_box_rect("Front").left() + DEPTH_STEP;
+        let expected_left = panel.row_box_rect("Front").left() + 2.0 * DEPTH_STEP;
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.press_escape();
         assert!(panel.tab.layer_drag.is_none());
@@ -2871,7 +2862,7 @@ mod tests {
         assert!(panel.tab.layer_drag.is_some());
         panel.drag_move(root_top);
         panel.drag_end(root_top);
-        assert_eq!(panel.row_left_border_width("Main Sketch"), 1.0);
+        assert_eq!(panel.row_left_border_width("Main Sketch"), 4.0);
         panel.tab.project.validate().unwrap();
     }
 
@@ -2957,5 +2948,73 @@ mod tests {
         showcase.press(showcase.control("Reference", "+"));
         assert_eq!(showcase.labels("Centre lines").count(), 1);
         assert_eq!(showcase.tab.active_layer(), active);
+    }
+
+    fn group(ids: &mut Ids, name: &str, children: Vec<LayerNode>) -> LayerNode {
+        LayerNode::Group(Group {
+            id: ids.fresh(),
+            name: name.into(),
+            visible: true,
+            locked: false,
+            children,
+        })
+    }
+
+    #[test]
+    fn root_rows_have_a_depth_border() {
+        let mut project = sketchcraft_doc::Project::new("Root");
+        let inner = Layer::new(&mut project.ids, "Inner Layer");
+        let root_group = group(
+            &mut project.ids,
+            "Root Group",
+            vec![LayerNode::Layer(inner)],
+        );
+        project.pages[0].layers.push(root_group);
+        let panel = Panel::new(project);
+        for label in ["Layer 1", "Root Group"] {
+            assert_eq!(panel.row_left_border(label), (4.0, T.text_dim), "{label}");
+        }
+        assert_eq!(panel.row_left_border("Inner Layer"), (8.0, T.text_dim));
+    }
+
+    #[test]
+    fn deep_rows_keep_their_controls() {
+        let mut project = sketchcraft_doc::Project::new("Deep");
+        let mut node = LayerNode::Layer(Layer::new(&mut project.ids, "Deep Layer"));
+        for i in (0..8).rev() {
+            node = group(&mut project.ids, &format!("G{i}"), vec![node]);
+        }
+        project.pages[0].layers.push(node);
+        let mut panel = Panel::new(project);
+        panel.width = 240.0;
+        panel.refresh();
+        assert_eq!(panel.row_left_border_width("Deep Layer"), 36.0);
+        let rect = panel.row_box_rect("Deep Layer");
+        for glyph in ["👁", "·"] {
+            let at = panel.control("Deep Layer", glyph);
+            assert!(rect.contains(at), "{glyph} at {at:?} is outside {rect:?}");
+        }
+        assert!(rect.contains(panel.grab_pos("Deep Layer")));
+    }
+
+    #[test]
+    fn preview_bar_aligns_with_the_target_content_edge() {
+        let mut project = sketchcraft_doc::Project::new("Bar");
+        let target = group(&mut project.ids, "Target", Vec::new());
+        project.pages[0].layers.push(target);
+        let mut panel = Panel::new(project);
+        let panel_left = panel.row_box_rect("Target").left();
+        // Above the root group: depth 0, the bar starts at the root border width.
+        panel.drag_start(panel.grab_pos("Layer 1"));
+        let top = egui::pos2(panel_left + 8.0, panel.row_box_rect("Target").top() + 1.0);
+        panel.drag_move(top);
+        let bar = panel.preview_bar().unwrap();
+        assert!((bar.left() - (panel_left + 4.0)).abs() < 0.01);
+        // In the middle of the empty group: depth 1.
+        let middle = panel.row_box_rect("Target").center();
+        panel.drag_move(middle);
+        let bar = panel.preview_bar().unwrap();
+        assert!((bar.left() - (panel_left + 8.0)).abs() < 0.01);
+        panel.press_escape();
     }
 }
