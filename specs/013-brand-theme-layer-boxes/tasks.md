@@ -19,8 +19,8 @@
 
 **Purpose**: Make sure that the branch and the baseline are correct. Add the Phosphor files.
 
-- [ ] T001 Confirm that the active branch is `013-brand-theme-layer-boxes`. Run `cargo test --workspace` and confirm the 213-test baseline of `specs/013-brand-theme-layer-boxes/plan.md`.
-- [ ] T002 Vendor the 20 Phosphor files of [contracts/icons-and-cursors.md](contracts/icons-and-cursors.md) from `@phosphor-icons/core` 2.1.1 into `assets/icons/phosphor/` (17 `regular`, 3 `fill`). In each file, change `fill="currentColor"` to `fill="#fff"` and add the comment `<!-- Phosphor Icons 2.1.1, MIT, fill changed to #fff -->`. Copy the package `LICENSE` to `assets/icons/phosphor/LICENSE` (research Decision 1). Test: none (assets); T017 checks the files.
+- [x] T001 Confirm that the active branch is `013-brand-theme-layer-boxes`. Run `cargo test --workspace` and confirm the 213-test baseline of `specs/013-brand-theme-layer-boxes/plan.md`.
+- [x] T002 Vendor the 20 Phosphor files of [contracts/icons-and-cursors.md](contracts/icons-and-cursors.md) from `@phosphor-icons/core` 2.1.1 into `assets/icons/phosphor/` (17 `regular`, 3 `fill`). In each file, change `fill="currentColor"` to `fill="#fff"` and add the comment `<!-- Phosphor Icons 2.1.1, MIT, fill changed to #fff -->`. Copy the package `LICENSE` to `assets/icons/phosphor/LICENSE` (research Decision 1). Test: none (assets); T017 checks the files.
 
 ---
 
