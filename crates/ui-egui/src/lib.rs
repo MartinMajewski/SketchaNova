@@ -352,8 +352,9 @@ pub struct SketchApp {
     about_open: bool,
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
-    pointer_colours: hand_cursor::PointerColours,
     quit_confirmed: bool,
+    /// The pointer colours of the system for the painted hand cursors.
+    pointer_colours: hand_cursor::PointerColours,
     /// The active layer tool and the index of its tab.
     layer_tool: Option<(usize, LayerTool)>,
     line_tool: Option<LineTool>,
@@ -362,9 +363,17 @@ pub struct SketchApp {
 impl SketchApp {
     /// `storage` holds the ribbon settings of the last session. If they are missing or damaged,
     /// the ribbon uses the defaults.
+    /// The app for the program start: it also reads the system Arial font and the system
+    /// pointer colours. `new` does not, so tests do not depend on the host.
+    pub fn with_system(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
+        ctx.set_fonts(theme::fonts(&theme::ARIAL_PATHS));
+        let mut app = Self::new(ctx, storage);
+        app.pointer_colours = hand_cursor::PointerColours::read();
+        app
+    }
+
     pub fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
         theme::apply(ctx, &T);
-        ctx.set_fonts(theme::fonts(&theme::ARIAL_PATHS));
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
@@ -380,7 +389,7 @@ impl SketchApp {
             ribbon_height: 90.0,
             about_open: false,
             modal: None,
-            pointer_colours: hand_cursor::PointerColours::read(),
+            pointer_colours: hand_cursor::PointerColours::default(),
             quit_confirmed: false,
             layer_tool: None,
             line_tool: None,
@@ -964,14 +973,16 @@ impl eframe::App for SketchApp {
         if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
             && let Some(pointer) = ctx.input(|i| i.pointer.hover_pos())
         {
-            ctx.set_cursor_icon(egui::CursorIcon::None);
             let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("hand cursor"));
-            hand_cursor::paint_hand(
+            // Without a texture the system hand stays.
+            if hand_cursor::paint_hand(
                 &ctx.layer_painter(layer),
                 pointer,
                 hand,
                 self.pointer_colours,
-            );
+            ) {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
         }
     }
 }
@@ -2327,6 +2338,13 @@ mod tests {
             egui::CursorIcon::Default
         );
         assert!(hand_images(&output).is_empty());
+    }
+
+    #[test]
+    fn new_app_uses_the_fallback_pointer_colours() {
+        let ctx = egui::Context::default();
+        let app = SketchApp::new(&ctx, None);
+        assert_eq!(app.pointer_colours, hand_cursor::PointerColours::default());
     }
 
     #[test]

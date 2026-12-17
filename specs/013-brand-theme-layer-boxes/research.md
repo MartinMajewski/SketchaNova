@@ -98,7 +98,7 @@ The Layers panel tests in `layers.rs` check that the highlighted box uses `refer
 
 ## Decision 6: Brand font
 
-**Decision**: A new function `theme::fonts()` loads Arial from the first readable system path (`/System/Library/Fonts/Supplemental/Arial.ttf`, `/Library/Fonts/Arial.ttf`, `C:\Windows\Fonts\arial.ttf`). It puts Arial first in the proportional family. `SketchApp::new` calls `ctx.set_fonts` one time. If no path is readable, egui keeps its default fonts (FR-016). Vitrine does the same.
+**Decision**: A new function `theme::fonts()` loads Arial from the first readable system path (`/System/Library/Fonts/Supplemental/Arial.ttf`, `/Library/Fonts/Arial.ttf`, `C:\Windows\Fonts\arial.ttf`). It puts Arial first in the proportional family. `SketchApp::with_system` (the program start, not `new`) calls `ctx.set_fonts` one time. If no path is readable, egui keeps its default fonts (FR-016). Vitrine does the same.
 
 **Rationale**: The font stays on the system. SketchCraft does not ship it, so no licence file changes for the font.
 

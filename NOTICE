@@ -17,6 +17,7 @@ listed per file in ATTRIBUTION.md, including SolidCraft (https://github.com/tang
 MIT OR Apache-2.0) and GitHub Spec Kit (https://github.com/github/spec-kit, MIT).
 Phosphor Icons 2.1.1 (MIT) are in assets/icons/phosphor/. Their licence is in that folder.
 The brand colours are the MartinMajewski.net design tokens v1.2.0.
+SketchCraft uses the system font Arial if the system has it. SketchCraft does not ship Arial.
 
 SketchCraft is an independent project and is not affiliated with, sponsored by or endorsed by
 Autodesk, Serif, Canva or any other CAD or design software vendor. AutoCAD, DWG and Fusion are

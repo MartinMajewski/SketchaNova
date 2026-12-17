@@ -29,7 +29,7 @@ impl PointerColours {
     pub(super) fn read() -> Self {
         #[cfg(target_os = "macos")]
         {
-            Self::read_with("defaults")
+            Self::read_with("/usr/bin/defaults")
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -155,15 +155,22 @@ fn textures(ctx: &Context, hand: Hand) -> Option<[TextureHandle; 2]> {
 /// Paints a hand with its hot spot on `pointer`.
 // shortcut: the size of the Accessibility pointer setting is not used, add it when users ask.
 // shortcut: the pointer position is from the frame start, so the hand can lag one frame.
-pub(super) fn paint_hand(painter: &Painter, pointer: Pos2, hand: Hand, colours: PointerColours) {
+/// Gives `false` and paints nothing if a texture is not available.
+pub(super) fn paint_hand(
+    painter: &Painter,
+    pointer: Pos2,
+    hand: Hand,
+    colours: PointerColours,
+) -> bool {
     let Some(layers) = textures(painter.ctx(), hand) else {
-        return;
+        return false;
     };
     let rect = hand_rect(pointer, hand);
     let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     for (texture, tint) in layers.iter().zip([colours.fill, colours.outline]) {
         painter.image(texture.id(), rect, uv, tint);
     }
+    true
 }
 
 #[cfg(test)]

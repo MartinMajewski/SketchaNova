@@ -62,3 +62,16 @@ The sample files were not saved.
 ## Not done yet
 
 - T031: the status of `spec.md` and the merge into `main`, after the user accepts the desktop evidence.
+
+## Review findings
+
+Fixed in the commit that follows `521d9a1`: M1 (licence lines), M2 (system reads moved to `SketchApp::with_system`), the absolute path of `defaults`, `CursorIcon::None` only with a hand texture, the misplaced doc comment and the stale `allow(dead_code)` attributes.
+
+Known limits (not fixed):
+
+- No timeout on the `defaults` call. If `cfprefsd` hangs, the start waits.
+- Hand cursor tests cover only the open hand of the Layers grip. `PointingHand`, `Grabbing` and the tool cursor have no integration test.
+- The lock badge test does not check the lock icon image.
+- No test for: a readable font going first, `apply` setting the widget radius, the arc SVG rules, the border on each card colour.
+- The row hover highlight is off in the gap between two boxes.
+- The fallback pointer colours are `Color32` literals in `hand_cursor.rs`. FR-030 defines them.
