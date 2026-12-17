@@ -362,6 +362,7 @@ impl SketchApp {
     /// the ribbon uses the defaults.
     pub fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
         theme::apply(ctx, &T);
+        ctx.set_fonts(theme::fonts(&theme::ARIAL_PATHS));
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
