@@ -36,8 +36,8 @@ Verify four category marks in three modes without a command change.
 
 Compare both titles and inactive, hover and active tool states.
 
-- [ ] T012 [P] [US3] Test and apply the card and title styles in crates/ui-egui/src/cards.rs and theme.rs.
-- [ ] T013 [P] [US3] Test and apply the tool priority from data-model.md in crates/ui-egui/src/ribbon.rs.
+- [X] T012 [P] [US3] Test and apply the card and title styles in crates/ui-egui/src/cards.rs and theme.rs.
+- [X] T013 [P] [US3] Test and apply the tool priority from data-model.md in crates/ui-egui/src/ribbon.rs.
 
 ## Phase 7 — Verification
 

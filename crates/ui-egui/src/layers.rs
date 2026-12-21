@@ -1423,6 +1423,7 @@ mod tests {
                 output: egui::FullOutput::default(),
                 width: 400.0,
             };
+            panel.ctx.set_fonts(crate::theme::fonts(&[]));
             panel.refresh();
             panel
         }

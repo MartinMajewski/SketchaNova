@@ -548,9 +548,15 @@ impl RibbonState {
         cmd: &'static Command,
         labels: bool,
     ) -> egui::Response {
-        let tint = (cmd.status == Status::ComingLater).then_some(T.text_dim.gamma_multiply(0.6));
+        let locked = self.locked(cmd);
+        let selected =
+            self.tool == Some(cmd.label) && locked.is_none() && cmd.status != Status::ComingLater;
+        let tint = if cmd.status == Status::ComingLater {
+            Some(T.text_dim.gamma_multiply(0.6))
+        } else {
+            selected.then_some(T.reference_edge)
+        };
         let size = if labels { BUTTON_FULL } else { BUTTON_ICON };
-        let selected = self.tool == Some(cmd.label);
         let texture = icons::command_texture(ui.ctx(), cmd);
         let mapped = texture.is_some();
         let button = if let Some(texture) = texture {
@@ -596,7 +602,11 @@ impl RibbonState {
                 },
             )
         };
-        let locked = self.locked(cmd);
+        let button = if selected {
+            button.fill(T.row_hover_fill)
+        } else {
+            button
+        };
         let response = ui
             .add_enabled(locked.is_none(), button.min_size(size))
             .on_hover_text(tooltip(cmd))
@@ -805,6 +815,34 @@ mod tests {
         let mut output = ctx.run_ui(input, show);
         output.textures_delta.clear();
         output
+    }
+
+    #[test]
+    fn active_tool_fill_for_both_icon_paths() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        for mapped in [true, false] {
+            let cmd = CATALOGUE[0]
+                .commands()
+                .map(|(_, _, c)| c)
+                .find(|c| {
+                    c.status != Status::ComingLater
+                        && icons::command_texture(&ctx, c).is_some() == mapped
+                })
+                .unwrap();
+            let mut ribbon = RibbonState {
+                tool: Some(cmd.label),
+                ..Default::default()
+            };
+            for labels in [false, true] {
+                let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                    ribbon.command_button(ui, cmd, labels);
+                });
+                assert!(out.shapes.iter().any(
+                    |entry| matches!(&entry.shape,egui::Shape::Rect(r) if r.fill==T.row_hover_fill)
+                ));
+            }
+        }
     }
 
     #[test]

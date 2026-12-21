@@ -77,7 +77,7 @@ pub const DARK: Tokens = Tokens {
     axis: Color32::from_rgb(170, 182, 198),
     selection: Color32::from_rgb(33, 144, 194),
     constraint: Color32::from_rgb(193, 99, 88),
-    card: Color32::from_rgb(15, 17, 20),
+    card: Color32::from_rgb(21, 24, 28),
     card_shadow: Color32::from_rgba_premultiplied(0, 0, 0, 140),
     card_gap: 8.0,
     card_radius: 14,
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(t.accent_soft, rgb(0x11, 0x50, 0x6d));
         assert_eq!(t.canvas, rgb(0x15, 0x18, 0x1c));
         assert_eq!(t.selection, rgb(0x21, 0x90, 0xc2));
-        assert_eq!(t.card, rgb(0x0f, 0x11, 0x14));
+        assert_eq!(t.card, rgb(0x15, 0x18, 0x1c));
         assert_eq!(
             t.card_shadow,
             Color32::from_rgba_premultiplied(0, 0, 0, 140)
@@ -334,6 +334,9 @@ mod tests {
     #[test]
     fn class_contrast() {
         let t = &DARK;
+        for fill in [t.card, t.row_hover_fill] {
+            assert!(contrast(t.reference_edge, fill) >= 4.5);
+        }
         for colour in [t.constraint_icon, t.utility_icon, t.geometry_icon] {
             for fill in [t.card, t.panel_raised] {
                 assert!(contrast(colour, fill) >= 3.);
