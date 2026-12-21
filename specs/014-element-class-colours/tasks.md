@@ -20,10 +20,10 @@ Verify all three icon colours and the existing state overrides in the Layers pan
 
 Compare two project tabs, multiple selected labels and a hover at both densities.
 
-- [ ] T006 [P] [US4] Verify assets/fonts/oxanium/Oxanium-SemiBold.ttf and OFL.txt. Update NOTICE and ATTRIBUTION.md.
-- [ ] T007 [P] [US4] Test the font and glow in crates/ui-egui/src/theme.rs and layers.rs.
-- [ ] T008 [US4] Register the named family and bounded glow in crates/ui-egui/src/theme.rs.
-- [ ] T009 [US4] Apply the selected label and active project rules from data-model.md in crates/ui-egui/src/layers.rs and lib.rs.
+- [X] T006 [P] [US4] Verify assets/fonts/oxanium/Oxanium-SemiBold.ttf and OFL.txt. Update NOTICE and ATTRIBUTION.md.
+- [X] T007 [P] [US4] Test the font and glow in crates/ui-egui/src/theme.rs and layers.rs.
+- [X] T008 [US4] Register the named family and bounded glow in crates/ui-egui/src/theme.rs.
+- [X] T009 [US4] Apply the selected label and active project rules from data-model.md in crates/ui-egui/src/layers.rs and lib.rs.
 
 ## Phase 5 — US2 · P2 · Find categories
 

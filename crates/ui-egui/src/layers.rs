@@ -362,7 +362,21 @@ fn row_label(
     if let Some(icon) = role.atom(ui, tint.or(Some(class))) {
         atoms.push_left(icon);
     }
-    ui.selectable_label(selected, atoms)
+    if !selected {
+        return ui.selectable_label(false, atoms);
+    }
+    let fill = ui.painter().add(egui::Shape::Noop);
+    let glow = ui.painter().add(egui::Shape::Noop);
+    let response = ui.add(egui::Button::selectable(true, atoms).fill(egui::Color32::TRANSPARENT));
+    ui.painter().set(
+        fill,
+        egui::Shape::rect_filled(response.rect, 3, T.accent_soft),
+    );
+    ui.painter().set(
+        glow,
+        egui::Shape::Vec(crate::theme::glow(response.rect, false)),
+    );
+    response
 }
 
 /// The state that each row needs.
@@ -1783,6 +1797,15 @@ mod tests {
                     if rect.rect.contains(pos) && rect.fill == T.accent_soft)
             }));
         }
+        assert!(
+            panel
+                .output
+                .shapes
+                .iter()
+                .any(|entry| matches!(&entry.shape,
+            egui::Shape::Vec(parts) if parts.iter().any(|part| matches!(part,
+            egui::Shape::Rect(r) if r.stroke.color == T.selection_edge))))
+        );
         panel.click(panel.icon_pos("Holes"), egui::Modifiers::COMMAND);
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);

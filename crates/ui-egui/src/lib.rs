@@ -366,13 +366,21 @@ impl SketchApp {
     /// The app for the program start: it also reads the system Arial font and the system
     /// pointer colours. `new` does not, so tests do not depend on the host.
     pub fn with_system(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
-        ctx.set_fonts(theme::fonts(&theme::ARIAL_PATHS));
-        let mut app = Self::new(ctx, storage);
+        let mut app = Self::with_fonts(ctx, storage, &theme::ARIAL_PATHS);
         app.pointer_colours = hand_cursor::PointerColours::read();
         app
     }
 
     pub fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
+        Self::with_fonts(ctx, storage, &[])
+    }
+
+    fn with_fonts(
+        ctx: &egui::Context,
+        storage: Option<&dyn eframe::Storage>,
+        paths: &[&str],
+    ) -> Self {
+        ctx.set_fonts(theme::fonts(paths));
         theme::apply(ctx, &T);
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
@@ -402,7 +410,7 @@ impl SketchApp {
             let mut activate = None;
             for (i, tab) in self.tabs.iter().enumerate() {
                 let selected = i == self.active;
-                Frame::new()
+                let frame = Frame::new()
                     .fill(if selected { T.panel } else { T.chrome })
                     .corner_radius(egui::CornerRadius {
                         nw: 6,
@@ -412,13 +420,15 @@ impl SketchApp {
                     })
                     .inner_margin(Margin::symmetric(10, 5))
                     .show(ui, |ui| {
+                        let slot = selected.then(|| ui.painter().add(egui::Shape::Noop));
                         let name = if tab.changed() {
                             format!("{} ●", tab.project.name)
                         } else {
                             tab.project.name.clone()
                         };
-                        let text =
-                            RichText::new(name).color(if selected { T.text } else { T.text_dim });
+                        let text = RichText::new(name)
+                            .font(theme::display(13.))
+                            .color(if selected { T.text } else { T.text_dim });
                         let label = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
                         let label = match &tab.path {
                             Some(p) => label.on_hover_text(p.display().to_string()),
@@ -438,7 +448,14 @@ impl SketchApp {
                         {
                             close = Some(i);
                         }
+                        slot
                     });
+                if let Some(slot) = frame.inner {
+                    ui.painter().set(
+                        slot,
+                        egui::Shape::Vec(theme::glow(frame.response.rect, true)),
+                    );
+                }
             }
             if let Some(i) = activate {
                 self.activate_project(i);

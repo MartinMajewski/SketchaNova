@@ -13,6 +13,7 @@ pub struct Tokens {
     pub text: Color32,
     pub text_dim: Color32,
     pub accent: Color32,
+    pub selection_edge: Color32,
     pub accent_soft: Color32,
     pub canvas: Color32,
     pub sheet: Color32,
@@ -62,6 +63,7 @@ pub const DARK: Tokens = Tokens {
     text: Color32::from_rgb(243, 245, 246),
     text_dim: Color32::from_rgb(184, 192, 196),
     accent: Color32::from_rgb(61, 179, 230),
+    selection_edge: Color32::from_rgb(159, 224, 255),
     accent_soft: Color32::from_rgb(17, 80, 109),
     canvas: Color32::from_rgb(21, 24, 28),
     sheet: Color32::from_rgb(250, 251, 252),
@@ -95,7 +97,7 @@ pub const ARIAL_PATHS: [&str; 3] = [
 ];
 
 /// The egui fonts with Arial first in the proportional family, from the first readable path.
-/// If no path is readable, the result is the default fonts.
+/// Oxanium uses the proportional family for missing characters.
 pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     if let Some(data) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
@@ -107,7 +109,56 @@ pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
             family.insert(0, "Arial".to_owned());
         }
     }
+    let name = "Oxanium".to_owned();
+    fonts.font_data.insert(
+        name.clone(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../../assets/fonts/oxanium/Oxanium-SemiBold.ttf"
+        ))),
+    );
+    let mut list = fonts.families[&egui::FontFamily::Proportional].clone();
+    list.insert(0, name);
+    fonts.families.insert(display(13.).family, list);
     fonts
+}
+
+pub fn display(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("Oxanium".into()))
+}
+
+/// Keep the centre clear on short labels. Each band is one logical point wide.
+pub fn glow(rect: egui::Rect, tab: bool) -> Vec<egui::Shape> {
+    let mut bands = Vec::new();
+    let depth = if tab {
+        6.0
+    } else {
+        (rect.height().min(rect.width()) * 0.2).floor().min(6.)
+    };
+    for i in 0..=depth as usize {
+        let d = i as f32;
+        let color = if i == 0 {
+            DARK.selection_edge
+        } else {
+            DARK.accent
+                .gamma_multiply(0.6 * (1. - (d - 1.) / depth).powi(2))
+        };
+        if tab {
+            let mut line = rect;
+            line.min.y = rect.bottom() - 2. - d;
+            if i > 0 {
+                line.max.y = line.min.y + 1.;
+            }
+            bands.push(egui::Shape::rect_filled(line, 0, color));
+        } else {
+            bands.push(egui::Shape::rect_stroke(
+                rect.shrink(d),
+                (3. - d).max(0.),
+                Stroke::new(1., color),
+                egui::StrokeKind::Inside,
+            ));
+        }
+    }
+    bands
 }
 
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
@@ -306,6 +357,30 @@ mod tests {
             for (text_name, text) in [("text", t.text), ("text_dim", t.text_dim)] {
                 let ratio = contrast(text, fill);
                 assert!(ratio >= 4.5, "{text_name} on {name}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn display_font_and_inner_glow() {
+        let defs = fonts(&[]);
+        let family = display(13.0).family;
+        let names = &defs.families[&family];
+        assert_eq!(names[0], "Oxanium");
+        assert_eq!(names[1..], defs.families[&egui::FontFamily::Proportional]);
+        assert!(defs.font_data.contains_key("Oxanium"));
+        for tab in [false, true] {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(60., 20.));
+            let shapes = glow(rect, tab);
+            assert!(shapes.len() > 1);
+            for shape in shapes {
+                let egui::Shape::Rect(r) = shape else {
+                    panic!()
+                };
+                assert!(rect.contains_rect(r.rect));
+                if tab {
+                    assert!(r.rect.top() >= rect.bottom() - 8.);
+                }
             }
         }
     }
