@@ -3,6 +3,9 @@
 use egui::{Color32, CornerRadius, Stroke, Visuals};
 
 pub struct Tokens {
+    pub group_icon: Color32,
+    pub layer_icon: Color32,
+    pub geometry_icon: Color32,
     pub chrome: Color32,
     pub panel: Color32,
     pub panel_raised: Color32,
@@ -47,8 +50,11 @@ pub struct Tokens {
     pub widget_radius: u8,
 }
 
-/// The MartinMajewski.net brand values (design tokens v1.2.0), copied into the code (spec 013).
+/// The MartinMajewski.net brand values (design tokens v1.3.0), copied into the code (spec 014).
 pub const DARK: Tokens = Tokens {
+    group_icon: Color32::from_rgb(190, 162, 255),
+    layer_icon: Color32::from_rgb(255, 189, 133),
+    geometry_icon: Color32::from_rgb(159, 224, 255),
     chrome: Color32::from_rgb(5, 7, 10),
     panel: Color32::from_rgb(15, 17, 20),
     panel_raised: Color32::from_rgb(29, 33, 38),
@@ -268,6 +274,22 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (la, lb) = (luminance(a), luminance(b));
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn class_contrast() {
+        let t = &DARK;
+        for colour in [t.group_icon, t.layer_icon, t.geometry_icon] {
+            for fill in [
+                t.panel,
+                t.card,
+                t.reference_fill,
+                t.row_hover_fill,
+                t.accent_soft,
+            ] {
+                assert!(contrast(colour, fill) >= 3.0);
+            }
+        }
     }
 
     #[test]

@@ -6,15 +6,15 @@
 
 ## Phase 2 — Shared values
 
-- [ ] T002 Add the roles to corporate tokens.json, index.html and tokens.css. Verify the old values.
-- [ ] T003 Copy the verified file to Vitrine/assets/design-tokens.json. Run the theme tests.
+- [X] T002 Add the roles to corporate tokens.json, index.html and tokens.css. Verify the old values.
+- [X] T003 Copy the verified file to Vitrine/assets/design-tokens.json. Run the theme tests.
 
 ## Phase 3 — US1 · P1 · Identify each row
 
 Verify all three icon colours and the existing state overrides in the Layers panel.
 
-- [ ] T004 [US1] Test the class and state tints in crates/ui-egui/src/layers.rs and theme.rs.
-- [ ] T005 [US1] Apply the row role and tint rules from data-model.md in crates/ui-egui/src/layers.rs and theme.rs. Update ATTRIBUTION.md.
+- [X] T004 [US1] Test the class and state tints in crates/ui-egui/src/layers.rs and theme.rs.
+- [X] T005 [US1] Apply the row role and tint rules from data-model.md in crates/ui-egui/src/layers.rs and theme.rs. Update ATTRIBUTION.md.
 
 ## Phase 4 — US4 · P1 · Find selections
 

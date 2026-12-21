@@ -354,7 +354,12 @@ fn row_label(
         Some(color) => name.color(color),
         None => name,
     });
-    if let Some(icon) = role.atom(ui, tint) {
+    let class = match role {
+        Role::Group => T.group_icon,
+        Role::Layer => T.layer_icon,
+        _ => T.geometry_icon,
+    };
+    if let Some(icon) = role.atom(ui, tint.or(Some(class))) {
         atoms.push_left(icon);
     }
     ui.selectable_label(selected, atoms)
@@ -2256,12 +2261,15 @@ mod tests {
     }
 
     #[test]
-    fn row_icons_share_the_label_foreground_in_each_state() {
+    fn class_icons_keep_state_overrides() {
         let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
         assert_eq!(panel.icon_tint("Outline"), T.accent);
-        assert_ne!(panel.icon_tint("Holes"), T.accent);
+        assert_eq!(
+            panel.icon_tint("Holes"),
+            egui::Color32::from_rgb(255, 189, 133)
+        );
         panel.double_click(panel.pos("Holes"));
         let circle = Role::Circle.texture(&panel.ctx).unwrap();
         assert_eq!(panel.image("Hole A").texture_id, circle.id());
@@ -2271,7 +2279,10 @@ mod tests {
             .format
             .color;
         assert_eq!(foreground, T.text);
-        assert_eq!(panel.icon_tint("Hole A"), foreground);
+        assert_eq!(
+            panel.icon_tint("Hole A"),
+            egui::Color32::from_rgb(159, 224, 255)
+        );
         panel.press(panel.control("Holes", "👁"));
         panel.press(panel.control("Holes", "·"));
         assert_eq!(panel.icon_tint("Hole A"), T.text_dim);
@@ -3207,6 +3218,10 @@ mod tests {
         panel.tab.closed_groups.insert(group_id);
         panel.tab.hover_layer = Some(inner_id);
         panel.hover(AWAY);
+        assert_eq!(
+            panel.icon_tint("Outer"),
+            egui::Color32::from_rgb(190, 162, 255)
+        );
         assert_eq!(panel.box_fill("Outer"), T.reference_fill);
         assert_eq!(panel.labels("Inner Layer").count(), 0);
         assert_eq!(panel.boxes_with(T.reference_fill), 1);

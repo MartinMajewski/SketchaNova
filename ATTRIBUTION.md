@@ -9,5 +9,5 @@
 | UI toolkit | [egui / eframe](https://github.com/emilk/egui) | MIT OR Apache-2.0 | dependency |
 | Original scene tree artwork | SketchCraft contributors | LicenseRef-SketchCraft-Brand | `assets/icons/scene-tree/arc.svg` |
 | Icons (26 files, fill changed to white). Copyright (c) 2023 Phosphor Icons | [Phosphor Icons 2.1.1](https://github.com/phosphor-icons/core) | MIT | `assets/icons/phosphor/`; used by `scene_tree_icons.rs`, `hand_cursor.rs`, `layers.rs`, `cards.rs`, `canvas.rs`, `lib.rs` |
-| Brand colour and radius values, design tokens v1.2.0 | MartinMajewski.net: Vitrine `assets/design-tokens.json` v1.2.0 and https://www.martinmajewski.net/styles.css | Project owner's own brand values | `crates/ui-egui/src/theme.rs` |
+| Brand colours, type and radii, design tokens v1.3.0 | MartinMajewski.net: Vitrine `assets/design-tokens.json` v1.3.0 and https://www.martinmajewski.net/styles.css | Project owner's own brand values | `crates/ui-egui/src/theme.rs` |
 | Separate the SVG masters, row roles and texture cache | [SolidCraft, revision 3e8251a58b](https://github.com/tangency-labs/solidcraft/tree/3e8251a58b), `crates/look/src/icons.rs` and `crates/ui-egui/src/icons.rs` | MIT OR Apache-2.0 | `crates/ui-egui/src/scene_tree_icons.rs` |
