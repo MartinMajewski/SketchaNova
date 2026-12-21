@@ -29,8 +29,8 @@ Compare two project tabs, multiple selected labels and a hover at both densities
 
 Verify four category marks in three modes without a command change.
 
-- [ ] T010 [US2] Test mark visibility and width boundaries in crates/ui-egui/src/ribbon.rs.
-- [ ] T011 [US2] Measure and paint category buttons per data-model.md in crates/ui-egui/src/ribbon.rs and theme.rs.
+- [X] T010 [US2] Test mark visibility and width boundaries in crates/ui-egui/src/ribbon.rs.
+- [X] T011 [US2] Measure and paint category buttons per data-model.md in crates/ui-egui/src/ribbon.rs and theme.rs.
 
 ## Phase 6 — US3 · P3 · Recognize controls
 

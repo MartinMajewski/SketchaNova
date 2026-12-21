@@ -5,6 +5,8 @@ use egui::{Color32, CornerRadius, Stroke, Visuals};
 pub struct Tokens {
     pub group_icon: Color32,
     pub layer_icon: Color32,
+    pub constraint_icon: Color32,
+    pub utility_icon: Color32,
     pub geometry_icon: Color32,
     pub chrome: Color32,
     pub panel: Color32,
@@ -55,6 +57,8 @@ pub struct Tokens {
 pub const DARK: Tokens = Tokens {
     group_icon: Color32::from_rgb(190, 162, 255),
     layer_icon: Color32::from_rgb(255, 189, 133),
+    constraint_icon: Color32::from_rgb(255, 144, 207),
+    utility_icon: Color32::from_rgb(86, 226, 206),
     geometry_icon: Color32::from_rgb(159, 224, 255),
     chrome: Color32::from_rgb(5, 7, 10),
     panel: Color32::from_rgb(15, 17, 20),
@@ -330,6 +334,11 @@ mod tests {
     #[test]
     fn class_contrast() {
         let t = &DARK;
+        for colour in [t.constraint_icon, t.utility_icon, t.geometry_icon] {
+            for fill in [t.card, t.panel_raised] {
+                assert!(contrast(colour, fill) >= 3.);
+            }
+        }
         for colour in [t.group_icon, t.layer_icon, t.geometry_icon] {
             for fill in [
                 t.panel,
