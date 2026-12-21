@@ -16,7 +16,7 @@ fn main() -> eframe::Result {
         "SketchCraft",
         options,
         Box::new(|cc| {
-            Ok(Box::new(sketchcraft_ui_egui::SketchApp::new(
+            Ok(Box::new(sketchcraft_ui_egui::SketchApp::with_system(
                 &cc.egui_ctx,
                 cc.storage,
             )))

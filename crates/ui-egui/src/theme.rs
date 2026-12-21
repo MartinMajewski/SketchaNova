@@ -33,34 +33,76 @@ pub struct Tokens {
     pub lost: Color32,
     /// Project tool candidates (research D20).
     pub candidate: Color32,
+    /// Destructive actions and warning marks only (spec 013, FR-023).
+    #[allow(dead_code)]
+    // No control uses `danger` yet (spec 013, FR-023).
+    pub danger: Color32,
+    /// The fill and the edge of the reference highlight of a Layers panel box.
+    pub reference_fill: Color32,
+    pub reference_edge: Color32,
+    /// The fill and the edge of the box under the pointer in the Layers panel.
+    pub row_hover_fill: Color32,
+    pub row_hover_edge: Color32,
+    /// The corner radius of widgets, in points.
+    pub widget_radius: u8,
 }
 
+/// The MartinMajewski.net brand values (design tokens v1.2.0), copied into the code (spec 013).
 pub const DARK: Tokens = Tokens {
-    chrome: Color32::from_rgb(22, 24, 28),
-    panel: Color32::from_rgb(30, 33, 38),
-    panel_raised: Color32::from_rgb(40, 44, 51),
-    border: Color32::from_rgb(52, 57, 66),
-    text: Color32::from_rgb(222, 226, 232),
-    text_dim: Color32::from_rgb(136, 145, 158),
-    accent: Color32::from_rgb(50, 139, 211),
-    accent_soft: Color32::from_rgb(33, 62, 92),
-    canvas: Color32::from_rgb(44, 47, 53),
+    chrome: Color32::from_rgb(5, 7, 10),
+    panel: Color32::from_rgb(15, 17, 20),
+    panel_raised: Color32::from_rgb(29, 33, 38),
+    border: Color32::from_rgba_unmultiplied_const(199, 238, 255, 0x2e),
+    text: Color32::from_rgb(243, 245, 246),
+    text_dim: Color32::from_rgb(184, 192, 196),
+    accent: Color32::from_rgb(61, 179, 230),
+    accent_soft: Color32::from_rgb(17, 80, 109),
+    canvas: Color32::from_rgb(21, 24, 28),
     sheet: Color32::from_rgb(250, 251, 252),
     sheet_shadow: Color32::from_rgba_premultiplied(0, 0, 0, 90),
     grid_minor: Color32::from_rgb(232, 236, 241),
     grid_major: Color32::from_rgb(208, 215, 224),
     axis: Color32::from_rgb(170, 182, 198),
-    selection: Color32::from_rgb(50, 139, 211),
+    selection: Color32::from_rgb(33, 144, 194),
     constraint: Color32::from_rgb(193, 99, 88),
-    card: Color32::from_rgb(30, 33, 38),
-    card_shadow: Color32::from_rgba_premultiplied(0, 0, 0, 110),
+    card: Color32::from_rgb(15, 17, 20),
+    card_shadow: Color32::from_rgba_premultiplied(0, 0, 0, 140),
     card_gap: 8.0,
-    card_radius: 10,
-    contextual: Color32::from_rgb(214, 160, 58),
+    card_radius: 14,
+    contextual: Color32::from_rgb(255, 180, 61),
     projected: Color32::from_rgb(142, 98, 214),
-    lost: Color32::from_rgb(168, 84, 84),
-    candidate: Color32::from_rgb(38, 166, 154),
+    lost: Color32::from_rgb(255, 51, 51),
+    candidate: Color32::from_rgb(79, 213, 138),
+    danger: Color32::from_rgb(255, 51, 51),
+    reference_fill: Color32::from_rgb(11, 51, 70),
+    reference_edge: Color32::from_rgb(199, 238, 255),
+    row_hover_fill: Color32::from_rgb(42, 48, 55),
+    row_hover_edge: Color32::from_rgb(90, 100, 110),
+    widget_radius: 7,
 };
+
+/// The Arial files of the supported systems. The font stays on the system (spec 013, FR-016).
+pub const ARIAL_PATHS: [&str; 3] = [
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "C:\\Windows\\Fonts\\arial.ttf",
+];
+
+/// The egui fonts with Arial first in the proportional family, from the first readable path.
+/// If no path is readable, the result is the default fonts.
+pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(data) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
+        fonts.font_data.insert(
+            "Arial".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(data)),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            family.insert(0, "Arial".to_owned());
+        }
+    }
+    fonts
+}
 
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
     let mut v = Visuals::dark();
@@ -77,7 +119,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
     v.menu_corner_radius = CornerRadius::same(t.card_radius);
     v.window_corner_radius = CornerRadius::same(t.card_radius);
     v.popup_shadow = crate::cards::shadow(t);
-    let r = CornerRadius::same(5);
+    let r = CornerRadius::same(t.widget_radius);
     for w in [
         &mut v.widgets.noninteractive,
         &mut v.widgets.inactive,
@@ -104,24 +146,156 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
 mod tests {
     use super::*;
 
-    /// The candidate look differs from all other geometry looks (FR-063).
-    #[test]
-    fn candidate_differs_from_the_other_geometry_colours() {
-        let t = &DARK;
-        // The construction stroke of the samples (crates/doc/src/sample.rs).
-        let construction = Color32::from_rgb(214, 132, 32);
-        for other in [
-            t.accent,
-            t.selection,
-            t.constraint,
-            t.projected,
-            t.lost,
-            construction,
-        ] {
-            let d: i32 = (0..3)
-                .map(|i| (i32::from(t.candidate[i]) - i32::from(other[i])).abs())
-                .sum();
-            assert!(d > 90, "{other:?} is too near");
+    fn distance(a: Color32, b: Color32) -> i32 {
+        (0..3)
+            .map(|i| (i32::from(a[i]) - i32::from(b[i])).abs())
+            .sum()
+    }
+
+    /// Every pair of `colours` has a distance above `min`.
+    fn all_differ(colours: &[(&str, Color32)], min: i32) {
+        for (i, (na, a)) in colours.iter().enumerate() {
+            for (nb, b) in &colours[i + 1..] {
+                assert!(distance(*a, *b) > min, "{na} and {nb} are too near");
+            }
         }
+    }
+
+    /// The brand token values of the contract (`contracts/theme-tokens.md`).
+    #[test]
+    fn brand_values() {
+        let t = &DARK;
+        let rgb = Color32::from_rgb;
+        assert_eq!(t.chrome, rgb(0x05, 0x07, 0x0a));
+        assert_eq!(t.panel, rgb(0x0f, 0x11, 0x14));
+        assert_eq!(t.panel_raised, rgb(0x1d, 0x21, 0x26));
+        assert_eq!(
+            t.border,
+            Color32::from_rgba_unmultiplied(0xc7, 0xee, 0xff, 0x2e)
+        );
+        assert_eq!(t.text, rgb(0xf3, 0xf5, 0xf6));
+        assert_eq!(t.text_dim, rgb(0xb8, 0xc0, 0xc4));
+        assert_eq!(t.accent, rgb(0x3d, 0xb3, 0xe6));
+        assert_eq!(t.accent_soft, rgb(0x11, 0x50, 0x6d));
+        assert_eq!(t.canvas, rgb(0x15, 0x18, 0x1c));
+        assert_eq!(t.selection, rgb(0x21, 0x90, 0xc2));
+        assert_eq!(t.card, rgb(0x0f, 0x11, 0x14));
+        assert_eq!(
+            t.card_shadow,
+            Color32::from_rgba_premultiplied(0, 0, 0, 140)
+        );
+        assert_eq!(t.card_radius, 14);
+        assert_eq!(t.widget_radius, 7);
+        assert_eq!(t.contextual, rgb(0xff, 0xb4, 0x3d));
+        assert_eq!(t.lost, rgb(0xff, 0x33, 0x33));
+        assert_eq!(t.candidate, rgb(0x4f, 0xd5, 0x8a));
+        assert_eq!(t.danger, rgb(0xff, 0x33, 0x33));
+        assert_eq!(t.reference_fill, rgb(0x0b, 0x33, 0x46));
+        assert_eq!(t.reference_edge, rgb(0xc7, 0xee, 0xff));
+        assert_eq!(t.row_hover_fill, rgb(0x2a, 0x30, 0x37));
+        assert_eq!(t.row_hover_edge, rgb(0x5a, 0x64, 0x6e));
+        // Unchanged: the sheet, its shadow, its grid and its axis (FR-024), and the tokens
+        // without a brand equivalent.
+        assert_eq!(t.sheet, rgb(250, 251, 252));
+        assert_eq!(
+            t.sheet_shadow,
+            Color32::from_rgba_premultiplied(0, 0, 0, 90)
+        );
+        assert_eq!(t.grid_minor, rgb(232, 236, 241));
+        assert_eq!(t.grid_major, rgb(208, 215, 224));
+        assert_eq!(t.axis, rgb(170, 182, 198));
+        assert_eq!(t.constraint, rgb(193, 99, 88));
+        assert_eq!(t.projected, rgb(142, 98, 214));
+        assert_eq!(t.card_gap, 8.0);
+    }
+
+    /// The looks of canvas geometry differ from each other (FR-017, SC-005).
+    #[test]
+    fn canvas_geometry_looks_differ() {
+        let t = &DARK;
+        // The construction stroke of the samples (`sketchcraft_doc` sample style).
+        let construction = Color32::from_rgb(214, 132, 32);
+        all_differ(
+            &[
+                ("selection", t.selection),
+                ("constraint", t.constraint),
+                ("projected", t.projected),
+                ("lost", t.lost),
+                ("candidate", t.candidate),
+                ("construction", construction),
+            ],
+            90,
+        );
+    }
+
+    /// The highlights differ from each other and from the selection look (FR-010, FR-021).
+    #[test]
+    fn layer_highlights_differ() {
+        let t = &DARK;
+        all_differ(
+            &[
+                ("panel", t.panel),
+                ("panel_raised", t.panel_raised),
+                ("row_hover_fill", t.row_hover_fill),
+                ("reference_fill", t.reference_fill),
+                ("accent_soft", t.accent_soft),
+            ],
+            40,
+        );
+        all_differ(
+            &[
+                ("reference_edge", t.reference_edge),
+                ("row_hover_edge", t.row_hover_edge),
+                ("accent", t.accent),
+            ],
+            90,
+        );
+    }
+
+    fn luminance(c: Color32) -> f64 {
+        let lin = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    /// The WCAG contrast ratio of two colours.
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn text_contrast() {
+        let t = &DARK;
+        for (name, fill) in [
+            ("panel", t.panel),
+            ("card", t.card),
+            ("panel_raised", t.panel_raised),
+            ("accent_soft", t.accent_soft),
+            ("reference_fill", t.reference_fill),
+            ("row_hover_fill", t.row_hover_fill),
+        ] {
+            for (text_name, text) in [("text", t.text), ("text_dim", t.text_dim)] {
+                let ratio = contrast(text, fill);
+                assert!(ratio >= 4.5, "{text_name} on {name}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn fonts_fall_back_without_arial() {
+        let fonts = fonts(&["/no/such/dir/Arial.ttf", "/no/such/dir/arial.ttf"]);
+        let default = egui::FontDefinitions::default();
+        assert_eq!(
+            fonts.families[&egui::FontFamily::Proportional],
+            default.families[&egui::FontFamily::Proportional]
+        );
+        assert!(!fonts.font_data.contains_key("Arial"));
     }
 }

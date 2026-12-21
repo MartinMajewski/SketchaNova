@@ -4,6 +4,7 @@ mod canvas;
 mod cards;
 mod catalogue;
 mod control;
+mod hand_cursor;
 mod insert_tool;
 mod layers;
 mod line_tool;
@@ -352,6 +353,8 @@ pub struct SketchApp {
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
     quit_confirmed: bool,
+    /// The pointer colours of the system for the painted hand cursors.
+    pointer_colours: hand_cursor::PointerColours,
     /// The active layer tool and the index of its tab.
     layer_tool: Option<(usize, LayerTool)>,
     line_tool: Option<LineTool>,
@@ -360,6 +363,15 @@ pub struct SketchApp {
 impl SketchApp {
     /// `storage` holds the ribbon settings of the last session. If they are missing or damaged,
     /// the ribbon uses the defaults.
+    /// The app for the program start: it also reads the system Arial font and the system
+    /// pointer colours. `new` does not, so tests do not depend on the host.
+    pub fn with_system(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
+        ctx.set_fonts(theme::fonts(&theme::ARIAL_PATHS));
+        let mut app = Self::new(ctx, storage);
+        app.pointer_colours = hand_cursor::PointerColours::read();
+        app
+    }
+
     pub fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
         theme::apply(ctx, &T);
         let prefs = storage
@@ -377,6 +389,7 @@ impl SketchApp {
             ribbon_height: 90.0,
             about_open: false,
             modal: None,
+            pointer_colours: hand_cursor::PointerColours::default(),
             quit_confirmed: false,
             layer_tool: None,
             line_tool: None,
@@ -414,10 +427,14 @@ impl SketchApp {
                         if label.clicked() {
                             activate = Some(i);
                         }
-                        if ui
-                            .small_button("×")
-                            .on_hover_text("Close project")
-                            .clicked()
+                        if scene_tree_icons::icon_button(
+                            ui,
+                            scene_tree_icons::Role::Close,
+                            theme::DARK.text_dim,
+                            "Close project",
+                        )
+                        .on_hover_text("Close project")
+                        .clicked()
                         {
                             close = Some(i);
                         }
@@ -426,7 +443,15 @@ impl SketchApp {
             if let Some(i) = activate {
                 self.activate_project(i);
             }
-            if ui.button("+").on_hover_text("New project").clicked() {
+            if scene_tree_icons::icon_button(
+                ui,
+                scene_tree_icons::Role::Add,
+                theme::DARK.text,
+                "New project",
+            )
+            .on_hover_text("New project")
+            .clicked()
+            {
                 self.new_project();
             }
             if let Some(i) = close {
@@ -943,6 +968,21 @@ impl eframe::App for SketchApp {
             && page.refresh_projections()
         {
             ctx.request_repaint();
+        }
+        // A hand cursor is painted, not drawn by the system (FR-029).
+        if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
+            && let Some(pointer) = ctx.input(|i| i.pointer.hover_pos())
+        {
+            let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("hand cursor"));
+            // Without a texture the system hand stays.
+            if hand_cursor::paint_hand(
+                &ctx.layer_painter(layer),
+                pointer,
+                hand,
+                self.pointer_colours,
+            ) {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            }
         }
     }
 }
@@ -2223,6 +2263,124 @@ mod tests {
         assert_eq!(sel, vec![r(2)]);
         select(&mut sel, None, false);
         assert!(sel.is_empty());
+    }
+
+    /// The centres of the images in `output` that use the texture of `role`.
+    fn role_images(
+        output: &egui::FullOutput,
+        ctx: &egui::Context,
+        role: scene_tree_icons::Role,
+    ) -> Vec<egui::Pos2> {
+        let id = role.texture(ctx).map(|handle| handle.id());
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if Some(mesh.texture_id) == id => {
+                    Some(mesh.calc_bounds().center())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Moves the pointer to `pos` and returns the output of the last of three frames.
+    fn hover_at(app: &mut SketchApp, ctx: &egui::Context, pos: egui::Pos2) -> egui::FullOutput {
+        frame_events(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+        frame_events(app, ctx, vec![]);
+        frame_events(app, ctx, vec![])
+    }
+
+    /// The meshes of the size of a hand.
+    fn hand_images(output: &egui::FullOutput) -> Vec<&egui::epaint::Mesh> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh)
+                    if (mesh.calc_bounds().width() - 20.0).abs() < 0.01
+                        && (mesh.calc_bounds().height() - 20.0).abs() < 0.01 =>
+                {
+                    Some(mesh.as_ref())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A pointer on the grab area of the lowest Layers row.
+    fn grab_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
+        frame_events(app, ctx, vec![]);
+        let output = frame_events(app, ctx, vec![]);
+        role_images(&output, ctx, scene_tree_icons::Role::Grip)
+            .into_iter()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("a grip icon")
+    }
+
+    #[test]
+    fn hand_cursor_replaces_the_system_hand() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let pos = grab_pos(&mut app, &ctx);
+        let output = hover_at(&mut app, &ctx, pos);
+        assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert_eq!(hand_images(&output).len(), 2);
+    }
+
+    #[test]
+    fn default_cursor_stays_the_system_arrow() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let output = hover_at(&mut app, &ctx, egui::pos2(640.0, 4.0));
+        assert_eq!(
+            output.platform_output.cursor_icon,
+            egui::CursorIcon::Default
+        );
+        assert!(hand_images(&output).is_empty());
+    }
+
+    #[test]
+    fn new_app_uses_the_fallback_pointer_colours() {
+        let ctx = egui::Context::default();
+        let app = SketchApp::new(&ctx, None);
+        assert_eq!(app.pointer_colours, hand_cursor::PointerColours::default());
+    }
+
+    #[test]
+    fn hand_uses_the_pointer_colours() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let green = egui::Color32::from_rgb(0, 255, 0);
+        app.pointer_colours.fill = green;
+        let pos = grab_pos(&mut app, &ctx);
+        let output = hover_at(&mut app, &ctx, pos);
+        let hands = hand_images(&output);
+        assert_eq!(hands.len(), 2);
+        assert_eq!(hands[0].vertices[0].color, green);
+        assert_eq!(hands[1].vertices[0].color, app.pointer_colours.outline);
+    }
+
+    #[test]
+    fn tab_bar_shows_icons_not_text_glyphs() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let close = role_images(&output, &ctx, Role::Close);
+        let add = role_images(&output, &ctx, Role::Add);
+        assert_eq!(close.len(), app.tabs.len());
+        assert!(!add.is_empty());
+        let in_bar = |pos: egui::Pos2| (pos.y - close[0].y).abs() < 6.0;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let centre = text.pos + text.galley.size() / 2.0;
+                assert!(
+                    !(in_bar(centre) && matches!(text.galley.text(), "+" | "×")),
+                    "text glyph in the tab bar"
+                );
+            }
+        }
     }
 
     #[test]

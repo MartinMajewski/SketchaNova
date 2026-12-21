@@ -306,18 +306,14 @@ impl CursorDisplay {
         {
             return;
         }
-        let galley =
-            self.painter
-                .layout_no_wrap("🔒".to_owned(), FontId::proportional(14.0), T.text);
+        let Some(handle) = crate::scene_tree_icons::Role::Lock.texture(self.painter.ctx()) else {
+            return;
+        };
+        let size = vec2(16.0, 16.0);
         let padding = vec2(3.0, 2.0);
-        if let Some(badge) = icon_rect(
-            self.bounds,
-            self.hover,
-            galley.size() + 2.0 * padding,
-            cards,
-        ) {
+        if let Some(badge) = icon_rect(self.bounds, self.hover, size + 2.0 * padding, cards) {
             self.painter.rect_filled(badge, 3, T.panel);
-            self.painter.galley(badge.min + padding, galley, T.text);
+            crate::scene_tree_icons::paint(&self.painter, badge.shrink2(padding), &handle, T.text);
         }
     }
 

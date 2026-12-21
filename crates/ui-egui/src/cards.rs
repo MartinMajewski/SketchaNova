@@ -1,6 +1,7 @@
 //! The floating cards on the canvas (FR-019 to FR-025): positions, frame and side card header.
+use crate::scene_tree_icons::Role;
 use crate::theme::{DARK as T, Tokens};
-use egui::{Frame, Margin, Rect, RichText, pos2};
+use egui::{Frame, Margin, Rect, pos2};
 
 /// The outer rectangles of the cards, and the canvas space that no card covers.
 #[derive(Debug, PartialEq)]
@@ -69,8 +70,12 @@ pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::U
     ui.horizontal(|ui| {
         crate::heading(ui, title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new("⠿").color(T.text_dim))
-                .on_hover_text("Move, collapse and detach come in a later version.");
+            if let Some(handle) = Role::Grip.texture(ui.ctx()) {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+                crate::scene_tree_icons::paint(ui.painter(), rect, &handle, T.text_dim);
+                response.on_hover_text("Move, collapse and detach come in a later version.");
+            }
             add(ui);
         });
     });
@@ -80,6 +85,25 @@ pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_handle_is_an_icon() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            side_header(ui, "Title", |_| {});
+        });
+        output.textures_delta.clear();
+        let grip = Role::Grip.texture(&ctx).map(|handle| handle.id());
+        let mut images = 0;
+        for shape in &output.shapes {
+            match &shape.shape {
+                egui::Shape::Mesh(mesh) if Some(mesh.texture_id) == grip => images += 1,
+                egui::Shape::Text(text) => assert_ne!(text.galley.text(), "⠿"),
+                _ => {}
+            }
+        }
+        assert_eq!(images, 1);
+    }
 
     #[test]
     fn gaps_are_equal() {
