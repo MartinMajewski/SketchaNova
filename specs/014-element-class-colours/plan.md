@@ -2,7 +2,7 @@
 
 **Branch** `014-element-class-colours` · **Date** 2026-12-22 · [Approved specification](spec.md)
 
-**Status** — Ready for owner review. Implementation has not started.
+**Status** — The owner approved this plan on 2026-12-22.
 
 ## Summary
 
@@ -31,7 +31,7 @@ Keep all visual changes in the user interface.
 | Principle | Before research | After design |
 | --- | --- | --- |
 | I. Precision | Pass | Pass. No change to model units, hit tests or output. |
-| II. Spec before code | Pass. Owner approved the specification for planning. | Pass. Wait for plan approval before tasks and code. |
+| II. Spec before code | Pass. Owner approved the specification for planning. | Pass. The owner approved the plan before tasks and code. |
 | III. Layers | Pass | Pass. All product logic stays in L5. |
 | IV. Never crash | Pass | Pass. Use a verified embedded asset and existing fallbacks. No new panic paths. |
 | V. Tests and scope | Pass | Pass. Test each story in the UI crate. Reuse existing state. |
