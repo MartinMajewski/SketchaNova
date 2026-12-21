@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-17
 
-**Status**: Approved. The user approved this specification on 2026-12-17.
+**Status**: Implemented. The user approved this specification on 2026-12-17.
 
 **Input**: User description (2026-12-17), with a screenshot of the Layers panel. The screenshot shows three root layers: "Construction" (locked, `+2`), "Holes" (`+4`, selected, blue) and "Outline" (`+5`, name underlined on hover). Each layer is a box with a thin left border.
 
