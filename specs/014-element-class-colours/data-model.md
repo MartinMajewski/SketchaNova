@@ -11,7 +11,7 @@ The [interface contract](contracts/interface.md) defines the visible result.
 | Active project index and tab frame | Lower line and inward glow | Current frame |
 | Existing ribbon category and mode | Optional mark and measured width | Ribbon layout |
 | Existing command availability, lock, tool and hover | Button appearance | Button paint |
-| Static font bytes and proportional fallback list | Named Exo 2 family | egui context |
+| Static font bytes and proportional fallback list | Named Oxanium family | egui context |
 
 ## Transitions and invariants
 

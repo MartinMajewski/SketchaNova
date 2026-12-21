@@ -1,4 +1,4 @@
-# Interface contract — Preview 01.1
+# Interface contract — Preview 01.2
 
 All dimensions use logical points. All colours come from `theme.rs`.
 Use the [specification](../spec.md) for the exact class colours and the [state rules](../data-model.md) for transitions.
@@ -48,6 +48,7 @@ In `theme::fonts`, register the [verified static file](../research.md#font) in a
 Append the existing proportional fallback list after the new face.
 Keep Arial and the default fonts in their current order.
 Use the same font registration in test contexts.
+Oxanium lacks the unsaved indicator (●). Keep the existing fallback for this character.
 The embedded face supplies weight 600 without synthetic bold.
 
 - Use 12 points, uppercase, 1.5-point letter spacing and `#C7EEFF` for LAYERS and PROPERTIES.

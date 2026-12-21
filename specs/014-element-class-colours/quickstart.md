@@ -6,8 +6,8 @@ Use this guide after implementation. The current branch contains design document
 
 1. Use the Rust toolchain from the workspace and a desktop display.
 2. Keep the [approved specification](spec.md) and [interface contract](contracts/interface.md) available.
-3. For visual comparison, open Corporate Design 01.1 in the Second Brain. Select Exo 2 and Soft glow.
-4. Use a clean test account without Exo 2 for the font check. Keep personal fonts unchanged.
+3. For visual comparison, open Corporate Design 01.2 in the Second Brain. Select Oxanium and Soft glow.
+4. Use a clean test account without Oxanium for the font check. Keep personal fonts unchanged.
 5. Start from the repository root.
 
 ```sh
@@ -40,8 +40,8 @@ Repeat the visual checks at normal and double display density.
 5. **Appearance — SC-005 and SC-006.** Compare cards, menus, both headings and a Properties section.
    Hover over Line, activate it, move away and cancel. Check all three tool states.
    Compare a saved project before and after the visual checks. Verify that the sheet and stored colours stay unchanged.
-6. **Offline font — SC-008.** Start the application without a network connection or a system copy of Exo 2.
-   Verify the two headings and project names. Check a character outside the font through a known fallback font.
+6. **Offline font — SC-008.** Start the application without a network connection or a system copy of Oxanium.
+   Verify the two headings and project names. Check the unsaved indicator (●) through the existing fallback font.
 
 ## Evidence
 

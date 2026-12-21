@@ -6,9 +6,9 @@
 
 ## Summary
 
-Apply the corporate design from preview 01.1, option A, to SketchCraft.
+Apply the corporate design from preview 01.2, option A, to SketchCraft.
 Keep class identity, selection and tool state separate.
-Supply static Exo 2 SemiBold with the application.
+Supply static Oxanium SemiBold with the application.
 Keep all visual changes in the user interface.
 
 ## Technical Context
@@ -21,7 +21,7 @@ Keep all visual changes in the user interface.
 | Tests | Rust unit tests, egui frame tests, visual comparison at 1× and 2× |
 | Platforms | Desktop application for macOS, Windows and Linux |
 | Performance | Register the font once per context. Use bounded paint work per visible selection. No animation or extra repaint loop. |
-| Constraints | Offline use, local theme tokens, no system Exo 2 dependency |
+| Constraints | Offline use, local theme tokens, no system Oxanium dependency |
 | Scope | Five classes, four category marks, two titles, project tabs, selected labels and ribbon tool states |
 
 ## Constitution Check
@@ -57,7 +57,7 @@ Paths below refer to `crates/ui-egui/src/` unless specified otherwise.
 | `ribbon.rs` | Measure and draw category marks. Apply local tool states to both icon paths. |
 | `cards.rs` | Apply the display style in `side_header`. Keep the grip and controls. |
 | `lib.rs` | Style project names and the lower edge of the active project tab. Keep the shared section heading unchanged. |
-| `assets/fonts/exo2/` at the repository root | Static `Exo2-SemiBold.ttf` and upstream `OFL.txt` |
+| `assets/fonts/oxanium/` at the repository root | Static `Oxanium-SemiBold.ttf` and upstream `OFL.txt` |
 | Root `ATTRIBUTION.md`, `NOTICE` and `docs/architecture.md` | Record sources, licence, token version, font scope and fallback behaviour. |
 
 ### Integration order

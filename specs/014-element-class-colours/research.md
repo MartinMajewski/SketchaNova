@@ -1,8 +1,8 @@
-# Phase 0 research — Corporate design 01.1
+# Phase 0 research — Corporate design 01.2
 
-The owner selected Exo 2 and the soft glow on 2026-12-22.
+The owner selected Oxanium and the soft glow on 2026-12-22.
 The [specification](spec.md) defines the visible result.
-The Second Brain catalogue preserves the comparison with Oxanium and the original selection.
+The Second Brain catalogue preserves the comparison with Exo 2 and the original selection.
 
 ## Shared values
 
@@ -19,20 +19,20 @@ A global change to the selection colour would change Vitrine.
 
 ## Font
 
-**Decision** — Bundle the unmodified static [Exo2-SemiBold.ttf](https://github.com/googlefonts/Exo-2.0/blob/f83ea8a02d3e1d6963ab6e910038521f27e283a2/fonts/ttf/Exo2-SemiBold.ttf) version 2.010.
-Use the [licence from the same revision](https://github.com/googlefonts/Exo-2.0/blob/f83ea8a02d3e1d6963ab6e910038521f27e283a2/OFL.txt).
+**Decision** — Bundle the unmodified static [Oxanium-SemiBold.ttf](https://github.com/googlefonts/oxanium/blob/a8f39e0c71186190027a093e9001459410192d1e/fonts/ttf/Oxanium-SemiBold.ttf) version 2.000.
+Use the [licence from the same revision](https://github.com/googlefonts/oxanium/blob/a8f39e0c71186190027a093e9001459410192d1e/OFL.txt).
 
-**Rationale** — The source and installed static files have the same SHA-256 value.
+**Rationale** — The static file in preview 01.2 has the following SHA-256 value.
 The application needs only weight 600.
 A named font family preserves the current proportional fallback order and the monospaced family.
 
 ```text
-65234b9df11abdc7d1fd0a0ff6fe717ae75c404cded83065686db374adb73d38
+e2d77ec4ee67b0152166adf5d6393360550a012c2066e0d4589053e14a733cdc
 ```
 
 **Alternatives** — A system font can be absent or have a different version.
-The variable preview font adds weights that the application does not use.
-The owner selected Exo 2 after comparison with Oxanium.
+A variable font adds weights that the application does not use.
+The owner selected Oxanium after comparison with Exo 2.
 The text of a drawing is outside this decision.
 
 ## Class and state
