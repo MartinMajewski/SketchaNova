@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft for owner review
+**Status**: Approved for planning on 2026-12-22. The owner selected option A, Exo 2 and the soft glow in preview 01.1.
 
 **Input**: The owner wants one corporate design for all projects. The owner prefers the present Vitrine interface to the SketchCraft interface. Each element class must have a distinct colour.
 
@@ -57,6 +57,22 @@ The user changes from Vitrine to SketchCraft. The user recognizes the panel head
 3. After cancellation, the active tool returns to its normal appearance. The selected project tab and layer keep their existing states.
 4. The light paper, grid, axes, geometry and constraint marks retain their colours. The project has no new unsaved changes.
 
+### User Story 4 - Find the selection and the active project (Priority: P1)
+
+The user selects geometry and changes between two projects. A steady ice blue glow identifies the selection and the active project.
+
+**Why this priority** — A selection must stay easy to find when another row has a hover highlight.
+
+**Independent test** — Open two projects. Select two geometry rows. Move the pointer across the tree and change projects.
+
+**Acceptance scenarios**
+
+1. Each selected geometry label has a thin ice blue edge and an inner glow. A selected layer label has the same effect.
+2. On hover, the outer row highlight stays separate from the selection. When the user clears the selection, the glow disappears.
+3. Only the active project tab has a bright lower line with an inner glow. When the user changes projects, the line follows the active tab.
+4. The headings and tab names use Exo 2 without a system installation. Accents, digits, the change indicator and the close button stay legible.
+5. The glow stays still. No glow appears on the sheet, icons, text strokes, hover marks or unselected controls.
+
 ### Edge Cases
 
 - If the user selects a row under the pointer, keep the selection and the hover edge visible.
@@ -83,11 +99,16 @@ The user changes from Vitrine to SketchCraft. The user recognizes the panel head
 - **FR-003** — Keep the icon shapes, type labels, visibility controls, locks, row actions, depth borders and drop marks. Keep the row hover and reference rules of specification 013.
 - **FR-004** — Put one short horizontal mark beside each applicable category name. Keep the mark in all three ribbon modes. Keep command locations, availability, search results and cursor badges unchanged.
 - **FR-005** — Use `#15181C` for the floating card surfaces. Keep `#0F1114` for the normal row fill. Keep the thin ice blue border and the 14-point card radius.
-- **FR-006** — Show LAYERS and PROPERTIES in `#C7EEFF` at 11 points with 1.5 points of letter spacing. Keep the accessible names and header controls.
+- **FR-006** — Show LAYERS and PROPERTIES in `#C7EEFF` in Exo 2 SemiBold at 12 points with 1.5 points of letter spacing. Keep the accessible names and header controls.
 - **FR-007** — Use `#1D2126` for an available ribbon tool under the pointer. Use `#C7EEFF` on `#2A3037` for the active tool. The active state takes priority over hover. Keep the disabled state separate.
 - **FR-008** — Keep the blue row selection fill `#11506D`, the active layer accent `#3DB3E6` and the sheet selection `#2190C2`. Keep brand red for destructive actions and warnings.
 - **FR-009** — Keep the document colours, output colours, paper and canvas states unchanged. A class colour must never change a stored stroke or a constraint on the sheet.
 - **FR-010** — Keep the app independent of the website, Vitrine and the catalogue. Record the source of each new colour with the existing brand credits.
+- **FR-011** — Use Exo 2 SemiBold version 2.010 at 13 points for project tab names. Keep the existing fonts for other text except FR-006. If a character is missing, use the existing fallback fonts.
+- **FR-012** — Give each selected layer or geometry label a 1-point inner edge in `#9FE0FF`. Keep the fill in FR-008. Give only the active project tab a 2-point lower line in the same edge colour.
+- **FR-013** — Add a steady inner glow in `#3DB3E6` at 60% source opacity with a 6-point blur. On the tab, apply it only above the lower line. Keep the effect inside each control and clear of its content.
+- **FR-014** — Preserve the hit areas, keyboard focus, row highlights and drag controls. Keep the sheet free of glow. Do not add a group selection action or a preference switch.
+- **FR-015** — Supply the font and its licence with the application. The font must work offline on all supported systems.
 
 ### Key Entities
 
@@ -103,11 +124,13 @@ The user changes from Vitrine to SketchCraft. The user recognizes the panel head
 - **SC-004** — All six row scenarios pass. No class colour hides an active, hidden, refused or source state.
 - **SC-005** — In a comparison of the same project before and after the change, no stored colour or sheet colour changes.
 - **SC-006** — Both headings and all three tool states match the specified appearance at normal and double display density.
+- **SC-007** — At both display densities, all selected labels and exactly one project tab show the effect. No other control has a glow.
+- **SC-008** — Without a system copy of Exo 2, both headings and all project names use the specified font. No control loses its accessible name.
 
 ## Assumptions
 
-- The design reference is the Second Brain Corporate Design Catalogue, iteration 01, option A. Option B is a comparison only.
-- This draft changes the card colour of [specification 013](../013-brand-theme-layer-boxes/spec.md), FR-013. The other selection and state rules stay in effect.
+- The design reference is the Second Brain Corporate Design Catalogue, revision 01.1, option A. The preview group selection and comparison switches are examples only.
+- This specification changes the card colour of [specification 013](../013-brand-theme-layer-boxes/spec.md), FR-013. It changes FR-016 only for the two headings and project names. Existing state tints stay in effect.
 - [Specification 008](../008-scene-tree-icons/spec.md) requires distinct shapes without colour. The class colours supplement those shapes.
 - The [ribbon layout](../002-ribbon-structure/spec.md) and [tool icons](../009-tool-svg-icons/spec.md) stay in effect. The preview places two tabs together for comparison only.
 - The proposal excludes new tools, new icons, a new logo, a dark sheet and changes to other applications.

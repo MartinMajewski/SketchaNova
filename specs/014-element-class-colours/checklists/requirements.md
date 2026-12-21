@@ -31,5 +31,5 @@
 
 ## Notes
 
-- Stories 1 to 3 cover the tree, category marks and controls.
-- FR-008 retains the selection rule of specification 013. Option B is outside this draft.
+- Stories 1 to 4 cover the tree, category marks, controls, font and selection glow.
+- FR-008 retains the selection rule of specification 013. Option B is outside this specification.
