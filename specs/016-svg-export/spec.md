@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Approved. The user approved this specification on 2026-12-22.
+**Status**: Implemented. The user approved this specification on 2026-12-22.
 
 **Input**: User description (2026-12-22), with a screenshot of the Export tab. The workspace button and the four format buttons show text characters as icons.
 

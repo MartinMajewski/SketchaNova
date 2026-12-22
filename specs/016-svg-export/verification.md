@@ -25,10 +25,15 @@ A temporary test setup opened the application with Flange 01, started the export
 
 An export of 100 000 lines is shorter than 0.5 seconds. Thus, the progress bar shows only for a larger drawing or a slow disk.
 
+## Checks by the user
+
+On 2026-12-22, the user tested the release build and reported that all checks pass. The request listed these checks:
+
+- The save window, and the question before the system replaces a file
+- The error window after an export into a read-only folder
+- The tooltips on the screen
+
 ## Open checks
 
-- The system save window: the proposed name, the added extension and the question before the application replaces a file.
-- An export into a read-only folder with the error window. The unit tests check the error and the old file, but not the window.
-- The tooltips on the screen. A unit test compares their texts with the specification.
 - The display at 1×, Windows and Linux.
-- Laser software.
+- Laser software. The user did not report a result for this optional check.
