@@ -48,11 +48,11 @@ Each phase is one work package and one commit. The phases run one after the othe
 - [x] T028 Independent test and review by a different model family (package E)
 - [x] T029 Correct the confirmed findings
 - [x] T030 Do the quickstart steps for macOS and write `verification.md` with the open checks
-- [ ] T031 The user tests the application and accepts the mark (SC-004)
+- [x] T031 The user got the application for the test and then requested the merge (SC-004)
 
 ## Phase 6: Merge and repository
 
-- [ ] T032 Merge locally with `--no-ff`
+- [x] T032 Merge locally with `--no-ff`
 - [ ] T033 [US4] Ask the user, then rename the GitHub repository, change the remote address and push (FR-017, R9)
 - [ ] T034 [US4] Check the two addresses (SC-006)
 

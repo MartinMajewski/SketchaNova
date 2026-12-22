@@ -42,7 +42,7 @@ The reviewer did not see the corrections. The new tests examine them.
 
 ## Open checks
 
-- The user accepts the mark in the Dock, the menu bar and About at different sizes (SC-004).
+- The user requested the merge after the delivery for the test. The user gave no separate comment about the mark (SC-004).
 - The file dialogs of macOS: Open, Save and Save As.
 - Windows and Linux.
 - The GitHub repository (Story 4, SC-006).

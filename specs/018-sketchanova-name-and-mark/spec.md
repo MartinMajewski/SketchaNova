@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Approved. The user approved this specification on 2026-12-22.
+**Status**: Implemented, Story 4 open. The user requested the merge on 2026-12-22. The GitHub repository still has the old name.
 
 **Input**: User description (2026-12-22): "merge 017 into main and start spec 018". Specification 017 records that this feature changes the name and the mark.
 
