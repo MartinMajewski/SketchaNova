@@ -199,6 +199,20 @@ impl RibbonState {
         }
     }
 
+    /// A click on a command of the ribbon. A click on the active draw tool stops it (spec 005,
+    /// FR-009).
+    fn press(&mut self, cmd: &Command) {
+        let draws = |ws: &Workspace| {
+            let mut all = ws.commands();
+            all.any(|(_, cat, c)| cat.name == "Draw" && std::ptr::eq(c, cmd))
+        };
+        if self.tool == Some(cmd.label) && draws(self.ws()) {
+            self.stop_tool();
+        } else {
+            self.start_command(cmd.label);
+        }
+    }
+
     /// The active tool, if it is in the Analyse tab (FR-016).
     pub fn analyse_tool(&self) -> Option<&'static Command> {
         let label = self.tool?;
@@ -697,7 +711,7 @@ impl RibbonState {
             egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, cmd.label)
         });
         if response.clicked() {
-            self.start_command(cmd.label);
+            self.press(cmd);
         }
         crate::theme::decorate(ui, &response, selected);
         response
@@ -757,7 +771,7 @@ impl RibbonState {
                     .on_disabled_hover_text(locked.unwrap_or_default());
                 crate::theme::decorate(ui, &row, active);
                 if row.clicked() {
-                    self.start_command(cmd.label);
+                    self.press(cmd);
                     ui.close();
                 }
                 if let Some(s) = cmd.shortcut {
@@ -1288,6 +1302,18 @@ mod tests {
         let tab = &ws.tabs[0];
         let cat = &tab.categories[0];
         (cat, key(ws, tab, cat))
+    }
+
+    #[test]
+    fn a_second_click_stops_only_a_draw_tool() {
+        let mut s = RibbonState::default();
+        for (label, after) in [("Line", None), ("Trim", Some("Trim"))] {
+            let cmd = s.ws().find(label).unwrap();
+            s.press(cmd);
+            assert_eq!(s.tool, Some(label));
+            s.press(cmd);
+            assert_eq!(s.tool, after);
+        }
     }
 
     #[test]

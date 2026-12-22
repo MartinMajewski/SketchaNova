@@ -1406,7 +1406,7 @@ impl SketchApp {
             .and_then(|page| page.layer_mut(layer))
             .ok_or(SketchError::NotFound(layer))
             .and_then(|layer| layer.sketch.add_line(ids, a, b));
-        self.stop_line(result.err().map(|error| error.to_string()).as_deref());
+        self.ribbon.notice = result.err().map(|error| error.to_string());
     }
 
     fn show_line_target(&mut self, target: LineTarget) {
@@ -2384,6 +2384,7 @@ mod tests {
             app.sync_line_tool();
             app.place_line_point(Point::new(point.x - 5.0, point.y));
             app.place_line_point(Point::new(point.x + 5.0, point.y));
+            app.stop_tool();
             app.tabs[0].view.snap_grid = snap;
 
             for (pos, expected) in [(hit, 1), (empty, 0)] {
@@ -2468,10 +2469,12 @@ mod tests {
         );
         assert_cursor(
             &frame_events(&mut app, &ctx, vec![click(end, false)]),
-            None,
+            Some(LINE),
             &ctx,
         );
         assert!(app.tabs[0].changed());
+        app.stop_tool();
+        assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
 
         app.ribbon.start_command(LINE);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(LINE), &ctx);
@@ -2804,13 +2807,19 @@ mod tests {
         app.place_line_point(b);
         assert!(app.tabs[0].changed());
         assert_eq!(app.tabs[0].selection, selection);
+        // Line stays active, and the next line starts with a new first point (spec 005, FR-009).
+        let next = app.line_tool.as_ref().unwrap();
+        assert_eq!(next.preview(a), None);
+        assert_eq!(app.ribbon.tool, Some(LINE));
+        app.stop_tool();
         assert!(app.line_tool.is_none());
-        assert!(app.ribbon.tool.is_none());
+        assert_eq!(app.ribbon.tool, None);
     }
 
     #[test]
-    fn failed_line_stops_and_keeps_the_project() {
+    fn a_failed_line_keeps_the_project_and_the_tool() {
         let mut app = SketchApp::new(&egui::Context::default(), None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
         app.tabs[0].project.ids.next = u64::MAX;
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
@@ -2818,9 +2827,17 @@ mod tests {
         app.place_line_point(Point::default());
         app.place_line_point(Point::new(1.0, 2.0));
         assert_eq!(app.tabs[0].project, before);
-        assert!(app.line_tool.is_none());
-        assert!(app.ribbon.tool.is_none());
-        assert!(app.ribbon.notice.is_some());
+        assert!(app.line_tool.is_some());
+        assert_eq!(
+            app.ribbon.notice.as_deref(),
+            Some("The project has no space for three new IDs.")
+        );
+        // The next good line removes the message.
+        app.tabs[0].project.ids.next = 100;
+        app.place_line_point(Point::default());
+        app.place_line_point(Point::new(1.0, 2.0));
+        assert_ne!(app.tabs[0].project, before);
+        assert_eq!(app.ribbon.notice, None);
     }
 
     use super::*;

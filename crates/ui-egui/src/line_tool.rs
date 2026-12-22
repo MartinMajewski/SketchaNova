@@ -108,7 +108,11 @@ impl LineTool {
                 self.retry = true;
                 None
             }
-            Some(first) => Some([first, position]),
+            Some(first) => {
+                // The tool stays active for the next line (spec 005, FR-009).
+                (self.first, self.retry) = (None, false);
+                Some([first, position])
+            }
         }
     }
 
