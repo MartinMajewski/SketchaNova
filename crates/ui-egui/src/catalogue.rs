@@ -183,24 +183,6 @@ const DRAW: Category = Category {
         )
         .syn(&["equation", "plot"])
         .head("Generators"),
-        c(
-            "Reference Image",
-            "▣",
-            T,
-            L,
-            "Put an image on the sketch to trace it.",
-        )
-        .syn(&["picture", "trace"])
-        .head("Insert"),
-        c(
-            "Import Drawing",
-            "⇩",
-            A,
-            L,
-            "Put the content of a drawing file into the sketch.",
-        )
-        .syn(&["svg", "dxf"])
-        .head("Insert"),
     ],
 };
 
@@ -291,28 +273,6 @@ const MODIFY: Category = Category {
         .syn(&["xor"])
         .head("Boolean")
         .on(SHAPES),
-        c("Move", "⇆", T, P, "Move elements to a different position.")
-            .syn(&["translate"])
-            .head("Transform")
-            .on(ALL),
-        c("Rotate", "↻", T, P, "Turn elements around a point.")
-            .syn(&["turn"])
-            .head("Transform")
-            .on(ALL),
-        c("Scale", "⤢", T, P, "Make elements larger or smaller.")
-            .syn(&["resize"])
-            .head("Transform")
-            .on(ALL),
-        c(
-            "Copy",
-            "⎘",
-            T,
-            L,
-            "Make a copy of elements at a different position.",
-        )
-        .syn(&["duplicate"])
-        .head("Transform")
-        .on(ALL),
     ],
 };
 
@@ -451,10 +411,29 @@ const CONSTRAIN: Category = Category {
     ],
 };
 
-const ALIGN: Category = Category {
-    name: "Align",
-    promoted: &["Mirror", "Linear Pattern", "Circular Pattern", "Align"],
+/// Changes the position of elements or repeats them (spec 017, FR-024).
+const ARRANGE: Category = Category {
+    name: "Arrange",
+    promoted: &["Move", "Mirror", "Linear Pattern", "Circular Pattern"],
     commands: &[
+        c("Move", "⇆", T, P, "Move elements to a different position.")
+            .syn(&["translate"])
+            .on(ALL),
+        c("Rotate", "↻", T, P, "Turn elements around a point.")
+            .syn(&["turn"])
+            .on(ALL),
+        c("Scale", "⤢", T, P, "Make elements larger or smaller.")
+            .syn(&["resize"])
+            .on(ALL),
+        c(
+            "Copy",
+            "⎘",
+            T,
+            L,
+            "Make a copy of elements at a different position.",
+        )
+        .syn(&["duplicate"])
+        .on(ALL),
         c(
             "Mirror",
             "⇋",
@@ -466,6 +445,7 @@ const ALIGN: Category = Category {
         .on(ALL),
         c("Linear Pattern", "⋯", T, P, "Repeat elements along a line.")
             .syn(&["array", "repeat"])
+            .head("Patterns")
             .on(ALL),
         c(
             "Circular Pattern",
@@ -475,15 +455,7 @@ const ALIGN: Category = Category {
             "Repeat elements around a centre.",
         )
         .syn(&["polar array"])
-        .on(ALL),
-        c(
-            "Align",
-            "⇤",
-            T,
-            P,
-            "Put elements on a common edge or centre.",
-        )
-        .syn(&["left", "right", "centre"])
+        .head("Patterns")
         .on(ALL),
         c(
             "Grid Pattern",
@@ -515,6 +487,16 @@ const ALIGN: Category = Category {
         .head("Patterns")
         .on(ALL),
         c(
+            "Align",
+            "⇤",
+            T,
+            P,
+            "Put elements on a common edge or centre.",
+        )
+        .syn(&["left", "right", "centre"])
+        .head("Position")
+        .on(ALL),
+        c(
             "Distribute",
             "⇅",
             T,
@@ -522,7 +504,7 @@ const ALIGN: Category = Category {
             "Put equal spaces between elements.",
         )
         .syn(&["spacing"])
-        .head("Arrange")
+        .head("Position")
         .on(ALL),
         c(
             "Place Next To",
@@ -532,13 +514,13 @@ const ALIGN: Category = Category {
             "Put an element against a different element with a gap.",
         )
         .syn(&["neighbour", "snap to"])
-        .head("Arrange")
+        .head("Position")
         .on(ALL),
     ],
 };
 
-/// Brings geometry from a different sketch into the active sketch, as a copy or as a linked
-/// projection (spec 004, FR-033).
+/// Brings content into the active sketch: geometry from a different sketch, as a copy or as a
+/// linked projection (spec 004, FR-033), an image or a drawing file.
 const INSERT: Category = Category {
     name: "Insert",
     promoted: &["Insert from Sketch", "Project"],
@@ -557,6 +539,22 @@ const INSERT: Category = Category {
             "link",
             "include",
         ]),
+        c(
+            "Reference Image",
+            "▣",
+            T,
+            L,
+            "Put an image on the sketch to trace it.",
+        )
+        .syn(&["picture", "trace"]),
+        c(
+            "Import Drawing",
+            "⇩",
+            A,
+            L,
+            "Put the content of a drawing file into the sketch.",
+        )
+        .syn(&["svg", "dxf"]),
     ],
 };
 
@@ -690,7 +688,7 @@ pub static CATALOGUE: &[Workspace] = &[
             RibbonTab {
                 name: "Sketch",
                 context: None,
-                categories: &[DRAW, MODIFY, CONSTRAIN, ALIGN, INSERT],
+                categories: &[DRAW, MODIFY, CONSTRAIN, ARRANGE, INSERT],
             },
             RibbonTab {
                 name: "Analyse",
@@ -852,7 +850,7 @@ mod tests {
         let names = |t: &RibbonTab| t.categories.iter().map(|c| c.name).collect::<Vec<_>>();
         assert_eq!(
             names(&ws.tabs[0]),
-            ["Draw", "Modify", "Constrain", "Align", "Insert"]
+            ["Draw", "Modify", "Constrain", "Arrange", "Insert"]
         );
         assert_eq!(names(&ws.tabs[1]), ["Measure", "Check"]);
     }

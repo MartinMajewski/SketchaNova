@@ -29,8 +29,8 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 
 ## Phase 4: Story 3, identify commands from their icons (P2)
 
-- [ ] T015 Change the categories in `catalogue.rs`, its contract and the notes in specifications 002 and 014 (FR-024 to FR-026)
-- [ ] T016 Move the saved pins in `ribbon.rs` (FR-027, R5)
+- [x] T015 Change the categories in `catalogue.rs`, its contract and the notes in specifications 002 and 014 (FR-024 to FR-026)
+- [x] T016 Move the saved pins in `ribbon.rs` (FR-027, R5)
 - [x] T017 [P] Add the Phosphor files and the drawings, `LICENSE-BRAND`, `NOTICE` and `ATTRIBUTION.md` (FR-014, FR-016)
 - [ ] T018 Show the contact sheet to the user
 - [ ] T019 Put the icon names into `catalogue.rs` and the icon table into `scene_tree_icons.rs` (FR-013, R7)

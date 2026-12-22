@@ -84,7 +84,7 @@ impl RibbonState {
                     .unwrap_or_else(|| first_fixed(w))
             })
             .collect();
-        Self {
+        let mut state = Self {
             workspace,
             tab,
             context: None,
@@ -96,7 +96,43 @@ impl RibbonState {
             query: String::new(),
             focus_search: false,
             menu_top: 0.0,
+        };
+        state.move_pins();
+        state
+    }
+
+    /// Puts each saved pin into the category that has its command now (spec 017, FR-027). A
+    /// second run changes nothing.
+    fn move_pins(&mut self) {
+        let old = "Sketching/Sketch/Align";
+        if let Some(pins) = self.prefs.pins.remove(old) {
+            let new = "Sketching/Sketch/Arrange".to_owned();
+            self.prefs.pins.entry(new).or_insert(pins);
         }
+        let mut moved = Vec::new();
+        for ws in CATALOGUE {
+            for (tab, cat) in ws
+                .tabs
+                .iter()
+                .flat_map(|t| t.categories.iter().map(move |c| (t, c)))
+            {
+                let Some(pins) = self.prefs.pins.get_mut(&key(ws, tab, cat)) else {
+                    continue;
+                };
+                pins.retain(|label| {
+                    let home = ws.commands().find(|(_, _, c)| c.label == label);
+                    let stays = home.is_none_or(|(_, c, _)| std::ptr::eq(c, cat));
+                    if let (false, Some((t, c, cmd))) = (stays, home) {
+                        moved.push((key(ws, t, c), c, cmd.label));
+                    }
+                    stays
+                });
+            }
+        }
+        for (key, cat, label) in moved {
+            self.pin(&key, cat, label);
+        }
+        self.notice = None;
     }
 
     /// The value to save. It has the current workspace and the last tab of each workspace.
@@ -300,7 +336,7 @@ fn category_mark(name: &str) -> Option<egui::Color32> {
         "Draw" => Some(T.geometry_icon),
         "Modify" => Some(T.modify_icon),
         "Constrain" => Some(T.constraint_icon),
-        "Align" => Some(T.arrange_icon),
+        "Arrange" => Some(T.arrange_icon),
         "Insert" => Some(T.insert_icon),
         "Measure" | "Check" => Some(T.utility_icon),
         _ => None,
@@ -1419,6 +1455,44 @@ mod tests {
             fit_categories(&full, &icons, &[30.; 3], 10.0),
             [Mode::Collapsed; 3]
         );
+    }
+
+    #[test]
+    fn saved_pins_go_with_their_commands() {
+        let pins = |entries: &[(&str, &[&str])]| -> BTreeMap<String, Vec<String>> {
+            entries
+                .iter()
+                .map(|(k, v)| {
+                    let labels = v.iter().map(|l| (*l).to_owned()).collect();
+                    (format!("Sketching/Sketch/{k}"), labels)
+                })
+                .collect()
+        };
+        let load = |pins| {
+            RibbonState::from_prefs(RibbonPrefs {
+                pins,
+                ..Default::default()
+            })
+            .to_prefs()
+            .pins
+        };
+        let new = load(pins(&[
+            ("Align", &["Mirror", "Align"]),
+            ("Modify", &["Trim", "Rotate", "Gone"]),
+            ("Draw", &["Line", "Reference Image"]),
+        ]));
+        let expected = pins(&[
+            ("Arrange", &["Mirror", "Align", "Rotate"]),
+            ("Modify", &["Trim", "Gone"]),
+            ("Draw", &["Line"]),
+            (
+                "Insert",
+                &["Insert from Sketch", "Project", "Reference Image"],
+            ),
+        ]);
+        assert_eq!(new, expected);
+        assert_eq!(load(new), expected);
+        assert!(load(BTreeMap::new()).is_empty());
     }
 
     #[test]

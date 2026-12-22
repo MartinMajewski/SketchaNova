@@ -85,7 +85,7 @@ The user selects geometry and changes between two projects. A steady ice blue gl
 
 ### Functional Requirements
 
-- **FR-001** — Apply the following class colours only at the locations in this table.
+- **FR-001** (changed by specification 017, FR-021) — Apply the following class colours only at the locations in this table.
 
 | Class | Colour | Location |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ The user selects geometry and changes between two projects. A steady ice blue gl
 
 - **FR-002** — Keep the name colour separate from the class colour. If an icon has an explicit state tint, keep that tint. Keep the current priority of refused, source and active layer tints.
 - **FR-003** — Keep the icon shapes, type labels, visibility controls, locks, row actions, depth borders and drop marks. Keep the row hover and reference rules of specification 013.
-- **FR-004** — Put one short horizontal mark beside each applicable category name. Keep the mark in all three ribbon modes. Keep command locations, availability, search results and cursor badges unchanged.
+- **FR-004** (changed by specification 017, FR-021 to FR-024) — Put one short horizontal mark beside each applicable category name. Keep the mark in all three ribbon modes. Keep command locations, availability, search results and cursor badges unchanged.
 - **FR-005** — Use `#15181C` for the floating card surfaces. Keep `#0F1114` for the normal row fill. Keep the thin ice blue border and the 14-point card radius.
 - **FR-006** — Show LAYERS and PROPERTIES in `#C7EEFF` in Oxanium SemiBold at 12 points with 1.5 points of letter spacing. Keep the accessible names and header controls.
 - **FR-007** — Use `#1D2126` for an available ribbon tool under the pointer. Use `#C7EEFF` on `#2A3037` for the active tool. The active state takes priority over hover. Keep the disabled state separate.

@@ -111,7 +111,7 @@ The menu bar shows View, Window and Help. Their content comes in later specifica
 - **SC-001**: The user can get to each menu command with a maximum of 2 clicks (3 clicks for Open Recent entries).
 - **SC-002**: 100% of the enabled menu commands also operate with their shortcut.
 - **SC-003**: At 960 × 600 points and at 1440 × 900 points, all five menu titles are fully visible, and no card touches the menu bar.
-- **SC-004**: The menu bar uses a maximum of 28 points of the window height.
+- **SC-004**: The menu bar uses a maximum of 32 points of the window height (28 before specification 017).
 - **SC-005**: A new user finds Quit, About, New and Close Project in less than 5 seconds each.
 
 ## Assumptions
