@@ -32,6 +32,10 @@
 | Modify | — | **Fillet** | Tool | P | round | — |
 | Modify | — | Chamfer | Tool | P | bevel | — |
 | Modify | — | Split | Tool | L | break | line, arc, circle |
+| Modify | Profile | Create Profile | Action | I | outline, region, area, closed path | line, arc, circle, polygon |
+| Modify | Profile | Add to Profile | Action | I | append | — |
+| Modify | Profile | Remove from Profile | Action | I | detach | — |
+| Modify | Profile | Dissolve Profile | Action | I | ungroup, explode | profile |
 | Modify | Profile | Join | Action | I | merge, weld, connect | line, arc |
 | Modify | Profile | Separate | Action | I | disconnect, unweld | line, arc |
 | Modify | Boolean | Union | Action | P | add, combine | polygon, circle |

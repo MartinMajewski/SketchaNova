@@ -11,9 +11,10 @@ use egui::{
     Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
 };
-use sketchanova_doc::{Page, SAME_MM, Style};
+use sketchanova_doc::{ElementRef, Id, Page, SAME_MM, Sketch, Style};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Entity, Ref};
+use std::collections::BTreeSet;
 
 /// Model ↔ screen mapping for one frame.
 struct Camera {
@@ -131,6 +132,15 @@ fn draw_grid(painter: &egui::Painter, cam: &Camera, view: &View, sheet: Rect, cl
     }
 }
 
+/// The elements of `refs` in one layer, with the elements of each profile.
+pub(crate) fn with_members(sketch: &Sketch, layer: Id, refs: &[ElementRef]) -> BTreeSet<Id> {
+    let in_layer = refs.iter().filter(|r| r.layer == layer);
+    let ids: BTreeSet<Id> = in_layer.map(|r| r.element).collect();
+    let profiles = sketch.elements.iter().filter(|e| ids.contains(&e.id));
+    let members: Vec<Id> = profiles.flat_map(|e| e.members()).copied().collect();
+    ids.into_iter().chain(members).collect()
+}
+
 fn draw_item(
     painter: &egui::Painter,
     cam: &Camera,
@@ -151,9 +161,6 @@ fn draw_item(
         match *entity {
             Entity::Circle { center, radius } => {
                 let (c, r) = (cam.to_screen(center), radius as f32 * cam.zoom);
-                if let Some(fill) = s.fill {
-                    painter.circle_filled(c, r, to_c(fill));
-                }
                 if s.construction {
                     let pts: Vec<Pos2> = (0..=96)
                         .map(|i| {
@@ -177,9 +184,6 @@ fn draw_item(
                     .into_iter()
                     .map(|p| cam.to_screen(p))
                     .collect();
-                if let (Some(fill), Entity::Polygon { .. }) = (s.fill, entity) {
-                    painter.add(Shape::convex_polygon(pts.clone(), to_c(fill), Stroke::NONE));
-                }
                 if s.construction {
                     painter.extend(Shape::dashed_line(&pts, stroke, 6.0, 4.0));
                 } else {
@@ -246,7 +250,6 @@ fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &Pr
                     // 0 mm gives the minimum width of 1 point; picked is 2.5 points.
                     stroke_mm: if picked { 2.5 / cam.zoom } else { 0.0 },
                     stroke: color.to_array(),
-                    fill: None,
                     construction: false,
                 };
                 draw_item(
@@ -498,7 +501,8 @@ pub fn show(
             a,
         )
     });
-    let hovered = at.and_then(|(p, tol, a)| page.pick(p, tol, a));
+    // An element has priority over a fill (spec 019, FR-042).
+    let hovered = at.and_then(|(p, tol, a)| page.pick(p, tol, a).or_else(|| page.pick_fill(p, a)));
     let reference = at
         .filter(|_| hovered.is_none())
         .and_then(|(p, tol, a)| page.hit(p, tol, a));
@@ -569,7 +573,11 @@ pub fn show(
             crate::select(&mut tab.selection, hovered, shift);
             tab.selected_group = None;
         } else if response.secondary_clicked()
-            && !hovered.is_some_and(|h| tab.selection.contains(&h))
+            && !hovered.is_some_and(|h| {
+                page.layer(h.layer).is_some_and(|l| {
+                    with_members(&l.sketch, h.layer, &tab.selection).contains(&h.element)
+                })
+            })
         {
             crate::select(&mut tab.selection, hovered, false);
             tab.selected_group = None;
@@ -582,8 +590,19 @@ pub fn show(
         .map(|(_, e)| e.shape.kind());
     let mut clip = None;
     if tool.is_none() {
-        let actions = crate::actions(page, &tab.selection).menu;
-        response.context_menu(|ui| clip = context_menu(ui, ribbon, selected_kind, &actions));
+        // The selection can be new in this frame.
+        let crate::Actions { menu, refused } = crate::actions(page, &tab.selection);
+        ribbon.refused = refused;
+        response.context_menu(|ui| {
+            // A long menu scrolls, so that its last commands stay in the window.
+            let height = ui.ctx().content_rect().height() - 40.0;
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    clip = context_menu(ui, ribbon, selected_kind, &menu)
+                });
+        });
     }
     let preview = project.as_deref().and_then(|t| t.source);
     for v in page
@@ -592,17 +611,31 @@ pub fn show(
         .filter(|v| v.visible && Some(v.layer.id) != preview)
     {
         let sketch = &v.layer.sketch;
-        for e in sketch.elements.iter().filter(|e| e.visible) {
+        let opacity = if Some(v.layer.id) == active { 1.0 } else { 0.5 };
+        // An element has the highlight of its profile.
+        let selected = with_members(sketch, v.layer.id, &tab.selection);
+        let under_pointer = with_members(sketch, v.layer.id, hovered.as_slice());
+        for item in sketch.drawing().into_iter().filter(|item| item.visible) {
+            let e = item.element;
+            if let sketchanova_sketch::Shape::Profile {
+                fill: Some([r, g, b, a]),
+                ..
+            } = e.shape
+                && let Some(rings) = sketch.rings(e, 96)
+            {
+                let rings: Vec<Vec<Pos2>> = rings
+                    .iter()
+                    .map(|ring| ring.iter().map(|&p| cam.to_screen(p)).collect())
+                    .collect();
+                let color = Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(opacity);
+                painter.extend(crate::fill::mesh(&rings, color).map(Shape::mesh));
+            }
             let Some(entity) = sketch.resolve(e) else {
                 continue;
             };
-            let r = sketchanova_doc::ElementRef {
-                layer: v.layer.id,
-                element: e.id,
-            };
-            let highlight = if tab.selection.contains(&r) {
+            let highlight = if selected.contains(&e.id) {
                 Some(T.selection)
-            } else if hovered == Some(r) {
+            } else if under_pointer.contains(&e.id) {
                 Some(T.axis)
             } else {
                 None
@@ -616,7 +649,6 @@ pub fn show(
                     ..e.style.clone()
                 }
             });
-            let opacity = if Some(v.layer.id) == active { 1.0 } else { 0.5 };
             draw_item(
                 &painter,
                 &cam,
@@ -635,6 +667,24 @@ pub fn show(
         && let Some(entity) = layer.sketch.resolve(e)
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
+    }
+    // The open ends of a selected profile: a ring with a gap (spec 019, contract commands.md).
+    let layers = page.layers();
+    let shown = |r: &&ElementRef| layers.iter().any(|v| v.layer.id == r.layer && v.visible);
+    let marked = tab.selection.iter().filter(shown);
+    for (layer, e) in marked.filter_map(|&r| page.element(r)) {
+        if !e.visible {
+            continue;
+        }
+        for p in layer.sketch.open_ends(e) {
+            let at = cam.to_screen(p);
+            let stroke = Stroke::new(2.0, T.contextual);
+            let arc = (0..=20).map(|i| {
+                let t = (30.0 + 300.0 * i as f32 / 20.0).to_radians();
+                at + 9.0 * vec2(t.cos(), t.sin())
+            });
+            painter.add(Shape::line(arc.collect(), stroke));
+        }
     }
     // Control points of the selection, only when no tool accepts canvas input (FR-004, FR-006).
     if let Some(a) = active.filter(|_| !tool_input) {

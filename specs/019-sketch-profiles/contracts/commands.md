@@ -19,12 +19,15 @@ All conditions use the full selection, not only its first element. A locked laye
 
 | Case | Text |
 |---|---|
+| The same elements are a profile already | "These elements are a profile already." |
 | Branch (FR-021) | "More than two edges meet at one point. Select all edges of one outline." |
 | Open result (FR-019) | "The profile is open. The canvas marks its open ends." |
 | Constraint (FR-006) | "The constraint "…" does not permit this connection." |
 | Locked (FR-008) | "The element "…" is locked." |
 
 Messages use the notice text of the ribbon, as the other commands do. No window opens.
+
+Create Profile from one edge follows only elements with the same construction state. A centre line at a corner is thus not a branch.
 
 ## Canvas
 

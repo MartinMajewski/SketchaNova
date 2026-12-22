@@ -216,8 +216,14 @@ fn engraving(ids: &mut Ids) -> R<Layer> {
     let l2 = line(s, ids, "Ray 2", o, q)?;
     let hidden = circle(s, ids, "Hidden ring", h, 8.0)?;
     if let Some(e) = s.element_mut(hex) {
-        e.style.fill = Some([35, 110, 173, 80]);
         e.style.stroke = [35, 110, 173, 255];
+    }
+    let (badge, _) = s.create_profile(ids, &[hex])?;
+    if let Some(e) = s.element_mut(badge) {
+        e.name = "Badge".into();
+        if let Shape::Profile { fill, .. } = &mut e.shape {
+            *fill = Some([35, 110, 173, 80]);
+        }
     }
     if let Some(e) = s.element_mut(hidden) {
         e.visible = false;
@@ -406,7 +412,10 @@ mod tests {
             .collect();
         shapes.sort_unstable();
         shapes.dedup();
-        assert_eq!(shapes, ["Arc", "Circle", "Line", "Point", "Polygon"]);
+        assert_eq!(
+            shapes,
+            ["Arc", "Circle", "Line", "Point", "Polygon", "Profile"]
+        );
         let mut kinds: Vec<&str> = sketches
             .iter()
             .flat_map(|s| s.constraints.iter().map(|c| c.kind.name()))
@@ -440,7 +449,11 @@ mod tests {
         let elements: Vec<_> = sketches.iter().flat_map(|s| &s.elements).collect();
         assert!(elements.iter().any(|e| !e.visible));
         assert!(elements.iter().any(|e| e.locked));
-        assert!(elements.iter().any(|e| e.style.fill.is_some()));
+        assert!(
+            elements
+                .iter()
+                .any(|e| matches!(e.shape, Shape::Profile { fill: Some(_), .. }))
+        );
         assert!(elements.iter().any(|e| e.style.construction));
         assert!(matches!(&p.pages[0].layers[1], LayerNode::Group(g)
             if g.children.iter().any(|n| matches!(n, LayerNode::Group(_)))));

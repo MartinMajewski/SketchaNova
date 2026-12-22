@@ -5,7 +5,7 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 | Layer | Crate | Role |
 |---|---|---|
 | L0 | `crates/geom` (`sketchanova-geom`) | `Point`, `Rect`, display `Unit`s; distances. No deps. |
-| L1 | `crates/sketch` (`sketchanova-sketch`) | `Sketch`: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. `connect.rs`: common end points without a constraint (`join`, `separate`) and `move_points`, the one function that moves points and keeps arcs on their ends (spec 019). **The constraint solver goes here.** |
+| L1 | `crates/sketch` (`sketchanova-sketch`) | `Sketch`: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. `connect.rs`: common end points without a constraint (`join`, `separate`) and `move_points`, the one function that moves points and keeps arcs on their ends. `profile.rs`: a profile is an element that refers to other elements and owns the fill; the loops are calculated, and `Sketch::drawing` gives the one drawing sequence for the canvas, the picking and the export (spec 019). **The constraint solver goes here.** |
 | L2 | `crates/doc` (`sketchanova-doc`) | `Project` → `Page` → layer tree (`Layer`, `Group`); projections between the sketches of a page; `Project::validate`; sample content. |
 | L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
 | L4 | *(planned)* `crates/engine` | Commands, undo/redo, session ("everything is a command", as in SolidCraft). |
@@ -57,6 +57,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `catalogue.rs`: the command catalogue as constant data. A workspace has tabs, a tab has categories, and a category has commands. Unit tests check the content rules (spec 002, FR-026 to FR-035).
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
+- `fill.rs`: the triangles for the fill of a profile, with `lyon_tessellation` (spec 019). egui fills only convex shapes.
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
 - `theme.rs`: The dark theme uses corporate tokens v1.4.0. State tints have priority over class colours. The [015 interface contract](../specs/015-interface-wide-oxanium/contracts/interface.md) defines the inner glow for selection and focus.
 - The embedded Oxanium Regular face supplies UI text and numeric values. Oxanium SemiBold supplies titles and emphasis. Local Arial and bundled fonts supply missing glyphs.

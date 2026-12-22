@@ -55,12 +55,15 @@ pub(crate) fn collect(page: &Page, selection: &[ElementRef], active: Id) -> Vec<
     let sketch = &view.layer.sketch;
     let mut out: Vec<Shown> = Vec::new();
     // Walk the elements, not the selection, so that the result is in drawing order.
-    for e in sketch.elements.iter().filter(|e| e.visible) {
+    // A selected profile shows the control points of its elements (spec 019, FR-042).
+    let selected = crate::canvas::with_members(sketch, active, selection);
+    for e in sketch.drawing().into_iter().filter(|item| item.visible) {
+        let e = e.element;
         let target = ElementRef {
             layer: active,
             element: e.id,
         };
-        if !selection.contains(&target) {
+        if !selected.contains(&e.id) {
             continue;
         }
         for cp in sketch.control_points(e.id) {

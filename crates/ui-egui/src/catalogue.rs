@@ -261,6 +261,10 @@ const DRAW: Category = Category {
 };
 
 /// The labels of the actions that the application does (spec 019).
+pub const CREATE_PROFILE: &str = "Create Profile";
+pub const ADD_TO_PROFILE: &str = "Add to Profile";
+pub const REMOVE_FROM_PROFILE: &str = "Remove from Profile";
+pub const DISSOLVE_PROFILE: &str = "Dissolve Profile";
 pub const JOIN: &str = "Join";
 pub const SEPARATE: &str = "Separate";
 
@@ -320,6 +324,44 @@ const MODIFY: Category = Category {
         )
         .syn(&["break"])
         .on(ARCS),
+        c(
+            CREATE_PROFILE,
+            icon!("commands/create-profile"),
+            A,
+            I,
+            "Connect the edges of an outline to one shape that can have a fill.",
+        )
+        .syn(&["outline", "region", "area", "closed path"])
+        .on(&["line", "arc", "circle", "polygon"])
+        .head("Profile"),
+        c(
+            ADD_TO_PROFILE,
+            icon!("commands/add-to-profile"),
+            A,
+            I,
+            "Add the selected elements to the selected profile.",
+        )
+        .syn(&["append"])
+        .head("Profile"),
+        c(
+            REMOVE_FROM_PROFILE,
+            icon!("commands/remove-from-profile"),
+            A,
+            I,
+            "Remove the selected elements from their profile. They stay in the layer.",
+        )
+        .syn(&["detach"])
+        .head("Profile"),
+        c(
+            DISSOLVE_PROFILE,
+            icon!("commands/dissolve-profile"),
+            A,
+            I,
+            "Remove the profile and its fill. All its elements stay.",
+        )
+        .syn(&["ungroup", "explode"])
+        .on(&["profile"])
+        .head("Profile"),
         c(
             JOIN,
             icon!("commands/join"),
@@ -1105,7 +1147,7 @@ mod tests {
                 count += 1;
             }
         }
-        assert_eq!(count, 84);
+        assert_eq!(count, 88);
     }
 
     #[test]

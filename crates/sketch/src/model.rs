@@ -38,7 +38,6 @@ pub type Rgba = [u8; 4];
 pub struct Style {
     pub stroke_mm: f32,
     pub stroke: Rgba,
-    pub fill: Option<Rgba>,
     /// Construction geometry helps constrain but is not exported.
     pub construction: bool,
 }
@@ -48,7 +47,6 @@ impl Default for Style {
         Self {
             stroke_mm: 0.35,
             stroke: [30, 34, 40, 255],
-            fill: None,
             construction: false,
         }
     }
@@ -92,6 +90,12 @@ pub enum Shape {
         sides: u32,
         rotation_deg: f64,
     },
+    /// An area. The elements stay independent; the loops follow from their common ends
+    /// (spec 019).
+    Profile {
+        elements: Vec<Id>,
+        fill: Option<Rgba>,
+    },
 }
 
 impl Shape {
@@ -102,6 +106,7 @@ impl Shape {
             Shape::Line { a, b } => vec![a, b],
             Shape::Circle { center, .. } | Shape::Polygon { center, .. } => vec![center],
             Shape::Arc { center, start, end } => vec![center, start, end],
+            Shape::Profile { .. } => Vec::new(),
         }
     }
 
@@ -113,6 +118,7 @@ impl Shape {
             (Shape::Line { a, b }, &[x, y]) => (*a, *b) = (x, y),
             (Shape::Circle { center, .. } | Shape::Polygon { center, .. }, &[c]) => *center = c,
             (Shape::Arc { center, start, end }, &[c, x, y]) => (*center, *start, *end) = (c, x, y),
+            (Shape::Profile { .. }, &[]) => {}
             _ => return None,
         }
         Some(s)
@@ -145,6 +151,7 @@ impl Shape {
             Shape::Circle { .. } => "Circle",
             Shape::Arc { .. } => "Arc",
             Shape::Polygon { .. } => "Polygon",
+            Shape::Profile { .. } => "Profile",
         }
     }
 }
@@ -220,7 +227,8 @@ impl Sketch {
         self.constraints.iter().find(|c| c.id == id)
     }
 
-    /// The element with the positions of its points (research D3).
+    /// The element with the positions of its points (research D3). A profile has no geometry of
+    /// its own.
     pub fn resolve(&self, e: &Element) -> Option<Entity> {
         let p = |id| self.point(id).map(|p| p.pos);
         Some(match e.shape {
@@ -256,11 +264,15 @@ impl Sketch {
                 sides,
                 rotation_deg,
             },
+            Shape::Profile { .. } => return None,
         })
     }
 
     /// The shape rules (data-model.md, `Shape`).
     pub(crate) fn check_shape(&self, shape: &Shape) -> Result<(), SketchError> {
+        if let Shape::Profile { elements, .. } = shape {
+            return self.check_members(elements);
+        }
         let points = shape.points();
         for (i, &id) in points.iter().enumerate() {
             match self.point(id) {
@@ -382,19 +394,39 @@ impl Sketch {
         if e.link.is_some() {
             return Err(SketchError::ReadOnly(id));
         }
-        e.shape = shape;
-        Ok(())
+        if e.shape.kind() != shape.kind() {
+            return Err(SketchError::BadValue(
+                "The type of an element cannot change.",
+            ));
+        }
+        let old = std::mem::replace(&mut e.shape, shape.clone());
+        // The new ends must agree with the arc and with each profile of the element.
+        let profiles = self
+            .profiles_of(id)
+            .map(|p| self.check_members(p.members()));
+        let result: Result<(), _> = profiles.chain([self.check_arc(&shape)]).collect();
+        if result.is_err()
+            && let Some(e) = self.element_mut(id)
+        {
+            e.shape = old;
+        }
+        result
     }
 
-    /// Deletes an element, the constraints that refer to it, then those of its points that
+    /// Deletes an element. A profile goes away alone; its elements stay. Else also deletes the
+    /// constraints that refer to it, then those of its points that
     /// nothing else uses, with their constraints (spec FR-009, FR-016).
     pub fn delete_element(&mut self, id: Id) -> Result<(), SketchError> {
         let e = self.element(id).ok_or(SketchError::NotFound(id))?;
         if e.link.is_some() {
             return Err(SketchError::ReadOnly(id));
         }
+        if e.is_profile() && e.locked {
+            return Err(SketchError::BadValue("The profile is locked."));
+        }
         let candidates = e.shape.points();
         self.elements.retain(|e| e.id != id);
+        self.drop_member(id);
         self.constraints
             .retain(|c| !c.refs.contains(&Ref::Element(id)));
         let used = |s: &Sketch, p: Id| s.elements.iter().any(|e| e.shape.points().contains(&p));
@@ -408,8 +440,8 @@ impl Sketch {
         Ok(())
     }
 
-    /// Moves one listed element to the pre-removal gap `index` among listed elements.
-    /// Projected elements stay at their indices. Returns `Ok(false)` if the order does not change.
+    /// Moves one row ([`Sketch::rows`]) to the pre-removal gap `index` among the rows. Projected
+    /// elements and elements of a profile stay at their indices. Returns `Ok(false)` if the order does not change.
     pub fn reorder_element(&mut self, id: Id, index: usize) -> Result<bool, SketchError> {
         let Some(element) = self.element(id) else {
             return Err(SketchError::NotFound(id));
@@ -417,11 +449,12 @@ impl Sketch {
         if element.link.is_some() {
             return Err(SketchError::ReadOnly(id));
         }
+        let rows: BTreeSet<Id> = self.rows().into_iter().collect();
         let listed_slots: Vec<usize> = self
             .elements
             .iter()
             .enumerate()
-            .filter_map(|(slot, item)| item.link.is_none().then_some(slot))
+            .filter_map(|(slot, item)| rows.contains(&item.id).then_some(slot))
             .collect();
         if index > listed_slots.len() {
             return Err(SketchError::BadValue(
@@ -662,13 +695,17 @@ impl Sketch {
 }
 
 impl Sketch {
-    /// A copy of the elements `ids`, the points that they use and the constraints that bind only
+    /// A copy of the elements `ids` (a profile with its elements), the points that they use and the constraints that bind only
     /// copied parts. Projected elements do not come along (FR-028).
     pub fn extract(&self, ids: &[Id]) -> Sketch {
+        let mut wanted: BTreeSet<Id> = ids.iter().copied().collect();
+        for id in ids {
+            wanted.extend(self.element(*id).into_iter().flat_map(Element::members));
+        }
         let elements: Vec<Element> = self
             .elements
             .iter()
-            .filter(|e| ids.contains(&e.id) && e.link.is_none())
+            .filter(|e| wanted.contains(&e.id) && e.link.is_none())
             .cloned()
             .collect();
         let used: BTreeSet<Id> = elements.iter().flat_map(|e| e.shape.points()).collect();
@@ -694,15 +731,28 @@ impl Sketch {
         }
     }
 
-    /// Adds a copy of `copy` with fresh ids, at the same coordinates, not linked to its source
-    /// (FR-029, FR-030). All or nothing: a refused part leaves the sketch unchanged. The text can
-    /// come from the clipboard, so each part is checked. Returns the new element ids.
+    /// Adds a copy of `copy` with fresh ids, at the same coordinates and in the same sequence,
+    /// not linked to its source (FR-029, FR-030). All or nothing: a refused part leaves the
+    /// sketch unchanged. The text can come from the clipboard, so each part is checked. Returns
+    /// the new rows: the profiles, and the elements in no new profile.
     pub fn insert(&mut self, ids: &mut Ids, copy: &Sketch) -> Result<Vec<Id>, SketchError> {
+        const DAMAGED: SketchError = SketchError::BadValue("The copied geometry is damaged.");
+        let parts = copy.points.len() + copy.elements.len() + copy.constraints.len();
+        ids.next
+            .checked_add(parts as u64)
+            .ok_or(SketchError::BadValue(
+                "The project has no space for new IDs.",
+            ))?;
+        if !copy.projections.is_empty() {
+            return Err(DAMAGED);
+        }
         let (mut next, mut new_ids) = (self.clone(), ids.clone());
         let mut points = BTreeMap::new();
         for p in &copy.points {
             let id = next.add_point(&mut new_ids, p.pos)?;
-            points.insert(p.id, id);
+            if points.insert(p.id, id).is_some() || p.link.is_some() {
+                return Err(DAMAGED);
+            }
         }
         let point = |p: &Id| {
             points
@@ -710,7 +760,19 @@ impl Sketch {
                 .copied()
                 .ok_or(SketchError::UnknownRef(Ref::Point(*p)))
         };
+        // First all ids, because a profile can come before its elements.
         let mut elements = BTreeMap::new();
+        for e in &copy.elements {
+            if elements.insert(e.id, new_ids.fresh()).is_some() || e.link.is_some() {
+                return Err(DAMAGED);
+            }
+        }
+        let element = |e: &Id| {
+            elements
+                .get(e)
+                .copied()
+                .ok_or(SketchError::UnknownRef(Ref::Element(*e)))
+        };
         let mut made = Vec::new();
         for e in &copy.elements {
             let at = e
@@ -719,18 +781,21 @@ impl Sketch {
                 .iter()
                 .map(point)
                 .collect::<Result<Vec<_>, _>>()?;
-            let shape = e
-                .shape
-                .with_points(&at)
-                .ok_or(SketchError::BadValue("The copied element is damaged."))?;
-            let id = next.add_element(&mut new_ids, e.name.clone(), shape)?;
-            if let Some(el) = next.element_mut(id) {
-                el.style = e.style.clone();
-                el.visible = e.visible;
-                el.locked = e.locked;
+            let mut shape = e.shape.with_points(&at).ok_or(DAMAGED)?;
+            if let Shape::Profile { elements, .. } = &mut shape {
+                *elements = elements.iter().map(element).collect::<Result<_, _>>()?;
             }
-            elements.insert(e.id, id);
+            let id = element(&e.id)?;
+            next.elements.push(Element {
+                id,
+                shape,
+                ..e.clone()
+            });
             made.push(id);
+        }
+        for e in next.elements.iter().filter(|e| made.contains(&e.id)) {
+            next.check_shape(&e.shape)?;
+            next.check_arc(&e.shape)?;
         }
         for c in &copy.constraints {
             let refs = c
@@ -738,14 +803,14 @@ impl Sketch {
                 .iter()
                 .map(|r| match r {
                     Ref::Point(p) => point(p).map(Ref::Point),
-                    Ref::Element(e) => elements
-                        .get(e)
-                        .map(|&id| Ref::Element(id))
-                        .ok_or(SketchError::UnknownRef(*r)),
+                    Ref::Element(e) => element(e).map(Ref::Element),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             next.add_constraint(&mut new_ids, c.kind.clone(), refs)?;
         }
+        let profiles = next.elements.iter().filter(|e| made.contains(&e.id));
+        let members: BTreeSet<Id> = profiles.flat_map(|e| e.members().to_vec()).collect();
+        made.retain(|id| !members.contains(id));
         *self = next;
         *ids = new_ids;
         Ok(made)

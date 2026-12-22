@@ -503,8 +503,8 @@ fn layer_ui(
 ) {
     let shown = shown && layer.visible;
     let path_locked = locked || layer.locked;
-    let listed = |e: &sketchanova_doc::Element| e.link.is_none();
-    let count = layer.sketch.elements.iter().filter(|e| listed(e)).count();
+    let order = layer.sketch.rows();
+    let count = order.len();
     let is_open = expanded_layers.contains(&layer.id);
     let refused = rows
         .choose
@@ -637,56 +637,63 @@ fn layer_ui(
     });
     if show_children {
         // List geometry in reverse storage order so the top row draws in front.
-        let mut remaining = count;
-        for e in layer.sketch.elements.iter_mut().rev().filter(|e| listed(e)) {
-            remaining -= 1;
-            let listed_index = remaining;
-            let elem_ref = ElementRef {
-                layer: layer.id,
-                element: e.id,
+        for (listed_index, &id) in order.iter().enumerate().rev() {
+            // The elements of a profile, in the sequence of its outline (spec 019, FR-030).
+            let e = layer.sketch.element(id);
+            let loops = e
+                .filter(|e| e.is_profile())
+                .map(|e| layer.sketch.loops(e.members()));
+            let children: Vec<Id> = loops.iter().flat_map(|l| l.sequence()).collect();
+            let open = loops.is_some_and(|l| !l.is_closed());
+            let Some(e) = layer.sketch.element_mut(id) else {
+                continue;
             };
-            let elem_grab_lock = rows
+            let grab_lock = rows
                 .lock
-                .or_else(|| (path_locked || e.locked).then_some(LOCKED_SKETCH_TIP));
-            let selected = rows.selection.contains(&elem_ref);
-            let elem_box = row_box(
-                ui,
-                BoxSpec {
-                    highlight: Highlight::None,
-                    selected,
-                    depth: depth + 1,
-                    body_id: ui.make_persistent_id(("element_body", layer.id, e.id)),
-                    name: e.name.clone(),
-                    dragging: rows.dragging,
-                    grab_id: ui.make_persistent_id(("element_grab", layer.id, e.id)),
-                    grab_lock: elem_grab_lock,
-                },
-                |ui, reserved| {
-                    toggle(
-                        ui,
-                        &mut e.visible,
-                        Role::Show,
-                        Role::Hide,
-                        "Show / hide",
-                        None,
-                        reserved,
-                    );
-                    let tint = (!(shown && e.visible)).then_some(T.text_dim);
-                    let kind = e.shape.kind();
-                    row_label(ui, Role::for_kind(kind), RichText::new(&e.name), tint);
-                },
-            );
-            elem_box.body.clone().on_hover_text(e.shape.kind());
-            if elem_box.clicked() && !rows.tool_active {
-                let shift = ui.input(|i| i.modifiers.shift);
-                clicks.element = Some((elem_ref, shift));
-            }
+                .or_else(|| path_locked.then_some(LOCKED_SKETCH_TIP))
+                .or_else(|| e.locked.then_some("This row is locked. Unlock it first."));
+            let profile = (!children.is_empty()).then_some(ProfileRow {
+                count: children.len(),
+                open,
+                expanded: expanded_layers.contains(&id),
+            });
+            let row = GeometryRow {
+                layer: layer.id,
+                parent: None,
+                depth: depth + 1,
+                shown,
+                grab_lock,
+                profile,
+            };
+            let elem_box = geometry_row(ui, e, row, rows, clicks, expanded_layers);
             if elem_box.drag_started {
-                clicks.drag_start = Some(DragItem::Element(elem_ref));
+                clicks.drag_start = Some(DragItem::Element(ElementRef {
+                    layer: layer.id,
+                    element: id,
+                }));
             }
-            let elem_rect = elem_box.rect;
+            let mut rect = elem_box.rect;
+            let shown = shown && e.visible;
+            if expanded_layers.contains(&id) {
+                for child in children {
+                    let Some(e) = layer.sketch.element_mut(child) else {
+                        continue;
+                    };
+                    let row = GeometryRow {
+                        layer: layer.id,
+                        parent: Some(id),
+                        depth: depth + 2,
+                        shown,
+                        grab_lock: Some("The profile gives the drawing order."),
+                        profile: None,
+                    };
+                    let child_box = geometry_row(ui, e, row, rows, clicks, expanded_layers);
+                    // A drop goes beside the full profile, not between its elements.
+                    rect = rect.union(child_box.rect);
+                }
+            }
             hits.push(RowHit {
-                rect: elem_rect,
+                rect,
                 depth: depth + 1,
                 kind: RowKind::Element {
                     layer: layer.id,
@@ -700,6 +707,99 @@ fn layer_ui(
             });
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct ProfileRow {
+    count: usize,
+    open: bool,
+    expanded: bool,
+}
+
+struct GeometryRow {
+    layer: Id,
+    /// The profile above the row. An element can have a row in two profiles.
+    parent: Option<Id>,
+    depth: usize,
+    /// The layer and the profile above are visible.
+    shown: bool,
+    grab_lock: Option<&'static str>,
+    profile: Option<ProfileRow>,
+}
+
+/// The row of an element or of a profile.
+fn geometry_row(
+    ui: &mut egui::Ui,
+    e: &mut sketchanova_doc::Element,
+    row: GeometryRow,
+    rows: &Rows,
+    clicks: &mut Clicks,
+    expanded: &mut BTreeSet<Id>,
+) -> BoxOutcome {
+    let elem_ref = ElementRef {
+        layer: row.layer,
+        element: e.id,
+    };
+    let kind = e.shape.kind();
+    let key = (row.layer, row.parent, e.id);
+    let elem_box = row_box(
+        ui,
+        BoxSpec {
+            highlight: Highlight::None,
+            selected: rows.selection.contains(&elem_ref),
+            depth: row.depth,
+            body_id: ui.make_persistent_id(("element_body", key)),
+            name: e.name.clone(),
+            dragging: rows.dragging,
+            grab_id: ui.make_persistent_id(("element_grab", key)),
+            grab_lock: row.grab_lock,
+        },
+        |ui, reserved| {
+            toggle(
+                ui,
+                &mut e.visible,
+                Role::Show,
+                Role::Hide,
+                "Show / hide",
+                None,
+                reserved,
+            );
+            if row.profile.is_some() {
+                toggle(
+                    ui,
+                    &mut e.locked,
+                    Role::Lock,
+                    Role::Unlock,
+                    "Lock / unlock profile",
+                    rows.lock,
+                    reserved,
+                );
+            }
+            let tint = (!(row.shown && e.visible)).then_some(T.text_dim);
+            let label = |ui: &mut egui::Ui| {
+                row_label(ui, Role::for_kind(kind), RichText::new(&e.name), tint);
+            };
+            let Some(p) = row.profile else {
+                label(ui);
+                return;
+            };
+            name_and_trailing(ui, label, |ui| {
+                if disclosure_pill(ui, p.expanded, p.count, reserved) && !expanded.remove(&e.id) {
+                    expanded.insert(e.id);
+                }
+                if p.open {
+                    ui.add_space(BOX_PAD_X);
+                    ui.label(RichText::new("Open").small().color(T.contextual));
+                }
+            });
+        },
+    );
+    elem_box.body.clone().on_hover_text(kind);
+    if elem_box.clicked() && !rows.tool_active {
+        let shift = ui.input(|i| i.modifiers.shift);
+        clicks.element = Some((elem_ref, shift));
+    }
+    elem_box
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1364,7 +1464,9 @@ pub fn show(
                             .into_iter()
                             .find(|v| v.layer.id == layer)
                             .is_none_or(|v| v.locked);
-                        let elem_locked = page.element(elem_ref).is_none_or(|(_, e)| e.locked);
+                        let elem_locked = page
+                            .element(elem_ref)
+                            .is_none_or(|(l, e)| l.sketch.is_locked(e));
                         if !path_locked
                             && !elem_locked
                             && let Some(target_layer) = page.layer_mut(layer)

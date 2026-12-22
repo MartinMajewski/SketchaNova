@@ -1,6 +1,6 @@
 # Contract: icons
 
-This contract is the source for the icon names in `catalogue.rs`. It has 84 commands: 42 use Phosphor Regular 2.1.1, 41 use a new drawing, and Arc keeps its drawing.
+This contract is the source for the icon names in `catalogue.rs`. It has 88 commands: 42 use Phosphor Regular 2.1.1, 45 use a new drawing, and Arc keeps its drawing.
 
 ## Rules for a drawing
 
@@ -37,6 +37,10 @@ This contract is the source for the icon names in `catalogue.rs`. It has 84 comm
 | Modify | Fillet | Drawing: a round corner with a dotted corner |
 | Modify | Chamfer | Drawing: a cut corner with a dotted corner |
 | Modify | Split | Drawing: a line with a gap and a cross line |
+| Modify | Create Profile | Drawing: a plate with a round corner and a hole (specification 019) |
+| Modify | Add to Profile | Drawing: a plate and a plus (specification 019) |
+| Modify | Remove from Profile | Drawing: a plate and a minus (specification 019) |
+| Modify | Dissolve Profile | Drawing: the separate edges of a plate (specification 019) |
 | Modify | Join | Drawing: two lines that meet in a point |
 | Modify | Separate | Phosphor `link-simple-horizontal-break` (specification 019) |
 | Modify | Union | Drawing: the common outline of two circles |

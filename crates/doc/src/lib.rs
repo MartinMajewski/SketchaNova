@@ -8,7 +8,8 @@ mod validate;
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
-    ControlKey, ControlPoint, Element, Id, Ids, Rgba, SAME_MM, Sketch, SketchError, Style,
+    ControlKey, ControlPoint, Drawn, Element, Id, Ids, Rgba, SAME_MM, Shape, Sketch, SketchError,
+    Style,
 };
 use std::collections::BTreeSet;
 
@@ -479,6 +480,75 @@ impl Page {
         Ok(())
     }
 
+    /// Makes a profile from `elements` ([`Sketch::create_profile`]).
+    pub fn create_profile(
+        &mut self,
+        ids: &mut Ids,
+        layer: Id,
+        elements: &[Id],
+    ) -> Result<Id, SketchError> {
+        let (id, merged) = self.open_sketch(layer)?.create_profile(ids, elements)?;
+        projection::retarget(&mut self.layers, layer, &merged);
+        self.refresh_projections();
+        Ok(id)
+    }
+
+    /// Adds `elements` to a profile ([`Sketch::add_to_profile`]).
+    pub fn add_to_profile(
+        &mut self,
+        layer: Id,
+        profile: Id,
+        elements: &[Id],
+    ) -> Result<(), SketchError> {
+        let sketch = self.open_sketch(layer)?;
+        let merged = sketch.add_to_profile(profile, elements)?;
+        projection::retarget(&mut self.layers, layer, &merged);
+        self.refresh_projections();
+        Ok(())
+    }
+
+    /// Removes `elements` from a profile ([`Sketch::remove_from_profile`]).
+    pub fn remove_from_profile(
+        &mut self,
+        layer: Id,
+        profile: Id,
+        elements: &[Id],
+    ) -> Result<(), SketchError> {
+        self.open_sketch(layer)?
+            .remove_from_profile(profile, elements)
+    }
+
+    /// Removes a profile and keeps its elements (FR-023).
+    pub fn dissolve_profile(&mut self, layer: Id, profile: Id) -> Result<(), SketchError> {
+        let sketch = self.open_sketch(layer)?;
+        let e = sketch.element(profile).filter(|e| e.is_profile());
+        match e {
+            Some(_) => sketch.delete_element(profile),
+            None => Err(SketchError::NotFound(profile)),
+        }
+    }
+
+    /// The front profile of the layer `active` with a visible fill at `p` (FR-042).
+    pub fn pick_fill(&self, p: Point, active: Id) -> Option<ElementRef> {
+        let view = self
+            .layers()
+            .into_iter()
+            .find(|v| v.layer.id == active && v.visible && !v.locked)?;
+        let sketch = &view.layer.sketch;
+        let hit = sketch.drawing().into_iter().rev().find(|item| {
+            let fill = matches!(item.element.shape, Shape::Profile { fill: Some(_), .. });
+            fill && item.visible
+                && !item.locked
+                && sketch
+                    .rings(item.element, 96)
+                    .is_some_and(|rings| sketchanova_sketch::contains(&rings, p))
+        })?;
+        Some(ElementRef {
+            layer: active,
+            element: hit.element.id,
+        })
+    }
+
     /// Gives `elements` their own end points ([`Sketch::separate`]).
     pub fn separate(
         &mut self,
@@ -499,10 +569,10 @@ impl Page {
             .find(|v| v.layer.id == active && v.visible)?;
         let sketch = &view.layer.sketch;
         sketch
-            .elements
-            .iter()
-            .filter(|e| e.visible)
-            .filter_map(|e| Some((e, e.shape.ends()?)))
+            .drawing()
+            .into_iter()
+            .filter(|item| item.visible)
+            .filter_map(|item| Some((item.element, item.element.shape.ends()?)))
             .flat_map(|(e, ends)| {
                 // The control points are the visible ends.
                 let shown = sketch.control_points(e.id).into_iter();
@@ -537,7 +607,7 @@ impl Page {
         p: Point,
         tolerance_mm: f64,
         layer_ok: impl Fn(&LayerView<'a>) -> bool,
-        element_ok: impl Fn(&Element) -> bool,
+        element_ok: impl Fn(&Drawn) -> bool,
     ) -> Option<(&'a Layer, Id)> {
         let mut best: Option<(f64, &Layer, Id)> = None;
         for v in self
@@ -546,11 +616,11 @@ impl Page {
             .filter(|v| v.visible && layer_ok(v))
         {
             let sketch = &v.layer.sketch;
-            for e in sketch
-                .elements
-                .iter()
-                .filter(|e| e.visible && element_ok(e))
-            {
+            for item in sketch.drawing() {
+                let e = item.element;
+                if !item.visible || !element_ok(&item) {
+                    continue;
+                }
                 let Some(d) = sketch.resolve(e).map(|g| g.distance(p)) else {
                     continue;
                 };
@@ -569,7 +639,7 @@ impl Page {
             p,
             tolerance_mm,
             |v| v.layer.id == active && !v.locked,
-            |e| !e.locked,
+            |item| !item.locked,
         )
         .map(|(l, element)| ElementRef {
             layer: l.id,
@@ -595,10 +665,21 @@ impl Page {
             .filter(|v| v.visible)
             .flat_map(|v| {
                 let s = &v.layer.sketch;
-                s.elements
-                    .iter()
-                    .filter(|e| e.visible)
+                // A fill shows also if the lines of its elements are hidden.
+                let filled = |e: &Element| {
+                    let fill = matches!(e.shape, Shape::Profile { fill: Some(_), .. });
+                    fill && s.loops(e.members()).is_closed()
+                };
+                s.drawing()
+                    .into_iter()
+                    .filter(|item| item.visible)
+                    .flat_map(|item| {
+                        let members = item.element.members().iter();
+                        let area = members.filter(|_| filled(item.element));
+                        area.filter_map(|&m| s.element(m)).chain([item.element])
+                    })
                     .filter_map(|e| s.resolve(e)?.bounds())
+                    .collect::<Vec<_>>()
             })
             .fold(sheet, Rect::union)
     }
@@ -1620,5 +1701,40 @@ mod tests {
         assert_ne!(projected(&page)[0], to);
         page.drag_control(r, key, to).unwrap();
         assert_eq!(projected(&page), [to]);
+    }
+
+    /// Spec 019: a visible fill counts also if the lines of its elements are hidden.
+    #[test]
+    fn the_extent_has_the_visible_fills() {
+        let mut p = Project::new("t");
+        let Project { pages, ids, .. } = &mut p;
+        let page = &mut pages[0];
+        let layer = page.layers()[0].layer.id;
+        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
+        let center = sketch.add_point(ids, Point::new(500.0, 500.0)).unwrap();
+        let shape = Shape::Circle {
+            center,
+            radius: 50.0,
+        };
+        let circle = sketch.add_element(ids, "C", shape).unwrap();
+        sketch.element_mut(circle).unwrap().visible = false;
+        let profile = page.create_profile(ids, layer, &[circle]).unwrap();
+        assert!(page.extent().max.x < 500.0);
+        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
+        if let Shape::Profile { fill, .. } = &mut sketch.element_mut(profile).unwrap().shape {
+            *fill = Some([1, 2, 3, 255]);
+        }
+        assert_eq!(page.extent().max.x, 550.0);
+        // A click in the fill selects the profile. A lock or a hole stops it.
+        let inside = Point::new(510.0, 500.0);
+        let r = ElementRef {
+            layer,
+            element: profile,
+        };
+        assert_eq!(page.pick_fill(inside, layer), Some(r));
+        assert_eq!(page.pick_fill(Point::new(560.0, 500.0), layer), None);
+        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
+        sketch.element_mut(profile).unwrap().locked = true;
+        assert_eq!(page.pick_fill(inside, layer), None);
     }
 }

@@ -10,6 +10,10 @@ fn source_geometry(sketch: &Sketch, source: Ref) -> Option<(Vec<Point>, Option<S
         Ref::Point(id) => Some((vec![sketch.point(id)?.pos], None)),
         Ref::Element(id) => {
             let shape = &sketch.element(id)?.shape;
+            // A profile has no geometry of its own (spec 019).
+            if matches!(shape, Shape::Profile { .. }) {
+                return None;
+            }
             let at = shape
                 .points()
                 .iter()

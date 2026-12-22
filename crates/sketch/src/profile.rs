@@ -1,0 +1,823 @@
+//! Profiles: elements that together describe an area (spec 019, FR-012 to FR-026). A profile
+//! holds only element ids. The loops and the closed state follow from the common end points.
+use crate::{Element, Entity, Id, Ids, SAME_MM, Shape, Sketch, SketchError};
+use sketchanova_geom::Point;
+use std::collections::{BTreeMap, BTreeSet};
+
+const BRANCH: SketchError = SketchError::BadValue(
+    "More than two edges meet at one point. Select all edges of one outline.",
+);
+const NO_ELEMENT: SketchError = SketchError::BadValue("Select one or more elements.");
+const NOT_A_PROFILE: SketchError = SketchError::BadValue("Select one profile.");
+
+/// An element in a loop or in an open chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Edge {
+    pub element: Id,
+    /// The chain goes from the end of the element to its start.
+    pub reversed: bool,
+}
+
+/// The chains of a profile. The loop with the largest bounds is first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loops {
+    pub closed: Vec<Vec<Edge>>,
+    pub open: Vec<Vec<Edge>>,
+}
+
+impl Loops {
+    pub fn is_closed(&self) -> bool {
+        self.open.is_empty() && !self.closed.is_empty()
+    }
+
+    /// The elements in the sequence of the outline: loops first, then the open chains.
+    pub fn sequence(&self) -> impl Iterator<Item = Id> {
+        let edges = self.closed.iter().chain(&self.open).flatten();
+        edges.map(|e| e.element)
+    }
+}
+
+/// One item of the drawing sequence, back to front (research R5).
+#[derive(Clone, Copy, Debug)]
+pub struct Drawn<'a> {
+    /// A profile gives only its fill. Its elements follow as own items.
+    pub element: &'a Element,
+    /// The states with the profiles of the element. The layer is not included.
+    pub visible: bool,
+    pub locked: bool,
+}
+
+impl Element {
+    pub const fn is_profile(&self) -> bool {
+        matches!(self.shape, Shape::Profile { .. })
+    }
+
+    /// The elements of a profile. Empty for all other elements.
+    pub fn members(&self) -> &[Id] {
+        match &self.shape {
+            Shape::Profile { elements, .. } => elements,
+            _ => &[],
+        }
+    }
+}
+
+/// True if the even-odd interior of the closed outlines `rings` is not empty. It looks at two
+/// scan lines between each two adjacent heights (research R2).
+fn has_area(rings: &[Vec<Point>]) -> bool {
+    let mut heights: Vec<f64> = rings.iter().flatten().map(|p| p.y).collect();
+    heights.sort_by(f64::total_cmp);
+    heights.dedup();
+    heights.windows(2).any(|w| {
+        [0.37, 0.61].iter().any(|f| {
+            let y = w[0] + (w[1] - w[0]) * f;
+            let crossings = crossings(rings, y);
+            crossings
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|[a, b]| b - a > 1e-9)
+        })
+    })
+}
+
+/// The sorted x positions where the outlines cross the height `y`.
+fn crossings(rings: &[Vec<Point>], y: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    for ring in rings {
+        for (i, a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            if (a.y > y) != (b.y > y) {
+                out.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out
+}
+
+/// True if `p` is inside the even-odd area of `rings`.
+pub fn contains(rings: &[Vec<Point>], p: Point) -> bool {
+    let left = crossings(rings, p.y).iter().filter(|&&x| x < p.x).count();
+    left % 2 == 1
+}
+
+impl Sketch {
+    /// The elements that have geometry of their own: all but the profiles.
+    pub fn geometry(&self) -> impl Iterator<Item = &Element> {
+        self.elements.iter().filter(|e| !e.is_profile())
+    }
+
+    /// The profiles that have `element`, back to front.
+    pub fn profiles_of(&self, element: Id) -> impl Iterator<Item = &Element> {
+        self.elements
+            .iter()
+            .filter(move |e| e.members().contains(&element))
+    }
+
+    /// The ids of all elements that are in a profile.
+    fn all_members(&self) -> BTreeSet<Id> {
+        self.elements
+            .iter()
+            .flat_map(|e| e.members().iter().copied())
+            .collect()
+    }
+
+    /// The direct rows of the layer, back to front: profiles, and own elements in no profile.
+    pub fn rows(&self) -> Vec<Id> {
+        let members = self.all_members();
+        self.elements
+            .iter()
+            .filter(|e| e.link.is_none() && !members.contains(&e.id))
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// True if the element or one of its profiles is locked.
+    pub fn is_locked(&self, e: &Element) -> bool {
+        e.locked || self.profiles_of(e.id).any(|p| p.locked)
+    }
+
+    /// The drawing sequence, back to front. A profile gives its fill and then its elements. A
+    /// shared element comes one time, with its front visible profile (FR-031, FR-032).
+    pub fn drawing(&self) -> Vec<Drawn<'_>> {
+        // For each member: the index of its profile in the list, and the states.
+        let mut home: BTreeMap<Id, (usize, bool, bool)> = BTreeMap::new();
+        for (i, p) in self.elements.iter().enumerate() {
+            for &m in p.members() {
+                let (at, visible, locked) = home.entry(m).or_insert((i, p.visible, p.locked));
+                if p.visible || !*visible {
+                    *at = i;
+                }
+                *visible |= p.visible;
+                *locked |= p.locked;
+            }
+        }
+        let mut inside: BTreeMap<usize, Vec<Drawn<'_>>> = BTreeMap::new();
+        let mut out = Vec::with_capacity(self.elements.len());
+        for element in &self.elements {
+            if let Some(&(at, visible, locked)) = home.get(&element.id) {
+                inside.entry(at).or_default().push(Drawn {
+                    element,
+                    visible: visible && element.visible,
+                    locked: locked || element.locked,
+                });
+            }
+        }
+        for (i, element) in self.elements.iter().enumerate() {
+            if home.contains_key(&element.id) {
+                continue;
+            }
+            out.push(Drawn {
+                element,
+                visible: element.visible,
+                locked: element.locked,
+            });
+            out.extend(inside.remove(&i).into_iter().flatten());
+        }
+        out
+    }
+
+    /// The rules for the elements of a profile (data-model.md, `Shape.Profile`).
+    pub fn check_members(&self, members: &[Id]) -> Result<(), SketchError> {
+        if members.is_empty() {
+            return Err(SketchError::BadValue(
+                "A profile needs one or more elements.",
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        let mut uses: BTreeMap<Id, usize> = BTreeMap::new();
+        for &id in members {
+            let e = self.element(id).ok_or(SketchError::NotFound(id))?;
+            if !seen.insert(id) {
+                return Err(SketchError::BadValue(
+                    "An element can be in a profile only one time.",
+                ));
+            }
+            if e.link.is_some() {
+                return Err(SketchError::ReadOnly(id));
+            }
+            if matches!(e.shape, Shape::Point { .. } | Shape::Profile { .. }) {
+                return Err(SketchError::BadValue(
+                    "A profile can have only lines, arcs, circles and polygons.",
+                ));
+            }
+            for p in e.shape.ends().into_iter().flatten() {
+                let count = uses.entry(p).or_default();
+                *count += 1;
+                if *count > 2 {
+                    return Err(BRANCH);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The chains of these elements. The result has no meaning if `check_members` refuses them.
+    pub fn loops(&self, members: &[Id]) -> Loops {
+        let mut at: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        let mut ends: BTreeMap<Id, [Id; 2]> = BTreeMap::new();
+        let mut out = Loops::default();
+        for &id in members {
+            let Some(e) = self.element(id) else { continue };
+            match e.shape.ends() {
+                Some(pair) => {
+                    ends.insert(id, pair);
+                    for p in pair {
+                        at.entry(p).or_default().push(id);
+                    }
+                }
+                None => out.closed.push(vec![Edge {
+                    element: id,
+                    reversed: false,
+                }]),
+            }
+        }
+        // Start at a free end, so that an open chain is complete. Then only loops stay.
+        let free = |id: &Id| ends[id].iter().any(|p| at[p].len() == 1);
+        let first: Vec<Id> = members
+            .iter()
+            .filter(|id| ends.contains_key(id) && free(id))
+            .chain(members.iter().filter(|id| ends.contains_key(id)))
+            .copied()
+            .collect();
+        let mut used = BTreeSet::new();
+        for id in first {
+            if used.contains(&id) {
+                continue;
+            }
+            let [a, b] = ends[&id];
+            // A free start goes first. If only the end is free, the first edge is reversed.
+            let reversed = at[&a].len() > 1 && at[&b].len() == 1;
+            let (start, mut tip) = if reversed { (b, a) } else { (a, b) };
+            let mut chain = vec![Edge {
+                element: id,
+                reversed,
+            }];
+            used.insert(id);
+            while let Some(&next) = at[&tip].iter().find(|n| !used.contains(n)) {
+                used.insert(next);
+                let [a, b] = ends[&next];
+                chain.push(Edge {
+                    element: next,
+                    reversed: b == tip,
+                });
+                tip = if b == tip { a } else { b };
+            }
+            let closed = tip == start && has_area(&[self.ring(&chain, 96)]);
+            if closed {
+                out.closed.push(chain);
+            } else {
+                out.open.push(chain);
+            }
+        }
+        if out.closed.len() > 1 {
+            let size = |chain: &Vec<Edge>| {
+                let bounds = chain
+                    .iter()
+                    .filter_map(|e| self.resolve(self.element(e.element)?)?.bounds())
+                    .reduce(sketchanova_geom::Rect::union);
+                bounds.map_or(0.0, |b| (b.max.x - b.min.x) * (b.max.y - b.min.y))
+            };
+            out.closed.sort_by(|a, b| size(b).total_cmp(&size(a)));
+        }
+        out
+    }
+
+    /// The outline of a loop as points, `segments` per full turn. The last point does not repeat
+    /// the first one.
+    fn ring(&self, chain: &[Edge], segments: u32) -> Vec<Point> {
+        let mut out = Vec::new();
+        for edge in chain {
+            let Some(entity) = self.element(edge.element).and_then(|e| self.resolve(e)) else {
+                continue;
+            };
+            let mut points = match entity {
+                Entity::Circle { center, radius } => Entity::Arc {
+                    center,
+                    radius,
+                    start_deg: 0.0,
+                    sweep_deg: 360.0,
+                }
+                .polyline(segments),
+                other => other.polyline(segments),
+            };
+            if edge.reversed {
+                points.reverse();
+            }
+            points.pop();
+            out.extend(points);
+        }
+        out
+    }
+
+    /// The closed outlines of a profile, or `None` if the profile is open.
+    pub fn rings(&self, profile: &Element, segments: u32) -> Option<Vec<Vec<Point>>> {
+        let loops = self.loops(profile.members());
+        loops.is_closed().then(|| {
+            loops
+                .closed
+                .iter()
+                .map(|c| self.ring(c, segments))
+                .collect()
+        })
+    }
+
+    /// The positions of the open ends of a profile. A chain without an area has none.
+    pub fn open_ends(&self, profile: &Element) -> Vec<Point> {
+        let end = |edge: &Edge, last: bool| {
+            let [a, b] = self.element(edge.element)?.shape.ends()?;
+            Some(if edge.reversed == last { a } else { b })
+        };
+        self.loops(profile.members())
+            .open
+            .iter()
+            .filter_map(|c| Some([end(c.first()?, false)?, end(c.last()?, true)?]))
+            .filter(|[a, b]| a != b)
+            .flatten()
+            .filter_map(|id| self.point(id).map(|p| p.pos))
+            .collect()
+    }
+
+    /// The elements that a profile from the one selected `element` gets: its chain through common
+    /// ends and ends at the same position. Construction geometry and other geometry stay apart.
+    fn trace(&self, element: &Element) -> Result<Vec<Id>, SketchError> {
+        let mut found = vec![element.id];
+        let Some(ends) = element.shape.ends() else {
+            return Ok(found);
+        };
+        let candidates: Vec<(Id, [(Id, Point); 2])> = self
+            .elements
+            .iter()
+            .filter(|e| e.link.is_none() && e.style.construction == element.style.construction)
+            .filter_map(|e| {
+                let [a, b] = e.shape.ends()?;
+                Some((e.id, [(a, self.point(a)?.pos), (b, self.point(b)?.pos)]))
+            })
+            .collect();
+        let mut open: Vec<(Id, Point)> = ends
+            .iter()
+            .filter_map(|&p| Some((p, self.point(p)?.pos)))
+            .collect();
+        while let Some((id, at)) = open.pop() {
+            let here = |p: &(Id, Point)| p.0 == id || p.1.distance(at) <= SAME_MM;
+            // Connected ends have priority: two of them are complete, also in a very thin outline.
+            let shared = |ends: &[(Id, Point); 2]| ends.iter().any(|p| p.0 == id);
+            let connected = candidates.iter().filter(|(_, ends)| shared(ends)).count() >= 2;
+            let here = |p: &(Id, Point)| p.0 == id || (!connected && here(p));
+            let meet: Vec<_> = candidates
+                .iter()
+                .filter(|(_, ends)| ends.iter().any(here))
+                .collect();
+            if meet.len() > 2 {
+                return Err(BRANCH);
+            }
+            for (next, ends) in meet {
+                if !found.contains(next) {
+                    found.push(*next);
+                    open.extend(ends.iter().filter(|p| !here(p)));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Makes a profile without a fill from `elements`. One line or arc gives its full chain
+    /// (FR-019). Returns the profile and the joined points, as [`Sketch::join`].
+    pub fn create_profile(
+        &mut self,
+        ids: &mut Ids,
+        elements: &[Id],
+    ) -> Result<(Id, Vec<(Id, Id)>), SketchError> {
+        let members = match elements {
+            [one] => self.trace(self.element(*one).ok_or(SketchError::NotFound(*one))?)?,
+            _ => elements.to_vec(),
+        };
+        self.check_types(&members)?;
+        let mut next = self.clone();
+        let merged = next.connect(self, &members)?;
+        next.check_members(&members)?;
+        let set: BTreeSet<Id> = members.iter().copied().collect();
+        let same = |e: &Element| e.members().iter().copied().collect::<BTreeSet<_>>() == set;
+        if self.elements.iter().any(|e| e.is_profile() && same(e)) {
+            return Err(SketchError::BadValue(
+                "These elements are a profile already.",
+            ));
+        }
+        // Directly in front of the front element, or of the profile that draws it.
+        let members_of_all = next.all_members();
+        let (mut row, mut front) = (None, None);
+        for item in next.drawing() {
+            if !members_of_all.contains(&item.element.id) {
+                row = Some(item.element.id);
+            }
+            if set.contains(&item.element.id) {
+                front = row;
+            }
+        }
+        let front = next.elements.iter().position(|e| Some(e.id) == front);
+        let mut new_ids = ids.clone();
+        let free = new_ids.next.checked_add(1);
+        free.ok_or(SketchError::BadValue(
+            "The project has no space for new IDs.",
+        ))?;
+        let shape = Shape::Profile {
+            elements: members,
+            fill: None,
+        };
+        let id = next.add_element(&mut new_ids, "Profile", shape)?;
+        if let (Some(front), Some(profile)) = (front, next.elements.pop()) {
+            next.elements.insert(front + 1, profile);
+        }
+        *self = next;
+        *ids = new_ids;
+        Ok((id, merged))
+    }
+
+    /// Refuses points, profiles and projected or locked elements.
+    fn check_types(&self, members: &[Id]) -> Result<(), SketchError> {
+        self.editable(members)?;
+        for &id in members {
+            self.check_members(&[id])?;
+        }
+        Ok(())
+    }
+
+    /// Adds `elements` to a profile and joins their ends at the same position (FR-022).
+    pub fn add_to_profile(
+        &mut self,
+        profile: Id,
+        elements: &[Id],
+    ) -> Result<Vec<(Id, Id)>, SketchError> {
+        let mut members = self.members_for_edit(profile)?;
+        if elements.is_empty() {
+            return Err(NO_ELEMENT);
+        }
+        self.check_types(elements)?;
+        members.extend(elements);
+        let mut next = self.clone();
+        let merged = next.connect(self, &members)?;
+        next.check_members(&members)?;
+        next.set_members(profile, members);
+        *self = next;
+        Ok(merged)
+    }
+
+    /// Removes `elements` from a profile. They stay in the sketch. A profile without elements
+    /// goes away (FR-024).
+    pub fn remove_from_profile(&mut self, profile: Id, elements: &[Id]) -> Result<(), SketchError> {
+        let mut members = self.members_for_edit(profile)?;
+        if elements.is_empty() {
+            return Err(NO_ELEMENT);
+        }
+        self.editable(elements)?;
+        if let Some(&id) = elements.iter().find(|e| !members.contains(e)) {
+            return Err(SketchError::NotFound(id));
+        }
+        members.retain(|m| !elements.contains(m));
+        if members.is_empty() {
+            self.elements.retain(|e| e.id != profile);
+        } else {
+            self.set_members(profile, members);
+        }
+        Ok(())
+    }
+
+    fn members_for_edit(&self, profile: Id) -> Result<Vec<Id>, SketchError> {
+        self.editable(&[profile])?
+            .first()
+            .filter(|e| e.is_profile())
+            .map(|e| e.members().to_vec())
+            .ok_or(NOT_A_PROFILE)
+    }
+
+    fn set_members(&mut self, profile: Id, members: Vec<Id>) {
+        if let Some(Shape::Profile { elements, .. }) =
+            self.element_mut(profile).map(|e| &mut e.shape)
+        {
+            *elements = members;
+        }
+    }
+
+    /// Removes an element that goes away from its profiles (FR-024).
+    pub(crate) fn drop_member(&mut self, id: Id) {
+        for e in &mut self.elements {
+            if let Shape::Profile { elements, .. } = &mut e.shape {
+                elements.retain(|m| *m != id);
+            }
+        }
+        self.elements
+            .retain(|e| !e.is_profile() || !e.members().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ConstraintKind, Ref};
+
+    fn p(x: f64, y: f64) -> Point {
+        Point::new(x, y)
+    }
+
+    fn lines(s: &mut Sketch, ids: &mut Ids, q: &[(f64, f64)]) -> Vec<Id> {
+        let n = q.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (q[i], q[(i + 1) % n]);
+                s.add_line(ids, p(a.0, a.1), p(b.0, b.1)).unwrap()
+            })
+            .collect()
+    }
+
+    fn square(s: &mut Sketch, ids: &mut Ids, at: (f64, f64), size: f64) -> Vec<Id> {
+        let (x, y) = at;
+        let q = [(x, y), (x + size, y), (x + size, y + size), (x, y + size)];
+        lines(s, ids, &q)
+    }
+
+    fn circle(s: &mut Sketch, ids: &mut Ids, x: f64, y: f64, radius: f64) -> Id {
+        let center = s.add_point(ids, p(x, y)).unwrap();
+        s.add_element(ids, "C", Shape::Circle { center, radius })
+            .unwrap()
+    }
+
+    fn get(s: &Sketch, id: Id) -> &Element {
+        s.element(id).unwrap()
+    }
+
+    #[test]
+    fn one_edge_gives_the_full_outline_and_moves_nothing() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let positions: Vec<_> = edges.iter().map(|&e| s.resolve(get(&s, e))).collect();
+        let (profile, merged) = s.create_profile(&mut ids, &edges[2..3]).unwrap();
+        assert_eq!((merged.len(), s.points.len()), (4, 4));
+        assert_eq!(get(&s, profile).members().len(), 4);
+        assert!(s.loops(get(&s, profile).members()).is_closed());
+        let after: Vec<_> = edges.iter().map(|&e| s.resolve(get(&s, e))).collect();
+        assert_eq!(positions, after);
+        assert!(s.constraints.is_empty());
+        // The same elements again.
+        let before = s.clone();
+        assert!(s.create_profile(&mut ids, &edges).is_err());
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_branch_needs_a_full_selection_and_an_edge_can_be_shared() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let left = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let right = lines(
+            &mut s,
+            &mut ids,
+            &[(10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0)],
+        );
+        // The fourth line lies on the right edge of the left square.
+        s.delete_element(right[3]).unwrap();
+        let before = s.clone();
+        assert_eq!(s.create_profile(&mut ids, &left[..1]), Err(BRANCH));
+        assert_eq!(s, before);
+        let (a, _) = s.create_profile(&mut ids, &left).unwrap();
+        let second = [right[0], right[1], right[2], left[1]];
+        let (b, _) = s.create_profile(&mut ids, &second).unwrap();
+        for id in [a, b] {
+            assert!(s.loops(get(&s, id).members()).is_closed());
+        }
+        assert_eq!(s.profiles_of(left[1]).count(), 2);
+        // The shared edge comes one time, with the front profile.
+        let order: Vec<Id> = s.drawing().iter().map(|d| d.element.id).collect();
+        assert_eq!(order.iter().filter(|&&i| i == left[1]).count(), 1);
+        let at = |id| order.iter().position(|&i| i == id).unwrap();
+        assert!(at(left[1]) > at(b) && at(b) > at(a));
+        // A hidden front profile gives the edge to the other one, and a lock counts for both.
+        s.element_mut(b).unwrap().visible = false;
+        s.element_mut(b).unwrap().locked = true;
+        let drawing = s.drawing();
+        let shared = drawing.iter().find(|d| d.element.id == left[1]).unwrap();
+        assert!(shared.visible && shared.locked);
+        assert!(s.is_locked(get(&s, left[1])) && !s.is_locked(get(&s, left[0])));
+        // Only four rows: two profiles.
+        assert_eq!(s.rows(), [a, b]);
+        assert!(s.separate(&mut ids, &[left[1]]).is_err(), "locked");
+    }
+
+    #[test]
+    fn a_circle_inside_is_a_hole() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let hole = circle(&mut s, &mut ids, 5.0, 5.0, 2.0);
+        let mut all = vec![hole];
+        all.extend(square(&mut s, &mut ids, (0.0, 0.0), 10.0));
+        let (profile, _) = s.create_profile(&mut ids, &all).unwrap();
+        let rings = s.rings(get(&s, profile), 96).unwrap();
+        // The outer loop is first, also if the circle was selected first.
+        assert_eq!((rings[0].len(), rings[1].len()), (4, 96));
+        assert!(contains(&rings, p(1.0, 1.0)));
+        assert!(!contains(&rings, p(5.0, 5.0)) && !contains(&rings, p(11.0, 5.0)));
+    }
+
+    #[test]
+    fn remove_and_add_open_and_close_a_profile() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
+        s.remove_from_profile(profile, &edges[1..2]).unwrap();
+        assert!(s.rings(get(&s, profile), 96).is_none());
+        let mut ends = s.open_ends(get(&s, profile));
+        ends.sort_by(|a, b| a.y.total_cmp(&b.y));
+        assert_eq!(ends, [p(10.0, 0.0), p(10.0, 10.0)]);
+        assert!(s.remove_from_profile(profile, &edges[1..2]).is_err());
+        s.add_to_profile(profile, &edges[1..2]).unwrap();
+        assert!(s.rings(get(&s, profile), 96).is_some());
+        assert!(s.add_to_profile(profile, &edges[1..2]).is_err());
+        s.element_mut(profile).unwrap().locked = true;
+        assert!(s.remove_from_profile(profile, &edges[..1]).is_err());
+        s.element_mut(profile).unwrap().locked = false;
+        // Without the last element, the profile goes away.
+        s.remove_from_profile(profile, &edges).unwrap();
+        assert_eq!((s.element(profile), s.elements.len()), (None, 4));
+    }
+
+    #[test]
+    fn delete_keeps_the_other_parts() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
+        s.delete_element(edges[0]).unwrap();
+        assert_eq!(get(&s, profile).members(), &edges[1..]);
+        s.delete_element(profile).unwrap();
+        assert_eq!((s.elements.len(), s.points.len()), (3, 4));
+        let one = circle(&mut s, &mut ids, 0.0, 0.0, 1.0);
+        let (profile, _) = s.create_profile(&mut ids, &[one]).unwrap();
+        s.delete_element(one).unwrap();
+        assert_eq!(s.element(profile), None);
+    }
+
+    #[test]
+    fn only_an_outline_with_an_area_is_closed() {
+        let closed = |make: &dyn Fn(&mut Sketch, &mut Ids) -> Vec<Id>| {
+            let (mut s, mut ids) = (Sketch::default(), Ids::default());
+            let all = make(&mut s, &mut ids);
+            let (profile, _) = s.create_profile(&mut ids, &all).unwrap();
+            s.rings(get(&s, profile), 96).is_some()
+        };
+        let bow_tie = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)];
+        assert!(closed(&|s, ids| lines(s, ids, &bow_tie)));
+        // A folded line.
+        let folded = [(0.0, 0.0), (10.0, 5.0), (4.0, 2.0)];
+        assert!(!closed(&|s, ids| lines(s, ids, &folded)));
+        // Two arcs with the same ends: equal arcs have no area, an arc and its chord have one.
+        let arc = |s: &mut Sketch, ids: &mut Ids, chord: bool| {
+            let [c, a, b] = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+                .map(|(x, y)| s.add_point(ids, p(x, y)).unwrap());
+            let shape = Shape::Arc {
+                center: c,
+                start: a,
+                end: b,
+            };
+            let first = s.add_element(ids, "A", shape.clone()).unwrap();
+            let second = if chord { Shape::Line { a, b } } else { shape };
+            vec![first, s.add_element(ids, "B", second).unwrap()]
+        };
+        assert!(closed(&|s, ids| arc(s, ids, true)));
+        assert!(!closed(&|s, ids| arc(s, ids, false)));
+    }
+
+    #[test]
+    fn a_profile_accepts_only_its_element_types() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
+        let q = s.add_point(&mut ids, p(50.0, 50.0)).unwrap();
+        let point = s.add_element(&mut ids, "P", Shape::Point { p: q }).unwrap();
+        let before = s.clone();
+        for wrong in [
+            vec![],
+            vec![point],
+            vec![profile],
+            vec![edges[0], edges[0]],
+            vec![Id(999)],
+        ] {
+            let shape = Shape::Profile {
+                elements: wrong,
+                fill: None,
+            };
+            assert!(s.add_element(&mut ids, "X", shape).is_err());
+        }
+        assert!(s.create_profile(&mut ids, &[point]).is_err());
+        let fixed = s.add_constraint(&mut ids, ConstraintKind::Fixed, vec![Ref::Element(profile)]);
+        assert!(fixed.is_err());
+        assert!(
+            s.set_shape(edges[0], get(&s, profile).shape.clone())
+                .is_err()
+        );
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_join_cannot_make_a_branch_in_a_profile() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let mut edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        edges.extend(square(&mut s, &mut ids, (12.0, 0.0), 10.0));
+        s.create_profile(&mut ids, &edges).unwrap();
+        let before = s.clone();
+        // The nearest ends of these edges are corners of the two squares.
+        assert_eq!(s.join(&[edges[1], edges[7]]), Err(BRANCH));
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_copy_has_the_same_drawing_sequence() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let disc = circle(&mut s, &mut ids, 0.0, 0.0, 5.0);
+        let (profile, _) = s.create_profile(&mut ids, &[disc]).unwrap();
+        s.element_mut(profile).unwrap().name = "Disc".into();
+        if let Shape::Profile { fill, .. } = &mut s.element_mut(profile).unwrap().shape {
+            *fill = Some([1, 2, 3, 255]);
+        }
+        let front = s.add_line(&mut ids, p(-9.0, 0.0), p(9.0, 0.0)).unwrap();
+        let copy = s.extract(&[front, profile]);
+        assert_eq!(copy.elements.len(), 3);
+        let made = s.insert(&mut ids, &copy).unwrap();
+        // Only the rows come back: the circle is in the profile.
+        assert_eq!(made.len(), 2);
+        let kinds: Vec<_> = s.drawing().iter().map(|d| d.element.shape.kind()).collect();
+        assert_eq!(kinds[3..], ["Profile", "Circle", "Line"]);
+        let new = made.iter().find(|&&i| get(&s, i).is_profile()).unwrap();
+        assert_ne!(get(&s, *new).members(), [disc]);
+        assert_eq!(get(&s, *new).name, "Disc");
+        // Only elements: the profile stays behind.
+        assert_eq!(s.extract(&[disc]).elements.len(), 1);
+        // A damaged copy changes nothing.
+        let mut damaged = copy.clone();
+        damaged.elements[0].id = damaged.elements[2].id;
+        let (before, next) = (s.clone(), ids.next);
+        assert!(s.insert(&mut ids, &damaged).is_err());
+        assert_eq!((s, ids.next), (before, next));
+    }
+
+    #[test]
+    fn a_new_profile_keeps_the_place_of_its_front_element() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let back = s.add_line(&mut ids, p(0.0, 90.0), p(9.0, 90.0)).unwrap();
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let (first, _) = s.create_profile(&mut ids, &edges).unwrap();
+        s.reorder_element(first, 0).unwrap();
+        assert_eq!(s.rows(), [first, back]);
+        // The elements stay behind the line, although their place in the list is in front.
+        let (second, _) = s.create_profile(&mut ids, &edges[..2]).unwrap();
+        assert_eq!(s.rows(), [first, second, back]);
+    }
+
+    #[test]
+    fn a_very_thin_connected_outline_is_traced() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let q = [(0.0, 0.0), (10.0, 0.0), (10.0, 0.0008), (0.0, 0.0008)]
+            .map(|(x, y)| s.add_point(&mut ids, p(x, y)).unwrap());
+        let edges: Vec<Id> = (0..4)
+            .map(|i| {
+                let (a, b) = (q[i], q[(i + 1) % 4]);
+                s.add_element(&mut ids, "L", Shape::Line { a, b }).unwrap()
+            })
+            .collect();
+        let (profile, _) = s.create_profile(&mut ids, &edges[..1]).unwrap();
+        assert_eq!(get(&s, profile).members().len(), 4);
+    }
+
+    #[test]
+    fn locks_and_wrong_shapes_are_refused_without_a_change() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
+        let extra = s.add_line(&mut ids, p(50.0, 0.0), p(60.0, 0.0)).unwrap();
+        let (corner, own) = (
+            get(&s, edges[0]).shape.ends().unwrap()[0],
+            get(&s, edges[2]).shape.ends().unwrap()[0],
+        );
+        assert!(s.add_to_profile(profile, &[]).is_err());
+        assert!(s.remove_from_profile(profile, &[]).is_err());
+        // A third edge at one corner of the profile.
+        let before = s.clone();
+        let far = get(&s, extra).shape.ends().unwrap()[0];
+        let branch = Shape::Line { a: far, b: corner };
+        assert!(s.set_shape(extra, branch.clone()).is_ok(), "not a member");
+        s.clone_from(&before);
+        s.add_to_profile(profile, &[extra]).unwrap();
+        let with_extra = s.clone();
+        assert_eq!(s.set_shape(extra, branch), Err(BRANCH));
+        assert_eq!(s, with_extra);
+        s.element_mut(edges[0]).unwrap().locked = true;
+        assert!(s.remove_from_profile(profile, &edges[..1]).is_err());
+        s.element_mut(profile).unwrap().locked = true;
+        assert!(s.delete_element(profile).is_err());
+        assert_ne!(corner, own);
+    }
+
+    #[test]
+    fn a_chain_without_an_area_has_no_open_end() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let folded = lines(&mut s, &mut ids, &[(0.0, 0.0), (10.0, 5.0), (4.0, 2.0)]);
+        let (profile, _) = s.create_profile(&mut ids, &folded).unwrap();
+        assert!(s.rings(get(&s, profile), 96).is_none());
+        assert!(s.open_ends(get(&s, profile)).is_empty());
+    }
+}

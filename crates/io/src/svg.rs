@@ -3,7 +3,8 @@
 use crate::{FileError, write_atomic};
 use sketchanova_doc::{Element, Id, Layer, LayerNode, Page, Rgba, Sketch};
 use sketchanova_geom::{Point, Rect};
-use sketchanova_sketch::{Entity, Shape};
+use sketchanova_sketch::{Edge, Entity, Shape};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The line width of "Hairline", and the minimum width of all lines.
@@ -45,10 +46,11 @@ impl Default for SvgOptions {
 }
 
 impl SvgOptions {
-    /// The visible state is a different check, because it also depends on the layer tree.
-    fn takes(&self, e: &Element) -> bool {
-        !matches!(e.shape, Shape::Point { .. })
-            && (self.hidden || e.visible)
+    /// The options that depend only on the element. `visible` includes its profiles; the layer
+    /// tree is a different check.
+    fn takes(&self, e: &Element, visible: bool) -> bool {
+        !matches!(e.shape, Shape::Point { .. } | Shape::Profile { .. })
+            && (self.hidden || visible)
             && (self.construction || !e.style.construction)
             && (self.projected || e.link.is_none())
     }
@@ -63,20 +65,91 @@ impl SvgOptions {
     }
 }
 
-fn exported<'a>(
-    page: &'a Page,
-    options: &'a SvgOptions,
-) -> impl Iterator<Item = (&'a Sketch, &'a Element)> {
+/// One shape of the file (spec 019, contracts/svg-profile.md).
+struct Item<'a> {
+    element: &'a Element,
+    visible: bool,
+    /// The closed loops of a profile. Empty for a single element.
+    loops: Vec<Vec<Edge>>,
+    /// The line of the shape: from the element, or from the elements of a profile in one shape.
+    line: Option<&'a Element>,
+    fill: Option<Rgba>,
+}
+
+/// The shapes of one sketch, back to front.
+fn items<'a>(sketch: &'a Sketch, options: &SvgOptions) -> Vec<Item<'a>> {
+    let drawing = sketch.drawing();
+    let mut shared = BTreeMap::new();
+    for id in sketch.elements.iter().flat_map(|e| e.members()) {
+        *shared.entry(*id).or_insert(0_u32) += 1;
+    }
+    let states: BTreeMap<Id, bool> = drawing.iter().map(|d| (d.element.id, d.visible)).collect();
+    // The elements that are in the file as a part of their profile.
+    let mut done = BTreeSet::new();
+    let mut out = Vec::new();
+    for d in &drawing {
+        let e = d.element;
+        let Shape::Profile { elements, fill } = &e.shape else {
+            if options.takes(e, d.visible) && !done.contains(&e.id) {
+                out.push(Item {
+                    element: e,
+                    visible: d.visible,
+                    loops: Vec::new(),
+                    line: Some(e),
+                    fill: None,
+                });
+            }
+            continue;
+        };
+        let loops = sketch.loops(elements);
+        if !loops.is_closed() || !(options.hidden || d.visible) {
+            continue;
+        }
+        let members: Vec<&Element> = elements.iter().filter_map(|&m| sketch.element(m)).collect();
+        let construction = members.iter().any(|m| m.style.construction);
+        let fill = fill.filter(|_| options.fills && (options.construction || !construction));
+        let first = members.first().copied();
+        let one_shape = first.is_some_and(|first| {
+            members.iter().all(|m| {
+                let visible = states.get(&m.id) == Some(&d.visible);
+                visible
+                    && options.takes(m, d.visible)
+                    && shared.get(&m.id) == Some(&1)
+                    && m.style.stroke == first.style.stroke
+                    && m.style.construction == first.style.construction
+                    && options.width(m) == options.width(first)
+            })
+        });
+        if one_shape {
+            done.extend(elements.iter().copied());
+        } else if fill.is_none() {
+            continue;
+        }
+        out.push(Item {
+            element: e,
+            visible: d.visible,
+            loops: loops.closed,
+            line: first.filter(|_| one_shape),
+            fill,
+        });
+    }
+    out
+}
+
+fn exported<'a>(page: &'a Page, options: &SvgOptions) -> Vec<(&'a Sketch, Item<'a>)> {
     page.layers()
         .into_iter()
         .filter(|v| options.hidden || v.visible)
-        .flat_map(|v| v.layer.sketch.elements.iter().map(|e| (&v.layer.sketch, e)))
-        .filter(|(_, e)| options.takes(e))
+        .flat_map(|v| {
+            let sketch = &v.layer.sketch;
+            items(sketch, options).into_iter().map(move |i| (sketch, i))
+        })
+        .collect()
 }
 
-/// True if an export with `options` has one or more elements (FR-021).
+/// True if an export with `options` has one or more shapes (FR-021).
 pub fn has_geometry(page: &Page, options: &SvgOptions) -> bool {
-    exported(page, options).next().is_some()
+    !exported(page, options).is_empty()
 }
 
 /// A number with a maximum of 6 decimals.
@@ -170,63 +243,119 @@ impl<P: FnMut(f32)> Writer<'_, P> {
     }
 
     fn layer(&mut self, layer: &Layer) {
-        for e in &layer.sketch.elements {
-            if !self.options.takes(e) {
-                continue;
-            }
-            if let Some(entity) = layer.sketch.resolve(e) {
-                self.element(e, &entity);
-            }
+        for item in items(&layer.sketch, self.options) {
+            self.item(&layer.sketch, &item);
             self.done += 1;
             (self.progress)(self.done as f32 / self.total as f32);
         }
     }
 
-    fn element(&mut self, e: &Element, entity: &Entity) {
-        let circle = |w: &Self, center, radius| {
-            let (x, y) = w.xy(center);
-            format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{}\"", num(radius))
-        };
-        let (shape, closed) = match *entity {
-            Entity::Point(_) => return,
-            Entity::Line { a, b } => {
-                let ((x1, y1), (x2, y2)) = (self.xy(a), self.xy(b));
-                let line = format!("<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\"");
-                (line, false)
-            }
-            Entity::Circle { center, radius } => (circle(self, center, radius), true),
-            // SVG draws no arc that ends at its start.
-            Entity::Arc {
-                center,
-                radius,
-                sweep_deg,
-                ..
-            } if sweep_deg >= 360.0 => (circle(self, center, radius), false),
+    fn circle(&self, center: Point, radius: f64) -> String {
+        let (x, y) = self.xy(center);
+        format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{}\"", num(radius))
+    }
+
+    /// The path commands of an arc after its start. SVG draws no arc that ends at its start, and
+    /// two halves keep the direction clear for a sweep near 360 degrees.
+    fn arc_to(&self, entity: &Entity, reversed: bool) -> String {
+        let (center, radius, start_deg, sweep_deg) = match *entity {
             Entity::Arc {
                 center,
                 radius,
                 start_deg,
                 sweep_deg,
-            } => {
-                let at = |turn: f64| {
-                    let t = (start_deg + turn).to_radians();
-                    let p = Point::new(center.x + radius * t.cos(), center.y + radius * t.sin());
-                    self.xy(p)
-                };
-                let (x, y) = at(0.0);
-                let mut d = format!("M {x} {y}");
-                // Two halves keep the direction clear for a sweep near 360 degrees.
-                let ends: &[f64] = if sweep_deg > 180.0 {
-                    &[0.5, 1.0]
-                } else {
-                    &[1.0]
-                };
-                let r = num(radius);
-                for end in ends {
-                    let (x, y) = at(sweep_deg * end);
-                    d.push_str(&format!(" A {r} {r} 0 0 0 {x} {y}"));
+            } => (center, radius, start_deg, sweep_deg),
+            Entity::Circle { center, radius } => (center, radius, 0.0, 360.0),
+            _ => return String::new(),
+        };
+        let ends: &[f64] = if sweep_deg > 180.0 {
+            &[0.5, 1.0]
+        } else {
+            &[1.0]
+        };
+        let r = num(radius);
+        // The model turns counter-clockwise, and y goes down in the file.
+        let flag = u8::from(reversed);
+        let arcs = ends.iter().map(|end| {
+            let turn = if reversed { 1.0 - end } else { *end };
+            let (x, y) = self.xy(on_circle(center, radius, start_deg + sweep_deg * turn));
+            format!(" A {r} {r} 0 0 {flag} {x} {y}")
+        });
+        arcs.collect()
+    }
+
+    /// One closed part of a path.
+    fn loop_path(&self, sketch: &Sketch, edges: &[Edge]) -> String {
+        let mut d = String::new();
+        for (i, edge) in edges.iter().enumerate() {
+            let entity = sketch.element(edge.element).and_then(|e| sketch.resolve(e));
+            let Some(entity) = entity else { continue };
+            let (start, rest) = match &entity {
+                Entity::Line { a, b } => {
+                    let (a, b) = if edge.reversed { (b, a) } else { (a, b) };
+                    let (x, y) = self.xy(*b);
+                    (*a, format!(" L {x} {y}"))
                 }
-                (format!("<path d=\"{d}\""), false)
+                Entity::Arc {
+                    center,
+                    radius,
+                    start_deg,
+                    sweep_deg,
+                } => {
+                    let turn = if edge.reversed { *sweep_deg } else { 0.0 };
+                    let start = on_circle(*center, *radius, start_deg + turn);
+                    (start, self.arc_to(&entity, edge.reversed))
+                }
+                Entity::Circle { center, radius } => {
+                    let start = on_circle(*center, *radius, 0.0);
+                    (start, self.arc_to(&entity, false))
+                }
+                Entity::Polygon { .. } => {
+                    let corners = entity.polyline(0);
+                    let mut rest = String::new();
+                    for &p in corners.iter().skip(1).take(corners.len().saturating_sub(2)) {
+                        let (x, y) = self.xy(p);
+                        rest.push_str(&format!(" L {x} {y}"));
+                    }
+                    (corners.first().copied().unwrap_or_default(), rest)
+                }
+                Entity::Point(_) => continue,
+            };
+            if i == 0 {
+                let (x, y) = self.xy(start);
+                d = format!("M {x} {y}");
+            }
+            // The end of the path draws the last line.
+            if i + 1 < edges.len() || !matches!(entity, Entity::Line { .. }) {
+                d.push_str(&rest);
+            }
+        }
+        d.push_str(" Z");
+        d
+    }
+
+    fn single(&self, entity: &Entity) -> Option<String> {
+        Some(match *entity {
+            Entity::Point(_) => return None,
+            Entity::Line { a, b } => {
+                let ((x1, y1), (x2, y2)) = (self.xy(a), self.xy(b));
+                format!("<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\"")
+            }
+            Entity::Circle { center, radius } => self.circle(center, radius),
+            Entity::Arc {
+                center,
+                radius,
+                sweep_deg,
+                ..
+            } if sweep_deg >= 360.0 => self.circle(center, radius),
+            Entity::Arc {
+                center,
+                radius,
+                start_deg,
+                ..
+            } => {
+                let (x, y) = self.xy(on_circle(center, radius, start_deg));
+                format!("<path d=\"M {x} {y}{}\"", self.arc_to(entity, false))
             }
             Entity::Polygon { .. } => {
                 let corners = entity.polyline(0);
@@ -239,25 +368,54 @@ impl<P: FnMut(f32)> Writer<'_, P> {
                         format!("{x},{y}")
                     })
                     .collect();
-                (format!("<polygon points=\"{}\"", corners.join(" ")), true)
+                format!("<polygon points=\"{}\"", corners.join(" "))
+            }
+        })
+    }
+
+    fn item(&mut self, sketch: &Sketch, item: &Item) {
+        let shape = match &item.loops[..] {
+            [] => sketch.resolve(item.element).and_then(|e| self.single(&e)),
+            // A circle or a polygon alone keeps its own shape.
+            [one] if one.len() == 1 => one
+                .first()
+                .and_then(|edge| sketch.resolve(sketch.element(edge.element)?))
+                .and_then(|e| self.single(&e)),
+            loops => {
+                let parts: Vec<_> = loops.iter().map(|l| self.loop_path(sketch, l)).collect();
+                Some(format!(
+                    "<path d=\"{}\" fill-rule=\"evenodd\"",
+                    parts.join(" ")
+                ))
             }
         };
-        let fill = match e.style.fill.filter(|_| closed && self.options.fills) {
-            Some(color) => paint("fill", color),
-            None => " fill=\"none\"".to_owned(),
+        let Some(shape) = shape else { return };
+        let fill = item
+            .fill
+            .map_or(" fill=\"none\"".to_owned(), |color| paint("fill", color));
+        let line = match item.line {
+            Some(e) => {
+                let dash = if e.style.construction {
+                    " stroke-dasharray=\"2 1\""
+                } else {
+                    ""
+                };
+                let width = num(self.options.width(e));
+                format!(
+                    "{} stroke-width=\"{width}\"{dash}",
+                    paint("stroke", e.style.stroke)
+                )
+            }
+            None => " stroke=\"none\"".to_owned(),
         };
-        let dash = if e.style.construction {
-            " stroke-dasharray=\"2 1\""
-        } else {
-            ""
-        };
-        self.out.push_str(&format!(
-            "{shape}{fill}{} stroke-width=\"{}\"{dash}{}/>\n",
-            paint("stroke", e.style.stroke),
-            num(self.options.width(e)),
-            hide(e.visible)
-        ));
+        self.out
+            .push_str(&format!("{shape}{fill}{line}{}/>\n", hide(item.visible)));
     }
+}
+
+fn on_circle(center: Point, radius: f64, deg: f64) -> Point {
+    let t = deg.to_radians();
+    Point::new(center.x + radius * t.cos(), center.y + radius * t.sin())
 }
 
 const fn hide(visible: bool) -> &'static str {
@@ -272,13 +430,18 @@ fn drawing_area(page: &Page, options: &SvgOptions) -> Option<Rect> {
         0.0
     };
     exported(page, options)
-        .filter_map(|(sketch, e)| {
-            let b = sketch.resolve(e)?.bounds()?;
-            let d = options.width(e) / 2.0 + margin;
-            Some(Rect {
-                min: Point::new(b.min.x - d, b.min.y - d),
-                max: Point::new(b.max.x + d, b.max.y + d),
-            })
+        .iter()
+        .flat_map(|(sketch, item)| {
+            let d = item.line.map_or(0.0, |e| options.width(e) / 2.0) + margin;
+            let single = item.loops.is_empty().then_some(item.element.id);
+            let edges = item.loops.iter().flatten().map(|edge| edge.element);
+            edges
+                .chain(single)
+                .filter_map(|id| sketch.resolve(sketch.element(id)?)?.bounds())
+                .map(move |b| Rect {
+                    min: Point::new(b.min.x - d, b.min.y - d),
+                    max: Point::new(b.max.x + d, b.max.y + d),
+                })
         })
         .reduce(Rect::union)
 }
@@ -306,7 +469,7 @@ pub fn to_svg(page: &Page, options: &SvgOptions, progress: impl FnMut(f32)) -> S
              stroke-linejoin=\"round\">\n"
         ),
         done: 0,
-        total: exported(page, options).count(),
+        total: exported(page, options).len(),
         progress,
     };
     writer.nodes(&page.layers);
@@ -370,6 +533,165 @@ mod tests {
     fn element(p: &mut Project, layer: Id, id: Id) -> &mut Element {
         let s = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
         s.element_mut(id).unwrap()
+    }
+
+    fn profile(p: &mut Project, layer: Id, members: &[Id], color: Option<Rgba>) -> Id {
+        let Project { ids, pages, .. } = p;
+        let id = pages[0].create_profile(ids, layer, members).unwrap();
+        if let Shape::Profile { fill, .. } = &mut element(p, layer, id).shape {
+            *fill = color;
+        }
+        id
+    }
+
+    fn polygon(p: &mut Project, layer: Id, q: &[(f64, f64)]) -> Vec<Id> {
+        (0..q.len())
+            .map(|i| line(p, layer, q[i], q[(i + 1) % q.len()]))
+            .collect()
+    }
+
+    fn count(text: &str, part: &str) -> usize {
+        text.matches(part).count()
+    }
+
+    /// The filled area in mm², from an image with 5 pixels for each mm.
+    fn filled_area(text: &str) -> f64 {
+        let tree = parse(text);
+        let scale = 5.0 / PX_PER_MM;
+        let size = tree.size();
+        let (w, h) = (size.width() * scale, size.height() * scale);
+        let mut image = resvg::tiny_skia::Pixmap::new(w.ceil() as u32, h.ceil() as u32).unwrap();
+        let view = resvg::tiny_skia::Transform::from_scale(scale, scale);
+        resvg::render(&tree, view, &mut image.as_mut());
+        let alpha: f64 = image.pixels().iter().map(|p| f64::from(p.alpha())).sum();
+        alpha / 255.0 / 25.0
+    }
+
+    #[test]
+    fn a_profile_with_a_hole_is_one_shape_with_the_exact_area() {
+        let mut p = Project::sample("t");
+        let layer = p.pages[0].layers()[0].layer.id;
+        let mut all: Vec<_> = p.pages[0].layer(layer).unwrap().sketch.rows();
+        all.push(add(&mut p, layer, &[(148.5, 105.0)], |i| Shape::Circle {
+            center: i[0],
+            radius: 22.0,
+        }));
+        for &id in &all {
+            // A thin line does not change the measured area.
+            element(&mut p, layer, id).style.stroke = [0, 0, 0, 0];
+        }
+        profile(&mut p, layer, &all, Some([0, 0, 0, 255]));
+        p.pages[0].layers.truncate(1);
+        let text = svg(&p.pages[0], &SvgOptions::default());
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (1, 0));
+        assert_eq!((count(&text, "<circle"), count(&text, " Z")), (0, 2));
+        assert_eq!(count(&text, " A 20 20 "), 1);
+        let pi = std::f64::consts::PI;
+        let want = 200.0 * 120.0 - (1.0 - pi / 4.0) * 400.0 - pi * 22.0 * 22.0;
+        let got = filled_area(&text);
+        assert!((got - want).abs() / want < 1e-4, "{got} {want}");
+        // Without fills, the outline stays one shape.
+        let options = SvgOptions {
+            fills: false,
+            ..SvgOptions::default()
+        };
+        let text = svg(&p.pages[0], &options);
+        assert_eq!(
+            (count(&text, "<path"), count(&text, "fill=\"none\"")),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn an_arc_in_the_other_direction_keeps_its_shape() {
+        // The loop goes through the arc from its end to its start.
+        let (mut p, l) = empty();
+        let [c, a, b] = [(50.0, 50.0), (90.0, 50.0), (50.0, 90.0)];
+        let arc = add(&mut p, l, &[c, a, b], |i| Shape::Arc {
+            center: i[0],
+            start: i[1],
+            end: i[2],
+        });
+        let edges = [line(&mut p, l, a, c), line(&mut p, l, c, b)];
+        for id in edges.iter().chain([&arc]) {
+            element(&mut p, l, *id).style.stroke = [0, 0, 0, 0];
+        }
+        for order in [[edges[0], edges[1], arc], [arc, edges[1], edges[0]]] {
+            let mut p = p.clone();
+            profile(&mut p, l, &order, Some([0, 0, 0, 255]));
+            let got = filled_area(&svg(&p.pages[0], &SvgOptions::default()));
+            let want = std::f64::consts::PI * 400.0;
+            assert!((got - want).abs() / want < 1e-3, "{got} {want}");
+        }
+    }
+
+    #[test]
+    fn shared_mixed_open_and_hidden_profiles_have_each_line_one_time() {
+        let left = [(0.0, 0.0), (50.0, 0.0), (50.0, 50.0), (0.0, 50.0)];
+        let red = Some([255, 0, 0, 255]);
+        let blue = Some([0, 0, 255, 255]);
+        let default = SvgOptions::default();
+        let square = || {
+            let (mut p, l) = empty();
+            let edges = polygon(&mut p, l, &left);
+            (p, l, edges)
+        };
+
+        // Two profiles with a common edge: two fills without a line, seven lines.
+        let (mut p, l, edges) = square();
+        let mut second = [(50.0, 50.0), (100.0, 50.0), (100.0, 0.0), (50.0, 0.0)]
+            .windows(2)
+            .map(|w| line(&mut p, l, w[0], w[1]))
+            .collect::<Vec<_>>();
+        second.push(edges[1]);
+        profile(&mut p, l, &edges, red);
+        profile(&mut p, l, &second, blue);
+        let text = svg(&p.pages[0], &default);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (2, 7));
+        assert_eq!(count(&text, "stroke=\"none\""), 2);
+        parse(&text);
+        let no_fill = SvgOptions {
+            fills: false,
+            ..default
+        };
+        let text = svg(&p.pages[0], &no_fill);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (0, 7));
+
+        // Different lines, an open profile, construction and hidden elements.
+        let (mut p, l, edges) = square();
+        profile(&mut p, l, &edges, red);
+        element(&mut p, l, edges[0]).style.stroke = [9, 9, 9, 255];
+        let text = svg(&p.pages[0], &default);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (1, 4));
+
+        let (mut open, l2, e2) = square();
+        let id2 = profile(&mut open, l2, &e2, red);
+        open.pages[0]
+            .remove_from_profile(l2, id2, &e2[..1])
+            .unwrap();
+        let text = svg(&open.pages[0], &default);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (0, 4));
+
+        element(&mut p, l, edges[0]).style.construction = true;
+        let text = svg(&p.pages[0], &default);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (0, 3));
+
+        let hidden = SvgOptions {
+            hidden: true,
+            ..default
+        };
+        let (mut p, l, edges) = square();
+        let id3 = profile(&mut p, l, &edges, red);
+        element(&mut p, l, edges[0]).visible = false;
+        let text = svg(&p.pages[0], &hidden);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (1, 4));
+        assert_eq!(count(&text, "display=\"none\""), 1);
+        element(&mut p, l, edges[0]).visible = true;
+        element(&mut p, l, id3).visible = false;
+        assert!(!has_geometry(&p.pages[0], &default));
+        let text = svg(&p.pages[0], &hidden);
+        assert_eq!((count(&text, "<path"), count(&text, "<line")), (1, 0));
+        assert_eq!(count(&text, "display=\"none\""), 1);
     }
 
     /// The bounds of the drawn shapes in the file, in mm: left, top, right, bottom.
@@ -520,7 +842,7 @@ mod tests {
             center: i[0],
             radius: 5.0,
         });
-        element(&mut p, l, id).style.fill = Some([255, 0, 0, 51]);
+        profile(&mut p, l, &[id], Some([255, 0, 0, 51]));
         let hidden = Layer::new(&mut p.ids, "Hidden");
         let hidden_id = hidden.id;
         let copies = Layer::new(&mut p.ids, "Copies");

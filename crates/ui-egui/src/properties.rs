@@ -8,7 +8,7 @@ use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
 use sketchanova_doc::{ElementRef, Page};
 use sketchanova_geom::{Point, Unit};
-use sketchanova_sketch::{Entity, Ref, Shape};
+use sketchanova_sketch::{Entity, Id, Ids, Ref, Shape, SketchError};
 
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
@@ -210,7 +210,7 @@ pub fn show(
             };
             match selection[..] {
                 [] => page_view(ui, page, &mut project.unit),
-                [r] => ask = element(ui, page, r, unit),
+                [r] => ask = element(ui, page, &mut project.ids, r, unit),
                 _ => {
                     heading(ui, "Selection");
                     ui.label(format!("{} elements selected", selection.len()));
@@ -262,7 +262,112 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
 
 /// The settings of one element. Point fields move the shared point: all elements that use it
 /// change. Projected elements are read-only.
-fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask {
+/// The first colour of a fill.
+const FILL: sketchanova_doc::Rgba = [50, 139, 211, 64];
+
+fn fill_controls(ui: &mut egui::Ui, fill: &mut Option<sketchanova_doc::Rgba>) {
+    let mut on = fill.is_some();
+    if checkbox(ui, &mut on, "").changed() {
+        *fill = on.then_some(FILL);
+    }
+    if let Some(fill) = fill {
+        colour(ui, fill);
+    }
+}
+
+/// The fill of a circle or a polygon belongs to its profile (spec 019, FR-029). The first fill
+/// makes the profile.
+fn element_fill(
+    ui: &mut egui::Ui,
+    sketch: &mut sketchanova_doc::Sketch,
+    ids: &mut Ids,
+    id: Id,
+) -> Result<(), SketchError> {
+    let profiles: Vec<Id> = sketch.profiles_of(id).map(|p| p.id).collect();
+    let own = match profiles[..] {
+        [] => None,
+        [p] if sketch.element(p).is_some_and(|p| p.members().len() == 1) => Some(p),
+        _ => {
+            let front = profiles.last().and_then(|&p| sketch.element(p));
+            let name = front.map_or("", |p| p.name.as_str());
+            ui.label(RichText::new(format!("In profile \"{name}\"")).color(T.text_dim));
+            return Ok(());
+        }
+    };
+    let mut fill = None;
+    if let Some(Shape::Profile { fill: f, .. }) =
+        own.and_then(|p| sketch.element(p)).map(|p| p.shape.clone())
+    {
+        fill = f;
+    }
+    let before = fill;
+    fill_controls(ui, &mut fill);
+    if fill == before {
+        return Ok(());
+    }
+    let profile = match own {
+        Some(p) => p,
+        None => {
+            let (p, _) = sketch.create_profile(ids, &[id])?;
+            let name = sketch.element(id).map(|e| e.name.clone());
+            if let (Some(p), Some(name)) = (sketch.element_mut(p), name) {
+                p.name = name;
+            }
+            p
+        }
+    };
+    if let Some(Shape::Profile { fill: f, .. }) = sketch.element_mut(profile).map(|p| &mut p.shape)
+    {
+        *f = fill;
+    }
+    Ok(())
+}
+
+/// The panel of a selected profile (spec 019, contract commands.md).
+fn profile(
+    ui: &mut egui::Ui,
+    sketch: &mut sketchanova_doc::Sketch,
+    e: &sketchanova_doc::Element,
+    layer_locked: bool,
+) {
+    heading(ui, "Profile");
+    let closed = sketch.loops(e.members()).is_closed();
+    ui.scope(|ui| {
+        if e.locked || layer_locked {
+            ui.disable();
+        }
+        let Some(el) = sketch.element_mut(e.id) else {
+            return;
+        };
+        // The name takes the full width, so it has its own grid.
+        let grid = |id| Grid::new(id).num_columns(2).spacing([12.0, 8.0]);
+        grid("profile_name").show(ui, |ui| {
+            row(ui, "Name", |ui| {
+                text(ui, &mut el.name);
+            });
+        });
+        let Shape::Profile { elements, fill } = &mut el.shape else {
+            return;
+        };
+        ui.add_space(8.0);
+        grid("profile").show(ui, |ui| {
+            row(ui, "Fill", |ui| fill_controls(ui, fill));
+            row(ui, "State", |ui| {
+                ui.label(if closed { "Closed" } else { "Open" });
+            });
+            row(ui, "Elements", |ui| {
+                ui.label(elements.len().to_string());
+            });
+        });
+    });
+    if !closed {
+        ui.add_space(4.0);
+        let text = "The fill shows when the outline is closed. The canvas marks the open ends.";
+        ui.label(RichText::new(text).color(T.text_dim));
+    }
+}
+
+fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, unit: Unit) -> Ask {
     let state = page.element(r).and_then(|(layer, e)| {
         let pr = layer
             .sketch
@@ -287,6 +392,10 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
     let Some(e) = sketch.element(r.element).cloned() else {
         return Ask::Nothing;
     };
+    if e.is_profile() {
+        profile(ui, sketch, &e, layer_locked);
+        return Ask::Nothing;
+    }
     let entity = sketch.resolve(&e);
     heading(ui, e.shape.kind());
     let mut ask = Ask::Nothing;
@@ -301,7 +410,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
         }
     }
     ui.scope(|ui| {
-        if e.link.is_some() || e.locked || layer_locked {
+        if e.link.is_some() || sketch.is_locked(&e) || layer_locked {
             ui.disable();
         }
         Grid::new("item_props")
@@ -329,6 +438,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
                     Shape::Arc { center, start, end } => {
                         vec![("Center", center), ("Start", start), ("End", end)]
                     }
+                    Shape::Profile { .. } => Vec::new(),
                 };
                 for (label, id) in points {
                     if let Some(mut pos) = sketch.point(id).map(|p| p.pos) {
@@ -389,6 +499,18 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
             });
 
         heading(ui, "Appearance");
+        if matches!(e.shape, Shape::Circle { .. } | Shape::Polygon { .. }) && e.link.is_none() {
+            Grid::new("fill")
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    row(ui, "Fill", |ui| {
+                        if let Err(e) = element_fill(ui, sketch, ids, e.id) {
+                            ask = Ask::Refused(e.to_string());
+                        }
+                    });
+                });
+        }
         if let Some(el) = sketch.element_mut(e.id) {
             let style = &mut el.style;
             Grid::new("style")
@@ -402,15 +524,6 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
                             .range(0.0..=20.0)
                             .suffix(" mm");
                         number(ui, stroke_width);
-                    });
-                    row(ui, "Fill", |ui| {
-                        let mut on = style.fill.is_some();
-                        if checkbox(ui, &mut on, "").changed() {
-                            style.fill = on.then_some([50, 139, 211, 64]);
-                        }
-                        if let Some(fill) = &mut style.fill {
-                            colour(ui, fill);
-                        }
                     });
                     row(ui, "Construction", |ui| {
                         checkbox(ui, &mut style.construction, "");
@@ -532,7 +645,8 @@ mod tests {
         ctx.set_fonts(crate::theme::fonts(&[]));
         crate::theme::apply(&ctx, &T);
         let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
-        let layer_id = tab.project.pages[0].layers()[0].layer.id;
+        // A circle with a fill: the fill belongs to its profile.
+        let layer_id = tab.project.pages[0].layers()[1].layer.id;
         let elem_id = tab.project.pages[0]
             .layer(layer_id)
             .unwrap()
@@ -551,8 +665,13 @@ mod tests {
                 .sketch
                 .element_mut(elem_id)
                 .unwrap();
-            el.style.fill = Some([50, 139, 211, 64]);
             el.style.construction = true;
+        }
+        let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
+        let profile = pages[0].create_profile(ids, layer_id, &[elem_id]).unwrap();
+        let sketch = &mut pages[0].layer_mut(layer_id).unwrap().sketch;
+        if let Shape::Profile { fill, .. } = &mut sketch.element_mut(profile).unwrap().shape {
+            *fill = Some(FILL);
         }
 
         // Two checked controls (Fill and Construction) each show one filled box.

@@ -99,6 +99,7 @@ impl Sketch {
                 }));
                 v
             }),
+            Shape::Profile { .. } => None,
         };
         list.unwrap_or_default()
     }
@@ -172,7 +173,7 @@ impl Sketch {
         if e.link.is_some() {
             return Err(SketchError::ReadOnly(e.id));
         }
-        if e.locked {
+        if self.is_locked(e) {
             return Err(SketchError::BadValue("A locked element uses this point."));
         }
         let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();

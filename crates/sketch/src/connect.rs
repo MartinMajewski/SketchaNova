@@ -43,8 +43,16 @@ impl Shape {
         }
     }
 
-    fn uses(&self, p: Id) -> bool {
-        self.points().contains(&p)
+    /// As a search in [`Shape::points`], without a list. The control points of a large selection
+    /// ask this for each element.
+    fn uses(&self, id: Id) -> bool {
+        match *self {
+            Shape::Point { p } => p == id,
+            Shape::Line { a, b } => a == id || b == id,
+            Shape::Circle { center, .. } | Shape::Polygon { center, .. } => center == id,
+            Shape::Arc { center, start, end } => center == id || start == id || end == id,
+            Shape::Profile { .. } => false,
+        }
     }
 
     fn replace(&mut self, old: Id, new: Id) {
@@ -85,7 +93,7 @@ impl Sketch {
     }
 
     /// How far the end of an arc is from its circle.
-    fn end_error(&self, shape: &Shape) -> f64 {
+    pub fn end_error(&self, shape: &Shape) -> f64 {
         let Shape::Arc { center, start, end } = *shape else {
             return 0.0;
         };
@@ -93,6 +101,18 @@ impl Sketch {
         match (at(center), at(start), at(end)) {
             (Some(c), Some(s), Some(e)) => (c.distance(s) - c.distance(e)).abs(),
             _ => 0.0,
+        }
+    }
+
+    /// Refuses an arc whose end is not on its circle (FR-011).
+    pub(crate) fn check_arc(&self, shape: &Shape) -> Result<(), SketchError> {
+        // The comparison also refuses a radius that is not a number.
+        if self.end_error(shape) <= SAME_MM {
+            Ok(())
+        } else {
+            Err(SketchError::BadValue(
+                "The end of an arc must be on its circle.",
+            ))
         }
     }
 
@@ -133,7 +153,7 @@ impl Sketch {
         if self
             .elements
             .iter()
-            .any(|e| e.locked && e.shape.points().iter().any(|p| points.contains(p)))
+            .any(|e| points.iter().any(|&p| e.shape.uses(p)) && self.is_locked(e))
         {
             return Err(LOCKED);
         }
@@ -253,13 +273,13 @@ impl Sketch {
     }
 
     /// The unlocked, not projected elements `ids`, in this sequence.
-    fn editable(&self, ids: &[Id]) -> Result<Vec<&Element>, SketchError> {
+    pub(crate) fn editable(&self, ids: &[Id]) -> Result<Vec<&Element>, SketchError> {
         ids.iter()
             .map(|&id| {
                 let e = self.element(id).ok_or(SketchError::NotFound(id))?;
                 if e.link.is_some() {
                     Err(SketchError::ReadOnly(id))
-                } else if e.locked {
+                } else if self.is_locked(e) {
                     Err(SketchError::Refused(format!(
                         "The element \"{}\" is locked.",
                         e.name
@@ -312,6 +332,22 @@ impl Sketch {
         }
         next.check_joined(self, &merged)?;
         *self = next;
+        Ok(merged)
+    }
+
+    /// Joins only the ends of `members` that are at the same position (FR-020). `before` is the
+    /// sketch before the command.
+    pub(crate) fn connect(
+        &mut self,
+        before: &Sketch,
+        members: &[Id],
+    ) -> Result<Vec<(Id, Id)>, SketchError> {
+        let ends: Vec<[Id; 2]> = members
+            .iter()
+            .filter_map(|&id| self.element(id)?.shape.ends())
+            .collect();
+        let merged = self.join_same(&ends)?;
+        self.check_joined(before, &merged)?;
         Ok(merged)
     }
 
@@ -388,6 +424,9 @@ impl Sketch {
             {
                 return Err(SAME_LINE);
             }
+        }
+        for e in self.elements.iter().filter(|e| e.is_profile()) {
+            self.check_members(e.members())?;
         }
         // A constraint of an element with its own end has no meaning.
         let own_end = |s: &Sketch, refs: &[Ref]| {

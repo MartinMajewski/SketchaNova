@@ -6,6 +6,7 @@ mod control;
 mod entity;
 mod error;
 mod model;
+mod profile;
 
 pub use connect::{LineEnd, SAME_MM};
 pub use constraint::{Constraint, ConstraintKind, check_refs};
@@ -13,3 +14,4 @@ pub use control::{ControlKey, ControlPoint};
 pub use entity::Entity;
 pub use error::SketchError;
 pub use model::{Element, Id, Ids, Projection, Ref, Rgba, Shape, Sketch, SketchPoint, Style};
+pub use profile::{Drawn, Edge, Loops, contains};
