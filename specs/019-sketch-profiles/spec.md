@@ -289,7 +289,7 @@ Command table. "Elements" are lines, arcs, circles and polygons that are not pro
 
 - **SC-001**: A user makes a filled profile from a closed outline of 100 elements without branches with one selection, one command and one fill setting.
 - **SC-002**: An outline of 20 lines and arcs is a profile with 0 constraints. After 100 drags of different corners, all elements are connected, and no gap is larger than 0.001 mm.
-- **SC-003**: Create Profile changes no length, radius, centre or angle of an element by more than 0.001 mm or 0.001 degrees.
+- **SC-003**: Create Profile moves no point if the ends have equal positions. In all other cases, it moves no end point by more than 0.001 mm.
 - **SC-004**: 100% of the format 1 samples have the same look on the canvas before and after the change. The size and position of each exported shape agree to 0.001 mm.
 - **SC-005**: In the exported file, no edge of a profile is present two times.
 - **SC-006**: The area of an exported profile with arcs and one hole agrees with the calculated area to 0.01%.
