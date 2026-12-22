@@ -562,15 +562,19 @@ fn layer_ui(
                 Some(T.text_dim.gamma_multiply(0.6))
             } else if rows.source == Some(layer.id) {
                 Some(T.candidate)
-            } else if rows.active == Some(layer.id) {
+            } else {
+                None
+            };
+            // The active layer has a blue name. Its icon keeps the class colour.
+            let name = if tint.is_none() && rows.active == Some(layer.id) {
                 // The accent has a contrast of only 3.6:1 on the selection fill.
-                Some(if rows.selected_layers.contains(&layer.id) {
+                name.color(if rows.selected_layers.contains(&layer.id) {
                     T.selection_edge
                 } else {
                     T.accent
                 })
             } else {
-                None
+                name
             };
             name_and_trailing(
                 ui,
@@ -1819,6 +1823,17 @@ mod tests {
             self.image(label).calc_bounds().center()
         }
 
+        fn name_colour(&self, label: &str) -> egui::Color32 {
+            let text = self.labels(label).next().unwrap();
+            text.galley.job.sections[0].format.color
+        }
+
+        /// The active layer has a coloured name and the class colour on its icon.
+        fn check_active(&self, label: &str, name: egui::Color32) {
+            assert_eq!(self.name_colour(label), name);
+            assert_eq!(self.icon_tint(label), T.layer_icon);
+        }
+
         fn icon_tint(&self, label: &str) -> egui::Color32 {
             self.image(label).vertices[0].color
         }
@@ -1932,7 +1947,7 @@ mod tests {
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline, holes]));
         assert_eq!(panel.tab.active_layer(), Some(outline));
-        assert_eq!(panel.icon_tint("Outline"), T.selection_edge);
+        panel.check_active("Outline", T.selection_edge);
         assert_eq!(panel.tab.selection, geometry);
         for name in ["Outline", "Holes"] {
             let pos = panel.pos(name);
@@ -2009,7 +2024,7 @@ mod tests {
         assert!(panel.pos("C").x > panel.pos("B").x);
         assert!(panel.tab.changed());
         assert_eq!(panel.tab.active_layer(), Some(a));
-        assert_eq!(panel.icon_tint("A"), T.accent);
+        panel.check_active("A", T.accent);
         assert_eq!(panel.tab.expanded_layers, BTreeSet::from([c]));
         assert!(panel.tab.selected_layers.is_empty());
 
@@ -2436,7 +2451,7 @@ mod tests {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
-        assert_eq!(panel.icon_tint("Outline"), T.accent);
+        panel.check_active("Outline", T.accent);
         assert_eq!(
             panel.icon_tint("Holes"),
             egui::Color32::from_rgb(255, 189, 133)
@@ -2445,11 +2460,8 @@ mod tests {
         let circle = Role::Circle.texture(&panel.ctx).unwrap();
         assert_eq!(panel.image("Hole A").texture_id, circle.id());
         panel.press(panel.icon_pos("Hole A"));
-        assert_eq!(panel.icon_tint("Holes"), T.selection_edge);
-        let foreground = panel.labels("Hole A").next().unwrap().galley.job.sections[0]
-            .format
-            .color;
-        assert_eq!(foreground, T.text);
+        panel.check_active("Holes", T.selection_edge);
+        assert_eq!(panel.name_colour("Hole A"), T.text);
         assert_eq!(
             panel.icon_tint("Hole A"),
             egui::Color32::from_rgb(159, 224, 255)
@@ -3533,7 +3545,7 @@ mod tests {
                 matches!(&entry.shape, egui::Shape::Rect(rect)
                     if rect.rect.contains(pos) && rect.fill == T.accent_soft)
             }));
-            assert_eq!(panel.icon_tint("Outline"), T.selection_edge);
+            panel.check_active("Outline", T.selection_edge);
         }
     }
 
