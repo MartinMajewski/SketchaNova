@@ -17,6 +17,7 @@
 - The work starts now. A trademark search is a condition for the first public release.
 - A fork that is distributed as its own product must use a different name and mark.
 - Flange 01 becomes a standard sample, ships with the application and opens by default during development.
+- The application mark becomes a second new sample, drawn in SketchaNova. The start tab Logo study goes away.
 
 ## Why the name changes
 
@@ -100,9 +101,11 @@ A contributor opens the repository, or an old link, and finds SketchaNova.
 1. **Given** the user confirmed the step, **When** the repository gets its new name, **Then** the new address operates and the old address redirects.
 2. **Given** the local checkouts, **When** a developer gets or sends changes, **Then** they use the new address.
 
-### User Story 5 - Start with Flange 01 (Priority: P2)
+### User Story 5 - Start with Flange 01 and the mark (Priority: P2)
 
 A developer or a tester starts the application and sees Flange 01 immediately.
+
+The tester also finds the application mark as an editable drawing.
 
 **Why this priority**: Flange 01 is the reference for each review and test. Now each person must find the file and open it.
 
@@ -110,10 +113,12 @@ A developer or a tester starts the application and sees Flange 01 immediately.
 
 **Acceptance Scenarios**:
 
-1. **Given** the application, **When** it starts, **Then** Flange 01 is the first project tab and is active. Mounting plate, Logo study and Structure sample follow.
-2. **Given** a program without the source code folder, **When** it starts, **Then** Flange 01 is available.
+1. **Given** the application, **When** it starts, **Then** Flange 01 is the first project tab and is active. Application mark, Mounting plate and Structure sample follow.
+2. **Given** a program without the source code folder, **When** it starts, **Then** all four samples are available.
 3. **Given** the changed sample, **When** the user selects Save, **Then** the application asks for a location, and the reference file stays unchanged.
 4. **Given** a changed or closed sample, **When** the user starts the application again, **Then** Flange 01 shows its original state.
+5. **Given** the sample Application mark, **When** the user opens its tab, **Then** the S and the star show as closed contours of lines and arcs, and the user can edit each element.
+6. **Given** the sample Application mark, **When** the user exports it as SVG, **Then** the contours agree with the drawings in `mark/`.
 
 ### Edge Cases
 
@@ -157,12 +162,14 @@ A developer or a tester starts the application and sees Flange 01 immediately.
 - **FR-015**: `LICENSE-BRAND` must cover the name and the mark in addition to the icons. `NOTICE` must agree with it.
 - **FR-016**: The terms are: a fork may use the mark only to refer to SketchaNova. A fork that is distributed as its own product must use a different name and mark. The current terms for the command icons stay the same. The user must approve the final text before the merge.
 
-**Flange 01 (Story 5)**
+**Samples (Story 5)**
 
-- **FR-020**: The program must contain Flange 01. It must not need a separate file for it.
-- **FR-021**: The included sample and `assets/samples/Flange 01.sketchanova` must have the same source, so that they cannot differ.
-- **FR-022**: Until the first public release, each build must start with Flange 01 as the first and active tab. The other three samples stay.
-- **FR-023**: The included sample must open as an unsaved project without a file path.
+- **FR-020**: The program must contain Flange 01 and the sample Application mark. It must not need separate files for them.
+- **FR-021**: The two samples must also be project files in `assets/samples/`. The included sample and its file must have the same source, so that they cannot differ.
+- **FR-022**: Until the first public release, each build must start with Flange 01 as the first and active tab. Application mark, Mounting plate and Structure sample follow. The start tab Logo study goes away.
+- **FR-023**: The two included samples must open as unsaved projects without a file path.
+- **FR-024**: The sample Application mark must contain the contours of the S and the star, and the centre lines as construction geometry. It must use only the current element types.
+- **FR-025**: The drawings in `mark/` and the sample must have the same geometry. Thus the curves of the star become circular arcs in the drawings also. The look of the approved mark must stay.
 
 **Repository and release (Story 4)**
 
@@ -189,12 +196,14 @@ A developer or a tester starts the application and sees Flange 01 immediately.
 - **SC-004**: The user recognizes the mark at 16, 24, 32 and 48 pixels and accepts a screenshot of the Dock, the menu bar and About.
 - **SC-005**: All tests of the workspace pass, together with new tests for FR-006 to FR-011.
 - **SC-006**: The old and the new repository address operate after Story 4.
-- **SC-007**: After a start in an empty folder, the active project is equal to the Flange 01 file.
+- **SC-007**: After a start in an empty folder, the active project is equal to the Flange 01 file, and the second tab is equal to the Application mark file.
 
 ## Assumptions
 
 - SketchCraft has no public release and no installer. Thus this feature adds no installer, no file association and no website.
 - The feature does not register a domain, a trademark or a store name. The user decides about these steps.
+- The application cannot fill a contour of lines and arcs yet. Thus the sample shows the contours without a fill. A later specification can add this function.
+- Logo study has the same content as Mounting plate. Thus its removal loses no test content.
 - "During development" means the time before the first public release, not a type of build. The user tests release builds also. A later specification decides what a released application shows at its start.
 - The local project folders keep their names. The user can change them later.
 - The sample Flange 01 gets the new extension. A copy in the old format stays as a test file.
