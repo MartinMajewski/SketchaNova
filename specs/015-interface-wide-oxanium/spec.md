@@ -92,7 +92,7 @@ As a designer, I want to select an item anywhere in its box and identify its dep
 ## Reference project
 
 Use [Flange 01](../../assets/samples/README.md) for the plan, previews, review and tests.
-Compare the same view with the [014 baseline](../../assets/samples/flange-01-baseline.png).
+Compare the same view with the [014 baseline](../014-element-class-colours/flange-01-baseline.png).
 Use a copy for edits. Use additional samples for deeper nesting and other states.
 
 ## Assumptions and dependencies

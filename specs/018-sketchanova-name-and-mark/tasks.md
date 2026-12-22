@@ -36,12 +36,12 @@ Each phase is one work package and one commit. The phases run one after the othe
 
 ## Phase 4: Samples (package D, Story 5, P2)
 
-- [ ] T022 [US5] Make `assets/samples/Application mark.sketchanova` with the model functions, as in data-model.md and contracts/mark.md (FR-024, FR-025)
-- [ ] T023 [US5] Open the start projects in `with_fonts` of `crates/ui-egui/src/lib.rs`. Remove the tab Logo study (FR-020 to FR-023).
-- [ ] T024 [US5] Give a helper only to the tests that need the content of Mounting plate in the first two tabs
-- [ ] T025 [US5] Test the geometry of the mark: end points, radii, sweep, middle points, closed contours, agreement with `assets/brand/mark.svg`, the SVG export
-- [ ] T026 [US5] Test the start projects: sequence, active tab, equality with the files, no path, no unsaved change, each invalid file alone, the two invalid files together
-- [ ] T027 [US5] Move the old baseline image to `specs/014-element-class-colours/`. Make a new one and update `assets/samples/README.md`.
+- [x] T022 [US5] Make `assets/samples/Application mark.sketchanova` with the model functions, as in data-model.md and contracts/mark.md (FR-024, FR-025)
+- [x] T023 [US5] Open the start projects in `with_fonts` of `crates/ui-egui/src/lib.rs`. Remove the tab Logo study (FR-020 to FR-023).
+- [x] T024 [US5] Give a helper only to the tests that need the content of Mounting plate in the first two tabs
+- [x] T025 [US5] Test the geometry of the mark: end points, radii, sweep, middle points, closed contours, agreement with `assets/brand/mark.svg`, the SVG export
+- [x] T026 [US5] Test the start projects: sequence, active tab, equality with the files, no path, no unsaved change, each invalid file alone, the two invalid files together
+- [x] T027 [US5] Move the old baseline image to `specs/014-element-class-colours/`. Make a new one and update `assets/samples/README.md`.
 
 ## Phase 5: Verification
 

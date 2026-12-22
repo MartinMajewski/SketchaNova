@@ -667,4 +667,181 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    /// The geometry of the sample "Application mark" (spec 018, contracts/mark.md). All expected
+    /// values are in drawing coordinates, where Y goes down.
+    #[test]
+    fn application_mark_agrees_with_the_drawing() {
+        use sketchanova_sketch::{Element, Entity};
+        type P = (f64, f64);
+        const P5: P = (37.9321, 39.4747);
+        const P6: P = (30.2741, 43.2607);
+        // Name, project start, project end, centre, radius, sweep, middle point.
+        let arcs: [(&str, P, P, P, f64, f64, P); 6] = [
+            (
+                "round end",
+                (69.0, 24.25),
+                (69.0, 15.75),
+                (69.0, 20.0),
+                4.25,
+                180.0,
+                (73.25, 20.0),
+            ),
+            (
+                "inner edge",
+                (46.0, 24.25),
+                P5,
+                (46.0, 34.0),
+                9.75,
+                124.16,
+                (37.385, 29.436),
+            ),
+            (
+                "edge along the star",
+                P6,
+                P5,
+                (27.0, 27.0),
+                16.587,
+                29.85,
+                (34.354, 41.869),
+            ),
+            (
+                "outer edge",
+                (46.0, 15.75),
+                P6,
+                (46.0, 34.0),
+                18.25,
+                120.49,
+                (30.155, 24.944),
+            ),
+            (
+                "Star: upper right edge",
+                (48.0, 32.0),
+                (64.0, 48.0),
+                (69.0, 27.0),
+                21.587,
+                63.22,
+                (53.736, 42.264),
+            ),
+            (
+                "centre arc",
+                (46.0, 20.0),
+                (46.0, 48.0),
+                (46.0, 34.0),
+                14.0,
+                180.0,
+                (32.0, 34.0),
+            ),
+        ];
+        let project = crate::from_json(include_str!(
+            "../../../assets/samples/Application mark.sketchanova"
+        ))
+        .unwrap()
+        .project;
+        assert_eq!(project.name, "Application mark");
+        let page = &project.pages[0];
+        assert_eq!((page.width_mm, page.height_mm), (96.0, 96.0));
+        let layers = page.layers();
+        let names: Vec<_> = layers.iter().map(|v| v.layer.name.as_str()).collect();
+        assert_eq!(names, ["Star", "Upper hook", "Lower hook", "Centre lines"]);
+        assert!(layers[3].locked);
+
+        let drawing = |p: Point| (p.x, 96.0 - p.y);
+        let near = |a: P, b: P, tolerance: f64| (a.0 - b.0).hypot(a.1 - b.1) <= tolerance;
+        // The lower hook is the upper hook turned by 180 degrees; so is each second star edge.
+        let turn = |p: P, turned: bool| if turned { (96.0 - p.0, 96.0 - p.1) } else { p };
+        let at = |center: Point, radius: f64, deg: f64| {
+            let t = deg.to_radians();
+            drawing(Point::new(
+                center.x + radius * t.cos(),
+                center.y + radius * t.sin(),
+            ))
+        };
+        let file = include_str!("../../../assets/brand/mark.svg");
+        let svg_text = svg(page, &SvgOptions::default());
+        let mut exported_ends = Vec::new();
+        for line in svg_text.lines() {
+            let attr = |name: &str| {
+                let rest = line.split_once(&format!(" {name}=\"")).unwrap().1;
+                rest.split_once('"').unwrap().0
+            };
+            let n = |s: &str| s.parse::<f64>().unwrap();
+            if line.starts_with("<line") {
+                exported_ends.push((n(attr("x1")), n(attr("y1"))));
+                exported_ends.push((n(attr("x2")), n(attr("y2"))));
+            } else if line.starts_with("<path") {
+                let d: Vec<_> = attr("d").split(' ').collect();
+                exported_ends.push((n(d[1]), n(d[2])));
+                exported_ends.push((n(d[d.len() - 2]), n(d[d.len() - 1])));
+            }
+        }
+        // 4 star arcs and 6 elements of each hook. Construction geometry stays out.
+        assert_eq!(exported_ends.len(), 2 * 16);
+
+        for v in &layers {
+            let sketch = &v.layer.sketch;
+            let construction = v.layer.name == "Centre lines";
+            let mut joints = std::collections::BTreeMap::new();
+            for e @ Element {
+                name, shape, style, ..
+            } in &sketch.elements
+            {
+                assert_eq!(style.construction, construction, "{name}");
+                let entity = sketch.resolve(e).unwrap();
+                let ids = shape.points();
+                let pos = |i: usize| drawing(sketch.point(ids[i]).unwrap().pos);
+                let (first, last) = match entity {
+                    Entity::Arc {
+                        center,
+                        radius,
+                        start_deg,
+                        sweep_deg,
+                    } => {
+                        let turned = name.starts_with("Lower")
+                            || name.ends_with("lower left edge")
+                            || name.ends_with("lower right edge");
+                        // The star has one row for its four edges: turn it by 90 degrees.
+                        let row = arcs.iter().find(|a| name.ends_with(a.0));
+                        if let Some(&(_, s, t, c, r, sweep, middle)) = row {
+                            let turned = turned && !name.starts_with("Star");
+                            assert!(near(pos(1), turn(s, turned), 1e-4), "{name} start");
+                            assert!(near(pos(2), turn(t, turned), 1e-4), "{name} end");
+                            assert!(near(drawing(center), turn(c, turned), 1e-4), "{name}");
+                            assert!((radius - r).abs() <= 1e-4, "{name} radius {radius}");
+                            assert!((sweep_deg - sweep).abs() < 0.01, "{name} {sweep_deg}");
+                            let mid = at(center, radius, start_deg + sweep_deg / 2.0);
+                            assert!(near(mid, turn(middle, turned), 1e-2), "{name} {mid:?}");
+                        } else {
+                            assert!(name.starts_with("Star"), "{name}");
+                            assert!((radius - 21.587).abs() <= 1e-4);
+                            assert!((sweep_deg - 63.22).abs() < 0.01, "{name} {sweep_deg}");
+                        }
+                        // The calculated ends meet the shared points.
+                        assert!(near(at(center, radius, start_deg), pos(1), 1e-6), "{name}");
+                        let end = at(center, radius, start_deg + sweep_deg);
+                        assert!(near(end, pos(2), 1e-6), "{name}");
+                        (1, 2)
+                    }
+                    Entity::Line { .. } => (0, 1),
+                    _ => continue,
+                };
+                for i in [first, last] {
+                    *joints.entry(ids[i]).or_insert(0) += 1;
+                    if !construction {
+                        let p = pos(i);
+                        let text = |v: f64| num((v * 1e4).round() / 1e4);
+                        let pair = format!("{} {}", text(p.0), text(p.1));
+                        assert!(file.contains(&pair), "{name}: {pair} is not in mark.svg");
+                        assert!(exported_ends.iter().any(|&q| near(p, q, 1e-5)), "{name}");
+                    }
+                }
+            }
+            if !construction {
+                // A closed contour: each shared point joins two elements.
+                assert!(joints.values().all(|&n| n == 2), "{}", v.layer.name);
+            }
+        }
+        let count = |i: usize| layers[i].layer.sketch.elements.len();
+        assert_eq!([count(0), count(1), count(2), count(3)], [4, 6, 6, 7]);
+    }
 }

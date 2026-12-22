@@ -32,6 +32,9 @@ use theme::DARK as T;
 
 const PREFS_KEY: &str = "ribbon";
 const INTERFACE_SIZE_KEY: &str = "interface_size";
+/// The two embedded samples. Their files are the only source (spec 018, FR-021).
+const FLANGE_SAMPLE: &str = include_str!("../../../assets/samples/Flange 01.sketchanova");
+const MARK_SAMPLE: &str = include_str!("../../../assets/samples/Application mark.sketchanova");
 
 /// Camera and grid settings of one project tab.
 pub struct View {
@@ -434,11 +437,7 @@ impl SketchApp {
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
         Self {
-            tabs: vec![
-                Tab::new(Project::sample("Mounting plate")),
-                Tab::new(Project::sample("Logo study")),
-                Tab::new(Project::showcase("Structure sample")),
-            ],
+            tabs: start_tabs([FLANGE_SAMPLE, MARK_SAMPLE]),
             active: 0,
             ribbon: ribbon::RibbonState::from_prefs(prefs),
             interface_size,
@@ -1525,6 +1524,21 @@ fn card(
         .rect
 }
 
+/// The start projects (spec 018, FR-022): each build opens them until the first public release.
+/// An embedded sample that cannot open is left out.
+fn start_tabs(samples: [&str; 2]) -> Vec<Tab> {
+    samples
+        .iter()
+        .filter_map(|text| sketchanova_io::from_json(text).ok())
+        .map(|opened| opened.project)
+        .chain([
+            Project::sample("Mounting plate"),
+            Project::showcase("Structure sample"),
+        ])
+        .map(Tab::new)
+        .collect()
+}
+
 /// A section of a side panel: a separator, 16 points of space and a small heading.
 pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Separator::default().spacing(16.0));
@@ -1541,10 +1555,63 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 #[cfg(test)]
 mod tests {
 
+    /// An app with Mounting plate in the first two tabs, for the tests that need that content.
+    fn plate_app(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> SketchApp {
+        let mut app = SketchApp::new(ctx, storage);
+        app.tabs = vec![
+            Tab::new(Project::sample("Mounting plate")),
+            Tab::new(Project::sample("Logo study")),
+            Tab::new(Project::showcase("Structure sample")),
+        ];
+        app
+    }
+
+    #[test]
+    fn the_start_opens_the_samples_as_unchanged_projects_without_a_path() {
+        let app = SketchApp::new(&egui::Context::default(), None);
+        let names: Vec<_> = app.tabs.iter().map(|t| t.project.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Flange 01",
+                "Application mark",
+                "Mounting plate",
+                "Structure sample"
+            ]
+        );
+        assert_eq!(app.active, 0);
+        assert!(app.tabs.iter().all(|t| t.path.is_none() && !t.changed()));
+        let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples");
+        for (tab, file) in app.tabs.iter().zip(["Flange 01", "Application mark"]) {
+            let path = samples.join(format!("{file}.sketchanova"));
+            assert_eq!(tab.project, sketchanova_io::open(&path).unwrap().project);
+        }
+    }
+
+    #[test]
+    fn an_invalid_sample_leaves_the_other_tabs() {
+        let names = |samples| {
+            start_tabs(samples)
+                .into_iter()
+                .map(|t| t.project.name)
+                .collect::<Vec<_>>()
+        };
+        let rest = ["Mounting plate", "Structure sample"];
+        assert_eq!(
+            names(["{", MARK_SAMPLE]),
+            [&["Application mark"][..], &rest].concat()
+        );
+        assert_eq!(
+            names([FLANGE_SAMPLE, ""]),
+            [&["Flange 01"][..], &rest].concat()
+        );
+        assert_eq!(names(["", "{}"]), rest);
+    }
+
     #[test]
     fn layer_selection_belongs_to_the_current_page_and_tab() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let outline = layer_id(&app.tabs[0], 0, "Outline");
         assert_eq!(outline, layer_id(&app.tabs[1], 0, "Outline"));
         app.tabs[0].selected_layers.insert(outline);
@@ -1566,7 +1633,7 @@ mod tests {
     #[test]
     fn disclosure_belongs_to_the_open_tab() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let outline = layer_id(&app.tabs[0], 0, "Outline");
         assert_eq!(outline, layer_id(&app.tabs[1], 0, "Outline"));
         assert!(app.tabs.iter().all(|tab| tab.expanded_layers.is_empty()));
@@ -1602,7 +1669,7 @@ mod tests {
     #[test]
     fn line_placement_only_adds_elements_to_the_active_sketch() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let target = layer_id(&app.tabs[0], 0, "Outline");
         let holes = layer_id(&app.tabs[0], 0, "Holes");
         let order = |tab: &Tab| {
@@ -1660,7 +1727,7 @@ mod tests {
     }
 
     fn line_on_reference(ctx: &egui::Context) -> SketchApp {
-        let mut app = SketchApp::new(ctx, None);
+        let mut app = plate_app(ctx, None);
         app.activate_project(2);
         let tab = &mut app.tabs[2];
         let layer = layer_id(tab, 0, "Centre lines");
@@ -1740,7 +1807,7 @@ mod tests {
     #[test]
     fn search_enter_obeys_access_and_escape_reaches_search_before_line() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let target = app.line_target().unwrap();
         let layer = app.tabs[0].project.pages[0]
             .layer_mut(target.layer_id)
@@ -2090,7 +2157,7 @@ mod tests {
     #[test]
     fn cursor_follows_tool_changes_without_pointer_motion() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let pos = egui::pos2(640.0, 400.0);
         app_frame(&mut app, &ctx, None);
         frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
@@ -2179,7 +2246,7 @@ mod tests {
     #[test]
     fn controls_and_missing_hover_keep_the_system_cursor() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
         app.ribbon.start_command(LINE);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
@@ -2237,7 +2304,7 @@ mod tests {
     #[test]
     fn cursor_requires_approval_to_start_line_on_a_hidden_layer() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let target = app.line_target().unwrap();
         let layer = app.tabs[0].project.pages[0]
             .layer_mut(target.layer_id)
@@ -2269,7 +2336,7 @@ mod tests {
     #[test]
     fn snap_centre_under_a_card_leaves_the_system_pointer_visible() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
         let card = egui::pos2(70.0, 270.0);
         let gap = egui::pos2(290.0, 270.0);
@@ -2298,7 +2365,7 @@ mod tests {
     #[test]
     fn escape_dismisses_show_without_a_visibility_change() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let target = app.line_target().unwrap();
         app.tabs[0].project.pages[0]
             .layer_mut(target.layer_id)
@@ -2317,7 +2384,7 @@ mod tests {
 
     #[test]
     fn show_requires_the_original_target_and_can_be_cancelled() {
-        let mut app = SketchApp::new(&egui::Context::default(), None);
+        let mut app = plate_app(&egui::Context::default(), None);
         let target = app.line_target().unwrap();
         let layer = app.tabs[0].project.pages[0]
             .layer_mut(target.layer_id)
@@ -2421,7 +2488,7 @@ mod tests {
 
     #[test]
     fn line_preserves_selection_and_changes_the_project_only_on_commit() {
-        let mut app = SketchApp::new(&egui::Context::default(), None);
+        let mut app = plate_app(&egui::Context::default(), None);
         let layer = app.tabs[0].active_layer().unwrap();
         let element = app.tabs[0].project.pages[0]
             .layer(layer)
@@ -2849,7 +2916,7 @@ mod tests {
     #[test]
     fn layer_drag_clears_on_page_switch_and_escape_beats_active_line() {
         let ctx = egui::Context::default();
-        let mut app = SketchApp::new(&ctx, None);
+        let mut app = plate_app(&ctx, None);
         let page_id = app.tabs[0].project.pages[0].id;
         let outline = layer_id(&app.tabs[0], 0, "Outline");
         app.tabs[0].layer_drag = Some(layers::LayerDrag {
@@ -2912,7 +2979,7 @@ mod tests {
 
     /// An app with a control point drag in tab 0. The page has one change that the drag made.
     fn app_with_control_drag(ctx: &egui::Context) -> (SketchApp, sketchanova_doc::Page) {
-        let mut app = SketchApp::new(ctx, None);
+        let mut app = plate_app(ctx, None);
         let tab = &mut app.tabs[0];
         let before = tab.project.pages[0].clone();
         let layer = tab.active_layer().unwrap();

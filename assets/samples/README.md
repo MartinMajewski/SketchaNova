@@ -1,7 +1,8 @@
 # Flange 01
 
-Open [Flange 01.sketchcraft](Flange%2001.sketchcraft) with **Project → Open**.
-Use this editable project for SketchCraft plans, previews, reviews and tests.
+SketchaNova contains this sample and opens it at the start, in the first tab.
+The file is [Flange 01.sketchanova](Flange%2001.sketchanova).
+Use this editable project for SketchaNova plans, previews, reviews and tests.
 The geometry follows the Corporate Design 01.4 tree study in the Second Brain.
 The sample illustrates the interface. It has no production tolerances or material specification.
 
@@ -13,9 +14,10 @@ The sample illustrates the interface. It has no production tolerances or materia
 4. Activate **Profile**. Select **Outer edge**.
 5. Compare the tree, sheet, selection, diameter and Properties with the baseline.
 
-![SketchCraft 014 with the selected outer edge](flange-01-baseline.png)
+![SketchaNova 018 with the selected outer edge](flange-01-baseline.png)
 
-The baseline uses the interface from specification 014. A temporary capture tool opened the file and set the view.
+The baseline uses the interface from specification 018. A temporary capture tool set the view.
+The [baseline of specification 014](../../specs/014-element-class-colours/flange-01-baseline.png) shows the earlier interface.
 The project file stores the geometry and layer states. The application controls selection and expansion.
 
 ## Expected results
@@ -27,3 +29,14 @@ The project file stores the geometry and layer states. The application controls 
 - Check selection on the sheet and in the tree. Check visibility, lock, disclosure, drag and keyboard actions separately.
 - For file tests, save a temporary copy and reopen it. Compare the project data, including the shared centre and construction flags.
 - Use additional samples for other shapes, projections, deeper groups and multiple pages. Keep the reference file unchanged during tests.
+
+# Application mark
+
+The file [Application mark.sketchanova](Application%20mark.sketchanova) contains the application mark as an editable drawing.
+SketchaNova opens it at the start, in the second tab.
+[LICENSE-BRAND](../../LICENSE-BRAND) gives the terms for this sample.
+
+- The Mark page measures 96 × 96 mm. One unit of the drawing is 1 mm.
+- The group Mark contains the closed contours of the star, the upper hook and the lower hook.
+- The locked layer Centre lines contains construction geometry.
+- The [contract of the mark](../../specs/018-sketchanova-name-and-mark/contracts/mark.md) gives the geometry.
