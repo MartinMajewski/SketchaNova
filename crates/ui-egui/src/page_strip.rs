@@ -128,11 +128,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
 
 /// A setting with an icon and a label that is on or off.
 fn toggle(ui: &mut egui::Ui, on: &mut bool, role: Role, label: &str) -> egui::Response {
-    let mut atoms = egui::Atoms::new(label);
-    if let Some(icon) = role.atom(ui, None) {
-        atoms.push_left(icon);
-    }
-    let response = ui.toggle_value(on, atoms);
+    let response = ui.toggle_value(on, (role.atom(ui, None), label));
     crate::theme::decorate(ui, &response, *on);
     response
 }

@@ -1903,9 +1903,9 @@ mod tests {
                             "{full} is small at {size:?}, {workspace} {tab}"
                         );
                         assert!(
-                            screen.x_range().contains(a.left())
-                                && screen.x_range().contains(a.right()),
-                            "{a} is outside {size:?}"
+                            screen.x_range().contains(full.left())
+                                && screen.x_range().contains(full.right()),
+                            "{full} is outside {size:?}"
                         );
                         // A scroll area cuts the part that is not visible.
                         for (_, b) in &layer[i + 1..] {
@@ -2041,10 +2041,21 @@ mod tests {
         assert_eq!(badges.count(), usize::from(tool == Some(LINE)));
         if tool == Some("Project") {
             let icon = catalogue::CATALOGUE[0].find("Project").unwrap().icon;
+            let icon = scene_tree_icons::texture(ctx, icon, scene_tree_icons::SIZE)
+                .unwrap()
+                .id();
             let centre = centre.unwrap();
-            assert_eq!(output.shapes.iter().filter(|shape| {
-                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == icon && text.pos.distance(centre) < 40.0)
-            }).count(), 1);
+            assert_eq!(
+                output
+                    .shapes
+                    .iter()
+                    .filter(|shape| {
+                        matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == icon
+                    && mesh.calc_bounds().center().distance(centre) < 40.0)
+                    })
+                    .count(),
+                1
+            );
         }
     }
 

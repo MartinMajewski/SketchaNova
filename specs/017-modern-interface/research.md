@@ -51,6 +51,8 @@ The width of the Sketch tab in points:
 
 **Rejected**: Keep the current rule. Then the default window shows icons only.
 
+**Correction during the implementation**: An icon button has 44 points, not 40, and the gap is 8 points, not 6. At 960 points, Draw shows its icons, and the other four categories become one button each.
+
 At 960 points, the two alternatives are the same. Two or three categories at the right become one button each, one more than today.
 
 ## R5. Categories and pins
@@ -76,6 +78,8 @@ The letters in the DXF and DWG icons must be lines. The rasterizer has no fonts.
 ## R7. Icons in the catalogue
 
 **Decision**: Each command keeps its field `icon`, but the value becomes the name of the drawing. A test makes sure that each name exists and that no name occurs two times in a workspace.
+
+**Change during the implementation**: The field contains the SVG itself through the macro `icon!`. Thus the compiler finds a missing file, and a table of names is not necessary. A test compares each command with `contracts/icons.md`.
 
 **Rationale**: The label match in `Role::for_command` would grow from 12 to 83 rows, far from the command. With the field, one row contains all data of a command. `Role` stays for the panels.
 

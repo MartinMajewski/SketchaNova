@@ -32,10 +32,10 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 - [x] T015 Change the categories in `catalogue.rs`, its contract and the notes in specifications 002 and 014 (FR-024 to FR-026)
 - [x] T016 Move the saved pins in `ribbon.rs` (FR-027, R5)
 - [x] T017 [P] Add the Phosphor files and the drawings, `LICENSE-BRAND`, `NOTICE` and `ATTRIBUTION.md` (FR-014, FR-016)
-- [ ] T018 Show the contact sheet to the user
-- [ ] T019 Put the icon names into `catalogue.rs` and the icon table into `scene_tree_icons.rs` (FR-013, R7)
-- [ ] T020 Use the class colours in the ribbon, the menus and the search (FR-021 to FR-023, FR-028)
-- [ ] T021 Use the drawn arrows, pins and strip icons (FR-015)
+- [x] T018 Show the contact sheet to the user
+- [x] T019 Put the icon names into `catalogue.rs` and the icon table into `scene_tree_icons.rs` (FR-013, R7)
+- [x] T020 Use the class colours in the ribbon, the menus and the search (FR-021 to FR-023, FR-028)
+- [x] T021 Use the drawn arrows, pins and strip icons (FR-015)
 
 ## Phase 5: Story 4, change the interface size (P3)
 

@@ -403,9 +403,7 @@ fn row_label(
         Role::Layer => T.layer_icon,
         _ => T.geometry_icon,
     };
-    if let Some(icon) = role.atom(ui, tint.or(Some(class))) {
-        atoms.push_left(icon);
-    }
+    atoms.push_left(role.atom(ui, tint.or(Some(class))));
     egui::WidgetAtom::new(atoms)
         .sense(egui::Sense::empty())
         .show(ui)

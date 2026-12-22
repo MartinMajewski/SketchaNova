@@ -104,7 +104,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 83 comm
 | Workspace Sketching | Phosphor `compass-tool` |
 | Workspace Exporting | Phosphor `export` (current) |
 | Menus and lists | Phosphor `caret-down` |
-| Pin | Phosphor `push-pin`. A pinned command shows it in ice blue, an unpinned command in dim text. The tooltip names the action. |
+| Pin | Phosphor `push-pin-fill` in ice blue for a pinned command, Phosphor `push-pin` in dim text for other commands. The tooltip names the action. |
 | Command search | Phosphor `magnifying-glass` |
 | Zoom out, Zoom in, Fit | Phosphor `minus`, Phosphor `plus`, Phosphor `frame-corners` |
 | Grid, Snap to grid, Snap to points | Phosphor `grid-four`, Phosphor `magnet-straight`, Phosphor `magnet` |
