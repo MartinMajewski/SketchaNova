@@ -1,12 +1,14 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
-use crate::controls::{checkbox, colour, main_button, number, text};
+use crate::controls::{
+    checkbox, colour, line_width, main_button, mixed_colour, number, text, tri_checkbox,
+};
 use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
 use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
-use sketchanova_doc::{ElementRef, Page};
+use sketchanova_doc::{ElementRef, Page, Style};
 use sketchanova_geom::{Point, Unit};
 use sketchanova_sketch::{Entity, Id, Ids, Ref, Shape, SketchError};
 
@@ -266,13 +268,16 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
 const FILL: sketchanova_doc::Rgba = [50, 139, 211, 64];
 
 fn fill_controls(ui: &mut egui::Ui, fill: &mut Option<sketchanova_doc::Rgba>) {
-    let mut on = fill.is_some();
-    if checkbox(ui, &mut on, "").changed() {
-        *fill = on.then_some(FILL);
-    }
-    if let Some(fill) = fill {
-        colour(ui, fill);
-    }
+    // One cell of the grid, so that the colour stays beside the checkbox.
+    ui.horizontal(|ui| {
+        let mut on = fill.is_some();
+        if checkbox(ui, &mut on, "").changed() {
+            *fill = on.then_some(FILL);
+        }
+        if let Some(fill) = fill {
+            colour(ui, fill);
+        }
+    });
 }
 
 /// The fill of a circle or a polygon belongs to its profile (spec 019, FR-029). The first fill
@@ -323,6 +328,80 @@ fn element_fill(
     Ok(())
 }
 
+/// The fill of a profile, and Stroke and Construction of all its elements (spec 019, FR-044). The
+/// controls show the first element, or the mixed state.
+fn appearance(
+    ui: &mut egui::Ui,
+    sketch: &mut sketchanova_doc::Sketch,
+    profile: &sketchanova_doc::Element,
+) {
+    let members: Vec<_> = profile
+        .members()
+        .iter()
+        .filter_map(|&id| sketch.element(id))
+        .collect();
+    let Some(first) = members.first().map(|e| e.style.clone()) else {
+        return;
+    };
+    let other = |differs: &dyn Fn(&Style) -> bool| {
+        let mut styles = members.iter().map(|e| &e.style);
+        styles.find(|s| differs(s)).cloned()
+    };
+    let colour = other(&|s| s.stroke != first.stroke).map(|s| s.stroke);
+    let width = other(&|s| s.stroke_mm != first.stroke_mm).is_some();
+    let construction = other(&|s| s.construction != first.construction).is_some();
+    let locked = members.iter().any(|e| sketch.is_locked(e));
+    let mut new = first;
+    let mut changed = [false; 3];
+    let mut fill = match profile.shape {
+        Shape::Profile { fill, .. } => fill,
+        _ => None,
+    };
+    Grid::new("profile_style")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            row(ui, "Fill", |ui| fill_controls(ui, &mut fill));
+            row(ui, "Stroke", |ui| {
+                ui.add_enabled_ui(!locked, |ui| {
+                    ui.horizontal(|ui| {
+                        changed[0] = mixed_colour(ui, &mut new.stroke, colour).changed();
+                        changed[1] = line_width(ui, &mut new.stroke_mm, width).changed();
+                    });
+                });
+            });
+            row(ui, "Construction", |ui| {
+                ui.add_enabled_ui(!locked, |ui| {
+                    let state = &mut new.construction;
+                    changed[2] = tri_checkbox(ui, state, construction, "").changed();
+                });
+            });
+        });
+    if let Some(Shape::Profile { fill: f, .. }) =
+        sketch.element_mut(profile.id).map(|p| &mut p.shape)
+    {
+        *f = fill;
+    }
+    if locked && !profile.locked {
+        let text = "An element of the profile is locked, so its line cannot change.";
+        ui.label(RichText::new(text).color(T.text_dim));
+    }
+    if changed.contains(&true) {
+        // The controls are disabled if an element is locked, so this has no other refusal.
+        let _ = sketch.set_profile_style(profile.id, |style| {
+            if changed[0] {
+                style.stroke = new.stroke;
+            }
+            if changed[1] {
+                style.stroke_mm = new.stroke_mm;
+            }
+            if changed[2] {
+                style.construction = new.construction;
+            }
+        });
+    }
+}
+
 /// The panel of a selected profile (spec 019, contract commands.md).
 fn profile(
     ui: &mut egui::Ui,
@@ -346,19 +425,17 @@ fn profile(
                 text(ui, &mut el.name);
             });
         });
-        let Shape::Profile { elements, fill } = &mut el.shape else {
-            return;
-        };
         ui.add_space(8.0);
         grid("profile").show(ui, |ui| {
-            row(ui, "Fill", |ui| fill_controls(ui, fill));
             row(ui, "State", |ui| {
                 ui.label(if closed { "Closed" } else { "Open" });
             });
             row(ui, "Elements", |ui| {
-                ui.label(elements.len().to_string());
+                ui.label(e.members().len().to_string());
             });
         });
+        heading(ui, "Appearance");
+        appearance(ui, sketch, e);
     });
     if !closed {
         ui.add_space(4.0);
@@ -499,36 +576,31 @@ fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, uni
             });
 
         heading(ui, "Appearance");
-        if matches!(e.shape, Shape::Circle { .. } | Shape::Polygon { .. }) && e.link.is_none() {
-            Grid::new("fill")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
+        let area = matches!(e.shape, Shape::Circle { .. } | Shape::Polygon { .. });
+        let mut style = e.style.clone();
+        Grid::new("style")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                if area && e.link.is_none() {
                     row(ui, "Fill", |ui| {
                         if let Err(e) = element_fill(ui, sketch, ids, e.id) {
                             ask = Ask::Refused(e.to_string());
                         }
                     });
-                });
-        }
-        if let Some(el) = sketch.element_mut(e.id) {
-            let style = &mut el.style;
-            Grid::new("style")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    row(ui, "Stroke", |ui| {
+                }
+                row(ui, "Stroke", |ui| {
+                    ui.horizontal(|ui| {
                         colour(ui, &mut style.stroke);
-                        let stroke_width = DragValue::new(&mut style.stroke_mm)
-                            .speed(0.01)
-                            .range(0.0..=20.0)
-                            .suffix(" mm");
-                        number(ui, stroke_width);
-                    });
-                    row(ui, "Construction", |ui| {
-                        checkbox(ui, &mut style.construction, "");
+                        line_width(ui, &mut style.stroke_mm, false);
                     });
                 });
+                row(ui, "Construction", |ui| {
+                    checkbox(ui, &mut style.construction, "");
+                });
+            });
+        if let Some(el) = sketch.element_mut(e.id) {
+            el.style = style;
         }
     });
 
@@ -770,5 +842,62 @@ mod tests {
                     && t.galley.job.sections[0].format.font_id.family == display_family
                     && t.galley.job.sections[0].format.color == T.candidate
         )));
+    }
+
+    /// Spec 019, FR-044: the mixed state shows, and a click on the dash switches all on.
+    #[test]
+    fn a_profile_shows_and_changes_the_style_of_its_elements() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
+        let layer = tab.project.pages[0].layers()[0].layer.id;
+        let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
+        let edges = pages[0].layer(layer).unwrap().sketch.rows();
+        let id = pages[0].create_profile(ids, layer, &edges).unwrap();
+        tab.selection = vec![ElementRef { layer, element: id }];
+        let styles = |tab: &Tab| -> Vec<Style> {
+            let sketch = &tab.project.pages[0].layer(layer).unwrap().sketch;
+            let all = edges.iter().map(|&e| sketch.element(e).unwrap());
+            all.map(|e| e.style.clone()).collect()
+        };
+        let mixed = |out: &egui::FullOutput| {
+            let mut texts = out.shapes.iter();
+            texts.any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Mixed"))
+        };
+        assert!(!mixed(&props_frame(&ctx, vec![], &mut tab, None)));
+
+        let sketch = &mut tab.project.pages[0].layer_mut(layer).unwrap().sketch;
+        let one = &mut sketch.element_mut(edges[1]).unwrap().style;
+        (one.stroke_mm, one.construction) = (1.0, true);
+        props_frame(&ctx, vec![], &mut tab, None);
+        let before = styles(&tab);
+        let out = props_frame(&ctx, vec![], &mut tab, None);
+        assert!(mixed(&out));
+        assert_eq!(styles(&tab), before, "a look changes nothing");
+
+        // The square with the dash is the only checked box: the profile has no fill.
+        let square = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == T.selection_edge => Some(r.rect.center()),
+            _ => None,
+        });
+        let pos = square.unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            props_frame(&ctx, events, &mut tab, None);
+        }
+        let after = styles(&tab);
+        assert!(after.iter().all(|s| s.construction));
+        let widths = |all: &[Style]| all.iter().map(|s| s.stroke_mm).collect::<Vec<_>>();
+        assert_eq!(widths(&after), widths(&before), "only one setting changes");
     }
 }

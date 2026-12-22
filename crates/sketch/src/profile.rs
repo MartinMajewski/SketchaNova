@@ -1,6 +1,6 @@
 //! Profiles: elements that together describe an area (spec 019, FR-012 to FR-026). A profile
 //! holds only element ids. The loops and the closed state follow from the common end points.
-use crate::{Element, Entity, Id, Ids, SAME_MM, Shape, Sketch, SketchError};
+use crate::{Element, Entity, Id, Ids, SAME_MM, Shape, Sketch, SketchError, Style};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -482,6 +482,22 @@ impl Sketch {
         Ok(())
     }
 
+    /// Changes the style of all elements of a profile (FR-044). A locked element refuses it.
+    pub fn set_profile_style(
+        &mut self,
+        profile: Id,
+        change: impl Fn(&mut Style),
+    ) -> Result<(), SketchError> {
+        let members = self.members_for_edit(profile)?;
+        self.editable(&members)?;
+        for e in &mut self.elements {
+            if members.contains(&e.id) {
+                change(&mut e.style);
+            }
+        }
+        Ok(())
+    }
+
     fn members_for_edit(&self, profile: Id) -> Result<Vec<Id>, SketchError> {
         self.editable(&[profile])?
             .first()
@@ -819,5 +835,30 @@ mod tests {
         let (profile, _) = s.create_profile(&mut ids, &folded).unwrap();
         assert!(s.rings(get(&s, profile), 96).is_none());
         assert!(s.open_ends(get(&s, profile)).is_empty());
+    }
+
+    #[test]
+    fn a_style_change_reaches_all_elements_and_only_one_setting() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        let other = s.add_line(&mut ids, p(50.0, 0.0), p(60.0, 0.0)).unwrap();
+        s.element_mut(edges[0]).unwrap().style.stroke = [1, 2, 3, 255];
+        let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
+        s.set_profile_style(profile, |style| style.stroke_mm = 2.0)
+            .unwrap();
+        assert!(edges.iter().all(|&e| get(&s, e).style.stroke_mm == 2.0));
+        assert_eq!(get(&s, edges[0]).style.stroke, [1, 2, 3, 255]);
+        assert_eq!(get(&s, other).style, Style::default());
+        s.element_mut(edges[1]).unwrap().locked = true;
+        let before = s.clone();
+        assert!(
+            s.set_profile_style(profile, |s| s.construction = true)
+                .is_err()
+        );
+        assert!(
+            s.set_profile_style(other, |s| s.construction = true)
+                .is_err()
+        );
+        assert_eq!(s, before);
     }
 }

@@ -90,6 +90,8 @@ T018 to T025 are one commit, because the fill changes its owner.
 - [x] T032 [US3] Mark the open ends of a selected profile in `crates/ui-egui/src/canvas.rs`
 - [x] T033 [US4] Update `docs/architecture.md` and the contracts of specifications 004, 011 and 016. Run the checks, the quickstart and an independent code review
 
+- [x] T038 [US3] Add Stroke and Construction to the panel of a profile, with the mixed state (FR-044), in `crates/sketch/src/profile.rs`, `crates/ui-egui/src/controls.rs` and `crates/ui-egui/src/properties.rs`
+
 **Stop point 2**: The user tests stage 2.
 
 ---

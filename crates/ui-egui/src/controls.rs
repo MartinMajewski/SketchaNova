@@ -5,8 +5,16 @@ use egui::{Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 /// The side of the checkbox square, in points.
 const BOX: f32 = 18.0;
 
+/// The tooltip of a control whose elements have different values (spec 019, FR-044).
+const MIXED_TIP: &str = "The elements have different values. A change applies to all.";
+
 /// A checkbox. The label and the space between belong to the hit area.
 pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    tri_checkbox(ui, checked, false, label)
+}
+
+/// A checkbox with a dash if `mixed`. A click on a mixed checkbox switches it on.
+pub(crate) fn tri_checkbox(ui: &mut Ui, checked: &mut bool, mixed: bool, label: &str) -> Response {
     let gap = if label.is_empty() { 0.0 } else { 8.0 };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, T.text);
@@ -14,17 +22,19 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     let width = (BOX + gap + text.size().x).max(height);
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response.clicked() {
-        *checked = !*checked;
+        *checked = mixed || !*checked;
         response.mark_changed();
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *checked, label)
+        // The accessibility data has no third state, so the name tells it.
+        let name = if mixed { "Mixed" } else { label };
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *checked, name)
     });
     let square = egui::Rect::from_min_size(
         egui::pos2(rect.left(), rect.center().y - BOX / 2.0),
         vec2(BOX, BOX),
     );
-    let (fill, edge) = match (*checked, response.hovered()) {
+    let (fill, edge) = match (*checked || mixed, response.hovered()) {
         (true, false) => (T.selection_edge, T.selection_edge),
         (true, true) => (T.reference_edge, T.reference_edge),
         (false, false) => (T.chrome, T.border_control),
@@ -32,7 +42,14 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     };
     let painter = ui.painter();
     painter.rect(square, 4, fill, Stroke::new(1.5, edge), StrokeKind::Inside);
-    if *checked {
+    if mixed {
+        let dash = [square.left() + 4.5, square.right() - 4.5];
+        painter.hline(
+            dash[0]..=dash[1],
+            square.center().y,
+            Stroke::new(2.0, T.chrome),
+        );
+    } else if *checked {
         let at = |x: f32, y: f32| square.min + vec2(x, y);
         let mark = vec![at(4.5, 9.5), at(7.5, 12.5), at(13.5, 6.0)];
         painter.line(mark, Stroke::new(2.0, T.chrome));
@@ -42,6 +59,9 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     let mut focus = response.clone();
     focus.rect = square;
     decorate(ui, &focus, false);
+    if mixed {
+        response = response.on_hover_text(MIXED_TIP);
+    }
     response
 }
 
@@ -53,6 +73,37 @@ pub(crate) fn colour(ui: &mut Ui, value: &mut [u8; 4]) -> Response {
         .rect_stroke(response.rect, 6, edge, StrokeKind::Inside);
     decorate(ui, &response, false);
     response
+}
+
+/// A colour field. `other`: a second colour of the elements, shown in the right half.
+pub(crate) fn mixed_colour(ui: &mut Ui, value: &mut [u8; 4], other: Option<[u8; 4]>) -> Response {
+    let response = colour(ui, value);
+    let Some([r, g, b, a]) = other else {
+        return response;
+    };
+    let mut half = response.rect.shrink(1.0);
+    half.min.x = half.center().x;
+    let corners = egui::CornerRadius {
+        ne: 5,
+        se: 5,
+        ..Default::default()
+    };
+    let color = Color32::from_rgba_unmultiplied(r, g, b, a);
+    ui.painter().rect_filled(half, corners, color);
+    let edge = Stroke::new(1.0, T.border_control);
+    ui.painter().vline(half.left(), half.y_range(), edge);
+    response.on_hover_text(MIXED_TIP)
+}
+
+/// The width of a line in mm, or "Mixed".
+pub(crate) fn line_width(ui: &mut Ui, value: &mut f32, mixed: bool) -> Response {
+    let field = egui::DragValue::new(value).speed(0.01).range(0.0..=20.0);
+    if mixed {
+        let field = field.custom_formatter(|_, _| "Mixed".to_owned());
+        number(ui, field).on_hover_text(MIXED_TIP)
+    } else {
+        number(ui, field.suffix(" mm"))
+    }
 }
 
 /// The one main action of a panel (FR-005).

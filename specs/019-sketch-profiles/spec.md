@@ -24,6 +24,7 @@ The user approved the proposed solution on 2026-12-22: a profile refers to the e
   1. Connections and arcs (Story 1).
   2. Profiles with the tree, the file format and the SVG export (Stories 2 to 6).
   3. Settings with the automatic creation (Story 7).
+- Q (2026-12-23): Must a profile have stroke and construction settings? → A: Yes. A change writes the value to all elements. If the elements have different values, the control itself shows a mixed state.
 - Q: How must a connected arc react to a drag of one end? → A: The other end stays, and the arc keeps its sweep angle. The centre and the radius change.
 
 ### Independent review 2026-12-22
@@ -105,6 +106,7 @@ The maker adds an element to a profile, removes one, or removes the profile and 
 3. **Given** a selected open profile, **When** the canvas shows it, **Then** a mark shows each open end.
 4. **Given** a profile, **When** the user starts Dissolve Profile, **Then** the profile and its fill go away. All elements, connections and constraints stay.
 5. **Given** a closed profile, **When** the user adds a circle that is inside it, **Then** the circle is a hole.
+6. **Given** a profile whose elements have different line widths, **When** the user selects it, **Then** the width field shows "Mixed". **When** the user sets a width, **Then** all elements have this width and keep their own colours.
 
 ---
 
@@ -244,6 +246,7 @@ The maker opens **Settings** in the SketchaNova menu and switches on the automat
 - **FR-031**: The visibility control and the lock control of a profile row MUST change only the profile, not its elements. A hidden profile hides its fill and its elements. A locked profile locks its elements. A shared element MUST show if one of its profiles is visible, and MUST be locked if one of its profiles is locked.
 - **FR-032**: The canvas MUST draw a profile at its position in the drawing order: first the fill, then the lines of its elements. The canvas MUST draw a shared element one time, with its front visible profile. The grip of an element row inside a profile MUST be disabled with a tooltip. This changes specification 011, FR-008 and FR-013. A new profile gets the position of its front element.
 - **FR-042**: A click on the canvas inside a visible fill MUST select the profile if no element is at the pointer. If two or more fills are there, the front one applies. A locked profile does not apply. For a selected profile, the canvas MUST show the control points of all its elements.
+- **FR-044** (added by the user on 2026-12-23): The properties panel of a profile MUST have the settings Stroke (colour and width) and Construction. A change of one setting MUST write this value to all elements of the profile and MUST NOT change the other settings. The profile MUST NOT store an own value, so a later change of one element stays possible. If the elements have different values, each control MUST show a mixed state: a colour field with two of the colours, the text "Mixed" in the width field and a dash in the checkbox. A tooltip MUST explain it. A click on a mixed checkbox MUST switch the setting on for all elements. If one element is locked, the three settings MUST be disabled with the reason.
 - **FR-043**: Each new icon MUST obey specification 017, FR-014. `ATTRIBUTION.md`, `LICENSE-BRAND` and `NOTICE` MUST include the new icons. The user MUST approve the change of `LICENSE-BRAND`.
 
 Command table. "Elements" are lines, arcs, circles and polygons that are not projected.
@@ -307,7 +310,6 @@ Command table. "Elements" are lines, arcs, circles and polygons that are not pro
   - a drop of a control point on an end point as a Join
   - the area search for crossing lines, and Split
   - Offset and the boolean operations
-  - one line style for a full profile
   - the projection of a full profile as one object
   - DXF export
   - other settings than the setting of FR-040
