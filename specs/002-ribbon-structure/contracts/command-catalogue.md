@@ -2,7 +2,7 @@
 
 **Source of truth**: `crates/ui-egui/src/catalogue.rs` (research R-2). This table copies it. A change to one MUST change the other in the same commit (FR-033).
 
-**Status values**: `I` = Implemented (the command works). `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
+**Status values**: `I` = Implemented (the command works). The context menu shows an implemented action only if the full selection permits it (specification 019). `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
 
 ## Sketching › Sketch
 
@@ -32,7 +32,8 @@
 | Modify | — | **Fillet** | Tool | P | round | — |
 | Modify | — | Chamfer | Tool | P | bevel | — |
 | Modify | — | Split | Tool | L | break | line, arc, circle |
-| Modify | — | Join | Action | L | merge, weld | line, arc |
+| Modify | Profile | Join | Action | I | merge, weld, connect | line, arc |
+| Modify | Profile | Separate | Action | I | disconnect, unweld | line, arc |
 | Modify | Boolean | Union | Action | P | add, combine | polygon, circle |
 | Modify | Boolean | Subtract | Action | P | difference, minus | polygon, circle |
 | Modify | Boolean | Intersect | Action | P | common | polygon, circle |

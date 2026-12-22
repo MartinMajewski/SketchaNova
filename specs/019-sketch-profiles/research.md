@@ -73,8 +73,8 @@ The measurements come from temporary crates outside the repository on 2026-12-22
 
 ## R10. Icons
 
-- **Decision**: Five new drawings on the 256-unit grid: profile (for Create Profile and the tree row), add, remove, dissolve and separate. `join.svg` exists.
-- **Rationale**: These operations have no clear Phosphor Regular icon. Check this again with the Phosphor list before the drawing starts (specification 017, FR-014).
+- **Decision**: Separate uses Phosphor Regular `link-simple-horizontal-break`. Four new drawings on the 256-unit grid: profile (for Create Profile and the tree row), add, remove and dissolve. `join.svg` exists.
+- **Rationale**: The profile operations have no clear Phosphor Regular icon. Check this again with the Phosphor list before the drawing starts (specification 017, FR-014). `link-break` is in use for Remove Constraints.
 
 ## R11. Automatic creation
 

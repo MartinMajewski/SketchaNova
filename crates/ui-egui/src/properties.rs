@@ -40,7 +40,7 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// What the panel asks the application to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     Nothing,
     /// Remove the selected projection, after a confirmation (FR-067).
@@ -53,6 +53,8 @@ pub enum Ask {
     ExportSvg,
     /// Stop the active tool with no change.
     StopTool,
+    /// Tell the user why the sketch refused a value.
+    Refused(String),
 }
 
 /// The content of the Insert from Sketch tool (contracts/ui-changes.md, Properties panel;
@@ -192,7 +194,7 @@ pub fn show(
         return Ask::Nothing;
     }
     let unit = tab.project.unit;
-    let mut remove = false;
+    let mut ask = Ask::Nothing;
     egui::ScrollArea::vertical()
         .auto_shrink([false, true])
         .max_height(ui.available_height())
@@ -208,18 +210,14 @@ pub fn show(
             };
             match selection[..] {
                 [] => page_view(ui, page, &mut project.unit),
-                [r] => remove = element(ui, page, r, unit),
+                [r] => ask = element(ui, page, r, unit),
                 _ => {
                     heading(ui, "Selection");
                     ui.label(format!("{} elements selected", selection.len()));
                 }
             }
         });
-    if remove {
-        Ask::RemoveProjection
-    } else {
-        Ask::Nothing
-    }
+    ask
 }
 
 /// The page and project settings, shown when nothing is selected.
@@ -264,7 +262,7 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
 
 /// The settings of one element. Point fields move the shared point: all elements that use it
 /// change. Projected elements are read-only.
-fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> bool {
+fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask {
     let state = page.element(r).and_then(|(layer, e)| {
         let pr = layer
             .sketch
@@ -279,22 +277,24 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
         })
     });
     let Some(layer) = page.layer_mut(r.layer) else {
-        return false;
+        return Ask::Nothing;
     };
     let sketch = &mut layer.sketch;
     let Some(e) = sketch.element(r.element).cloned() else {
-        return false;
+        return Ask::Nothing;
     };
     let entity = sketch.resolve(&e);
     heading(ui, e.shape.kind());
-    let mut remove = false;
+    let mut ask = Ask::Nothing;
     if let Some(state) = state {
         ui.label(RichText::new(state).color(T.text_dim));
         let button = ui
             .button("Remove Projection")
             .on_hover_text("Remove the projected geometry and its constraints (Delete)");
         crate::theme::decorate(ui, &button, false);
-        remove = button.clicked();
+        if button.clicked() {
+            ask = Ask::RemoveProjection;
+        }
     }
     ui.scope(|ui| {
         if e.link.is_some() {
@@ -332,7 +332,9 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                         point(ui, label, &mut pos, unit);
                         if pos != before {
                             // A refused move leaves the point where it is.
-                            let _ = sketch.move_point(id, pos);
+                            if let Err(e) = sketch.move_point(id, pos) {
+                                ask = Ask::Refused(e.to_string());
+                            }
                         }
                     }
                 }
@@ -441,7 +443,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
             .small()
             .color(T.text_dim),
     );
-    remove
+    ask
 }
 
 #[cfg(test)]

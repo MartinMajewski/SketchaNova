@@ -63,7 +63,7 @@ The canvas, the picking, the page bounds and the SVG export get one common funct
 | `crates/ui-egui/src/canvas.rs`, `control.rs`, `layers.rs`, `properties.rs`, `project_tool.rs` | Fill, open ends, profile rows, profile settings, selection | 2 |
 | `crates/doc/src/showcase.rs` | The structure sample contains all six types. The Mounting plate does not change. | 2 |
 | `crates/ui-egui/src/settings.rs` (new), `menu_bar.rs`, `lib.rs` | The settings window and the automatic creation | 3 |
-| `assets/icons/`, `ATTRIBUTION.md`, `LICENSE-BRAND`, `NOTICE`, `THIRD-PARTY-LICENSES.txt` | Five new icons and the new crates | 1, 2 |
+| `assets/icons/`, `ATTRIBUTION.md`, `LICENSE-BRAND`, `NOTICE`, `THIRD-PARTY-LICENSES.txt` | Four new drawings, one Phosphor icon and the new crates | 1, 2 |
 | `docs/architecture.md`, contracts of specifications 002, 003, 004 and 016 | The changed rules, in the same commit as the code | 1 to 3 |
 
 ## Delivery sequence after approval

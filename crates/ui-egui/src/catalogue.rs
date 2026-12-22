@@ -260,6 +260,10 @@ const DRAW: Category = Category {
     ],
 };
 
+/// The labels of the actions that the application does (spec 019).
+pub const JOIN: &str = "Join";
+pub const SEPARATE: &str = "Separate";
+
 const MODIFY: Category = Category {
     name: "Modify",
     promoted: &["Trim", "Extend", "Offset", "Fillet"],
@@ -317,14 +321,25 @@ const MODIFY: Category = Category {
         .syn(&["break"])
         .on(ARCS),
         c(
-            "Join",
+            JOIN,
             icon!("commands/join"),
             A,
-            L,
-            "Connect elements into one path.",
+            I,
+            "Connect the ends of lines and arcs. Connected elements move together.",
         )
-        .syn(&["merge", "weld"])
-        .on(&["line", "arc"]),
+        .syn(&["merge", "weld", "connect"])
+        .on(&["line", "arc"])
+        .head("Profile"),
+        c(
+            SEPARATE,
+            icon!("phosphor/link-simple-horizontal-break"),
+            A,
+            I,
+            "Give the selected lines and arcs their own end points.",
+        )
+        .syn(&["disconnect", "unweld"])
+        .on(&["line", "arc"])
+        .head("Profile"),
         c(
             "Union",
             icon!("commands/union"),
@@ -1090,7 +1105,7 @@ mod tests {
                 count += 1;
             }
         }
-        assert_eq!(count, 83);
+        assert_eq!(count, 84);
     }
 
     #[test]

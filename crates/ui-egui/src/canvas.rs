@@ -1,8 +1,8 @@
 //! Centre: the sketch plane. Model space is millimetres with y up; the camera is `View`.
 //! Scroll pans, pinch or Cmd/Ctrl+scroll zooms, middle or right drag pans, click selects.
-use crate::catalogue::{Command, commands_for};
+use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
-use crate::line_tool::LineTool;
+use crate::line_tool::{LineTool, Spot};
 use crate::project_tool::{ProjectTool, State};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
@@ -281,7 +281,7 @@ pub struct Out {
     /// Enter finishes the Project tool.
     pub finish: bool,
     pub clip: Option<Clip>,
-    pub line_point: Option<Point>,
+    pub line_point: Option<Spot>,
     pub cancel_line: bool,
 }
 
@@ -666,7 +666,22 @@ pub fn show(
     } else {
         response.hover_pos()
     };
-    view.cursor_mm = drag_pos.or_else(|| screen.map(|screen| cursor_position(&cam, view, screen)));
+    // An end point has priority over the grid (spec 019, FR-002).
+    let snap = line
+        .filter(|_| view.snap_points)
+        .zip(screen)
+        .and_then(|(line, screen)| {
+            let tolerance = f64::from(6.0 / cam.zoom);
+            page.snap_end(cam.model_point(screen), tolerance, line.target.layer_id)
+        });
+    let spot = snap.map_or_else(
+        || screen.map(|screen| cursor_position(&cam, view, screen).into()),
+        |(at, end)| Some(Spot { at, end }),
+    );
+    view.cursor_mm = drag_pos.or(spot.map(|s| s.at));
+    if let Some((at, _)) = snap {
+        painter.circle_stroke(cam.to_screen(at), 7.0, Stroke::new(2.0, T.accent));
+    }
     if let Some(segment) = line.and_then(|line| line.preview(view.cursor_mm?)) {
         painter.line_segment(
             segment.map(|p| cam.to_screen(p)),
@@ -700,7 +715,7 @@ pub fn show(
         FontId::proportional(12.0),
         T.text_dim,
     );
-    let line_point = view.cursor_mm.filter(|_| place_line);
+    let line_point = spot.filter(|_| place_line);
     let display = hover.map(|hover| CursorDisplay {
         painter: painter.with_clip_rect(rect),
         bounds: rect.intersect(painter.clip_rect()),
@@ -750,7 +765,17 @@ fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>)
         });
     };
     ui.label(egui::RichText::new(kind).small().color(T.text_dim));
-    for cmd in commands_for(ribbon.ws(), kind) {
+    // A real action shows only if the full selection permits it (spec 019, contract commands.md).
+    let real = |c: &&Command| (c.kind, c.status) == (Kind::Action, Status::Implemented);
+    let placeholders = commands_for(ribbon.ws(), kind);
+    let commands: Vec<_> = ribbon
+        .ws()
+        .commands()
+        .map(|(_, _, c)| c)
+        .filter(|c| real(c) && ribbon.locked(c).is_none())
+        .chain(placeholders.into_iter().filter(|c| !real(c)))
+        .collect();
+    for cmd in commands {
         let row = ui.add(ribbon.command_row(ui, cmd));
         if row.on_hover_text(cmd.description).clicked() {
             ribbon.start_command(cmd.label);
@@ -769,6 +794,7 @@ fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>)
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use sketchanova_doc::Project;
 
     use crate::line_tool::{LINE, LineTarget};
     use egui::{Context, Event, Key, Modifiers, RawInput};
@@ -829,7 +855,7 @@ pub(crate) mod tests {
 
         fixture.press(canvas, PointerButton::Primary, false);
         let out = fixture.frame(vec![button(canvas, PointerButton::Primary, false)], false);
-        assert_eq!(out.line_point, fixture.tab.view.cursor_mm);
+        assert_eq!(out.line_point.map(|s| s.at), fixture.tab.view.cursor_mm);
         assert!(out.line_point.is_some());
         assert_eq!(
             fixture.line.preview(Point::default()),
@@ -867,6 +893,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_end_point_has_priority_over_the_grid() {
+        let mut fixture = CanvasTest::new(true);
+        let layer = fixture.line.target.layer_id;
+        let Project { pages, ids, .. } = &mut fixture.tab.project;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let end = Point::new(41.3, 57.2);
+        let line = sketch.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
+        let id = sketch.element(line).unwrap().shape.ends().unwrap()[1];
+        fixture.tab.view.snap_grid = true;
+        fixture.frame(Vec::new(), false);
+        let near = fixture.screen(41.3, 57.2) + vec2(4.0, -3.0);
+        for snap_points in [true, false] {
+            fixture.tab.view.snap_points = snap_points;
+            fixture.press(near, PointerButton::Primary, false);
+            let out = fixture.frame(vec![button(near, PointerButton::Primary, false)], false);
+            let spot = out.line_point.unwrap();
+            assert_eq!(spot.end, snap_points.then_some(id));
+            assert_eq!(spot.at == end, snap_points);
+            assert_eq!(fixture.tab.view.cursor_mm, Some(spot.at));
+        }
+    }
+
+    #[test]
     fn line_anchor_stays_at_the_preview_end_and_placement_point() {
         for snap in [false, true] {
             let mut fixture = CanvasTest::new(true);
@@ -878,7 +927,8 @@ pub(crate) mod tests {
             assert_eq!(
                 fixture
                     .frame(vec![button(pos, PointerButton::Primary, false)], false)
-                    .line_point,
+                    .line_point
+                    .map(|s| s.at),
                 point
             );
             assert_eq!(fixture.line_anchor, anchor);

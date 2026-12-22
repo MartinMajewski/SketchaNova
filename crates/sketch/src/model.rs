@@ -1,6 +1,7 @@
 //! The sketch model: ids, shared points, elements, constraints and projections
 //! (`specs/004-datamodel-and-file-operations/data-model.md`, L1).
-use crate::{Constraint, ConstraintKind, Entity, SketchError, check_refs};
+use crate::connect::SAME_LINE;
+use crate::{Constraint, ConstraintKind, Entity, LineEnd, SketchError, check_refs};
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -259,7 +260,7 @@ impl Sketch {
     }
 
     /// The shape rules (data-model.md, `Shape`).
-    fn check_shape(&self, shape: &Shape) -> Result<(), SketchError> {
+    pub(crate) fn check_shape(&self, shape: &Shape) -> Result<(), SketchError> {
         let points = shape.points();
         for (i, &id) in points.iter().enumerate() {
             match self.point(id) {
@@ -289,28 +290,49 @@ impl Sketch {
         Ok(id)
     }
 
-    /// Adds two free points and their line as one change.
-    pub fn add_line(&mut self, ids: &mut Ids, a: Point, b: Point) -> Result<Id, SketchError> {
-        finite(a)?;
-        finite(b)?;
-        if a == b {
+    /// Adds a line as one change. An end is a new point or a point of the sketch.
+    pub fn add_line(
+        &mut self,
+        ids: &mut Ids,
+        a: impl Into<LineEnd>,
+        b: impl Into<LineEnd>,
+    ) -> Result<Id, SketchError> {
+        let ends = [a.into(), b.into()];
+        let mut at = [Point::default(); 2];
+        for (end, at) in ends.iter().zip(&mut at) {
+            *at = match *end {
+                LineEnd::New(p) => p,
+                LineEnd::Shared(id) => self.point(id).ok_or(SketchError::NotFound(id))?.pos,
+            };
+            finite(*at)?;
+        }
+        if at[0] == at[1] {
             return Err(SketchError::BadValue(
                 "The line needs two different points.",
             ));
+        }
+        if let [LineEnd::Shared(a), LineEnd::Shared(b)] = ends
+            && self.line_between(a, b, None).is_some()
+        {
+            return Err(SAME_LINE);
         }
         ids.next.checked_add(3).ok_or(SketchError::BadValue(
             "The project has no space for three new IDs.",
         ))?;
 
-        let mut next = ids.clone();
-        let mut records = Self::default();
-        let a = records.add_point(&mut next, a)?;
-        let b = records.add_point(&mut next, b)?;
-        let line = records.add_element(&mut next, "Line", Shape::Line { a, b })?;
-        self.points.append(&mut records.points);
-        self.elements.append(&mut records.elements);
-        *ids = next;
-        Ok(line)
+        let (mut next, old_points) = (ids.clone(), self.points.len());
+        let mut end = |end| match end {
+            LineEnd::New(p) => self.add_point(&mut next, p),
+            LineEnd::Shared(id) => Ok(id),
+        };
+        let line = end(ends[0])
+            .and_then(|a| Ok((a, end(ends[1])?)))
+            .and_then(|(a, b)| self.add_element(&mut next, "Line", Shape::Line { a, b }));
+        match line {
+            Ok(_) => *ids = next,
+            Err(_) => self.points.truncate(old_points),
+        }
+        line
     }
 
     pub fn add_element(
@@ -346,20 +368,10 @@ impl Sketch {
         Ok(id)
     }
 
-    /// Moves a shared point: all elements that use it change. It does not obey the constraints
-    /// (the solver comes later). Projected points are refused.
+    /// Moves a shared point: all elements that use it change, and connected arcs follow
+    /// ([`Sketch::move_points`]). It does not obey the constraints (the solver comes later).
     pub fn move_point(&mut self, id: Id, pos: Point) -> Result<(), SketchError> {
-        finite(pos)?;
-        let p = self
-            .points
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or(SketchError::NotFound(id))?;
-        if p.link.is_some() {
-            return Err(SketchError::ReadOnly(id));
-        }
-        p.pos = pos;
-        Ok(())
+        self.move_points(&[(id, pos)])
     }
 
     /// Changes the shape of an element (radius, sides, rotation, or other points), with the shape

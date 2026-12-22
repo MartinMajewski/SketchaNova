@@ -24,7 +24,7 @@ All conditions use the full selection, not only its first element. A locked laye
 | Constraint (FR-006) | "The constraint "…" does not permit this connection." |
 | Locked (FR-008) | "The element "…" is locked." |
 
-Messages use the notice line of the canvas. No window opens.
+Messages use the notice text of the ribbon, as the other commands do. No window opens.
 
 ## Canvas
 

@@ -8,6 +8,8 @@
 
 **Input**: User description: "When a geometry is selected the control points/vertices it consists of should be shown on the sketch. A line consists of the start and end point which should be visible as contrast rich dots on the sketch. Same goes for all other shapes we will implement in the future (a circle might consist of a midpoint, an n-side polygon has n vertices and a midpoint, etc.). The mouse pointer should sense if it hovers over such a control point/vertex and change its pointer shape plus activate context sensitive actions, like grab to move (the shape/geometry follows this change in real time). This grab to move/transform is part of this feature. Other possible actions might be dropping a vertex on another shape's vertex triggers a joining action etc. (not to be implemented now - just for context)"
 
+**Changed by [specification 019](../019-sketch-profiles/spec.md)**, FR-009 to FR-011: if a change moves an end of an arc, the arc keeps its sweep angle and its other end. The centre and the radius follow. FR-019 of this specification stays in effect for the centre of an arc, and for an end of the arc itself if its opposite end is not connected.
+
 ## Clarifications
 
 ### Session 2026-12-17 (amendment after the implementation)

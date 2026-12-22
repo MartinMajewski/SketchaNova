@@ -6,6 +6,8 @@
 
 **Status**: Implemented on 2026-12-14
 
+**Changed by [specification 019](../019-sketch-profiles/spec.md)**, FR-002 and FR-003: with Snap points on, a click near an end point uses this end point again. It has priority over Snap grid. This changes FR-006, FR-009 and the assumptions about Snap points and geometry snap.
+
 **Input**: "a Line tool that creates geometry in the active sketch and uses the existing grid snap"
 
 ## User Scenarios & Testing

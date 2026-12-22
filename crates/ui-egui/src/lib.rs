@@ -342,6 +342,41 @@ fn remove_request(tab: &Tab, index: usize) -> Option<Modal> {
     })
 }
 
+/// The selected elements in the sequence of the selection, with their layer.
+fn selected_elements(tab: &Tab) -> Option<(Id, Vec<Id>)> {
+    let layer = tab.selection.first()?.layer;
+    let ids = tab.selection.iter().filter(|r| r.layer == layer);
+    Some((layer, ids.map(|r| r.element).collect()))
+}
+
+/// The actions that the selection does not permit, with the reason (spec 019, contract
+/// commands.md).
+fn refused_actions(tab: &Tab) -> Vec<(&'static str, &'static str)> {
+    let selected = selected_elements(tab);
+    let sketch = selected.as_ref().and_then(|(layer, ids)| {
+        let page = tab.project.pages.get(tab.page)?;
+        Some((&page.layer(*layer)?.sketch, ids))
+    });
+    let has_ends = |s: &sketchanova_sketch::Sketch, id: Id| {
+        s.element(id)
+            .is_some_and(|e| e.link.is_none() && e.shape.ends().is_some())
+    };
+    let join =
+        sketch.is_some_and(|(s, ids)| ids.iter().filter(|&&id| has_ends(s, id)).count() >= 2);
+    let separate = sketch.is_some_and(|(s, ids)| s.can_separate(ids));
+    let mut out = Vec::new();
+    if !join {
+        out.push((catalogue::JOIN, "Select two or more lines or arcs."));
+    }
+    if !separate {
+        out.push((
+            catalogue::SEPARATE,
+            "Select a line or an arc that is connected.",
+        ));
+    }
+    out
+}
+
 /// The clipboard text of the selection (FR-026). The selection is in one layer (FR-064).
 fn copy_text(tab: &Tab) -> Option<String> {
     let layer = tab.selection.first()?.layer;
@@ -933,6 +968,7 @@ impl eframe::App for SketchApp {
         menu_bar::about(&ctx, &mut self.about_open);
         self.show_modal(&ctx);
         self.sync_line_tool();
+        self.run_action();
         self.update_sketch_access();
         let canvas_blocked = menu_open || search_open || self.about_open || self.modal.is_some();
         // A tool change, an active layer change or a blocked canvas cancels a control point
@@ -1025,6 +1061,9 @@ impl eframe::App for SketchApp {
         });
         if ask == properties::Ask::RemoveProjection || (delete && self.layer_tool.is_none()) {
             self.modal = remove_request(tab, index).or(self.modal.take());
+        }
+        if let properties::Ask::Refused(why) = &ask {
+            self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {
             self.ribbon.stop_tool();
@@ -1206,6 +1245,32 @@ impl SketchApp {
         }
     }
 
+    /// Does the action that the user started in the last frame, as one project change
+    /// (spec 019, FR-025).
+    fn run_action(&mut self) {
+        let Some(action) = self.ribbon.action.take() else {
+            return;
+        };
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let Some((layer, elements)) = selected_elements(tab) else {
+            return;
+        };
+        let Project { pages, ids, .. } = &mut tab.project;
+        let Some(page) = pages.get_mut(tab.page) else {
+            return;
+        };
+        let result = match action {
+            catalogue::JOIN => page.join(layer, &elements),
+            catalogue::SEPARATE => page.separate(ids, layer, &elements),
+            _ => Ok(()),
+        };
+        if let Err(e) = result {
+            self.ribbon.notice = Some(e.to_string());
+        }
+    }
+
     fn update_sketch_access(&mut self) {
         let layer = self
             .line_target()
@@ -1213,6 +1278,11 @@ impl SketchApp {
         let locked = layer.is_some_and(|view| view.locked);
         let hidden = layer.is_some_and(|view| !view.visible);
         self.ribbon.sketch_locked = locked;
+        self.ribbon.refused = self
+            .tabs
+            .get(self.active)
+            .map(refused_actions)
+            .unwrap_or_default();
 
         let notice = self.ribbon.notice.as_deref();
         let stale_lock = !locked && notice == Access::Locked.reason();
@@ -1277,7 +1347,7 @@ impl SketchApp {
         }
     }
 
-    fn place_line_point(&mut self, point: Point) {
+    fn place_line_point(&mut self, point: impl Into<line_tool::Spot>) {
         if self.line_tool.is_none() {
             return;
         }
@@ -1724,6 +1794,76 @@ mod tests {
 
         select(&mut app.tabs[0].selection, None, false);
         check(&app, 3, &[]);
+    }
+
+    #[test]
+    fn join_and_separate_change_the_selected_elements() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let target = app.tabs[0].active_layer().unwrap();
+        let lines: Vec<ElementRef> = [(0.0, 10.0), (10.0, 20.0)]
+            .map(|(a, b)| {
+                let Project { pages, ids, .. } = &mut app.tabs[0].project;
+                let sketch = &mut pages[0].layer_mut(target).unwrap().sketch;
+                let element = sketch
+                    .add_line(ids, Point::new(a, 300.0), Point::new(b, 300.0))
+                    .unwrap();
+                ElementRef {
+                    layer: target,
+                    element,
+                }
+            })
+            .to_vec();
+        let shared = |app: &SketchApp| {
+            let sketch = &app.tabs[0].project.pages[0].layer(target).unwrap().sketch;
+            let [a, b] = [0, 1].map(|i: usize| {
+                let e = sketch.element(lines[i].element).unwrap();
+                e.shape.ends().unwrap()
+            });
+            a[1] == b[0]
+        };
+        let refused = |app: &SketchApp| -> Vec<_> {
+            app.ribbon.refused.iter().map(|(label, _)| *label).collect()
+        };
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(refused(&app), [catalogue::JOIN, catalogue::SEPARATE]);
+        // A refused action gives its reason and does nothing.
+        let before = app.tabs[0].project.clone();
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(
+            app.ribbon.notice.as_deref(),
+            Some("Select two or more lines or arcs.")
+        );
+        assert_eq!(app.tabs[0].project, before);
+
+        app.tabs[0].selection = lines.clone();
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(refused(&app), [catalogue::SEPARATE]);
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert!(shared(&app));
+        assert_eq!(app.tabs[0].selection, lines);
+        assert_eq!(refused(&app), Vec::<&str>::new());
+        app.ribbon.start_command(catalogue::SEPARATE);
+        app_frame(&mut app, &ctx, None);
+        assert!(!shared(&app));
+
+        // A lock has priority over the selection.
+        set_layer_locked(&mut app, target);
+        app_frame(&mut app, &ctx, None);
+        let before = app.tabs[0].project.clone();
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.ribbon.notice.as_deref(), Access::Locked.reason());
+        assert_eq!(app.tabs[0].project, before);
+    }
+
+    fn set_layer_locked(app: &mut SketchApp, layer: Id) {
+        app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .locked = true;
     }
 
     fn line_on_reference(ctx: &egui::Context) -> SketchApp {

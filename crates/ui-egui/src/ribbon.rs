@@ -38,6 +38,11 @@ pub struct RibbonState {
     pub prefs: RibbonPrefs,
     /// A message for the user, for example after a fifth pin.
     pub notice: Option<String>,
+    /// The action that the application must do (spec 019, research R8).
+    pub action: Option<&'static str>,
+    /// The actions that the selection does not permit, with the reason. The application sets it
+    /// before each frame.
+    pub refused: Vec<(&'static str, &'static str)>,
     /// The text in the command search field.
     pub query: String,
     /// True when the search field must get the focus in the next frame (FR-012).
@@ -93,6 +98,8 @@ impl RibbonState {
             sketch_locked: false,
             prefs,
             notice: None,
+            action: None,
+            refused: Vec::new(),
             query: String::new(),
             focus_search: false,
             menu_top: 0.0,
@@ -184,7 +191,8 @@ impl RibbonState {
         }
         match (cmd.status, cmd.kind) {
             (Status::Placeholder | Status::Implemented, Kind::Tool) => self.tool = Some(cmd.label),
-            (Status::Placeholder | Status::Implemented, Kind::Action) => {
+            (Status::Implemented, Kind::Action) => self.action = Some(cmd.label),
+            (Status::Placeholder, Kind::Action) => {
                 self.notice = Some(format!("{}: placeholder action, no change.", cmd.label));
             }
             (Status::ComingLater, _) => {}
@@ -207,10 +215,14 @@ impl RibbonState {
             .any(|(t, _, c)| t.name == "Sketch" && std::ptr::eq(c, cmd))
     }
 
-    /// Why `cmd` is disabled now, if it is (FR-069).
-    fn locked(&self, cmd: &Command) -> Option<&'static str> {
+    /// Why `cmd` is disabled now, if it is (FR-069; spec 019, FR-025).
+    pub(crate) fn locked(&self, cmd: &Command) -> Option<&'static str> {
         crate::lock_reason(None, self.sketch_locked, crate::Guarded::SketchTool)
             .filter(|_| self.changes_sketch(cmd))
+            .or_else(|| {
+                let refused = self.refused.iter().find(|(label, _)| *label == cmd.label);
+                refused.map(|(_, why)| *why)
+            })
     }
 
     /// The colours of the icon and of the label (spec 017, FR-021 to FR-023). A command that

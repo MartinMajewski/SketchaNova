@@ -16,9 +16,9 @@
 
 ## Phase 2: Foundation for stage 1
 
-- [ ] T002 Add `move_points` with the arc rule (research R3), the check of FR-011 and the lock check in `crates/sketch/src/connect.rs`. Tests: typed start, free opposite end, shift, common centre of two arcs, two arcs with the same ends, wrong radius before the change, ring of 20 arcs with 1 000 drags
-- [ ] T003 Use `move_points` in `Sketch::drag_control` in `crates/sketch/src/control.rs`, with the two cases of specification 012 that stay. Change the tests that expect the old movement in `crates/sketch/src/control.rs` and `crates/doc/src/sample.rs`
-- [ ] T004 Use `move_points` in `Sketch::move_point` in `crates/sketch/src/model.rs`
+- [x] T002 Add `move_points` with the arc rule (research R3), the check of FR-011 and the lock check in `crates/sketch/src/connect.rs`. Tests: typed start, free opposite end, shift, common centre of two arcs, two arcs with the same ends, wrong radius before the change, ring of 20 arcs with 1 000 drags
+- [x] T003 Use `move_points` in `Sketch::drag_control` in `crates/sketch/src/control.rs`, with the two cases of specification 012 that stay. Change the tests that expect the old movement in `crates/sketch/src/control.rs` and `crates/doc/src/sample.rs`
+- [x] T004 Use `move_points` in `Sketch::move_point` in `crates/sketch/src/model.rs`
 
 ---
 
@@ -28,15 +28,15 @@
 
 **Independent test**: quickstart, stage 1.
 
-- [ ] T005 [US1] Add `Sketch::join` (FR-004 to FR-006, FR-008, research R6) in `crates/sketch/src/connect.rs`, with a test for each refused case in the data model
-- [ ] T006 [US1] Add `Sketch::separate` (FR-007, FR-008) in `crates/sketch/src/connect.rs`, with tests for constraints and for all elements selected
-- [ ] T007 [US1] Let `Sketch::add_line` accept existing end points in `crates/sketch/src/model.rs`. Refuse an identical line between the same end points
-- [ ] T008 [US1] Add the end point snap to `crates/ui-egui/src/line_tool.rs` and `crates/ui-egui/src/canvas.rs` (FR-002, FR-003): the raw pointer before the grid snap, the ring, and only the position for projected geometry
-- [ ] T009 [US1] Add real ribbon actions with a disabled reason (research R8) in `crates/ui-egui/src/ribbon.rs` and `crates/ui-egui/src/lib.rs`, for the ribbon and the search
-- [ ] T010 [US1] Add Join and Separate below the heading "Profile" in `crates/ui-egui/src/catalogue.rs`, `specs/002-ribbon-structure/spec.md` and `specs/002-ribbon-structure/contracts/command-catalogue.md` in one commit
-- [ ] T011 [US1] Show Join and Separate in the context menu in `crates/ui-egui/src/canvas.rs`, with the full selection (contract commands.md)
-- [ ] T012 [US1] Show the reason for a refused coordinate in `crates/ui-egui/src/properties.rs`
-- [ ] T013 [US1] Record the changed rules in `specs/005-line-tool/spec.md`, `specs/012-geometry-control-points/spec.md` and `docs/architecture.md`
+- [x] T005 [US1] Add `Sketch::join` (FR-004 to FR-006, FR-008, research R6) in `crates/sketch/src/connect.rs`, with a test for each refused case in the data model
+- [x] T006 [US1] Add `Sketch::separate` (FR-007, FR-008) in `crates/sketch/src/connect.rs`, with tests for constraints and for all elements selected
+- [x] T007 [US1] Let `Sketch::add_line` accept existing end points in `crates/sketch/src/model.rs`. Refuse an identical line between the same end points
+- [x] T008 [US1] Add the end point snap to `crates/ui-egui/src/line_tool.rs` and `crates/ui-egui/src/canvas.rs` (FR-002, FR-003): the raw pointer before the grid snap, the ring, and only the position for projected geometry
+- [x] T009 [US1] Add real ribbon actions with a disabled reason (research R8) in `crates/ui-egui/src/ribbon.rs` and `crates/ui-egui/src/lib.rs`, for the ribbon and the search
+- [x] T010 [US1] Add Join and Separate below the heading "Profile" in `crates/ui-egui/src/catalogue.rs`, `specs/002-ribbon-structure/spec.md` and `specs/002-ribbon-structure/contracts/command-catalogue.md` in one commit
+- [x] T011 [US1] Show Join and Separate in the context menu in `crates/ui-egui/src/canvas.rs`, with the full selection (contract commands.md)
+- [x] T012 [US1] Show the reason for a refused coordinate in `crates/ui-egui/src/properties.rs`
+- [x] T013 [US1] Record the changed rules in `specs/005-line-tool/spec.md`, `specs/012-geometry-control-points/spec.md` and `docs/architecture.md`
 - [ ] T014 [US1] Run the workspace checks and the quickstart of stage 1. Take a screenshot. Get an independent code review
 
 **Stop point 1**: The user tests stage 1.
@@ -68,7 +68,7 @@ T018 to T025 are one commit, because the fill changes its owner.
 - [ ] T024 [US2] Show the profile in `crates/ui-egui/src/properties.rs` (FR-029), and a simple row in `crates/ui-egui/src/layers.rs`
 - [ ] T025 [US5] Export fills from profiles in `crates/io/src/svg.rs`. Compare with the files of T001 (SC-004)
 - [ ] T026 [US2] Add `create_profile` in `crates/sketch/src/profile.rs`, and Create Profile in the ribbon and the context menu
-- [ ] T027 [US2] Draw the five icons. Get the approval of the user for the contact sheet and for `LICENSE-BRAND`. Update `ATTRIBUTION.md` and `NOTICE`
+- [ ] T027 [US2] Draw the four icons. Get the approval of the user for the contact sheet and for `LICENSE-BRAND`. Update `ATTRIBUTION.md` and `NOTICE`
 
 ---
 

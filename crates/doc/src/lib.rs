@@ -460,6 +460,57 @@ impl Page {
         Ok(())
     }
 
+    /// The sketch of the layer `id`, if the layer and its groups are not locked.
+    fn open_sketch(&mut self, id: Id) -> Result<&mut Sketch, SketchError> {
+        if self.layers().iter().any(|v| v.layer.id == id && v.locked) {
+            return Err(SketchError::LockedLayer);
+        }
+        self.layer_mut(id)
+            .map(|l| &mut l.sketch)
+            .ok_or(SketchError::NotFound(id))
+    }
+
+    /// Connects the ends of `elements` ([`Sketch::join`]). A projection of a removed point
+    /// continues with the point that replaces it.
+    pub fn join(&mut self, layer: Id, elements: &[Id]) -> Result<(), SketchError> {
+        let merged = self.open_sketch(layer)?.join(elements)?;
+        projection::retarget(&mut self.layers, layer, &merged);
+        self.refresh_projections();
+        Ok(())
+    }
+
+    /// Gives `elements` their own end points ([`Sketch::separate`]).
+    pub fn separate(
+        &mut self,
+        ids: &mut Ids,
+        layer: Id,
+        elements: &[Id],
+    ) -> Result<(), SketchError> {
+        self.open_sketch(layer)?.separate(ids, elements)
+    }
+
+    /// The end of a visible line or arc of the layer `active` nearest to `p` (spec 019, FR-002).
+    /// An end of projected geometry gives only its position. At an equal distance, an end that
+    /// the sketch owns wins.
+    pub fn snap_end(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<(Point, Option<Id>)> {
+        let view = self
+            .layers()
+            .into_iter()
+            .find(|v| v.layer.id == active && v.visible)?;
+        let sketch = &view.layer.sketch;
+        sketch
+            .elements
+            .iter()
+            .filter(|e| e.visible)
+            .filter_map(|e| Some((e, e.shape.ends()?)))
+            .flat_map(|(e, ends)| ends.map(|id| (id, e.link.is_none())))
+            .filter_map(|(id, own)| Some((sketch.point(id)?.pos, own.then_some(id))))
+            .map(|(at, id)| (at.distance(p), id.is_none(), at, id))
+            .filter(|(d, ..)| *d <= tolerance_mm)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(.., at, id)| (at, id))
+    }
+
     pub fn element(&self, r: ElementRef) -> Option<(&Layer, &Element)> {
         let layer = self.layer(r.layer)?;
         Some((layer, layer.sketch.element(r.element)?))
