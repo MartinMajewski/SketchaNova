@@ -21,8 +21,8 @@
 
 ## Phase 3: Story 4, icons (P2)
 
-- [ ] T010 [P] Add `export.svg` and `file-svg.svg` to `assets/icons/phosphor/` and update `ATTRIBUTION.md`
-- [ ] T011 Add the two roles in `scene_tree_icons.rs` and paint the workspace icon in `ribbon.rs`, with tests
+- [x] T010 [P] Add `export.svg` and `file-svg.svg` to `assets/icons/phosphor/` and update `ATTRIBUTION.md`
+- [x] T011 Add the two roles in `scene_tree_icons.rs` and paint the workspace icon in `ribbon.rs`, with tests
 
 ## Phase 4: Story 2, options (P2)
 

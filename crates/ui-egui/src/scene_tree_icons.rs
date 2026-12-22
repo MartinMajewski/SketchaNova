@@ -34,6 +34,9 @@ pub(super) enum Role {
     Gear,
     Trim,
     Fix,
+    /// The Exporting workspace and its SVG command (spec 016).
+    Export,
+    FileSvg,
 }
 
 impl Role {
@@ -49,8 +52,14 @@ impl Role {
             "Gear" => Some(Self::Gear),
             "Trim" => Some(Self::Trim),
             "Fix" => Some(Self::Fix),
+            crate::export::SVG => Some(Self::FileSvg),
             _ => None,
         })
+    }
+
+    /// The workspaces with a drawn icon. The others show their text character.
+    pub(super) fn for_workspace(name: &str) -> Option<Self> {
+        (name == "Exporting").then_some(Self::Export)
     }
 
     fn geometry(kind: &str) -> Option<Self> {
@@ -92,6 +101,8 @@ impl Role {
             Self::Gear => phosphor!("gear"),
             Self::Trim => phosphor!("scissors"),
             Self::Fix => phosphor!("anchor"),
+            Self::Export => phosphor!("export"),
+            Self::FileSvg => phosphor!("file-svg"),
         }
     }
 
@@ -225,6 +236,7 @@ mod tests {
             ("Gear", Role::Gear),
             ("Trim", Role::Trim),
             ("Fix", Role::Fix),
+            ("SVG", Role::FileSvg),
         ];
         let mut matched = 0;
         for workspace in crate::catalogue::CATALOGUE {
@@ -355,7 +367,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 27);
+        assert_eq!(svgs.len(), 29);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();
