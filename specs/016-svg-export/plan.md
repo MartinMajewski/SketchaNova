@@ -2,7 +2,7 @@
 
 **Branch**: `016-svg-export` | **Date**: 2026-12-22 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. The user approval is open.
+**Status**: Approved. The user approved this plan on 2026-12-22.
 
 ## Summary
 
