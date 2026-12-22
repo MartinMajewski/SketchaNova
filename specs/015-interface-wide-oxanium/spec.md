@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft for owner review. See Corporate Design 01.3 in the Second Brain.
+**Status**: Draft for owner review. See Corporate Design 01.3 and 01.4 in the Second Brain.
 
 **Input**: “I like it. Can we use Oxanium and the glow for the entire UI?”
 
@@ -40,6 +40,18 @@ As a keyboard user, I want to identify the control that receives my next input.
 2. Given an open menu, when I move focus with the keyboard, the focus cue follows the current entry.
 3. Given a disabled control, when I move the pointer over it, it stays dim without a glow.
 
+### User story 4 — Select a complete tree row (P1)
+
+As a designer, I want to select an item anywhere in its box and identify its depth from its position.
+
+**Priority and independent test** — Open a group with two layers and several elements. Click each row near its right edge, beside the grip.
+
+1. When I click a type icon, label, blank area or padding, the entire row shows the same selection.
+2. When I click the eye, lock or disclosure button, only that control acts. A grip press does not select the row.
+3. When I collapse a parent, the count appears in the disclosure button. When I expand it, the previous selection returns.
+4. When I select a group, only its own box lights up. No child layer becomes active.
+5. When I drag the grip, the temporary drop mark aligns with the target depth. A drag elsewhere cannot move a row.
+
 ### Edge cases
 
 - Preserve missing glyphs through font fallback. Check umlauts, Ø, ±, °, −, ● and command symbols.
@@ -59,6 +71,13 @@ As a keyboard user, I want to identify the control that receives my next input.
 - **FR-008** — Preserve control positions where space permits, click targets, keyboard actions, accessible names and command availability. Keep controls accessible at the minimum window size.
 - **FR-009** — Keep document text, geometry, stored styles, export output and native system dialogs unchanged. No new preference or motion is necessary.
 
+- **FR-010** — Make the whole visible box of each group, layer and geometry item selectable. Apply one selection fill, inner edge and glow across that box, behind all controls. Remove the separate label effect.
+- **FR-011** — Reserve each control's entire hit area, including disabled controls. Preserve the existing grip drag rules, including the selection change on an actual drag. Keep keyboard access.
+- **FR-012** — Remove grey depth strips, horizontal separators and collapsed bottom bars, including the bottom bar action. Retain the disclosure button, child count and double-click action on the row body.
+- **FR-013** — Replace the root strip with 4 points of space. Move each child box 4 points farther right than its parent. Move the controls with the box. Keep right edges and grips aligned. Leave the indentation outside the hit area.
+- **FR-014** — Preserve layer activation, modifier selection, context menus, tool restrictions and geometry selection for the entire row body. A group selection identifies only the group. It supplies no layers to Group Layers.
+- **FR-015** — Keep hover, reference and temporary drop cues distinct from selection. Keep the existing drag thresholds and drop rules. Collapse hides a descendant's selection effect without transfer to the parent.
+
 ## Success criteria
 
 - **SC-001** — At 1× and 2×, all surfaces in FR-001 and FR-002 use the specified weights without a system installation. All test symbols remain legible.
@@ -67,8 +86,13 @@ As a keyboard user, I want to identify the control that receives my next input.
 - **SC-004** — All three story tests pass at both densities. Keyboard focus remains identifiable in monochrome. Normal text retains at least 4.5:1 contrast on normal surfaces.
 - **SC-005** — Equal-length numeric samples retain their width. A visual state change leaves the saved sample and its exported drawing unchanged.
 
+- **SC-006** — At depths 0 through 3, the left offsets are 4, 8, 12 and 16 points. All right edges align. No permanent divider remains.
+- **SC-007** — At both densities, each body test selects exactly its target. Each control test produces zero extra row clicks. All five scenarios in story 4 pass.
+
 ## Assumptions and dependencies
 
+The row rules replace the conflicting border and disclosure rules of specification 011 and the depth borders of 013.
+They replace the label-only selection and group exclusion of 014. The owner must confirm the group behaviour.
 The proposal extends [014](../014-element-class-colours/spec.md) and supersedes its font and glow scope, including the Arial rule of specification 013.
 It applies to SketchCraft first. The catalogue shows the reusable direction for other projects.
 The preview compares styles. Its controls do not edit a document.

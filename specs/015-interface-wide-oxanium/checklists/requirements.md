@@ -31,4 +31,4 @@
 
 ## Notes
 
-The three stories cover type, persistent states and focus. The owner must approve this draft before the plan.
+The four stories cover type, persistent states, focus and full tree rows. The owner must approve this draft before the plan.
