@@ -4,13 +4,13 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 
 | Layer | Crate | Role |
 |---|---|---|
-| L0 | `crates/geom` (`sketchcraft-geom`) | `Point`, `Rect`, display `Unit`s; distances. No deps. |
-| L1 | `crates/sketch` (`sketchcraft-sketch`) | `Sketch`: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. **The constraint solver goes here.** |
-| L2 | `crates/doc` (`sketchcraft-doc`) | `Project` → `Page` → layer tree (`Layer`, `Group`); projections between the sketches of a page; `Project::validate`; sample content. |
-| L3 | `crates/io` (`sketchcraft-io`) | The project file (JSON, format version, migration steps, atomic save) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
+| L0 | `crates/geom` (`sketchanova-geom`) | `Point`, `Rect`, display `Unit`s; distances. No deps. |
+| L1 | `crates/sketch` (`sketchanova-sketch`) | `Sketch`: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. **The constraint solver goes here.** |
+| L2 | `crates/doc` (`sketchanova-doc`) | `Project` → `Page` → layer tree (`Layer`, `Group`); projections between the sketches of a page; `Project::validate`; sample content. |
+| L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
 | L4 | *(planned)* `crates/engine` | Commands, undo/redo, session ("everything is a command", as in SolidCraft). |
-| L5 | `crates/ui-egui` (`sketchcraft-ui-egui`) | The egui front end. |
-| app | `apps/sketchcraft` | `main.rs`: window + `SketchApp`. |
+| L5 | `crates/ui-egui` (`sketchanova-ui-egui`) | The egui front end. |
+| app | `apps/sketchanova` | `main.rs`: window + `SketchApp`. |
 
 ## Data model (spec 004)
 
@@ -35,7 +35,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ◆ SketchCraft  Project  View  Window  Help        menu_bar.rs   │ menu bar (spec 003)
+│ SketchaNova  Project  View  Window  Help          menu_bar.rs   │ menu bar (spec 003)
 ├──────────────────────────────────────────────────────────────────┤
 │ [Project A ×] [Project B ×] [+]                         lib.rs   │ project tab bar
 ├──────────────────────────────────────────────────────────────────┤

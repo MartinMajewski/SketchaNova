@@ -8,12 +8,14 @@ pub mod svg;
 pub use clipboard::{GEOMETRY_VERSION, geometry_from_text, geometry_to_text};
 pub use migrate::{FORMAT_VERSION, MIGRATIONS, Step, migrate};
 use serde::Serialize;
-use sketchcraft_doc::Project;
+use sketchanova_doc::Project;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const APP: &str = "SketchCraft";
+const APP: &str = "SketchaNova";
+/// The earlier name of the application. Its files continue to open.
+const OLD_APP: &str = "SketchCraft";
 /// Files larger than this are refused before they are read (research D11).
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -21,7 +23,7 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub enum FileError {
     Io(String),
     TooLarge,
-    NotSketchCraft,
+    NotSketchaNova,
     Damaged(String),
     Newer { file: u32, supported: u32 },
     Migration { from: u32, reason: String },
@@ -33,18 +35,18 @@ impl fmt::Display for FileError {
         match self {
             FileError::Io(e) => write!(f, "The file operation failed: {e}"),
             FileError::TooLarge => {
-                f.write_str("The file is larger than 256 MiB. SketchCraft does not open it.")
+                f.write_str("The file is larger than 256 MiB. SketchaNova does not open it.")
             }
-            FileError::NotSketchCraft => f.write_str("This file is not a SketchCraft project."),
+            FileError::NotSketchaNova => f.write_str("This file is not a SketchaNova project."),
             FileError::Damaged(e) => write!(f, "The file is damaged: {e}"),
             FileError::Newer { file, supported } => write!(
                 f,
-                "This file has format version {file}. This SketchCraft opens files up to version \
-                 {supported}. Update SketchCraft to open this file."
+                "This file has format version {file}. This SketchaNova opens files up to version \
+                 {supported}. Update SketchaNova to open this file."
             ),
             FileError::Migration { from, reason } => write!(
                 f,
-                "SketchCraft cannot change this file from format version {from}: {reason}"
+                "SketchaNova cannot change this file from format version {from}: {reason}"
             ),
             FileError::Invalid(e) => write!(f, "The file is not a correct project. {e}"),
         }
@@ -88,8 +90,11 @@ pub fn to_json(project: &Project) -> Result<String, FileError> {
 pub fn from_json(text: &str) -> Result<Opened, FileError> {
     let mut value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| FileError::Damaged(e.to_string()))?;
-    if value.get("app").and_then(|a| a.as_str()) != Some(APP) {
-        return Err(FileError::NotSketchCraft);
+    if !matches!(
+        value.get("app").and_then(|a| a.as_str()),
+        Some(APP | OLD_APP)
+    ) {
+        return Err(FileError::NotSketchaNova);
     }
     let format = value
         .get("format")
@@ -161,7 +166,7 @@ mod tests {
                 Point::new(5.0, -6.75),
             )
             .unwrap();
-        let path = dir("line").join("line.sketchcraft");
+        let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
         assert_eq!(FORMAT_VERSION, 1);
         let reopened = open(&path).unwrap();
@@ -171,12 +176,12 @@ mod tests {
     }
 
     use super::*;
-    use sketchcraft_geom::Point;
-    use sketchcraft_sketch::{Shape, Sketch};
+    use sketchanova_geom::Point;
+    use sketchanova_sketch::{Shape, Sketch};
     use std::time::Instant;
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("sketchcraft-io-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("sketchanova-io-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -189,12 +194,12 @@ mod tests {
             Project::sample("Mounting plate"),
             Project::showcase("Structure sample"),
             from_json(include_str!(
-                "../../../assets/samples/Flange 01.sketchcraft"
+                "../../../assets/samples/Flange 01.sketchanova"
             ))
             .unwrap()
             .project,
         ] {
-            let path = d.join("p.sketchcraft");
+            let path = d.join("p.sketchanova");
             save(&path, &p).unwrap();
             let o = open(&path).unwrap();
             assert_eq!(o.project, p);
@@ -217,14 +222,14 @@ mod tests {
                 Point::new(10.0, 0.0),
             )
             .unwrap();
-        let target = sketchcraft_doc::Layer::new(&mut project.ids, "Target");
+        let target = sketchanova_doc::Layer::new(&mut project.ids, "Target");
         let target_id = target.id;
-        page.layers.push(sketchcraft_doc::LayerNode::Layer(target));
+        page.layers.push(sketchanova_doc::LayerNode::Layer(target));
         page.project(
             &mut project.ids,
             target_id,
             source,
-            sketchcraft_sketch::Ref::Element(line),
+            sketchanova_sketch::Ref::Element(line),
         )
         .unwrap();
         page.group_layers(&[source, target_id], &mut project.ids)
@@ -233,7 +238,7 @@ mod tests {
             .unwrap();
 
         let directory = dir("nested-groups");
-        let path = directory.join("project.sketchcraft");
+        let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.project, project);
@@ -278,33 +283,33 @@ mod tests {
             )
             .unwrap();
 
-        let target = sketchcraft_doc::Layer::new(&mut project.ids, "Target");
+        let target = sketchanova_doc::Layer::new(&mut project.ids, "Target");
         let target_id = target.id;
-        let sibling = sketchcraft_doc::Layer::new(&mut project.ids, "Sibling");
+        let sibling = sketchanova_doc::Layer::new(&mut project.ids, "Sibling");
         let sibling_id = sibling.id;
         let group_a = project.ids.fresh();
         let group_b = project.ids.fresh();
         let nested_group = project.ids.fresh();
         page.layers.extend([
-            sketchcraft_doc::LayerNode::Group(sketchcraft_doc::Group {
+            sketchanova_doc::LayerNode::Group(sketchanova_doc::Group {
                 id: group_a,
                 name: "Group A".into(),
                 visible: true,
                 locked: false,
-                children: vec![sketchcraft_doc::LayerNode::Group(sketchcraft_doc::Group {
+                children: vec![sketchanova_doc::LayerNode::Group(sketchanova_doc::Group {
                     id: nested_group,
                     name: "Nested".into(),
                     visible: true,
                     locked: false,
-                    children: vec![sketchcraft_doc::LayerNode::Layer(target)],
+                    children: vec![sketchanova_doc::LayerNode::Layer(target)],
                 })],
             }),
-            sketchcraft_doc::LayerNode::Group(sketchcraft_doc::Group {
+            sketchanova_doc::LayerNode::Group(sketchanova_doc::Group {
                 id: group_b,
                 name: "Group B".into(),
                 visible: true,
                 locked: false,
-                children: vec![sketchcraft_doc::LayerNode::Layer(sibling)],
+                children: vec![sketchanova_doc::LayerNode::Layer(sibling)],
             }),
         ]);
 
@@ -319,7 +324,7 @@ mod tests {
             &mut project.ids,
             target_id,
             source_id,
-            sketchcraft_sketch::Ref::Element(line_a),
+            sketchanova_sketch::Ref::Element(line_a),
         )
         .unwrap();
         let target_line_2 = page
@@ -352,7 +357,7 @@ mod tests {
         project.validate().unwrap();
 
         let directory = dir("reordered-tree");
-        let path = directory.join("project.sketchcraft");
+        let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
         assert_eq!(FORMAT_VERSION, 1);
         let mut reopened = open(&path).unwrap();
@@ -405,7 +410,7 @@ mod tests {
             s.add_element(&mut p.ids, "l", Shape::Line { a, b })
                 .unwrap();
         }
-        let path = dir("big").join("big.sketchcraft");
+        let path = dir("big").join("big.sketchanova");
         let t = Instant::now();
         save(&path, &p).unwrap();
         let o = open(&path).unwrap();
@@ -430,11 +435,56 @@ mod tests {
     }
 
     #[test]
+    fn the_two_application_names_open_with_each_extension() {
+        let d = dir("names");
+        let project = Project::sample("t");
+        let new = to_json(&project).unwrap();
+        let old = new.replace("\"SketchaNova\"", "\"SketchCraft\"");
+        for text in [&new, &old] {
+            for name in ["p.sketchanova", "p.sketchcraft"] {
+                let path = d.join(name);
+                std::fs::write(&path, text).unwrap();
+                let opened = open(&path).unwrap();
+                assert_eq!(opened.project, project);
+                assert_eq!(opened.upgraded_from, None);
+                save(&path, &opened.project).unwrap();
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+            }
+        }
+    }
+
+    #[test]
+    fn a_different_application_and_no_header_are_refused() {
+        let good = to_json(&Project::sample("t")).unwrap();
+        let line = "\"app\": \"SketchaNova\",";
+        assert!(good.contains(line));
+        for other in ["\"app\": \"Other\",", "\"app\": 1,", ""] {
+            assert_eq!(
+                from_json(&good.replace(line, other)),
+                Err(FileError::NotSketchaNova)
+            );
+        }
+    }
+
+    #[test]
+    fn the_old_flange_is_equal_to_the_new_flange() {
+        let old = include_str!("../tests/fixtures/Flange 01.sketchcraft");
+        let new = include_str!("../../../assets/samples/Flange 01.sketchanova");
+        assert!(old.contains("\"app\": \"SketchCraft\""));
+        assert!(new.contains("\"app\": \"SketchaNova\""));
+        let (old, new) = (from_json(old).unwrap(), from_json(new).unwrap());
+        assert_eq!(old, new);
+        assert_eq!(old.upgraded_from, None);
+        let svg = |p: &Project| svg::to_svg(&p.pages[0], &svg::SvgOptions::default(), |_| {});
+        assert_eq!(svg(&old.project), svg(&new.project));
+    }
+
+    #[test]
     fn hostile_files_are_refused() {
         let good = to_json(&Project::sample("t")).unwrap();
         assert_eq!(
-            from_json(&good.replace("\"SketchCraft\"", "\"Other\"")),
-            Err(FileError::NotSketchCraft)
+            from_json(&good.replace("\"SketchaNova\"", "\"Other\"")),
+            Err(FileError::NotSketchaNova)
         );
         assert!(matches!(
             from_json(&good[..good.len() / 2]),
@@ -445,7 +495,7 @@ mod tests {
             Err(FileError::Invalid(_))
         ));
         assert!(matches!(
-            from_json(r#"{"app":"SketchCraft","project":{}}"#),
+            from_json(r#"{"app":"SketchaNova","project":{}}"#),
             Err(FileError::Damaged(_))
         ));
     }
@@ -455,15 +505,15 @@ mod tests {
         let d = dir("failed");
         assert!(matches!(
             save(
-                &d.join("missing").join("p.sketchcraft"),
+                &d.join("missing").join("p.sketchanova"),
                 &Project::sample("t")
             ),
             Err(FileError::Io(_))
         ));
-        let path = d.join("p.sketchcraft");
+        let path = d.join("p.sketchanova");
         std::fs::write(&path, "old").unwrap();
         // A folder in place of the temporary file makes the write fail.
-        std::fs::create_dir(d.join("p.sketchcraft.tmp")).unwrap();
+        std::fs::create_dir(d.join("p.sketchanova.tmp")).unwrap();
         assert!(save(&path, &Project::sample("t")).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
     }
@@ -516,7 +566,7 @@ mod tests {
                 .unwrap();
         }
         project.validate().unwrap();
-        let path = dir("drag").join("drag.sketchcraft");
+        let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
         assert_eq!(FORMAT_VERSION, 1);
         let reopened = open(&path).unwrap();

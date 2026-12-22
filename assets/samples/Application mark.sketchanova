@@ -1,0 +1,882 @@
+{
+  "format": 1,
+  "app": "SketchaNova",
+  "project": {
+    "name": "Application mark",
+    "unit": "Mm",
+    "ids": {
+      "next": 65
+    },
+    "pages": [
+      {
+        "id": 64,
+        "name": "Mark",
+        "width_mm": 96.0,
+        "height_mm": 96.0,
+        "layers": [
+          {
+            "Group": {
+              "id": 63,
+              "name": "Mark",
+              "visible": true,
+              "locked": false,
+              "children": [
+                {
+                  "Layer": {
+                    "id": 1,
+                    "name": "Star",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 2,
+                          "pos": {
+                            "x": 48.0,
+                            "y": 64.0
+                          }
+                        },
+                        {
+                          "id": 3,
+                          "pos": {
+                            "x": 64.0,
+                            "y": 48.0
+                          }
+                        },
+                        {
+                          "id": 4,
+                          "pos": {
+                            "x": 48.0,
+                            "y": 32.0
+                          }
+                        },
+                        {
+                          "id": 5,
+                          "pos": {
+                            "x": 32.0,
+                            "y": 48.0
+                          }
+                        },
+                        {
+                          "id": 6,
+                          "pos": {
+                            "x": 69.0,
+                            "y": 69.0
+                          }
+                        },
+                        {
+                          "id": 7,
+                          "pos": {
+                            "x": 69.0,
+                            "y": 27.0
+                          }
+                        },
+                        {
+                          "id": 8,
+                          "pos": {
+                            "x": 27.0,
+                            "y": 27.0
+                          }
+                        },
+                        {
+                          "id": 9,
+                          "pos": {
+                            "x": 27.0,
+                            "y": 69.0
+                          }
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 10,
+                          "name": "Star: upper right edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 6,
+                              "start": 2,
+                              "end": 3
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              229,
+                              0,
+                              0,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 11,
+                          "name": "Star: lower right edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 7,
+                              "start": 3,
+                              "end": 4
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              229,
+                              0,
+                              0,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 12,
+                          "name": "Star: lower left edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 8,
+                              "start": 4,
+                              "end": 5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              229,
+                              0,
+                              0,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 13,
+                          "name": "Star: upper left edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 9,
+                              "start": 5,
+                              "end": 2
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              229,
+                              0,
+                              0,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": []
+                    }
+                  }
+                },
+                {
+                  "Layer": {
+                    "id": 14,
+                    "name": "Upper hook",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 15,
+                          "pos": {
+                            "x": 46.0,
+                            "y": 80.25
+                          }
+                        },
+                        {
+                          "id": 16,
+                          "pos": {
+                            "x": 69.0,
+                            "y": 80.25
+                          }
+                        },
+                        {
+                          "id": 17,
+                          "pos": {
+                            "x": 69.0,
+                            "y": 71.75
+                          }
+                        },
+                        {
+                          "id": 18,
+                          "pos": {
+                            "x": 46.0,
+                            "y": 71.75
+                          }
+                        },
+                        {
+                          "id": 19,
+                          "pos": {
+                            "x": 37.932145300154,
+                            "y": 56.525310918219
+                          }
+                        },
+                        {
+                          "id": 20,
+                          "pos": {
+                            "x": 30.27414980691,
+                            "y": 52.739323150844
+                          }
+                        },
+                        {
+                          "id": 21,
+                          "pos": {
+                            "x": 69.0,
+                            "y": 76.0
+                          }
+                        },
+                        {
+                          "id": 22,
+                          "pos": {
+                            "x": 46.0,
+                            "y": 62.0
+                          }
+                        },
+                        {
+                          "id": 23,
+                          "pos": {
+                            "x": 27.0,
+                            "y": 69.0
+                          }
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 24,
+                          "name": "Upper hook: top edge",
+                          "shape": {
+                            "Line": {
+                              "a": 15,
+                              "b": 16
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 25,
+                          "name": "Upper hook: round end",
+                          "shape": {
+                            "Arc": {
+                              "center": 21,
+                              "start": 17,
+                              "end": 16
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 26,
+                          "name": "Upper hook: lower edge of the arm",
+                          "shape": {
+                            "Line": {
+                              "a": 17,
+                              "b": 18
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 27,
+                          "name": "Upper hook: inner edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 22,
+                              "start": 18,
+                              "end": 19
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 28,
+                          "name": "Upper hook: edge along the star",
+                          "shape": {
+                            "Arc": {
+                              "center": 23,
+                              "start": 20,
+                              "end": 19
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 29,
+                          "name": "Upper hook: outer edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 22,
+                              "start": 15,
+                              "end": 20
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": []
+                    }
+                  }
+                },
+                {
+                  "Layer": {
+                    "id": 30,
+                    "name": "Lower hook",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 31,
+                          "pos": {
+                            "x": 50.0,
+                            "y": 15.75
+                          }
+                        },
+                        {
+                          "id": 32,
+                          "pos": {
+                            "x": 27.0,
+                            "y": 15.75
+                          }
+                        },
+                        {
+                          "id": 33,
+                          "pos": {
+                            "x": 27.0,
+                            "y": 24.25
+                          }
+                        },
+                        {
+                          "id": 34,
+                          "pos": {
+                            "x": 50.0,
+                            "y": 24.25
+                          }
+                        },
+                        {
+                          "id": 35,
+                          "pos": {
+                            "x": 58.067854699846,
+                            "y": 39.474689081781
+                          }
+                        },
+                        {
+                          "id": 36,
+                          "pos": {
+                            "x": 65.72585019309,
+                            "y": 43.260676849156
+                          }
+                        },
+                        {
+                          "id": 37,
+                          "pos": {
+                            "x": 27.0,
+                            "y": 20.0
+                          }
+                        },
+                        {
+                          "id": 38,
+                          "pos": {
+                            "x": 50.0,
+                            "y": 34.0
+                          }
+                        },
+                        {
+                          "id": 39,
+                          "pos": {
+                            "x": 69.0,
+                            "y": 27.0
+                          }
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 40,
+                          "name": "Lower hook: bottom edge",
+                          "shape": {
+                            "Line": {
+                              "a": 31,
+                              "b": 32
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 41,
+                          "name": "Lower hook: round end",
+                          "shape": {
+                            "Arc": {
+                              "center": 37,
+                              "start": 33,
+                              "end": 32
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 42,
+                          "name": "Lower hook: upper edge of the arm",
+                          "shape": {
+                            "Line": {
+                              "a": 33,
+                              "b": 34
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 43,
+                          "name": "Lower hook: inner edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 38,
+                              "start": 34,
+                              "end": 35
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 44,
+                          "name": "Lower hook: edge along the star",
+                          "shape": {
+                            "Arc": {
+                              "center": 39,
+                              "start": 36,
+                              "end": 35
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 45,
+                          "name": "Lower hook: outer edge",
+                          "shape": {
+                            "Arc": {
+                              "center": 38,
+                              "start": 31,
+                              "end": 36
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              17,
+                              80,
+                              109,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": []
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "Layer": {
+              "id": 46,
+              "name": "Centre lines",
+              "visible": true,
+              "locked": true,
+              "sketch": {
+                "points": [
+                  {
+                    "id": 47,
+                    "pos": {
+                      "x": 48.0,
+                      "y": 48.0
+                    }
+                  },
+                  {
+                    "id": 48,
+                    "pos": {
+                      "x": 69.0,
+                      "y": 76.0
+                    }
+                  },
+                  {
+                    "id": 49,
+                    "pos": {
+                      "x": 46.0,
+                      "y": 76.0
+                    }
+                  },
+                  {
+                    "id": 50,
+                    "pos": {
+                      "x": 46.0,
+                      "y": 62.0
+                    }
+                  },
+                  {
+                    "id": 51,
+                    "pos": {
+                      "x": 46.0,
+                      "y": 48.0
+                    }
+                  },
+                  {
+                    "id": 52,
+                    "pos": {
+                      "x": 27.0,
+                      "y": 20.0
+                    }
+                  },
+                  {
+                    "id": 53,
+                    "pos": {
+                      "x": 50.0,
+                      "y": 20.0
+                    }
+                  },
+                  {
+                    "id": 54,
+                    "pos": {
+                      "x": 50.0,
+                      "y": 34.0
+                    }
+                  },
+                  {
+                    "id": 55,
+                    "pos": {
+                      "x": 50.0,
+                      "y": 48.0
+                    }
+                  }
+                ],
+                "elements": [
+                  {
+                    "id": 56,
+                    "name": "Upper hook: centre line of the arm",
+                    "shape": {
+                      "Line": {
+                        "a": 48,
+                        "b": 49
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 57,
+                    "name": "Upper hook: centre arc",
+                    "shape": {
+                      "Arc": {
+                        "center": 50,
+                        "start": 49,
+                        "end": 51
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 58,
+                    "name": "Upper hook: centre line to the middle",
+                    "shape": {
+                      "Line": {
+                        "a": 51,
+                        "b": 47
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 59,
+                    "name": "Lower hook: centre line of the arm",
+                    "shape": {
+                      "Line": {
+                        "a": 52,
+                        "b": 53
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 60,
+                    "name": "Lower hook: centre arc",
+                    "shape": {
+                      "Arc": {
+                        "center": 54,
+                        "start": 53,
+                        "end": 55
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 61,
+                    "name": "Lower hook: centre line to the middle",
+                    "shape": {
+                      "Line": {
+                        "a": 55,
+                        "b": 47
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 62,
+                    "name": "Middle point",
+                    "shape": {
+                      "Point": {
+                        "p": 47
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.2,
+                      "stroke": [
+                        214,
+                        132,
+                        32,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  }
+                ],
+                "constraints": [],
+                "projections": []
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

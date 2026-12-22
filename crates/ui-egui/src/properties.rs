@@ -6,9 +6,9 @@ use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
 use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
-use sketchcraft_doc::{ElementRef, Page};
-use sketchcraft_geom::{Point, Unit};
-use sketchcraft_sketch::{Entity, Ref, Shape};
+use sketchanova_doc::{ElementRef, Page};
+use sketchanova_geom::{Point, Unit};
+use sketchanova_sketch::{Entity, Ref, Shape};
 
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
@@ -481,7 +481,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::theme::fonts(&[]));
         crate::theme::apply(&ctx, &T);
-        let mut tab = Tab::new(sketchcraft_doc::Project::sample("Props"));
+        let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
         let layer_id = tab.project.pages[0].layers()[0].layer.id;
         let elem_id = tab.project.pages[0]
             .layer(layer_id)
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(count_strokes(&focused, T.text), 1);
 
         // Projected elements disable their editors: only Remove Projection can receive focus.
-        let showcase = sketchcraft_doc::Project::showcase("Projected");
+        let showcase = sketchanova_doc::Project::showcase("Projected");
         let mut proj_tab = Tab::new(showcase);
         let projected_ref = proj_tab.project.pages[0]
             .layers()

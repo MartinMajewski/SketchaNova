@@ -2,15 +2,20 @@
 //! "Clipboard text").
 use crate::FileError;
 use serde::{Deserialize, Serialize};
-use sketchcraft_sketch::Sketch;
+use sketchanova_sketch::Sketch;
 
 /// The version of the clipboard text.
 // shortcut: clipboard geometry must have the same format version, migrate it when a format 2 exists.
 pub const GEOMETRY_VERSION: u32 = 1;
 
+const KEY: &str = "sketchanova_geometry";
+/// The key of the earlier application name. Paste continues to accept it.
+const OLD_KEY: &str = "sketchcraft_geometry";
+
 #[derive(Serialize, Deserialize)]
 struct Clip {
-    sketchcraft_geometry: u32,
+    #[serde(alias = "sketchcraft_geometry")]
+    sketchanova_geometry: u32,
     sketch: Sketch,
 }
 
@@ -21,16 +26,24 @@ pub fn geometry_to_text(sketch: &Sketch) -> String {
     sketch.elements.retain(|e| e.link.is_none());
     sketch.points.retain(|p| p.link.is_none());
     serde_json::to_string(&Clip {
-        sketchcraft_geometry: GEOMETRY_VERSION,
+        sketchanova_geometry: GEOMETRY_VERSION,
         sketch,
     })
     .unwrap_or_default()
 }
 
-/// `None`: the text is not SketchCraft geometry, so a paste does nothing.
+/// `None`: the text is not SketchaNova geometry, so a paste does nothing.
 pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let version = value.get("sketchcraft_geometry")?;
+    let version = match (value.get(KEY), value.get(OLD_KEY)) {
+        (Some(_), Some(_)) => {
+            return Some(Err(FileError::Damaged(
+                "The copied geometry has two version keys.".into(),
+            )));
+        }
+        (Some(v), None) | (None, Some(v)) => v,
+        (None, None) => return None,
+    };
     Some(match version.as_u64() {
         Some(v) if v == u64::from(GEOMETRY_VERSION) => serde_json::from_value::<Clip>(value)
             .map(|c| c.sketch)
@@ -48,7 +61,7 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchcraft_doc::Project;
+    use sketchanova_doc::Project;
 
     fn outline() -> Sketch {
         let p = Project::sample("t");
@@ -76,18 +89,50 @@ mod tests {
     }
 
     #[test]
-    fn a_different_version_is_refused() {
-        let text = geometry_to_text(&outline())
-            .replace("\"sketchcraft_geometry\":1", "\"sketchcraft_geometry\":2");
-        assert!(matches!(
-            geometry_from_text(&text),
-            Some(Err(FileError::Newer { file: 2, .. }))
-        ));
-        let text = geometry_to_text(&outline())
-            .replace("\"sketchcraft_geometry\":1", "\"sketchcraft_geometry\":0");
-        assert!(matches!(
-            geometry_from_text(&text),
-            Some(Err(FileError::Damaged(_)))
-        ));
+    fn the_output_has_only_the_new_key() {
+        let text = geometry_to_text(&outline());
+        assert!(text.contains("\"sketchanova_geometry\":1"));
+        assert!(!text.contains(OLD_KEY));
+    }
+
+    #[test]
+    fn the_old_key_is_accepted() {
+        let s = outline();
+        let text = geometry_to_text(&s).replace(KEY, OLD_KEY);
+        assert!(text.contains("\"sketchcraft_geometry\":1"));
+        assert_eq!(geometry_from_text(&text), Some(Ok(s)));
+    }
+
+    #[test]
+    fn the_two_keys_together_are_damaged() {
+        for version in [1, 2] {
+            let text = geometry_to_text(&outline()).replacen(
+                '{',
+                &format!("{{\"{OLD_KEY}\":{version},"),
+                1,
+            );
+            assert!(matches!(
+                geometry_from_text(&text),
+                Some(Err(FileError::Damaged(_)))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_different_version_is_refused_for_each_key() {
+        for key in [KEY, OLD_KEY] {
+            let good = geometry_to_text(&outline()).replace(KEY, key);
+            let from = format!("\"{key}\":1");
+            let text = good.replace(&from, &format!("\"{key}\":2"));
+            assert!(matches!(
+                geometry_from_text(&text),
+                Some(Err(FileError::Newer { file: 2, .. }))
+            ));
+            let text = good.replace(&from, &format!("\"{key}\":0"));
+            assert!(matches!(
+                geometry_from_text(&text),
+                Some(Err(FileError::Damaged(_)))
+            ));
+        }
     }
 }

@@ -1,8 +1,8 @@
 //! The state of the Project tool (spec 004, User Story 8; research D19). No egui here, so the
 //! rules have unit tests.
-use sketchcraft_doc::{Ids, Page, SketchError};
-use sketchcraft_geom::Point;
-use sketchcraft_sketch::{Id, Ref};
+use sketchanova_doc::{Ids, Page, SketchError};
+use sketchanova_geom::Point;
+use sketchanova_sketch::{Id, Ref};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -200,7 +200,7 @@ impl ProjectTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchcraft_doc::{ElementRef, Project};
+    use sketchanova_doc::{ElementRef, Project};
 
     fn layer(page: &Page, name: &str) -> Id {
         page.layers()

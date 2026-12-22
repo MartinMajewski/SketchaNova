@@ -6,6 +6,8 @@ This contract is the source for `MENUS` in `crates/ui-egui/src/menu_bar.rs`. Cha
 
 ## ◆ SketchCraft
 
+**Changed by [specification 018](../../018-sketchanova-name-and-mark/spec.md)**: The title is the application mark and the name SketchaNova. The entries stay the same.
+
 The title of the SketchCraft menu is the logo "◆ SketchCraft" (FR-001a). The spec calls it "the SketchCraft menu".
 
 | Entry | State | Shortcut |

@@ -124,7 +124,7 @@ pub fn check_refs(kind: &ConstraintKind, refs: &[Ref], sketch: &Sketch) -> Resul
 mod tests {
     use super::*;
     use crate::Ids;
-    use sketchcraft_geom::Point;
+    use sketchanova_geom::Point;
 
     /// Points p0..p2 and the elements line, line2, circle, arc, polygon and a point element.
     struct Fix {

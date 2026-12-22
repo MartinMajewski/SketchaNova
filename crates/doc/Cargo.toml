@@ -1,5 +1,5 @@
 [package]
-name = "sketchcraft-doc"
+name = "sketchanova-doc"
 description = "L2: projects, pages, layers and styled items."
 version.workspace = true
 edition.workspace = true
@@ -8,8 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true
-sketchcraft-geom.workspace = true
-sketchcraft-sketch.workspace = true
+sketchanova-geom.workspace = true
+sketchanova-sketch.workspace = true
 
 [lints]
 workspace = true

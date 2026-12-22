@@ -1,14 +1,14 @@
-SketchCraft
-Copyright (c) 2026 SketchCraft contributors.
+SketchaNova
+Copyright (c) 2026 SketchaNova contributors.
 The code is licensed under the MIT License or the Apache License, Version 2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE).
 
 Branding and artwork
 
-The SketchCraft contributors own the original SVG artwork in assets/icons/scene-tree/arc.svg
-and in assets/icons/commands/.
-LICENSE-BRAND gives its terms under LicenseRef-SketchCraft-Brand.
-Request permission through https://github.com/MartinMajewski/SketchCraft/issues.
+The SketchaNova contributors own the name SketchaNova, the application mark (assets/brand/, the
+sample "Application mark" and all copies) and the original SVG artwork in assets/icons/scene-tree/arc.svg and in assets/icons/commands/.
+LICENSE-BRAND gives the terms under LicenseRef-SketchaNova-Brand.
+Request permission through https://github.com/MartinMajewski/SketchaNova/issues.
 
 Third-party material
 
@@ -18,9 +18,9 @@ listed per file in ATTRIBUTION.md, including SolidCraft (https://github.com/tang
 MIT OR Apache-2.0) and GitHub Spec Kit (https://github.com/github/spec-kit, MIT).
 Phosphor Icons 2.1.1 (MIT) are in assets/icons/phosphor/. Their licence is in that folder.
 The brand colours are the MartinMajewski.net design tokens v1.4.0.
-SketchCraft uses the system font Arial if the system has it. SketchCraft does not ship Arial.
+SketchaNova uses the system font Arial if the system has it. SketchaNova does not ship Arial.
 
-SketchCraft is an independent project and is not affiliated with, sponsored by or endorsed by
+SketchaNova is an independent project and is not affiliated with, sponsored by or endorsed by
 Autodesk, Serif, Canva or any other CAD or design software vendor. AutoCAD, DWG and Fusion are
 trademarks of Autodesk, Inc.; Affinity is a trademark of Canva / Serif (Europe) Ltd. Product
 names appear only to describe compatibility and file formats from public specifications.

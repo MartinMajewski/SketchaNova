@@ -4,11 +4,11 @@ use crate::controls::{checkbox, main_button, value_group};
 use crate::properties::{Ask, length};
 use crate::{heading, theme, theme::DARK as T, with_extension};
 use egui::{Grid, RichText};
-use sketchcraft_doc::{Page, Project};
-use sketchcraft_geom::Unit;
-use sketchcraft_io::FileError;
-use sketchcraft_io::svg::{self, Area, SvgOptions};
-use std::path::PathBuf;
+use sketchanova_doc::{Page, Project};
+use sketchanova_geom::Unit;
+use sketchanova_io::FileError;
+use sketchanova_io::svg::{self, Area, SvgOptions};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -211,30 +211,55 @@ fn file_name(project: &Project, page: &Page) -> String {
     name.replace(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c), "_")
 }
 
-/// The file window. If the application adds the extension and that file exists, the window opens
-/// again with the full name, so the system asks before it replaces the file (FR-018).
-pub fn ask_path(project: &Project, page: &Page) -> Option<PathBuf> {
-    let mut window = rfd::FileDialog::new()
-        .add_filter("SVG file", &["svg"])
-        .set_file_name(file_name(project, page));
+/// Asks for the path of a new file. `complete` adds the extension. If it changes the name and that
+/// file exists, the window opens again with the full name, so the system asks before it replaces
+/// the file (FR-018). `window` gets that name, or `None` for the first window.
+pub fn ask_new_path(
+    complete: impl Fn(PathBuf) -> PathBuf,
+    mut window: impl FnMut(Option<&Path>) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mut again: Option<PathBuf> = None;
     loop {
-        let selected = window.clone().save_file()?;
-        let path = with_extension(selected.clone(), "svg");
-        if path == selected || !path.exists() {
+        let selected = window(again.as_deref())?;
+        let path = complete(selected.clone());
+        // A link to a missing file is also a file that the save replaces.
+        let free = || {
+            std::fs::symlink_metadata(&path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if path == selected || free() {
             return Some(path);
         }
-        if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
-            window = window
-                .set_directory(folder)
-                .set_file_name(name.to_string_lossy());
-        }
+        again = Some(path);
     }
+}
+
+/// The system window to save a file. `again` selects the folder and the name.
+pub fn save_window(mut window: rfd::FileDialog, again: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = again
+        && let (Some(folder), Some(name)) = (path.parent(), path.file_name())
+    {
+        window = window
+            .set_directory(folder)
+            .set_file_name(name.to_string_lossy());
+    }
+    window.save_file()
+}
+
+pub fn ask_path(project: &Project, page: &Page) -> Option<PathBuf> {
+    let window = rfd::FileDialog::new()
+        .add_filter("SVG file", &["svg"])
+        .set_file_name(file_name(project, page));
+    ask_new_path(
+        |p| with_extension(p, "svg"),
+        |again| save_window(window.clone(), again),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchcraft_doc::Ids;
+    use sketchanova_doc::Ids;
 
     #[test]
     fn file_name_uses_the_page_only_with_two_pages() {
@@ -341,7 +366,7 @@ mod tests {
     #[test]
     fn a_job_writes_the_page_and_reports_a_failure() {
         let ctx = egui::Context::default();
-        let dir = std::env::temp_dir().join(format!("sketchcraft-export-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sketchanova-export-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let project = Project::sample("Mounting plate");
         let page = &project.pages[0];

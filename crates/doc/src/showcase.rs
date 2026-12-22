@@ -3,8 +3,8 @@
 //! and lost projections). It is for manual checks and tests of the UI.
 use crate::sample::{CONSTRUCTION, find, points};
 use crate::{Group, Layer, LayerNode, Page, Project};
-use sketchcraft_geom::{Point, Unit};
-use sketchcraft_sketch::{ConstraintKind as K, Id, Ids, Ref, Shape, Sketch, SketchError};
+use sketchanova_geom::{Point, Unit};
+use sketchanova_sketch::{ConstraintKind as K, Id, Ids, Ref, Shape, Sketch, SketchError};
 
 type R<T> = Result<T, SketchError>;
 

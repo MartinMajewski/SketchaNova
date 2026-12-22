@@ -9,11 +9,11 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.95"
 
 [workspace.dependencies]
-sketchcraft-geom = { path = "crates/geom" }
-sketchcraft-sketch = { path = "crates/sketch" }
-sketchcraft-doc = { path = "crates/doc" }
-sketchcraft-io = { path = "crates/io" }
-sketchcraft-ui-egui = { path = "crates/ui-egui" }
+sketchanova-geom = { path = "crates/geom" }
+sketchanova-sketch = { path = "crates/sketch" }
+sketchanova-doc = { path = "crates/doc" }
+sketchanova-io = { path = "crates/io" }
+sketchanova-ui-egui = { path = "crates/ui-egui" }
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 eframe = { version = "0.37", features = ["persistence"] }
 serde = { version = "1", features = ["derive"] }

@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn newer_and_bad_versions_are_refused() {
         let newer = format!(
-            r#"{{"format":{},"app":"SketchCraft","project":{{}}}}"#,
+            r#"{{"format":{},"app":"SketchaNova","project":{{}}}}"#,
             FORMAT_VERSION + 1
         );
         let err = from_json(&newer).unwrap_err();
@@ -91,7 +91,7 @@ mod tests {
         assert!(text.contains(&format!("version {}", FORMAT_VERSION + 1)));
         assert!(text.contains(&format!("version {FORMAT_VERSION}")));
         for format in ["", r#""format":"1","#, r#""format":1.5,"#, r#""format":0,"#] {
-            let text = format!(r#"{{{format}"app":"SketchCraft","project":{{}}}}"#);
+            let text = format!(r#"{{{format}"app":"SketchaNova","project":{{}}}}"#);
             assert!(
                 matches!(from_json(&text), Err(FileError::Damaged(_))),
                 "{text}"

@@ -1,5 +1,5 @@
 [package]
-name = "sketchcraft-geom"
+name = "sketchanova-geom"
 description = "L0: points, rectangles and display units. No UI, no I/O."
 version.workspace = true
 edition.workspace = true

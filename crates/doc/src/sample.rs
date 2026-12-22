@@ -1,7 +1,7 @@
 //! Sample content: a mounting plate and a symmetric logo (data-model.md, "Sample content").
 use crate::{Layer, LayerNode, Page, Project};
-use sketchcraft_geom::{Point, Unit};
-use sketchcraft_sketch::{ConstraintKind as K, Id, Ids, Ref, Shape, SketchError};
+use sketchanova_geom::{Point, Unit};
+use sketchanova_sketch::{ConstraintKind as K, Id, Ids, Ref, Shape, SketchError};
 
 pub(crate) const CONSTRUCTION: [u8; 4] = [214, 132, 32, 255];
 

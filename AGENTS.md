@@ -1,6 +1,6 @@
-# SketchCraft: instructions for AI agents
+# SketchaNova: instructions for AI agents
 
-SketchCraft is a precise, constraint-driven 2D vector sketching app in Rust (egui), for technical drawings, precise artwork (symmetric logos, mathematical patterns such as Voronoi) and export to SVG/DXF/DWG for laser cutting. `CLAUDE.md` and `GEMINI.md` are symlinks to this file; every agent reads the same rules.
+SketchaNova is a precise, constraint-driven 2D vector sketching app in Rust (egui), for technical drawings, precise artwork (symmetric logos, mathematical patterns such as Voronoi) and export to SVG/DXF/DWG for laser cutting. `CLAUDE.md` and `GEMINI.md` are symlinks to this file; every agent reads the same rules.
 
 ## Before anything else
 1. Read `.specify/memory/constitution.md`. It wins over everything else, this file included.
@@ -42,7 +42,7 @@ Rules:
 - If code and spec disagree, fix the spec first (or run converge), then the code.
 
 ## Hard rules
-- Layers depend downward only: `geom` (L0) → `sketch` (L1) → `doc` (L2) → `ui-egui` (L5) → `apps/sketchcraft`. Nothing below L5 uses egui/eframe.
+- Layers depend downward only: `geom` (L0) → `sketch` (L1) → `doc` (L2) → `ui-egui` (L5) → `apps/sketchanova`. Nothing below L5 uses egui/eframe.
 - No `unwrap`/`expect`/`panic!`/`unsafe` outside tests (clippy denies them). Errors are `Result`s.
 - Model values are f64 millimetres, y up. Convert only at the UI edge (`geom::Unit`).
 - UI colours come from `theme.rs` tokens; no inline `Color32` literals in panels (canvas axis colours excepted).
@@ -56,7 +56,7 @@ If a spec adds, moves or removes a ribbon command, do these steps:
 1. Find the location with the content rules FR-026 to FR-035 in `specs/002-ribbon-structure/spec.md`. A selection setting goes into the properties panel, not into the ribbon.
 2. Give exactly one location: workspace, tab and category.
 3. Change `crates/ui-egui/src/catalogue.rs` and `specs/002-ribbon-structure/contracts/command-catalogue.md` in the same commit (FR-033).
-4. Run `cargo test -p sketchcraft-ui-egui`. The catalogue tests check the rules that a machine can check.
+4. Run `cargo test -p sketchanova-ui-egui`. The catalogue tests check the rules that a machine can check.
 
 ## Licence files — keep them current
 | File | Update when |
@@ -64,13 +64,13 @@ If a spec adds, moves or removes a ribbon command, do these steps:
 | `LICENSE-MIT`, `LICENSE-APACHE` | never, except the copyright holder in `LICENSE-MIT` |
 | `THIRD-PARTY-LICENSES.txt` | `Cargo.lock` changes: run `scripts/third-party-licenses.sh` (it also rejects GPL-only crates) |
 | `ATTRIBUTION.md` | code, values, text, templates, fonts or images are borrowed from elsewhere: add a row |
-| `LICENSE-BRAND` | **placeholder, not in effect.** The first logo, app icon or icon set is added: stop and ask the user to fill it in (holder, covered files, permissions, contact), then update `NOTICE` |
+| `LICENSE-BRAND` | the name, the application mark or an original icon changes, or a new one is added: ask the user to approve the text (holder, covered files, permissions, contact), then update `NOTICE` |
 | `NOTICE` | the licence, brand material, a notable third-party source or a named trademark changes |
 | `DISCLAIMER.md` | a new kind of output people rely on appears (e.g. machine control, G-code, direct laser output) |
 
 ## Reference sample
 
-Use [Flange 01](assets/samples/README.md) for future SketchCraft plans, previews, reviews and tests.
+Use [Flange 01](assets/samples/README.md) for future SketchaNova plans, previews, reviews and tests.
 Use the native project as the common reference. Add other samples for cases that it cannot show.
 Use a temporary copy for tests that change the project.
 
@@ -80,6 +80,6 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 scripts/third-party-licenses.sh --check   # when Cargo.lock changed
-cargo run -p sketchcraft   # visible UI changes: look at it, take a screenshot
+cargo run -p sketchanova   # visible UI changes: look at it, take a screenshot
 ```
 Commit messages: imperative subject, reference the spec (`001-ui-click-dummy: …`).

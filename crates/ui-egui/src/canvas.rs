@@ -11,9 +11,9 @@ use egui::{
     Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
 };
-use sketchcraft_doc::{Page, Style};
-use sketchcraft_geom::Point;
-use sketchcraft_sketch::{Entity, Ref};
+use sketchanova_doc::{Page, Style};
+use sketchanova_geom::Point;
+use sketchanova_sketch::{Entity, Ref};
 
 /// Model ↔ screen mapping for one frame.
 struct Camera {
@@ -62,7 +62,7 @@ fn cursor_position(camera: &Camera, view: &View, screen: Pos2) -> Point {
     }
 }
 
-fn fit(view: &mut View, extent: sketchcraft_geom::Rect, rect: Rect) {
+fn fit(view: &mut View, extent: sketchanova_geom::Rect, rect: Rect) {
     let margin = 48.0;
     let zx = (rect.width() - margin).max(10.0) / extent.width().max(1.0) as f32;
     let zy = (rect.height() - margin).max(10.0) / extent.height().max(1.0) as f32;
@@ -195,7 +195,7 @@ fn dimension_label(
     painter: &egui::Painter,
     cam: &Camera,
     entity: &Entity,
-    unit: sketchcraft_geom::Unit,
+    unit: sketchanova_geom::Unit,
 ) {
     let f = |mm: f64| format!("{:.2} {}", unit.from_mm(mm), unit.suffix());
     let (anchor, text) = match *entity {
@@ -595,7 +595,7 @@ pub fn show(
             let Some(entity) = sketch.resolve(e) else {
                 continue;
             };
-            let r = sketchcraft_doc::ElementRef {
+            let r = sketchanova_doc::ElementRef {
                 layer: v.layer.id,
                 element: e.id,
             };
@@ -1023,7 +1023,7 @@ pub(crate) mod tests {
     #[test]
     fn project_anchor_matches_the_off_grid_pick() {
         let mut fixture = CanvasTest::new(false);
-        fixture.tab = Tab::new(sketchcraft_doc::Project::sample("Test"));
+        fixture.tab = Tab::new(sketchanova_doc::Project::sample("Test"));
         fixture.tab.view.grid_mm = 20.0;
         fixture.tab.view.snap_grid = true;
         fixture.ribbon.start_command("Project");
@@ -1069,14 +1069,14 @@ pub(crate) mod tests {
     }
 
     /// A tab with one point, line, circle, arc and 6-side polygon on the active layer.
-    fn shapes_tab() -> (Tab, [sketchcraft_doc::ElementRef; 5]) {
-        use sketchcraft_sketch::Shape as S;
-        let mut project = sketchcraft_doc::Project::new("Test");
+    fn shapes_tab() -> (Tab, [sketchanova_doc::ElementRef; 5]) {
+        use sketchanova_sketch::Shape as S;
+        let mut project = sketchanova_doc::Project::new("Test");
         let layer = project.pages[0].layers()[0].layer.id;
         let ids = &mut project.ids;
         let s = &mut project.pages[0].layer_mut(layer).unwrap().sketch;
         let mut pt =
-            |s: &mut sketchcraft_doc::Sketch, x, y| s.add_point(ids, Point::new(x, y)).unwrap();
+            |s: &mut sketchanova_doc::Sketch, x, y| s.add_point(ids, Point::new(x, y)).unwrap();
         let [q, c, ac, st, en, pc] = [
             pt(s, 20.0, 150.0),
             pt(s, 80.0, 150.0),
@@ -1089,7 +1089,7 @@ pub(crate) mod tests {
             .add_line(ids, Point::new(20.0, 100.0), Point::new(60.0, 100.0))
             .unwrap();
         let mut add =
-            |s: &mut sketchcraft_doc::Sketch, shape| s.add_element(ids, "E", shape).unwrap();
+            |s: &mut sketchanova_doc::Sketch, shape| s.add_element(ids, "E", shape).unwrap();
         let elements = [
             add(s, S::Point { p: q }),
             line,
@@ -1118,7 +1118,7 @@ pub(crate) mod tests {
                 },
             ),
         ];
-        let refs = elements.map(|element| sketchcraft_doc::ElementRef { layer, element });
+        let refs = elements.map(|element| sketchanova_doc::ElementRef { layer, element });
         (Tab::new(project), refs)
     }
 
@@ -1205,7 +1205,7 @@ pub(crate) mod tests {
                 .sketch
                 .elements[2]
                 .id;
-            fixture.tab.selection = vec![sketchcraft_doc::ElementRef {
+            fixture.tab.selection = vec![sketchanova_doc::ElementRef {
                 layer: fixture.tab.selection[0].layer,
                 element: circle,
             }];
@@ -1314,7 +1314,7 @@ pub(crate) mod tests {
 
     #[test]
     fn drag_updates_the_projection_in_the_same_frame() {
-        use sketchcraft_doc::{Layer, LayerNode};
+        use sketchanova_doc::{Layer, LayerNode};
         let (mut fixture, vertex) = CanvasTest::with_selected_line();
         let project = &mut fixture.tab.project;
         let source = project.pages[0].layers()[0].layer.id;
@@ -1379,7 +1379,7 @@ pub(crate) mod tests {
     /// A fixture with the selected line of `shapes_tab` made non-editable in one of the 4 cases of
     /// FR-024, and the screen position of its first vertex.
     fn non_editable_case(case: &str) -> (CanvasTest, Pos2) {
-        use sketchcraft_doc::{Group, Layer, LayerNode};
+        use sketchanova_doc::{Group, Layer, LayerNode};
         let (mut fixture, vertex) = CanvasTest::with_selected_line();
         let r = fixture.tab.selection[0];
         let project = &mut fixture.tab.project;
@@ -1409,7 +1409,7 @@ pub(crate) mod tests {
                 let projected = page.layer(target).unwrap().sketch.elements[0].id;
                 let id = page.id;
                 fixture.tab.active_layers.insert(id, target);
-                fixture.tab.selection = vec![sketchcraft_doc::ElementRef {
+                fixture.tab.selection = vec![sketchanova_doc::ElementRef {
                     layer: target,
                     element: projected,
                 }];
@@ -1508,7 +1508,7 @@ pub(crate) mod tests {
             .elements[2]
             .id;
         let layer = fixture.tab.selection[0].layer;
-        let selection = vec![sketchcraft_doc::ElementRef {
+        let selection = vec![sketchanova_doc::ElementRef {
             layer,
             element: circle,
         }];
@@ -1548,7 +1548,7 @@ pub(crate) mod tests {
 
     impl CanvasTest {
         fn new(with_first: bool) -> Self {
-            let tab = Tab::new(sketchcraft_doc::Project::new("Test"));
+            let tab = Tab::new(sketchanova_doc::Project::new("Test"));
             let mut line = LineTool::new(LineTarget::active(0, &tab).unwrap());
             if with_first {
                 line.place(Point::new(-1.0, 3.0));

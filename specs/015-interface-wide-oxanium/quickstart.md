@@ -20,9 +20,9 @@ Verify the Regular checksum against [research](research.md) and both licence cre
 
 ## Baseline
 
-Open [Flange 01](../../assets/samples/Flange%2001.sketchcraft) with Project → Open.
+Open [Flange 01](../../crates/io/tests/fixtures/Flange%2001.sketchcraft) with Project → Open.
 Follow the [reference view](../../assets/samples/README.md) at 1280 × 800 before the size matrix.
-Compare the same view with the [014 capture](../../assets/samples/flange-01-baseline.png) and the approved 01.4 study.
+Compare the same view with the [014 capture](../014-element-class-colours/flange-01-baseline.png) and the approved 01.4 study.
 Use a temporary copy for document changes.
 
 ## Checks
