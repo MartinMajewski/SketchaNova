@@ -2379,6 +2379,34 @@ mod tests {
     }
 
     #[test]
+    fn tab_edge_follows_the_active_project_without_system_fonts() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0].project.name = "Gehäuse – Lüftungsöffnung".into();
+        for active in [0, 1, 2] {
+            app.activate_project(active);
+            let out = frame_events(&mut app, &ctx, vec![]);
+            let close = role_images(&out, &ctx, scene_tree_icons::Role::Close);
+            let edges: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Vec(parts) => parts.iter().find_map(|p| match p {
+                        egui::Shape::Rect(r) if r.fill == T.selection_edge => Some(r.rect),
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(edges.len(), 1);
+            assert_eq!(edges[0].height(), 2.);
+            assert!(edges[0].x_range().contains(close[active].x));
+            assert!(out.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Text(t)
+                if t.galley.text()=="Gehäuse – Lüftungsöffnung ●" && t.galley.job.sections[0].format.font_id==theme::display(13.))));
+        }
+    }
+
+    #[test]
     fn tab_bar_shows_icons_not_text_glyphs() {
         use scene_tree_icons::Role;
         let ctx = egui::Context::default();

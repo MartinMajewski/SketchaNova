@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Approved for planning on 2026-12-22. The owner selected option A, Oxanium and the soft glow in preview 01.2.
+**Status**: Implemented after plan approval on 2026-12-22. The owner selected option A, Oxanium and the soft glow in preview 01.2.
 
 **Input**: The owner wants one corporate design for all projects. The owner prefers the present Vitrine interface to the SketchCraft interface. Each element class must have a distinct colour.
 

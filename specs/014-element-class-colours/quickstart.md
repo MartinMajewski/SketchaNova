@@ -1,6 +1,6 @@
 # Validation guide — Specification 014
 
-Use this guide after implementation. The current branch contains design documents only.
+Use this guide after implementation. See the [verification record](verification.md) for the results.
 
 ## Setup
 

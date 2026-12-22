@@ -1,6 +1,8 @@
 # Contract: Theme tokens (`crates/ui-egui/src/theme.rs`, `DARK`)
 
-Source: MartinMajewski.net Design Tokens v1.2.0 (Vitrine `assets/design-tokens.json`). Spec: FR-013, FR-015, FR-023, FR-024, token mapping table.
+[Specification 014](../../014-element-class-colours/contracts/interface.md) adds class marks, selection edges and Oxanium. It changes the card surface.
+
+Source: MartinMajewski.net Design Tokens v1.3.0 (Vitrine `assets/design-tokens.json`). Spec: FR-013, FR-015, FR-023, FR-024, token mapping table.
 
 | Field | Value | Brand token | Test |
 |---|---|---|---|
@@ -16,7 +18,7 @@ Source: MartinMajewski.net Design Tokens v1.2.0 (Vitrine `assets/design-tokens.j
 | `sheet`, `sheet_shadow`, `grid_minor`, `grid_major`, `axis` | unchanged | none (FR-024) | `brand_values` |
 | `selection` | `#2190c2` | `ramp.ice.600` | `canvas_geometry_looks_differ` |
 | `constraint` | `#c16358` (unchanged) | none | `canvas_geometry_looks_differ` |
-| `card` | `#0f1114` | `ramp.graphite.100` | `brand_values` |
+| `card` | `#15181c` | `ramp.graphite.150` | `brand_values` |
 | `card_shadow` | black, alpha `140` | `elevation.2` | `brand_values` |
 | `card_gap` | `8.0` (unchanged) | `space.2` | none |
 | `card_radius` | `14` | `radius.lg` | `brand_values` |

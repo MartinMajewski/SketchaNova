@@ -41,8 +41,8 @@ Compare both titles and inactive, hover and active tool states.
 
 ## Phase 7 — Verification
 
-- [ ] T014 Update docs/architecture.md and the earlier theme contract. Run the workspace checks.
-- [ ] T015 Run the interface checks from quickstart.md. Record screenshots and limits in verification.md.
+- [X] T014 Update docs/architecture.md and the earlier theme contract. Run the workspace checks.
+- [X] T015 Run the interface checks from quickstart.md. Record screenshots and limits in verification.md.
 
 ## Dependencies and implementation strategy
 

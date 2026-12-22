@@ -818,6 +818,83 @@ mod tests {
     }
 
     #[test]
+    fn marks_survive_width_changes() {
+        for density in [1., 2.] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx, &T);
+            let mut ribbon = RibbonState::default();
+            for (index, marks) in [
+                (0, [T.geometry_icon, T.constraint_icon]),
+                (1, [T.utility_icon; 2]),
+            ] {
+                ribbon.set_tab(index);
+                for width in [2100., 820., 500., 2100.] {
+                    let output = ribbon_frame(&ctx, density, vec![], |ui| {
+                        ui.set_width(width);
+                        ribbon.show(ui);
+                    });
+                    let bars: Vec<_> = output
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Rect(r)
+                                if marks.contains(&r.fill) && r.rect.size() == MARK =>
+                            {
+                                Some(r.fill)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(bars, marks, "{density} {index} {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn marks_open_the_category_menu() {
+        for density in [1., 2.] {
+            for name in ["Draw", "Constrain", "Measure", "Check"] {
+                let ctx = egui::Context::default();
+                crate::theme::apply(&ctx, &T);
+                let mut target = egui::Rect::NOTHING;
+                let mut show = |ui: &mut egui::Ui| {
+                    target = category_button(name)
+                        .ui(ui, |ui| {
+                            ui.label("Menu");
+                        })
+                        .0
+                        .rect;
+                };
+                let out = ribbon_frame(&ctx, density, vec![], &mut show);
+                let mark = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if Some(r.fill) == category_mark(name) => Some(r.rect),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(mark.size(), MARK);
+                let pos = mark.center();
+                for pressed in [true, false] {
+                    ribbon_frame(
+                        &ctx,
+                        density,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            super::super::tests::click(pos, pressed),
+                        ],
+                        &mut show,
+                    );
+                }
+                assert!(target.contains_rect(mark));
+                assert!(egui::Popup::is_any_open(&ctx));
+            }
+        }
+    }
+
+    #[test]
     fn active_tool_fill_for_both_icon_paths() {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx, &T);
@@ -830,17 +907,30 @@ mod tests {
                         && icons::command_texture(&ctx, c).is_some() == mapped
                 })
                 .unwrap();
-            let mut ribbon = RibbonState {
-                tool: Some(cmd.label),
-                ..Default::default()
-            };
-            for labels in [false, true] {
-                let out = ribbon_frame(&ctx, 1., vec![], |ui| {
-                    ribbon.command_button(ui, cmd, labels);
-                });
-                assert!(out.shapes.iter().any(
-                    |entry| matches!(&entry.shape,egui::Shape::Rect(r) if r.fill==T.row_hover_fill)
-                ));
+            let mut ribbon = RibbonState::default();
+            for density in [1., 2.] {
+                for labels in [false, true] {
+                    let mut pos = egui::Pos2::ZERO;
+                    ribbon_frame(&ctx, density, vec![], |ui| {
+                        pos = ribbon.command_button(ui, cmd, labels).rect.center();
+                    });
+                    for (tool, fill) in
+                        [(None, T.panel_raised), (Some(cmd.label), T.row_hover_fill)]
+                    {
+                        ribbon.tool = tool;
+                        let out = ribbon_frame(
+                            &ctx,
+                            density,
+                            vec![egui::Event::PointerMoved(pos)],
+                            |ui| {
+                                ribbon.command_button(ui, cmd, labels);
+                            },
+                        );
+                        assert!(out.shapes.iter().any(
+                            |entry| matches!(&entry.shape,egui::Shape::Rect(r) if r.fill==fill && r.rect.contains(pos))
+                        ));
+                    }
+                }
             }
         }
     }
