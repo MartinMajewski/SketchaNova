@@ -15,14 +15,14 @@ copies of the projects that you need.
 
 ## No liability
 
-To the fullest extent permitted by law, the SketchCraft contributors are not liable for any claim,
+To the fullest extent permitted by law, the SketchaNova contributors are not liable for any claim,
 damage, loss or other liability arising from the files or from their use, modification or
 distribution, whether in contract, tort or otherwise. This includes damage to machines,
 materials or workpieces.
 
 ## No endorsement
 
-Using, modifying or distributing the files does not mean that any SketchCraft contributor
+Using, modifying or distributing the files does not mean that any SketchaNova contributor
 endorses you, your product or your results.
 
 ## Relation to the licence

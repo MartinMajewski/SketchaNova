@@ -22,10 +22,10 @@ Each phase is one work package and one commit. The phases run one after the othe
 
 ## Phase 2: Documents and licences (package B, Story 2, P1)
 
-- [ ] T014 [US2] Put the approved text of contracts/licence.md into `LICENSE-BRAND`, `NOTICE` and `README.md` (FR-015, FR-016, FR-018)
-- [ ] T015 [US2] Change the name in `LICENSE-MIT`, `DISCLAIMER.md`, `ATTRIBUTION.md`, `README.md`, `AGENTS.md`, `docs/architecture.md` and the constitution (version 1.2.1). Correct the text that calls `LICENSE-BRAND` a placeholder.
-- [ ] T016 [US2] Change the licence identifier in the 42 icon SVG files
-- [ ] T017 [US2] Change the header in `scripts/third-party-licenses.sh` and run it
+- [x] T014 [US2] Put the approved text of contracts/licence.md into `LICENSE-BRAND`, `NOTICE` and `README.md` (FR-015, FR-016, FR-018)
+- [x] T015 [US2] Change the name in `LICENSE-MIT`, `DISCLAIMER.md`, `ATTRIBUTION.md`, `README.md`, `AGENTS.md`, `docs/architecture.md` and the constitution (version 1.2.1). Correct the text that calls `LICENSE-BRAND` a placeholder.
+- [x] T016 [US2] Change the licence identifier in the 42 icon SVG files
+- [x] T017 [US2] Change the header in `scripts/third-party-licenses.sh` and run it
 
 ## Phase 3: Mark (package C, Story 3, P2)
 
