@@ -6,8 +6,8 @@ mod showcase;
 mod validate;
 
 use serde::{Deserialize, Serialize};
-use sketchcraft_geom::{Point, Rect, Unit};
-pub use sketchcraft_sketch::{
+use sketchanova_geom::{Point, Rect, Unit};
+pub use sketchanova_sketch::{
     ControlKey, ControlPoint, Element, Id, Ids, Rgba, Sketch, SketchError, Style,
 };
 use std::collections::BTreeSet;
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn nested_group_retains_complete_layers_and_inherited_states() {
-        use sketchcraft_sketch::{ConstraintKind, Ref};
+        use sketchanova_sketch::{ConstraintKind, Ref};
 
         let mut project = Project::new("Test");
         let page = &mut project.pages[0];
@@ -900,7 +900,7 @@ mod tests {
     /// All constraint refs and all element points exist in their sketch. Each projection has
     /// its parts, and its source exists with the shape kind of the copy, or it is lost. Each projected part has its projection.
     fn refs_are_valid(p: &Project) -> bool {
-        use sketchcraft_sketch::Ref;
+        use sketchanova_sketch::Ref;
         p.pages.iter().all(|page| {
             page.layers().iter().all(|v| {
                 let s = &v.layer.sketch;
@@ -915,7 +915,7 @@ mod tests {
                 };
                 s.constraints
                     .iter()
-                    .all(|c| sketchcraft_sketch::check_refs(&c.kind, &c.refs, s).is_ok())
+                    .all(|c| sketchanova_sketch::check_refs(&c.kind, &c.refs, s).is_ok())
                     && s.elements
                         .iter()
                         .all(|e| e.shape.points().iter().all(|&id| s.point(id).is_some()))
@@ -965,7 +965,7 @@ mod tests {
     /// SC-002 and SC-003: 1 000 random operations on the layers of the plate page.
     #[test]
     fn random_operations_keep_refs_valid_and_refusals_change_nothing() {
-        use sketchcraft_sketch::{ConstraintKind as K, Ref, Shape};
+        use sketchanova_sketch::{ConstraintKind as K, Ref, Shape};
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let mut rnd = move |n: usize| {
             seed ^= seed << 13;
@@ -1219,7 +1219,7 @@ mod tests {
 
     #[test]
     fn move_node_moves_layer_across_groups_and_preserves_sketch_and_projections() {
-        use sketchcraft_sketch::{ConstraintKind, Ref};
+        use sketchanova_sketch::{ConstraintKind, Ref};
 
         let mut project = Project::new("Layer Move");
         let page = &mut project.pages[0];
@@ -1384,7 +1384,7 @@ mod tests {
 
     #[test]
     fn move_node_updates_inherited_group_states_and_keeps_multilevel_projections() {
-        use sketchcraft_sketch::Ref;
+        use sketchanova_sketch::Ref;
 
         let mut project = Project::new("Multilevel");
         let page = &mut project.pages[0];

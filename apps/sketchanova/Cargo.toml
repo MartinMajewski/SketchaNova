@@ -1,13 +1,13 @@
 [package]
-name = "sketchcraft"
-description = "SketchCraft desktop app."
+name = "sketchanova"
+description = "SketchaNova desktop app."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-sketchcraft-ui-egui.workspace = true
+sketchanova-ui-egui.workspace = true
 eframe.workspace = true
 
 [lints]

@@ -2,7 +2,7 @@
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, delete_page_lock, lock_reason, theme::DARK as T};
 use egui::{DragValue, RichText};
-use sketchcraft_geom::{Point, Unit};
+use sketchanova_geom::{Point, Unit};
 
 /// Screen points per millimetre at 100 % (CSS reference: 96 points per inch). True 1:1 needs the
 /// monitor's physical DPI; shortcut: nominal 96 dpi, upgrade when print/real-size view is specced.
@@ -217,7 +217,7 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::theme::fonts(&[]));
             crate::theme::apply(&ctx, &T);
-            let mut tab = Tab::new(sketchcraft_doc::Project::showcase("Pages"));
+            let mut tab = Tab::new(sketchanova_doc::Project::showcase("Pages"));
             assert!(tab.project.pages.len() >= 2);
             let p0 = tab.project.pages[0].name.clone();
             let p1 = tab.project.pages[1].name.clone();

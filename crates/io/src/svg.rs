@@ -1,9 +1,9 @@
 //! The SVG export of one page (`specs/016-svg-export/contracts/svg-file.md`). One SVG unit is
 //! 1 mm. Layers and groups become `<g>` elements with the layer mark of Inkscape.
 use crate::{FileError, write_atomic};
-use sketchcraft_doc::{Element, Id, Layer, LayerNode, Page, Rgba, Sketch};
-use sketchcraft_geom::{Point, Rect};
-use sketchcraft_sketch::{Entity, Shape};
+use sketchanova_doc::{Element, Id, Layer, LayerNode, Page, Rgba, Sketch};
+use sketchanova_geom::{Point, Rect};
+use sketchanova_sketch::{Entity, Shape};
 use std::path::Path;
 
 /// The line width of "Hairline", and the minimum width of all lines.
@@ -328,8 +328,8 @@ pub fn export_svg(
 mod tests {
     use super::*;
     use resvg::usvg;
-    use sketchcraft_doc::{Group, Project};
-    use sketchcraft_sketch::Ref;
+    use sketchanova_doc::{Group, Project};
+    use sketchanova_sketch::Ref;
 
     const PX_PER_MM: f32 = 96.0 / 25.4;
 
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn samples_parse_with_the_page_size_and_all_layers() {
-        let flange = include_str!("../../../assets/samples/Flange 01.sketchcraft");
+        let flange = include_str!("../../../assets/samples/Flange 01.sketchanova");
         for p in [
             Project::sample("Mounting plate"),
             Project::showcase("Structure sample"),
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn export_reports_progress_and_a_failure_keeps_the_old_file() {
-        let d = std::env::temp_dir().join(format!("sketchcraft-svg-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("sketchanova-svg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let page = &mixed().pages[0];

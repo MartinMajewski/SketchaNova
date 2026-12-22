@@ -2,7 +2,7 @@
 //! (`specs/004-datamodel-and-file-operations/data-model.md`, L1).
 use crate::{Constraint, ConstraintKind, Entity, SketchError, check_refs};
 use serde::{Deserialize, Serialize};
-use sketchcraft_geom::Point;
+use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The identity of a part. Unique in one project, and it does not change (spec FR-004).

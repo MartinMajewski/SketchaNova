@@ -2,9 +2,9 @@
 //! (`specs/012-geometry-control-points/contracts/canvas-control-points.md`, L5).
 use crate::theme::DARK as T;
 use egui::{Painter, Pos2, Stroke};
-use sketchcraft_doc::{ElementRef, Id, Page};
-use sketchcraft_geom::Point;
-use sketchcraft_sketch::{ControlKey, ControlPoint};
+use sketchanova_doc::{ElementRef, Id, Page};
+use sketchanova_geom::Point;
+use sketchanova_sketch::{ControlKey, ControlPoint};
 
 /// The diameter of a control point in screen points. It does not change with the zoom.
 pub(crate) const DOT: f32 = 8.0;
@@ -117,8 +117,8 @@ pub(crate) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchcraft_doc::Project;
-    use sketchcraft_sketch::Shape;
+    use sketchanova_doc::Project;
+    use sketchanova_sketch::Shape;
 
     #[test]
     fn hit_takes_the_nearest_and_the_top_control_point() {
@@ -150,9 +150,9 @@ mod tests {
         let mut project = Project::new("Test");
         let page = &mut project.pages[0];
         let active = page.layers()[0].layer.id;
-        let other = sketchcraft_doc::Layer::new(&mut project.ids, "Other");
+        let other = sketchanova_doc::Layer::new(&mut project.ids, "Other");
         let other_id = other.id;
-        page.layers.push(sketchcraft_doc::LayerNode::Layer(other));
+        page.layers.push(sketchanova_doc::LayerNode::Layer(other));
         let ids = &mut project.ids;
         let s = &mut page.layer_mut(active).unwrap().sketch;
         let [a, b, c] = [0.0, 10.0, 20.0].map(|x| s.add_point(ids, Point::new(x, 0.0)).unwrap());

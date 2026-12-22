@@ -1,6 +1,6 @@
 //! The state of the Insert from Sketch tool (spec 004, User Story 4; FR-034 to FR-036). No egui
 //! here, so the rules have unit tests.
-use sketchcraft_doc::{ElementRef, Id, Page, Project, SketchError};
+use sketchanova_doc::{ElementRef, Id, Page, Project, SketchError};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InsertTool {

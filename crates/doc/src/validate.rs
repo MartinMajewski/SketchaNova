@@ -1,7 +1,7 @@
 //! The rules that a project must obey after it is read from a file (contracts/project-file.md,
 //! "Rules checked after reading"; research D11). The file is hostile input (constitution IV).
 use crate::{LayerNode, Page, Project};
-use sketchcraft_sketch::{Id, Ref, Sketch, check_refs};
+use sketchanova_sketch::{Id, Ref, Sketch, check_refs};
 use std::collections::BTreeSet;
 
 impl Project {
@@ -150,7 +150,7 @@ fn check_page(page: &Page) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::{Group, Layer};
-    use sketchcraft_sketch::{ConstraintKind, Shape};
+    use sketchanova_sketch::{ConstraintKind, Shape};
 
     fn sample() -> Project {
         Project::sample("t")
@@ -279,7 +279,7 @@ mod tests {
         outline
             .sketch
             .projections
-            .push(sketchcraft_sketch::Projection {
+            .push(sketchanova_sketch::Projection {
                 id,
                 source_layer: layer,
                 ..own

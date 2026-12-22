@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn canvas_geometry_looks_differ() {
         let t = &DARK;
-        // The construction stroke of the samples (`sketchcraft_doc` sample style).
+        // The construction stroke of the samples (`sketchanova_doc` sample style).
         let construction = Color32::from_rgb(214, 132, 32);
         all_differ(
             &[

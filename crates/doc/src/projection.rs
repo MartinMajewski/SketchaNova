@@ -1,7 +1,7 @@
 //! Projections between the sketches of one page (data-model.md `Projection`, research D6).
 use crate::{Ids, Page};
-use sketchcraft_geom::Point;
-use sketchcraft_sketch::{Id, Ref, Shape, Sketch, SketchError};
+use sketchanova_geom::Point;
+use sketchanova_sketch::{Id, Ref, Shape, Sketch, SketchError};
 
 /// The positions and the shape that a projection of `source` copies, or `None` if the source
 /// is gone (research D16).
@@ -136,7 +136,7 @@ impl Page {
 mod tests {
     use super::*;
     use crate::{Layer, LayerNode};
-    use sketchcraft_sketch::ConstraintKind;
+    use sketchanova_sketch::ConstraintKind;
 
     /// A page with layers A (a line) and B (empty), and the line id.
     fn page() -> (Page, Ids, Id, Id, Id) {

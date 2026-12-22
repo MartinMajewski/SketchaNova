@@ -1,6 +1,6 @@
 //! Resolved geometry: an element with the positions of its points. Drawing, picking and bounds
 //! use it.
-use sketchcraft_geom::{Point, Rect};
+use sketchanova_geom::{Point, Rect};
 use std::f64::consts::TAU;
 
 #[derive(Clone, Debug, PartialEq)]

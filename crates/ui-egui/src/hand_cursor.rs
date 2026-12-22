@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn pointer_colours_fall_back() {
         assert_eq!(
-            PointerColours::read_with("sketchcraft-program-that-does-not-exist"),
+            PointerColours::read_with("sketchanova-program-that-does-not-exist"),
             PointerColours {
                 fill: Color32::BLACK,
                 outline: Color32::WHITE,

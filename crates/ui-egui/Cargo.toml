@@ -1,5 +1,5 @@
 [package]
-name = "sketchcraft-ui-egui"
+name = "sketchanova-ui-egui"
 description = "L5: the egui desktop front end (ribbon, layers, properties, canvas, page strip)."
 version.workspace = true
 edition.workspace = true
@@ -7,10 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-sketchcraft-geom.workspace = true
-sketchcraft-sketch.workspace = true
-sketchcraft-doc.workspace = true
-sketchcraft-io.workspace = true
+sketchanova-geom.workspace = true
+sketchanova-sketch.workspace = true
+sketchanova-doc.workspace = true
+sketchanova-io.workspace = true
 egui.workspace = true
 eframe.workspace = true
 serde.workspace = true

@@ -1,6 +1,6 @@
 use crate::Tab;
-use sketchcraft_doc::{Id, LayerNode, LayerView, Page};
-use sketchcraft_geom::Point;
+use sketchanova_doc::{Id, LayerNode, LayerView, Page};
+use sketchanova_geom::Point;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineTarget {
@@ -159,7 +159,7 @@ mod tests {
     }
 
     use super::*;
-    use sketchcraft_doc::{Group, LayerNode, Project};
+    use sketchanova_doc::{Group, LayerNode, Project};
 
     #[test]
     fn target_uses_tab_page_and_effective_layer_access() {

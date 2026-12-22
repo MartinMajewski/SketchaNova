@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn geometry_kinds_use_their_images_or_the_generic_image() {
-        use sketchcraft_sketch::{Id, Shape};
+        use sketchanova_sketch::{Id, Shape};
 
         let p = Id(1);
         let cases = [

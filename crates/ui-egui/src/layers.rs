@@ -4,7 +4,7 @@ use crate::project_tool::reason;
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, LayerTool, Tab, ToolKind, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
-use sketchcraft_doc::{ElementRef, Id, Layer, LayerNode};
+use sketchanova_doc::{ElementRef, Id, Layer, LayerNode};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THIN_BORDER: f32 = 1.0;
@@ -478,7 +478,7 @@ pub(super) struct LayerMenu {
 }
 
 impl LayerMenu {
-    fn allows(&self, page: &sketchcraft_doc::Page, selected: &BTreeSet<Id>) -> bool {
+    fn allows(&self, page: &sketchanova_doc::Page, selected: &BTreeSet<Id>) -> bool {
         self.page == page.id
             && selected.contains(&self.target)
             && selected.iter().copied().eq(self.selected.iter().copied())
@@ -503,7 +503,7 @@ fn layer_ui(
 ) {
     let shown = shown && layer.visible;
     let path_locked = locked || layer.locked;
-    let listed = |e: &sketchcraft_doc::Element| e.link.is_none();
+    let listed = |e: &sketchanova_doc::Element| e.link.is_none();
     let count = layer.sketch.elements.iter().filter(|e| listed(e)).count();
     let is_open = expanded_layers.contains(&layer.id);
     let refused = rows
@@ -862,7 +862,7 @@ fn nodes_ui(
 }
 
 fn tree_target(
-    page: &sketchcraft_doc::Page,
+    page: &sketchanova_doc::Page,
     drag_id: Id,
     parent: Option<Id>,
     index: usize,
@@ -879,7 +879,7 @@ fn tree_target(
 }
 
 fn pick_exit_target(
-    page: &sketchcraft_doc::Page,
+    page: &sketchanova_doc::Page,
     drag_id: Id,
     exits: &[ExitSlot],
     pointer_x: f32,
@@ -910,7 +910,7 @@ fn pick_exit_target(
 }
 
 fn resolve_tree_drop(
-    page: &sketchcraft_doc::Page,
+    page: &sketchanova_doc::Page,
     hits: &[RowHit],
     drag_id: Id,
     pointer: egui::Pos2,
@@ -1139,7 +1139,7 @@ fn resolve_sketch_drop(hits: &[RowHit], drag_layer: Id, pointer: egui::Pos2) -> 
 }
 
 fn resolve_drop_target(
-    page: &sketchcraft_doc::Page,
+    page: &sketchanova_doc::Page,
     hits: &[RowHit],
     item: DragItem,
     pointer: egui::Pos2,
@@ -1470,7 +1470,7 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchcraft_doc::{Group, Ids};
+    use sketchanova_doc::{Group, Ids};
 
     /// The fills of a box: normal, reference highlight, row hover and selection.
     const BOX_FILLS: [egui::Color32; 4] =
@@ -1487,7 +1487,7 @@ mod tests {
     }
 
     impl Panel {
-        fn new(project: sketchcraft_doc::Project) -> Self {
+        fn new(project: sketchanova_doc::Project) -> Self {
             let mut panel = Self {
                 ctx: egui::Context::default(),
                 tab: Tab::new(project),
@@ -1812,7 +1812,7 @@ mod tests {
 
     #[test]
     fn layer_labels_select_and_retarget_the_context_menu() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
         let outline = panel.layer("Outline");
@@ -1865,7 +1865,7 @@ mod tests {
         assert_eq!(panel.tab.project, before);
         assert!(!panel.tab.changed());
 
-        let mut groups = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut groups = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         groups.secondary(groups.icon_pos("Reference"));
         assert!(groups.tab.selected_layers.is_empty());
         assert_eq!(groups.labels("Group Layers").count(), 0);
@@ -1873,7 +1873,7 @@ mod tests {
 
     #[test]
     fn group_layers_from_the_menu_preserves_sketch_and_disclosure() {
-        let mut project = sketchcraft_doc::Project::new("Panel");
+        let mut project = sketchanova_doc::Project::new("Panel");
         for name in ["C", "B", "A"] {
             project.pages[0]
                 .layers
@@ -1887,8 +1887,8 @@ mod tests {
             .sketch
             .add_line(
                 &mut project.ids,
-                sketchcraft_geom::Point::new(0.0, 0.0),
-                sketchcraft_geom::Point::new(10.0, 0.0),
+                sketchanova_geom::Point::new(0.0, 0.0),
+                sketchanova_geom::Point::new(10.0, 0.0),
             )
             .unwrap();
         let mut panel = Panel::new(project.clone());
@@ -1942,7 +1942,7 @@ mod tests {
 
     #[test]
     fn nested_menu_refuses_cross_parent_selection_and_stale_commands() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let outline = panel.layer("Outline");
         let holes = panel.layer("Holes");
         let construction = panel.layer("Construction");
@@ -2011,7 +2011,7 @@ mod tests {
     #[test]
     fn both_layer_tools_disable_group_layers_and_keep_source_choice() {
         for kind in [ToolKind::Project, ToolKind::Insert] {
-            let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+            let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
             let target = panel.layer("Holes");
             let source = panel.layer("Outline");
             let crate::Project { pages, ids, .. } = &mut panel.tab.project;
@@ -2063,7 +2063,7 @@ mod tests {
 
     #[test]
     fn layers_panel_shows_no_emoji_glyphs() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.refresh();
         for shape in &panel.output.shapes {
             if let egui::Shape::Text(text) = &shape.shape {
@@ -2083,7 +2083,7 @@ mod tests {
     fn row_icons_follow_roles_through_rename_and_disclosure() {
         use crate::scene_tree_icons::Role;
 
-        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         let folder = panel.image("Features");
         assert_eq!(folder.texture_id, panel.image("Details").texture_id);
         assert_eq!(
@@ -2112,7 +2112,7 @@ mod tests {
 
     #[test]
     fn row_image_has_no_accessibility_node() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.ctx.enable_accesskit();
         panel.refresh();
         let nodes = &panel
@@ -2139,7 +2139,7 @@ mod tests {
 
     #[test]
     fn layer_controls_and_child_selection_use_separate_targets() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let holes = panel.layer("Holes");
 
         assert_eq!(panel.labels("▸").count(), 0);
@@ -2196,7 +2196,7 @@ mod tests {
 
     #[test]
     fn disclosure_uses_the_current_tab_even_for_equal_layer_ids() {
-        let project = sketchcraft_doc::Project::sample("Panel");
+        let project = sketchanova_doc::Project::sample("Panel");
         let mut panel = Panel::new(project.clone());
         panel.double_click(panel.pos("Holes"));
         assert_eq!(panel.labels("Hole A").count(), 1);
@@ -2210,7 +2210,7 @@ mod tests {
 
     #[test]
     fn a_group_preserves_child_disclosure_and_inherited_controls() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         let centre = panel.layer("Centre lines");
         panel.tab.hover_layer = Some(centre);
         let folder = panel.image("Reference").texture_id;
@@ -2264,7 +2264,7 @@ mod tests {
     #[test]
     fn only_a_layer_name_can_choose_a_source_during_a_layer_tool() {
         for (kind, use_icon) in [(ToolKind::Project, true), (ToolKind::Insert, false)] {
-            let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+            let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
             panel.double_click(panel.pos("Outline"));
             panel.press(panel.pos("Holes"));
             let target = panel.layer("Holes");
@@ -2329,7 +2329,7 @@ mod tests {
 
     #[test]
     fn class_icons_keep_state_overrides() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
         assert_eq!(panel.icon_tint("Outline"), T.accent);
@@ -2358,7 +2358,7 @@ mod tests {
 
     #[test]
     fn counts_follow_sketch_edits_and_a_new_layer_starts_closed() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let outline = panel.layer("Outline");
         let holes = panel.layer("Holes");
         let count = panel.tab.project.pages[0]
@@ -2370,14 +2370,14 @@ mod tests {
         panel.control("Outline", &count.to_string());
         panel.control("Holes", "4");
         let add_line = |panel: &mut Panel, y, name: &str| {
-            let sketchcraft_doc::Project { pages, ids, .. } = &mut panel.tab.project;
+            let sketchanova_doc::Project { pages, ids, .. } = &mut panel.tab.project;
             let layer = pages[0].layer_mut(outline).unwrap();
             let id = layer
                 .sketch
                 .add_line(
                     ids,
-                    sketchcraft_geom::Point::new(0.0, y),
-                    sketchcraft_geom::Point::new(10.0, y),
+                    sketchanova_geom::Point::new(0.0, y),
+                    sketchanova_geom::Point::new(10.0, y),
                 )
                 .unwrap();
             layer.sketch.element_mut(id).unwrap().name = name.into();
@@ -2421,7 +2421,7 @@ mod tests {
     /// The pills are in one column beside the grip, also with a long name (spec 017, FR-012).
     #[test]
     fn pills_are_at_the_right_end_of_the_row() {
-        let mut project = sketchcraft_doc::Project::sample("Panel");
+        let mut project = sketchanova_doc::Project::sample("Panel");
         let id = project.pages[0].layers()[0].layer.id;
         project.pages[0].layer_mut(id).unwrap().name = "A very long layer name ".repeat(4);
         let mut panel = Panel::new(project);
@@ -2479,7 +2479,7 @@ mod tests {
 
     #[test]
     fn box_containers_span_full_width_with_depth_borders_and_zero_chevrons() {
-        let mut project = sketchcraft_doc::Project::new("Depths");
+        let mut project = sketchanova_doc::Project::new("Depths");
         let page = &mut project.pages[0];
         let root_layer_id = page.layers()[0].layer.id;
         page.layer_mut(root_layer_id).unwrap().name = "Root Layer".into();
@@ -2489,8 +2489,8 @@ mod tests {
             .sketch
             .add_line(
                 &mut project.ids,
-                sketchcraft_geom::Point::new(0.0, 0.0),
-                sketchcraft_geom::Point::new(5.0, 0.0),
+                sketchanova_geom::Point::new(0.0, 0.0),
+                sketchanova_geom::Point::new(5.0, 0.0),
             )
             .unwrap();
         page.layer_mut(root_layer_id)
@@ -2505,8 +2505,8 @@ mod tests {
             .sketch
             .add_line(
                 &mut project.ids,
-                sketchcraft_geom::Point::new(0.0, 2.0),
-                sketchcraft_geom::Point::new(5.0, 2.0),
+                sketchanova_geom::Point::new(0.0, 2.0),
+                sketchanova_geom::Point::new(5.0, 2.0),
             )
             .unwrap();
         deep_layer.sketch.element_mut(deep_line).unwrap().name = "Depth 4 Geom".into();
@@ -2567,7 +2567,7 @@ mod tests {
 
     #[test]
     fn collapsed_group_bottom_border_scales_with_direct_children_up_to_cap() {
-        let mut project = sketchcraft_doc::Project::new("Collapsed");
+        let mut project = sketchanova_doc::Project::new("Collapsed");
         let page = &mut project.pages[0];
         let root_layer = page.layers()[0].layer.id;
         for i in 0..4 {
@@ -2576,8 +2576,8 @@ mod tests {
                 .sketch
                 .add_line(
                     &mut project.ids,
-                    sketchcraft_geom::Point::new(0.0, f64::from(i)),
-                    sketchcraft_geom::Point::new(10.0, f64::from(i)),
+                    sketchanova_geom::Point::new(0.0, f64::from(i)),
+                    sketchanova_geom::Point::new(10.0, f64::from(i)),
                 )
                 .unwrap();
         }
@@ -2657,7 +2657,7 @@ mod tests {
 
     #[test]
     fn open_layer_lists_geometry_in_reverse_order_and_grab_area_enforces_locks() {
-        let mut project = sketchcraft_doc::Project::new("Order");
+        let mut project = sketchanova_doc::Project::new("Order");
         let page = &mut project.pages[0];
         let layer_id = page.layers()[0].layer.id;
         page.layer_mut(layer_id).unwrap().name = "Sketch A".into();
@@ -2669,8 +2669,8 @@ mod tests {
                 .sketch
                 .add_line(
                     &mut project.ids,
-                    sketchcraft_geom::Point::new(0.0, y),
-                    sketchcraft_geom::Point::new(10.0, y),
+                    sketchanova_geom::Point::new(0.0, y),
+                    sketchanova_geom::Point::new(10.0, y),
                 )
                 .unwrap();
             page.layer_mut(layer_id)
@@ -2719,7 +2719,7 @@ mod tests {
 
     #[test]
     fn group_drag_moves_subtrees_respects_depth_x_cycles_escape_and_guards() {
-        let mut project = sketchcraft_doc::Project::new("Group Drag");
+        let mut project = sketchanova_doc::Project::new("Group Drag");
         let page = &mut project.pages[0];
         let base_id = page.layers()[0].layer.id;
         page.layer_mut(base_id).unwrap().name = "Base".into();
@@ -2852,9 +2852,9 @@ mod tests {
 
     #[test]
     fn layer_drag_enters_collapsed_group_extracts_to_root_and_survives_drift() {
-        use sketchcraft_sketch::Ref;
+        use sketchanova_sketch::Ref;
 
-        let mut project = sketchcraft_doc::Project::new("Layer Drag");
+        let mut project = sketchanova_doc::Project::new("Layer Drag");
         let page = &mut project.pages[0];
         let source_id = page.layers()[0].layer.id;
         page.layer_mut(source_id).unwrap().name = "Source".into();
@@ -2864,8 +2864,8 @@ mod tests {
             .sketch
             .add_line(
                 &mut project.ids,
-                sketchcraft_geom::Point::new(0.0, 0.0),
-                sketchcraft_geom::Point::new(10.0, 0.0),
+                sketchanova_geom::Point::new(0.0, 0.0),
+                sketchanova_geom::Point::new(10.0, 0.0),
             )
             .unwrap();
         let target = Layer::new(&mut project.ids, "Target");
@@ -2947,9 +2947,9 @@ mod tests {
 
     #[test]
     fn geometry_drag_reorders_within_sketch_refuses_outside_obeys_locks_and_escape() {
-        use sketchcraft_sketch::{ConstraintKind, Ref};
+        use sketchanova_sketch::{ConstraintKind, Ref};
 
-        let mut project = sketchcraft_doc::Project::new("Geom Drag");
+        let mut project = sketchanova_doc::Project::new("Geom Drag");
         let page = &mut project.pages[0];
         let sketch_id = page.layers()[0].layer.id;
         page.layer_mut(sketch_id).unwrap().name = "Main Sketch".into();
@@ -2962,8 +2962,8 @@ mod tests {
                 .sketch
                 .add_line(
                     &mut project.ids,
-                    sketchcraft_geom::Point::new(0.0, y),
-                    sketchcraft_geom::Point::new(10.0, y),
+                    sketchanova_geom::Point::new(0.0, y),
+                    sketchanova_geom::Point::new(10.0, y),
                 )
                 .unwrap();
             page.layer_mut(sketch_id)
@@ -3105,7 +3105,7 @@ mod tests {
 
     #[test]
     fn collapsed_layers_pills_toggle_disclosure_and_the_lower_edge_selects() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Mounting plate"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Mounting plate"));
         let outline = panel.layer("Outline");
         let construction = panel.layer("Construction");
 
@@ -3155,7 +3155,7 @@ mod tests {
         panel.press(panel.pos("Outline"));
 
         // Test the group pill and the lower edge on the Structure sample.
-        let mut showcase = Panel::new(sketchcraft_doc::Project::showcase("Structure sample"));
+        let mut showcase = Panel::new(sketchanova_doc::Project::showcase("Structure sample"));
         let active = showcase.tab.active_layer();
         assert_eq!(showcase.labels("Centre lines").count(), 1);
         showcase.press(showcase.control("Reference", "−"));
@@ -3189,7 +3189,7 @@ mod tests {
 
     #[test]
     fn rows_use_depth_insets_without_a_strip() {
-        let mut project = sketchcraft_doc::Project::new("Root");
+        let mut project = sketchanova_doc::Project::new("Root");
         let inner = Layer::new(&mut project.ids, "Inner Layer");
         let root_group = group(
             &mut project.ids,
@@ -3206,7 +3206,7 @@ mod tests {
 
     #[test]
     fn deep_rows_keep_their_controls() {
-        let mut project = sketchcraft_doc::Project::new("Deep");
+        let mut project = sketchanova_doc::Project::new("Deep");
         let mut node = LayerNode::Layer(Layer::new(&mut project.ids, "Deep Layer"));
         for i in (0..8).rev() {
             node = group(&mut project.ids, &format!("G{i}"), vec![node]);
@@ -3226,7 +3226,7 @@ mod tests {
 
     #[test]
     fn preview_bar_aligns_with_the_target_content_edge() {
-        let mut project = sketchcraft_doc::Project::new("Bar");
+        let mut project = sketchanova_doc::Project::new("Bar");
         let target = group(&mut project.ids, "Target", Vec::new());
         project.pages[0].layers.push(target);
         let mut panel = Panel::new(project);
@@ -3256,7 +3256,7 @@ mod tests {
 
     #[test]
     fn reference_highlight_fills_the_full_box() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.hover(AWAY);
         let before = panel.row_inset("Holes");
         panel.tab.hover_layer = Some(panel.layer("Holes"));
@@ -3281,7 +3281,7 @@ mod tests {
 
     #[test]
     fn canvas_hover_highlights_the_reference_layer_box() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.tab.hover_layer = Some(panel.layer("Holes"));
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Holes"), T.reference_fill);
@@ -3291,7 +3291,7 @@ mod tests {
 
     #[test]
     fn reference_highlight_moves_to_the_collapsed_group() {
-        let mut project = sketchcraft_doc::Project::new("Group");
+        let mut project = sketchanova_doc::Project::new("Group");
         let inner = Layer::new(&mut project.ids, "Inner Layer");
         let inner_id = inner.id;
         let node = group(&mut project.ids, "Outer", vec![LayerNode::Layer(inner)]);
@@ -3321,7 +3321,7 @@ mod tests {
 
     #[test]
     fn projection_source_gets_the_reference_highlight() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let holes = panel.layer("Holes");
         let sketch = &panel.tab.project.pages[0].layer(holes).unwrap().sketch;
         let projected = sketch
@@ -3342,7 +3342,7 @@ mod tests {
 
     #[test]
     fn reference_highlight_is_on_one_box_only() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
         for name in ["Outline", "Holes", "Construction"] {
@@ -3364,7 +3364,7 @@ mod tests {
 
     #[test]
     fn row_hover_highlights_group_layer_and_geometry_rows() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.double_click(panel.pos("Centre lines"));
         panel.tab.selected_layers.clear();
         panel.hover(AWAY);
@@ -3380,7 +3380,7 @@ mod tests {
 
     #[test]
     fn row_hover_wins_over_reference() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.tab.hover_layer = Some(panel.layer("Holes"));
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Holes"), T.reference_fill);
@@ -3391,7 +3391,7 @@ mod tests {
 
     #[test]
     fn no_row_hover_during_a_drag() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.drag_start(panel.grab_pos("Holes"));
         assert!(panel.tab.layer_drag.is_some());
         panel.drag_move(panel.row_box_rect("Outline").center());
@@ -3401,7 +3401,7 @@ mod tests {
 
     #[test]
     fn selection_look_shows_inside_a_highlighted_box() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
         let outline = panel.layer("Outline");
@@ -3451,7 +3451,7 @@ mod tests {
 
     #[test]
     fn the_whole_row_box_selects_and_the_indentation_does_not() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let outline = panel.layer("Outline");
         let holes = panel.layer("Holes");
         let rect = panel.row_box_rect("Holes");
@@ -3478,7 +3478,7 @@ mod tests {
         panel.press(egui::pos2(rect.left() - 1., rect.center().y));
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
         // The indentation is outside the hit area. A deep row has a wide indentation.
-        let mut deep = Panel::new(sketchcraft_doc::Project::showcase("Deep"));
+        let mut deep = Panel::new(sketchanova_doc::Project::showcase("Deep"));
         let y = deep.row_box_rect("Centre lines").center().y;
         deep.press(egui::pos2(deep.panel_left() + 1.0, y));
         assert!(deep.tab.selected_layers.is_empty());
@@ -3492,7 +3492,7 @@ mod tests {
 
     #[test]
     fn a_group_body_selects_only_the_group() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
         let active = panel.tab.active_layer();
         let layers = panel.tab.selected_layers.clone();
@@ -3533,7 +3533,7 @@ mod tests {
 
     #[test]
     fn controls_never_make_row_selection() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.press(panel.control("Outline", "+"));
         assert!(panel.tab.selected_layers.is_empty());
         panel.press(panel.control("Outline", "−"));
@@ -3563,7 +3563,7 @@ mod tests {
 
     #[test]
     fn a_stationary_grip_keeps_the_selection_and_a_move_clears_it() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let outline = panel.layer("Outline");
         let holes = panel.layer("Holes");
         panel.press(panel.pos("Outline"));
@@ -3581,7 +3581,7 @@ mod tests {
 
     #[test]
     fn a_collapsed_group_shows_no_selection_of_a_child() {
-        let mut panel = Panel::new(sketchcraft_doc::Project::showcase("Panel"));
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
         panel.press(panel.control("Reference", "−"));

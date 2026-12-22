@@ -1,7 +1,7 @@
 //! Control points: the grab points of an element and the atomic drag of one of them
 //! (`specs/012-geometry-control-points/data-model.md`, L1).
 use crate::{Id, Shape, Sketch, SketchError};
-use sketchcraft_geom::Point;
+use sketchanova_geom::Point;
 
 /// The identity of a control point inside one element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

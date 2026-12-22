@@ -22,8 +22,8 @@ mod theme;
 
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
-use sketchcraft_doc::{ElementRef, Id, Project, SketchError};
-use sketchcraft_geom::Point;
+use sketchanova_doc::{ElementRef, Id, Project, SketchError};
+use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use theme::DARK as T;
@@ -277,11 +277,34 @@ pub(crate) enum Modal {
     Error(String),
 }
 
-const FILE_FILTER: (&str, &[&str]) = ("SketchCraft project", &["sketchcraft"]);
+const FILE_EXTENSION: &str = "sketchanova";
+/// The extension of the earlier application name. These files keep it.
+const OLD_FILE_EXTENSION: &str = "sketchcraft";
+const FILE_FILTER: (&str, &[&str]) = ("SketchaNova project", &[FILE_EXTENSION, OLD_FILE_EXTENSION]);
 
 /// The same file always gives the same path, so an open file is found again (US6 scenario 6).
 fn canonical(path: PathBuf) -> PathBuf {
     std::fs::canonicalize(&path).unwrap_or(path)
+}
+
+/// The file name that Save As proposes.
+fn proposed_file_name(tab: &Tab) -> String {
+    match tab.path.as_ref().and_then(|p| p.file_stem()) {
+        Some(stem) => format!("{}.{FILE_EXTENSION}", stem.to_string_lossy()),
+        None => format!("{}.{FILE_EXTENSION}", tab.project.name),
+    }
+}
+
+/// The path of a project file from the name that the user typed.
+fn project_path(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(OLD_FILE_EXTENSION))
+    {
+        path
+    } else {
+        with_extension(path, FILE_EXTENSION)
+    }
 }
 
 /// Adds the extension `ext` if the file window did not add it.
@@ -324,12 +347,12 @@ fn copy_text(tab: &Tab) -> Option<String> {
         .map(|r| r.element)
         .collect();
     let sketch = &tab.project.pages.get(tab.page)?.layer(layer)?.sketch;
-    Some(sketchcraft_io::geometry_to_text(&sketch.extract(&ids)))
+    Some(sketchanova_io::geometry_to_text(&sketch.extract(&ids)))
 }
 
 /// Inserts `copy` into the active sketch of the current page and selects the result (FR-027,
 /// FR-037).
-fn paste_into(tab: &mut Tab, copy: &sketchcraft_sketch::Sketch) -> Result<(), SketchError> {
+fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Sketch) -> Result<(), SketchError> {
     let layer = tab.active_layer().ok_or(SketchError::LockedLayer)?;
     let Project { pages, ids, .. } = &mut tab.project;
     let page = pages
@@ -671,7 +694,7 @@ impl SketchApp {
         if tab.control_drag.is_some() {
             return;
         }
-        let result = match sketchcraft_io::geometry_from_text(&text) {
+        let result = match sketchanova_io::geometry_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
             Some(Ok(copy)) => paste_into(tab, &copy).map_err(|e| e.to_string()),
@@ -719,13 +742,13 @@ impl SketchApp {
             self.activate_project(i);
             return;
         }
-        match sketchcraft_io::open(&path) {
+        match sketchanova_io::open(&path) {
             Ok(o) => {
                 if let Some(old) = o.upgraded_from {
                     self.modal = Some(Modal::Info(format!(
-                        "This file has format version {old}. SketchCraft changed it to version {}. \
-                         When you save, older SketchCraft versions cannot open the file.",
-                        sketchcraft_io::FORMAT_VERSION
+                        "This file has format version {old}. SketchaNova changed it to version {}. \
+                         When you save, older SketchaNova versions cannot open the file.",
+                        sketchanova_io::FORMAT_VERSION
                     )));
                 }
                 let mut tab = Tab::new(o.project);
@@ -740,22 +763,25 @@ impl SketchApp {
 
     /// Saves tab `i`. `ask` or a project with no file opens the file window first. `Ok(false)`:
     /// the user cancelled the file window.
-    fn save_tab(&mut self, i: usize, ask: bool) -> Result<bool, sketchcraft_io::FileError> {
+    fn save_tab(&mut self, i: usize, ask: bool) -> Result<bool, sketchanova_io::FileError> {
         let Some(tab) = self.tabs.get_mut(i) else {
             return Ok(false);
         };
         let path = match (&tab.path, ask) {
             (Some(p), false) => p.clone(),
-            _ => match rfd::FileDialog::new()
-                .add_filter(FILE_FILTER.0, FILE_FILTER.1)
-                .set_file_name(format!("{}.sketchcraft", tab.project.name))
-                .save_file()
-            {
-                Some(p) => with_extension(p, "sketchcraft"),
-                None => return Ok(false),
-            },
+            _ => {
+                let window = rfd::FileDialog::new()
+                    .add_filter(FILE_FILTER.0, FILE_FILTER.1)
+                    .set_file_name(proposed_file_name(tab));
+                match export::ask_new_path(project_path, |again| {
+                    export::save_window(window.clone(), again)
+                }) {
+                    Some(p) => p,
+                    None => return Ok(false),
+                }
+            }
         };
-        sketchcraft_io::save(&path, &tab.project)?;
+        sketchanova_io::save(&path, &tab.project)?;
         tab.saved = tab.project.clone();
         tab.path = Some(canonical(path));
         tab.upgraded_from = None;
@@ -1204,7 +1230,7 @@ impl SketchApp {
             .map_or(Access::Missing, |page| target.access(page))
     }
 
-    fn line_page(&self, target: LineTarget) -> Option<&sketchcraft_doc::Page> {
+    fn line_page(&self, target: LineTarget) -> Option<&sketchanova_doc::Page> {
         self.tabs
             .get(target.tab)?
             .project
@@ -1338,7 +1364,7 @@ impl SketchApp {
             ),
             Modal::ConfirmUpgrade { tab } => (
                 format!(
-                    "This file has format version {v}. After the save, SketchCraft versions that \
+                    "This file has format version {v}. After the save, SketchaNova versions that \
                      only open version {v} cannot open it.",
                     v = self
                         .tabs
@@ -1553,7 +1579,7 @@ mod tests {
         assert!(!app.tabs[0].changed());
 
         let path = std::env::temp_dir().join(format!(
-            "sketchcraft-disclosure-{}.sketchcraft",
+            "sketchanova-disclosure-{}.sketchanova",
             std::process::id()
         ));
         app.tabs[0].path = Some(path.clone());
@@ -1648,7 +1674,7 @@ mod tests {
     }
 
     fn set_reference_access(app: &mut SketchApp, visible: bool, locked: bool) {
-        use sketchcraft_doc::LayerNode;
+        use sketchanova_doc::LayerNode;
 
         let reference = app.tabs[2].project.pages[0]
             .layers
@@ -2405,14 +2431,14 @@ mod tests {
         app.tabs[0].selection = selection.clone();
         let a = Point::new(-6.0, 4.0);
         let b = Point::new(9.0, 11.0);
-        let saved = sketchcraft_io::to_json(&app.tabs[0].project).unwrap();
+        let saved = sketchanova_io::to_json(&app.tabs[0].project).unwrap();
         app.ribbon.start_command(LINE);
         app.sync_line_tool();
         app.place_line_point(a);
         assert_eq!(app.tabs[0].selection, selection);
         assert!(!app.tabs[0].changed());
         assert_eq!(
-            sketchcraft_io::to_json(&app.tabs[0].project).unwrap(),
+            sketchanova_io::to_json(&app.tabs[0].project).unwrap(),
             saved
         );
         app.place_line_point(b);
@@ -2464,7 +2490,7 @@ mod tests {
             })
             .collect();
         let text = copy_text(&tab).unwrap();
-        let copy = sketchcraft_io::geometry_from_text(&text).unwrap().unwrap();
+        let copy = sketchanova_io::geometry_from_text(&text).unwrap().unwrap();
         // The projected edge does not come along (FR-028).
         assert_eq!(copy.elements.len(), 4);
 
@@ -2576,12 +2602,82 @@ mod tests {
 
     #[test]
     fn save_path_gets_the_extension_once() {
-        let p = |s: &str| PathBuf::from(s);
-        let project = |s: &str| with_extension(p(s), "sketchcraft");
-        assert_eq!(project("/a/b"), p("/a/b.sketchcraft"));
-        assert_eq!(project("/a/b.sketchcraft"), p("/a/b.sketchcraft"));
-        assert_eq!(project("/a/b.v2"), p("/a/b.v2.sketchcraft"));
+        let p = PathBuf::from;
+        // The table "File names" of specification 018, the name that the user types.
+        for (typed, result) in [
+            ("/a/Part", "/a/Part.sketchanova"),
+            ("/a/Part.sketchcraft", "/a/Part.sketchcraft"),
+            ("/a/Part.v2", "/a/Part.v2.sketchanova"),
+            ("/a/Part.SketchaNova", "/a/Part.SketchaNova"),
+            ("/a/Part.SKETCHCRAFT", "/a/Part.SKETCHCRAFT"),
+            ("/a/Part.sketchanova", "/a/Part.sketchanova"),
+        ] {
+            assert_eq!(project_path(p(typed)), p(result), "{typed}");
+        }
         assert_eq!(with_extension(p("/a/b.SVG"), "svg"), p("/a/b.SVG"));
+    }
+
+    #[test]
+    fn save_as_proposes_the_name_with_the_new_extension() {
+        let mut tab = Tab::new(Project::sample("Plate"));
+        assert_eq!(proposed_file_name(&tab), "Plate.sketchanova");
+        for (path, proposed) in [
+            ("/a/Part.sketchcraft", "Part.sketchanova"),
+            ("/a/Part.sketchanova", "Part.sketchanova"),
+            ("/a/Part.v2.sketchcraft", "Part.v2.sketchanova"),
+        ] {
+            tab.path = Some(PathBuf::from(path));
+            assert_eq!(proposed_file_name(&tab), proposed);
+        }
+        assert_eq!(FILE_FILTER.1, ["sketchanova", "sketchcraft"]);
+    }
+
+    #[test]
+    fn an_added_extension_does_not_replace_a_file_without_a_question() {
+        let dir = std::env::temp_dir().join(format!("sketchanova-ask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("Part.sketchanova");
+        std::fs::write(&existing, "old").unwrap();
+        // The application adds the extension: the window opens again with the full name.
+        let mut windows = Vec::new();
+        let path = export::ask_new_path(project_path, |again| {
+            windows.push(again.map(std::path::Path::to_path_buf));
+            Some(again.map_or_else(|| dir.join("Part"), std::path::Path::to_path_buf))
+        });
+        assert_eq!(path, Some(existing.clone()));
+        assert_eq!(windows, [None, Some(existing.clone())]);
+        // The user cancels the second window.
+        let cancelled = export::ask_new_path(project_path, |again| {
+            again.is_none().then(|| dir.join("Part"))
+        });
+        assert_eq!(cancelled, None);
+        // The system asked already if the user typed the full name. A new file needs no question.
+        for typed in [existing, dir.join("New")] {
+            let mut count = 0;
+            let path = export::ask_new_path(project_path, |_| {
+                count += 1;
+                Some(typed.clone())
+            });
+            assert_eq!(path, Some(project_path(typed.clone())));
+            assert_eq!(count, 1);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_writes_an_old_file_to_the_same_path() {
+        let dir = std::env::temp_dir().join(format!("sketchanova-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Part.sketchcraft");
+        std::fs::write(&file, "old").unwrap();
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0].path = Some(file.clone());
+        assert!(matches!(app.save_tab(0, false), Ok(true)));
+        let opened = sketchanova_io::open(&file).unwrap();
+        assert_eq!(opened.project, app.tabs[0].project);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2813,7 +2909,7 @@ mod tests {
     }
 
     /// An app with a control point drag in tab 0. The page has one change that the drag made.
-    fn app_with_control_drag(ctx: &egui::Context) -> (SketchApp, sketchcraft_doc::Page) {
+    fn app_with_control_drag(ctx: &egui::Context) -> (SketchApp, sketchanova_doc::Page) {
         let mut app = SketchApp::new(ctx, None);
         let tab = &mut app.tabs[0];
         let before = tab.project.pages[0].clone();
@@ -2855,7 +2951,7 @@ mod tests {
     #[test]
     fn page_tab_and_tool_changes_cancel_the_control_drag() {
         let ctx = egui::Context::default();
-        let cancelled = |app: &SketchApp, before: &sketchcraft_doc::Page, why: &str| {
+        let cancelled = |app: &SketchApp, before: &sketchanova_doc::Page, why: &str| {
             assert!(app.tabs[0].control_drag.is_none(), "{why}");
             assert_eq!(&app.tabs[0].project.pages[0], before, "{why}");
             assert!(!app.tabs[0].changed(), "{why}");

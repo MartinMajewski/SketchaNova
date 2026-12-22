@@ -1,5 +1,5 @@
 [package]
-name = "sketchcraft-io"
+name = "sketchanova-io"
 description = "L3: project file, format versions, clipboard text and SVG export."
 version.workspace = true
 edition.workspace = true
@@ -7,9 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-sketchcraft-doc.workspace = true
-sketchcraft-geom.workspace = true
-sketchcraft-sketch.workspace = true
+sketchanova-doc.workspace = true
+sketchanova-geom.workspace = true
+sketchanova-sketch.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

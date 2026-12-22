@@ -1,0 +1,449 @@
+{
+  "format": 1,
+  "app": "SketchaNova",
+  "project": {
+    "name": "Flange 01",
+    "unit": "Mm",
+    "ids": {
+      "next": 31
+    },
+    "pages": [
+      {
+        "id": 30,
+        "name": "Plate",
+        "width_mm": 180.0,
+        "height_mm": 140.0,
+        "layers": [
+          {
+            "Group": {
+              "id": 28,
+              "name": "Reference",
+              "visible": true,
+              "locked": true,
+              "children": [
+                {
+                  "Layer": {
+                    "id": 19,
+                    "name": "Guide",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 20,
+                          "pos": {
+                            "x": 90.0,
+                            "y": 70.0
+                          }
+                        },
+                        {
+                          "id": 22,
+                          "pos": {
+                            "x": 90.0,
+                            "y": 10.0
+                          }
+                        },
+                        {
+                          "id": 23,
+                          "pos": {
+                            "x": 90.0,
+                            "y": 130.0
+                          }
+                        },
+                        {
+                          "id": 25,
+                          "pos": {
+                            "x": 21.0,
+                            "y": 70.0
+                          }
+                        },
+                        {
+                          "id": 26,
+                          "pos": {
+                            "x": 159.0,
+                            "y": 70.0
+                          }
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 21,
+                          "name": "Pitch circle",
+                          "shape": {
+                            "Circle": {
+                              "center": 20,
+                              "radius": 41.0
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.2,
+                            "stroke": [
+                              128,
+                              138,
+                              147,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": true
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 24,
+                          "name": "Vertical axis",
+                          "shape": {
+                            "Line": {
+                              "a": 22,
+                              "b": 23
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.2,
+                            "stroke": [
+                              128,
+                              138,
+                              147,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": true
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 27,
+                          "name": "Horizontal axis",
+                          "shape": {
+                            "Line": {
+                              "a": 25,
+                              "b": 26
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.2,
+                            "stroke": [
+                              128,
+                              138,
+                              147,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": true
+                          },
+                          "visible": true,
+                          "locked": false
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": []
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "Group": {
+              "id": 29,
+              "name": "Flange",
+              "visible": true,
+              "locked": false,
+              "children": [
+                {
+                  "Layer": {
+                    "id": 6,
+                    "name": "Holes",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 7,
+                          "pos": {
+                            "x": 110.5,
+                            "y": 34.49295844483802
+                          }
+                        },
+                        {
+                          "id": 9,
+                          "pos": {
+                            "x": 69.5,
+                            "y": 34.49295844483802
+                          }
+                        },
+                        {
+                          "id": 11,
+                          "pos": {
+                            "x": 49.0,
+                            "y": 70.0
+                          }
+                        },
+                        {
+                          "id": 13,
+                          "pos": {
+                            "x": 69.5,
+                            "y": 105.50704155516198
+                          }
+                        },
+                        {
+                          "id": 15,
+                          "pos": {
+                            "x": 110.5,
+                            "y": 105.50704155516198
+                          }
+                        },
+                        {
+                          "id": 17,
+                          "pos": {
+                            "x": 131.0,
+                            "y": 70.0
+                          }
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 8,
+                          "name": "Hole 06",
+                          "shape": {
+                            "Circle": {
+                              "center": 7,
+                              "radius": 4.5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 10,
+                          "name": "Hole 05",
+                          "shape": {
+                            "Circle": {
+                              "center": 9,
+                              "radius": 4.5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 12,
+                          "name": "Hole 04",
+                          "shape": {
+                            "Circle": {
+                              "center": 11,
+                              "radius": 4.5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 14,
+                          "name": "Hole 03",
+                          "shape": {
+                            "Circle": {
+                              "center": 13,
+                              "radius": 4.5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 16,
+                          "name": "Hole 02",
+                          "shape": {
+                            "Circle": {
+                              "center": 15,
+                              "radius": 4.5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 18,
+                          "name": "Hole 01",
+                          "shape": {
+                            "Circle": {
+                              "center": 17,
+                              "radius": 4.5
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": []
+                    }
+                  }
+                },
+                {
+                  "Layer": {
+                    "id": 1,
+                    "name": "Profile",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 2,
+                          "pos": {
+                            "x": 90.0,
+                            "y": 70.0
+                          }
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 3,
+                          "name": "Shaft",
+                          "shape": {
+                            "Circle": {
+                              "center": 2,
+                              "radius": 19.0
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 4,
+                          "name": "Bore",
+                          "shape": {
+                            "Circle": {
+                              "center": 2,
+                              "radius": 27.0
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        },
+                        {
+                          "id": 5,
+                          "name": "Outer edge",
+                          "shape": {
+                            "Circle": {
+                              "center": 2,
+                              "radius": 54.0
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.4,
+                            "stroke": [
+                              29,
+                              33,
+                              38,
+                              255
+                            ],
+                            "fill": null,
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": []
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

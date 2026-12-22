@@ -6,19 +6,19 @@ Each phase is one work package and one commit. The phases run one after the othe
 
 ## Phase 1: Name and compatibility (package A, Stories 1 and 2, P1)
 
-- [ ] T001 [US2] Move `apps/sketchcraft/` to `apps/sketchanova/`. Replace the two spellings of the name in all tracked text files that contain code or build data, with the exceptions of R1. Do not change the documents of package B.
-- [ ] T002 [US2] Update `Cargo.lock` offline. Prove that only the names of the six own packages change.
-- [ ] T003 [US1] Move `assets/samples/Flange 01.sketchcraft` to `crates/io/tests/fixtures/Flange 01.sketchcraft` with no change of its content. Make `assets/samples/Flange 01.sketchanova` with only the new `app` value. Update the two tests that read the file.
-- [ ] T004 [US1] Accept the two application names in `crates/io/src/lib.rs`, write the new one, rename the error to `NotSketchaNova` (FR-006, FR-007)
-- [ ] T005 [US1] Test in `crates/io/src/lib.rs`: old and new header with old and new extension, a different application, no header, the unchanged format 1 fixture, no upgrade state, new header after Save, old Flange 01 equal to new Flange 01, identical SVG export
-- [ ] T006 [US1] Accept the two keys in the two places of `crates/io/src/clipboard.rs`, write the new key (FR-011)
-- [ ] T007 [US1] Test in `crates/io/src/clipboard.rs`: old key, new key, the two keys together, incorrect versions for each key, output with only the new key
-- [ ] T008 [US1] Make `apps/sketchanova/src/preferences.rs` and call it before `eframe::run_native`, with the failure rule of R3 (FR-010)
-- [ ] T009 [US1] Test in `apps/sketchanova/src/preferences.rs`: copy, new file exists, the two files exist, no old file, failed copy with a later successful start, no partial file, damaged content, unchanged old file
-- [ ] T010 [US1] Move the loop of `ask_path` in `crates/ui-egui/src/export.rs` to a common function. Use it for Save As in `crates/ui-egui/src/lib.rs` (FR-009, R8).
-- [ ] T011 [US1] Set the file filter, the proposed name and the extension rule in `crates/ui-egui/src/lib.rs` (FR-008, FR-009)
-- [ ] T012 [US1] Test in `crates/ui-egui/src/lib.rs`: each row of the two tables "File names" in data-model.md, capital letters, an existing file after an added extension, Save of an old file to the same path
-- [ ] T013 [US2] Change the visible texts in `apps/sketchanova/src/main.rs`, `menu_bar.rs` and `lib.rs` (FR-002). The character `◆` stays until phase 3.
+- [x] T001 [US2] Move `apps/sketchcraft/` to `apps/sketchanova/`. Replace the two spellings of the name in all tracked text files that contain code or build data, with the exceptions of R1. Do not change the documents of package B.
+- [x] T002 [US2] Update `Cargo.lock` offline. Prove that only the names of the six own packages change.
+- [x] T003 [US1] Move `assets/samples/Flange 01.sketchcraft` to `crates/io/tests/fixtures/Flange 01.sketchcraft` with no change of its content. Make `assets/samples/Flange 01.sketchanova` with only the new `app` value. Update the two tests that read the file.
+- [x] T004 [US1] Accept the two application names in `crates/io/src/lib.rs`, write the new one, rename the error to `NotSketchaNova` (FR-006, FR-007)
+- [x] T005 [US1] Test in `crates/io/src/lib.rs`: old and new header with old and new extension, a different application, no header, the unchanged format 1 fixture, no upgrade state, new header after Save, old Flange 01 equal to new Flange 01, identical SVG export
+- [x] T006 [US1] Accept the two keys in the two places of `crates/io/src/clipboard.rs`, write the new key (FR-011)
+- [x] T007 [US1] Test in `crates/io/src/clipboard.rs`: old key, new key, the two keys together, incorrect versions for each key, output with only the new key
+- [x] T008 [US1] Make `apps/sketchanova/src/preferences.rs` and call it before `eframe::run_native`, with the failure rule of R3 (FR-010)
+- [x] T009 [US1] Test in `apps/sketchanova/src/preferences.rs`: copy, new file exists, the two files exist, no old file, failed copy with a later successful start, no partial file, damaged content, unchanged old file
+- [x] T010 [US1] Move the loop of `ask_path` in `crates/ui-egui/src/export.rs` to a common function. Use it for Save As in `crates/ui-egui/src/lib.rs` (FR-009, R8).
+- [x] T011 [US1] Set the file filter, the proposed name and the extension rule in `crates/ui-egui/src/lib.rs` (FR-008, FR-009)
+- [x] T012 [US1] Test in `crates/ui-egui/src/lib.rs`: each row of the two tables "File names" in data-model.md, capital letters, an existing file after an added extension, Save of an old file to the same path
+- [x] T013 [US2] Change the visible texts in `apps/sketchanova/src/main.rs`, `menu_bar.rs` and `lib.rs` (FR-002). The character `◆` stays until phase 3.
 
 ## Phase 2: Documents and licences (package B, Story 2, P1)
 

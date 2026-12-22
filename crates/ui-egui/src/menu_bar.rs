@@ -69,7 +69,7 @@ use MenuAction::*;
 
 pub const MENUS: &[Menu] = &[
     Menu {
-        title: "◆ SketchCraft",
+        title: "◆ SketchaNova",
         entries: &[
             cmd("About", Some(About), None),
             SEP,
@@ -247,7 +247,7 @@ pub fn about(ctx: &egui::Context, open: &mut bool) {
     let response = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
         let heading_size = egui::TextStyle::Heading.resolve(ui.style()).size;
         ui.label(
-            RichText::new("◆ SketchCraft")
+            RichText::new("◆ SketchaNova")
                 .font(crate::theme::display(heading_size))
                 .color(T.accent),
         );
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                "◆ SketchCraft: About | - | Settings | Update | - | Quit",
+                "◆ SketchaNova: About | - | Settings | Update | - | Quit",
                 "Project: New | Open… | Open Recent > No recent projects | - | Save | Save As… | - | Project Settings | - | Delete Current Page | - | Close Project",
                 "View: Larger Interface | Smaller Interface | Standard Interface Size",
                 "Window: Coming later",
@@ -403,7 +403,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == "◆ SketchCraft" => {
+                egui::Shape::Text(t) if t.galley.text() == "◆ SketchaNova" => {
                     Some(t.galley.job.sections[0].format.font_id.family.clone())
                 }
                 _ => None,
