@@ -2,7 +2,7 @@
 
 **Branch**: `018-sketchanova-name-and-mark` | **Date**: 2026-12-22 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. `gpt-6.3-astra` reviewed the plan on 2026-12-22 with the result "approve with changes". This version contains the corrections ([review.md](review.md)).
+**Status**: Approved. The user approved this plan and the licence text on 2026-12-22. `gpt-6.3-astra` reviewed the plan on 2026-12-22 with the result "approve with changes". This version contains the corrections ([review.md](review.md)).
 
 ## Summary
 

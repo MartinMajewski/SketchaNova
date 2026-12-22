@@ -1,6 +1,6 @@
 # Contract: licence text for the name and the mark
 
-The user approves this text with the plan (FR-016). It is not legal advice.
+The user approved this text on 2026-12-22 (FR-016). It is not legal advice.
 
 ## `LICENSE-BRAND`
 
