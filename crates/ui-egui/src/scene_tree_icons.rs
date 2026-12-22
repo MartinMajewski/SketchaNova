@@ -31,6 +31,7 @@ pub(super) enum Role {
     Circle,
     Arc,
     Polygon,
+    Profile,
     /// The controls of the Layers panel, the cards and the project tab bar (spec 013).
     Show,
     Hide,
@@ -64,6 +65,7 @@ impl Role {
             "Circle" => Self::Circle,
             "Arc" => Self::Arc,
             "Polygon" => Self::Polygon,
+            "Profile" => Self::Profile,
             _ => return None,
         })
     }
@@ -83,6 +85,7 @@ impl Role {
             Self::Circle => phosphor!("circle"),
             Self::Arc => include_str!("../../../assets/icons/scene-tree/arc.svg"),
             Self::Polygon => phosphor!("hexagon"),
+            Self::Profile => include_str!("../../../assets/icons/commands/create-profile.svg"),
             Self::Show => phosphor!("eye"),
             Self::Hide => phosphor!("eye-slash"),
             Self::Lock => phosphor!("lock"),
@@ -351,7 +354,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 67 + 41);
+        assert_eq!(svgs.len(), 1 + 68 + 45);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

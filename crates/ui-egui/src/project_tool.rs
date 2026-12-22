@@ -90,7 +90,7 @@ impl ProjectTool {
             .points
             .iter()
             .map(|p| Ref::Point(p.id))
-            .chain(s.sketch.elements.iter().map(|e| Ref::Element(e.id)));
+            .chain(s.sketch.geometry().map(|e| Ref::Element(e.id)));
         refs.map(|r| Candidate {
             source: r,
             state: if self.done(page, r) {
@@ -157,8 +157,7 @@ impl ProjectTool {
         .or_else(|| {
             nearest(
                 &mut s
-                    .elements
-                    .iter()
+                    .geometry()
                     .filter_map(|e| Some((s.resolve(e)?.distance(p), Ref::Element(e.id)))),
             )
         })

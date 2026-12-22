@@ -6,6 +6,7 @@ mod catalogue;
 mod control;
 mod controls;
 mod export;
+mod fill;
 mod hand_cursor;
 mod insert_tool;
 mod interface_size;
@@ -18,13 +19,14 @@ mod properties;
 mod ribbon;
 mod scene_tree_icons;
 mod search;
+mod settings;
 mod theme;
 
 pub use scene_tree_icons::app_icon;
 
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
-use sketchanova_doc::{ElementRef, Id, Project, SketchError};
+use sketchanova_doc::{ElementRef, Id, Project, Sketch, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -32,6 +34,7 @@ use theme::DARK as T;
 
 const PREFS_KEY: &str = "ribbon";
 const INTERFACE_SIZE_KEY: &str = "interface_size";
+const SETTINGS_KEY: &str = "settings";
 /// The two embedded samples. Their files are the only source (spec 018, FR-021).
 const FLANGE_SAMPLE: &str = include_str!("../../../assets/samples/Flange 01.sketchanova");
 const MARK_SAMPLE: &str = include_str!("../../../assets/samples/Application mark.sketchanova");
@@ -342,6 +345,167 @@ fn remove_request(tab: &Tab, index: usize) -> Option<Modal> {
     })
 }
 
+/// The selected elements in the sequence of the selection, with their layer.
+fn selected_elements(selection: &[ElementRef]) -> Option<(Id, Vec<Id>)> {
+    let layer = selection.first()?.layer;
+    let ids = selection.iter().filter(|r| r.layer == layer);
+    Some((layer, ids.map(|r| r.element).collect()))
+}
+
+/// The actions of the context menu for the selection (spec 019, command table), and the actions
+/// that the selection does not permit, with the reason (contract commands.md).
+#[derive(Default)]
+pub(crate) struct Actions {
+    pub menu: Vec<&'static str>,
+    pub refused: Vec<(&'static str, &'static str)>,
+}
+
+pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) -> Actions {
+    let selected = Selected::new(page, selection);
+    let ends = selected
+        .elements
+        .iter()
+        .filter(|e| e.shape.ends().is_some());
+    let ends = ends.count();
+    let count = selected.elements.len();
+    let sketch = selected.sketch;
+    let locked = |e: &&sketchanova_doc::Element| sketch.is_some_and(|s| s.is_locked(e));
+    let all = || selected.elements.iter().chain(&selected.profiles);
+    let common = if all().any(|e| e.link.is_some()) {
+        Some("Projected geometry cannot change. Change its source.")
+    } else if all().any(locked) {
+        Some("The selection contains a locked element.")
+    } else {
+        None
+    };
+    let one_profile = selected.profiles.len() == 1;
+    let target = selected.profile_of_all();
+    let shared = selected.profiles.is_empty()
+        && sketch.is_some_and(|s| {
+            let mut elements = selected.elements.iter();
+            elements.any(|e| s.profiles_of(e.id).count() > 1)
+        });
+    let in_a_profile = sketch.is_some_and(|s| {
+        let mut elements = selected.elements.iter();
+        elements.any(|e| s.profiles_of(e.id).next().is_some())
+    });
+    let can_add = one_profile
+        && count > 0
+        && selected.profiles.iter().all(|p| {
+            let mut elements = selected.elements.iter();
+            elements.all(|e| !p.members().contains(&e.id))
+        });
+    let only_elements = selected.profiles.is_empty();
+    // A point has no line, so it cannot be a part of an outline.
+    let mut points = selected.elements.iter();
+    let points = points.any(|e| e.shape.kind() == "Point");
+    let can_create = only_elements && count > 0 && !points;
+    let separate = sketch.is_some_and(|s| s.can_separate(&selected.ids()));
+    let mut out = Actions::default();
+    // The label, if the selection permits it, if the context menu shows it, and the reason.
+    for (label, permitted, shown, why) in [
+        (
+            catalogue::CREATE_PROFILE,
+            can_create,
+            can_create,
+            "Select one edge of an outline, or all its edges.",
+        ),
+        (
+            catalogue::ADD_TO_PROFILE,
+            can_add && !points,
+            one_profile && count > 0 && !points,
+            "Select one profile and the elements to add. Hold Shift to select more.",
+        ),
+        (
+            catalogue::REMOVE_FROM_PROFILE,
+            target.is_some(),
+            count > 0 && in_a_profile && selected.profiles.len() < 2,
+            if shared {
+                "These elements are in more than one profile. Select the profile also."
+            } else {
+                "Select elements of a profile."
+            },
+        ),
+        (
+            catalogue::DISSOLVE_PROFILE,
+            one_profile && count == 0,
+            one_profile && count == 0,
+            "Select one profile.",
+        ),
+        (
+            catalogue::JOIN,
+            only_elements && ends >= 2 && ends == count,
+            only_elements && ends >= 1 && count >= 2,
+            "Select two or more lines or arcs, and nothing else.",
+        ),
+        (
+            catalogue::SEPARATE,
+            only_elements && separate && ends == count,
+            only_elements && ends >= 1,
+            "Select only lines and arcs that are connected.",
+        ),
+    ] {
+        if shown && !all().any(|e| e.link.is_some()) {
+            out.menu.push(label);
+        }
+        if let Some(why) = common.or((!permitted).then_some(why)) {
+            out.refused.push((label, why));
+        }
+    }
+    out
+}
+
+/// The selection of one layer, divided into elements and profiles. Point elements count as
+/// elements; the sketch refuses them with its own reason.
+#[derive(Default)]
+struct Selected<'a> {
+    layer: Option<Id>,
+    sketch: Option<&'a sketchanova_doc::Sketch>,
+    elements: Vec<&'a sketchanova_doc::Element>,
+    profiles: Vec<&'a sketchanova_doc::Element>,
+}
+
+impl<'a> Selected<'a> {
+    fn new(page: &'a sketchanova_doc::Page, selection: &[ElementRef]) -> Self {
+        let Some((layer, ids)) = selected_elements(selection) else {
+            return Self::default();
+        };
+        let sketch = page.layer(layer).map(|l| &l.sketch);
+        let all = ids.iter().filter_map(|&id| sketch?.element(id));
+        let (profiles, elements) = all.partition(|e| e.is_profile());
+        Self {
+            layer: Some(layer),
+            sketch,
+            elements,
+            profiles,
+        }
+    }
+
+    fn ids(&self) -> Vec<Id> {
+        self.elements.iter().map(|e| e.id).collect()
+    }
+
+    /// The profile that Remove from Profile changes: the selected one, or the only profile of all
+    /// selected elements (FR-022).
+    fn profile_of_all(&self) -> Option<Id> {
+        let first = self.elements.first()?;
+        let profile = match self.profiles[..] {
+            [p] => p,
+            [] => {
+                let sketch = self.sketch?;
+                let mut elements = self.elements.iter();
+                let one = elements.all(|e| sketch.profiles_of(e.id).count() == 1);
+                sketch.profiles_of(first.id).next().filter(|_| one)?
+            }
+            _ => return None,
+        };
+        let mut elements = self.elements.iter();
+        elements
+            .all(|e| profile.members().contains(&e.id))
+            .then_some(profile.id)
+    }
+}
+
 /// The clipboard text of the selection (FR-026). The selection is in one layer (FR-064).
 fn copy_text(tab: &Tab) -> Option<String> {
     let layer = tab.selection.first()?.layer;
@@ -394,6 +558,8 @@ pub struct SketchApp {
     /// The ribbon card height of the last frame.
     ribbon_height: f32,
     about_open: bool,
+    settings_open: bool,
+    settings: settings::Settings,
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
     quit_confirmed: bool,
@@ -433,6 +599,9 @@ impl SketchApp {
         let interface_size = interface_size::from_saved(
             storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
         );
+        let settings = storage
+            .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
+            .unwrap_or_default();
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
@@ -445,6 +614,8 @@ impl SketchApp {
             untitled: 0,
             ribbon_height: 90.0,
             about_open: false,
+            settings_open: false,
+            settings,
             modal: None,
             pointer_colours: hand_cursor::PointerColours::default(),
             quit_confirmed: false,
@@ -596,6 +767,11 @@ impl SketchApp {
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
+            Settings => {
+                self.settings_open = true;
+                // A text field behind the window must not get more text.
+                ctx.memory_mut(egui::Memory::stop_text_input);
+            }
             NewProject => self.new_project(),
             Open => self.open(),
             Save => {
@@ -843,6 +1019,7 @@ fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
 impl eframe::App for SketchApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
     }
 
@@ -851,9 +1028,8 @@ impl eframe::App for SketchApp {
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
-        let menu_open = egui::Popup::is_any_open(&ctx) || self.about_open || self.modal.is_some();
-        if !self.about_open
-            && self.modal.is_none()
+        let menu_open = egui::Popup::is_any_open(&ctx) || self.window_open();
+        if !self.window_open()
             && let Some(action) = menu_bar::shortcuts(&ctx)
         {
             egui::Popup::close_all(&ctx);
@@ -889,11 +1065,19 @@ impl eframe::App for SketchApp {
             self.clipboard(&ctx);
         }
         // The search shortcuts (FR-012). `S` operates only when no text field has the focus.
-        if ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
-                || (!typing && i.consume_key(egui::Modifiers::NONE, egui::Key::S))
-        }) {
+        let window = self.window_open();
+        if !window
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
+                    || (!typing && i.consume_key(egui::Modifiers::NONE, egui::Key::S))
+            })
+        {
             self.ribbon.focus_search = true;
+        }
+        // The search behind a modal window must not start a command (spec 019, FR-039).
+        if window {
+            self.ribbon.query.clear();
+            self.ribbon.focus_search = false;
         }
         let mut action = None;
         Panel::top("menu_bar")
@@ -931,10 +1115,11 @@ impl eframe::App for SketchApp {
             .show(ui, |ui| self.project_tabs(ui));
 
         menu_bar::about(&ctx, &mut self.about_open);
+        settings::window(&ctx, &mut self.settings_open, &mut self.settings);
         self.show_modal(&ctx);
         self.sync_line_tool();
         self.update_sketch_access();
-        let canvas_blocked = menu_open || search_open || self.about_open || self.modal.is_some();
+        let canvas_blocked = menu_open || search_open || self.window_open();
         // A tool change, an active layer change or a blocked canvas cancels a control point
         // drag (FR-023). A page or tab change cancels it in `show_page` and `activate_project`.
         // shortcut: a save during a drag saves the drag geometry, cancel the drag first when the command engine (L4) exists.
@@ -971,6 +1156,7 @@ impl eframe::App for SketchApp {
             T.card_gap,
         );
         let line_was_active = self.line_tool.is_some();
+        let selection = tab.selection.clone();
         let modal_was_open = self.modal.is_some();
         let (out, cursor) = egui::CentralPanel::no_frame()
             .show(ui, |ui| {
@@ -990,6 +1176,11 @@ impl eframe::App for SketchApp {
             })
             .inner;
         let finish = out.finish;
+
+        // The canvas or the layers panel can change the selection in this frame.
+        if let Some(page) = tab.project.pages.get(tab.page) {
+            self.ribbon.refused = actions(page, &tab.selection).refused;
+        }
 
         // The ribbon height comes from the content. The next frame uses it for the layout.
         let ribbon = card(&ctx, "ribbon", c.ribbon, false, |ui| self.ribbon.show(ui));
@@ -1025,6 +1216,9 @@ impl eframe::App for SketchApp {
         });
         if ask == properties::Ask::RemoveProjection || (delete && self.layer_tool.is_none()) {
             self.modal = remove_request(tab, index).or(self.modal.take());
+        }
+        if let properties::Ask::Refused(why) = &ask {
+            self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {
             self.ribbon.stop_tool();
@@ -1067,6 +1261,9 @@ impl eframe::App for SketchApp {
                 Err(e) => self.modal = Some(Modal::Error(e.to_string())),
             }
         }
+        if tab.selection != selection {
+            ctx.request_repaint();
+        }
         match out.clip {
             Some(canvas::Clip::Copy) => self.copy(&ctx),
             Some(canvas::Clip::Paste) => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
@@ -1082,6 +1279,11 @@ impl eframe::App for SketchApp {
         if let Some(page) = delete_page {
             self.modal = Some(Modal::ConfirmDeletePage { tab: index, page });
         }
+        if self.ribbon.action.is_some() {
+            self.run_action();
+            // The next frame shows the result.
+            ctx.request_repaint();
+        }
         self.sync_line_tool();
         if out.cancel_line {
             self.stop_line(None);
@@ -1094,10 +1296,8 @@ impl eframe::App for SketchApp {
         {
             ctx.request_repaint();
         }
-        let control_open = egui::Popup::is_any_open(&ctx)
-            || self.ribbon.search_open()
-            || self.about_open
-            || self.modal.is_some();
+        let control_open =
+            egui::Popup::is_any_open(&ctx) || self.ribbon.search_open() || self.window_open();
         if canvas_blocked && !control_open {
             ctx.request_repaint();
         }
@@ -1206,6 +1406,74 @@ impl SketchApp {
         }
     }
 
+    /// True if a modal window is open. It blocks the canvas and the shortcuts.
+    const fn window_open(&self) -> bool {
+        self.about_open || self.settings_open || self.modal.is_some()
+    }
+
+    /// Does the action that the user started in this frame, as one project change (spec 019,
+    /// FR-025). It runs before the next shortcut can change the tab or the selection.
+    fn run_action(&mut self) {
+        let Some(action) = self.ribbon.action.take() else {
+            return;
+        };
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let Project { pages, ids, .. } = &mut tab.project;
+        let Some(page) = pages.get_mut(tab.page) else {
+            return;
+        };
+        let selected = Selected::new(page, &tab.selection);
+        let Some(layer) = selected.layer else {
+            return;
+        };
+        let elements = selected.ids();
+        let profile = selected.profiles.first().map(|p| p.id);
+        let target = selected.profile_of_all();
+        let missing = || SketchError::BadValue("Select one profile.");
+        let mut open = false;
+        let auto = self.settings.auto_profile;
+        let result = match action {
+            catalogue::JOIN => {
+                let before = page.layer(layer).map(|l| l.sketch.clone());
+                page.join(layer, &elements).inspect(|()| {
+                    if let Some(before) = before.filter(|_| auto) {
+                        page.auto_profiles(ids, layer, &before, &elements);
+                    }
+                })
+            }
+            catalogue::SEPARATE => page.separate(ids, layer, &elements),
+            catalogue::CREATE_PROFILE => page.create_profile(ids, layer, &elements).map(|id| {
+                let r = ElementRef { layer, element: id };
+                open = page
+                    .element(r)
+                    .is_some_and(|(l, e)| !l.sketch.loops(e.members()).is_closed());
+                tab.selection = vec![r];
+            }),
+            catalogue::ADD_TO_PROFILE => profile
+                .ok_or_else(missing)
+                .and_then(|p| page.add_to_profile(layer, p, &elements)),
+            catalogue::REMOVE_FROM_PROFILE => target
+                .ok_or_else(missing)
+                .and_then(|p| page.remove_from_profile(layer, p, &elements)),
+            catalogue::DISSOLVE_PROFILE => profile
+                .ok_or_else(missing)
+                .and_then(|p| page.dissolve_profile(layer, p)),
+            _ => Ok(()),
+        };
+        // A removed profile cannot stay selected.
+        let page = &*page;
+        tab.selection.retain(|&r| page.element(r).is_some());
+        if open {
+            let text = "The profile is open. The canvas marks its open ends.";
+            self.ribbon.notice = Some(text.to_owned());
+        }
+        if let Err(e) = result {
+            self.ribbon.notice = Some(e.to_string());
+        }
+    }
+
     fn update_sketch_access(&mut self) {
         let layer = self
             .line_target()
@@ -1213,7 +1481,6 @@ impl SketchApp {
         let locked = layer.is_some_and(|view| view.locked);
         let hidden = layer.is_some_and(|view| !view.visible);
         self.ribbon.sketch_locked = locked;
-
         let notice = self.ribbon.notice.as_deref();
         let stale_lock = !locked && notice == Access::Locked.reason();
         let stale_hidden = !hidden && notice == Access::Hidden.reason();
@@ -1257,10 +1524,22 @@ impl SketchApp {
         }
         self.drop_layer_tool();
         let target = self.line_target();
-        if let Some(line) = &self.line_tool {
-            let access = self.line_access(line.target);
+        if let Some(line) = &mut self.line_tool {
+            let access = self
+                .tabs
+                .get(line.target.tab)
+                .and_then(|t| t.project.pages.iter().find(|p| p.id == line.target.page_id))
+                .map_or(Access::Missing, |page| line.target.access(page));
             if Some(line.target) != target || access != Access::Editable {
                 self.stop_line(access.reason());
+                return;
+            }
+            // An edit can move or remove the first point (spec 019, FR-002).
+            let pages = self.tabs.get(line.target.tab).map(|t| &t.project.pages);
+            let page = pages.and_then(|p| p.iter().find(|p| p.id == line.target.page_id));
+            let first = page.and_then(|page| line.refresh(page));
+            if first.is_none() {
+                self.stop_line(Some("The first point of the line does not exist any more."));
             }
         } else if let Some(target) = target {
             let access = self.line_access(target);
@@ -1277,7 +1556,7 @@ impl SketchApp {
         }
     }
 
-    fn place_line_point(&mut self, point: Point) {
+    fn place_line_point(&mut self, point: impl Into<line_tool::Spot>) {
         if self.line_tool.is_none() {
             return;
         }
@@ -1288,15 +1567,22 @@ impl SketchApp {
         let Some([a, b]) = tool.place(point) else {
             return;
         };
+        let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
         let Project { pages, ids, .. } = &mut tab.project;
         let layer = tool.target.layer_id;
         let result = pages
             .get_mut(tab.page)
-            .and_then(|page| page.layer_mut(layer))
             .ok_or(SketchError::NotFound(layer))
-            .and_then(|layer| layer.sketch.add_line(ids, a, b));
-        self.stop_line(result.err().map(|error| error.to_string()).as_deref());
+            .and_then(|page| {
+                let target = page.layer_mut(layer).ok_or(SketchError::NotFound(layer))?;
+                let line = target.sketch.add_line(ids, a, b)?;
+                if auto {
+                    page.auto_profiles(ids, layer, &Sketch::default(), &[line]);
+                }
+                Ok(())
+            });
+        self.ribbon.notice = result.err().map(|error| error.to_string());
     }
 
     fn show_line_target(&mut self, target: LineTarget) {
@@ -1726,6 +2012,507 @@ mod tests {
         check(&app, 3, &[]);
     }
 
+    #[test]
+    fn join_and_separate_change_the_selected_elements() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let target = app.tabs[0].active_layer().unwrap();
+        let lines: Vec<ElementRef> = [(0.0, 10.0), (10.0, 20.0)]
+            .map(|(a, b)| {
+                let Project { pages, ids, .. } = &mut app.tabs[0].project;
+                let sketch = &mut pages[0].layer_mut(target).unwrap().sketch;
+                let element = sketch
+                    .add_line(ids, Point::new(a, 300.0), Point::new(b, 300.0))
+                    .unwrap();
+                ElementRef {
+                    layer: target,
+                    element,
+                }
+            })
+            .to_vec();
+        let shared = |app: &SketchApp| {
+            let sketch = &app.tabs[0].project.pages[0].layer(target).unwrap().sketch;
+            let [a, b] = [0, 1].map(|i: usize| {
+                let e = sketch.element(lines[i].element).unwrap();
+                e.shape.ends().unwrap()
+            });
+            a[1] == b[0]
+        };
+        let refused = |app: &SketchApp| -> Vec<_> {
+            let all = app.ribbon.refused.iter().map(|(label, _)| *label);
+            all.filter(|l| [catalogue::JOIN, catalogue::SEPARATE].contains(l))
+                .collect()
+        };
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(refused(&app), [catalogue::JOIN, catalogue::SEPARATE]);
+        // A refused action gives its reason and does nothing.
+        let before = app.tabs[0].project.clone();
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(
+            app.ribbon.notice.as_deref(),
+            Some("Select two or more lines or arcs, and nothing else.")
+        );
+        assert_eq!(app.tabs[0].project, before);
+
+        app.tabs[0].selection = lines.clone();
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(refused(&app), [catalogue::SEPARATE]);
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert!(shared(&app));
+        assert_eq!(app.tabs[0].selection, lines);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(refused(&app), Vec::<&str>::new());
+        app.ribbon.start_command(catalogue::SEPARATE);
+        app_frame(&mut app, &ctx, None);
+        assert!(!shared(&app));
+
+        // A lock has priority over the selection.
+        set_layer_locked(&mut app, target);
+        app_frame(&mut app, &ctx, None);
+        let before = app.tabs[0].project.clone();
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.ribbon.notice.as_deref(), Access::Locked.reason());
+        assert_eq!(app.tabs[0].project, before);
+    }
+
+    /// Two lines with a gap in the active layer of tab `i`, selected.
+    fn select_two_lines(app: &mut SketchApp, i: usize) -> Id {
+        let tab = &mut app.tabs[i];
+        let layer = tab.active_layer().unwrap();
+        let Project { pages, ids, .. } = &mut tab.project;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        tab.selection = [(0.0, 10.0), (13.0, 20.0)]
+            .map(|(a, b)| ElementRef {
+                layer,
+                element: sketch
+                    .add_line(ids, Point::new(a, 300.0), Point::new(b, 300.0))
+                    .unwrap(),
+            })
+            .to_vec();
+        layer
+    }
+
+    #[test]
+    fn an_action_changes_only_the_project_of_the_click() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.new_project();
+        let other = app.active;
+        select_two_lines(&mut app, 0);
+        select_two_lines(&mut app, other);
+        app.active = 0;
+        app_frame(&mut app, &ctx, None);
+        let before = app.tabs[other].project.clone();
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        // The action is complete at the end of its frame, so no later frame can redirect it.
+        assert_eq!(app.ribbon.action, None);
+        app.active = other;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[other].project, before);
+    }
+
+    #[test]
+    fn a_locked_or_projected_element_refuses_the_actions() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let layer = select_two_lines(&mut app, 0);
+        let of = |app: &SketchApp| actions(&app.tabs[0].project.pages[0], &app.tabs[0].selection);
+        let found = of(&app);
+        let create = catalogue::CREATE_PROFILE;
+        assert_eq!(found.menu, [create, catalogue::JOIN, catalogue::SEPARATE]);
+        assert!(!found.refused.iter().any(|(label, _)| *label == create));
+        let one = app.tabs[0].selection[0];
+        let sketch = &mut app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .sketch;
+        sketch.element_mut(one.element).unwrap().locked = true;
+        let found = of(&app);
+        assert_eq!(found.refused.len(), 6);
+        assert!(found.refused.iter().all(|(_, why)| why.contains("locked")));
+        // One free line: Separate shows with its reason, Join does not show.
+        let sketch = &mut app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .sketch;
+        sketch.element_mut(one.element).unwrap().locked = false;
+        app.tabs[0].selection.truncate(1);
+        assert_eq!(of(&app).menu, [create, catalogue::SEPARATE]);
+        // Projected geometry has none of the commands.
+        let (view_layer, element) = app.tabs[0].project.pages[0]
+            .layers()
+            .iter()
+            .find_map(|v| {
+                let e = v.layer.sketch.elements.iter().find(|e| e.link.is_some())?;
+                Some((v.layer.id, e.id))
+            })
+            .unwrap();
+        app.tabs[0].selection = vec![ElementRef {
+            layer: view_layer,
+            element,
+        }];
+        let found = of(&app);
+        assert!(found.menu.is_empty() && found.refused.len() == 6);
+    }
+
+    #[test]
+    fn a_join_stops_a_line_that_starts_at_a_removed_point() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let layer = select_two_lines(&mut app, 0);
+        let second = app.tabs[0].selection[1].element;
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
+        let id = sketch.element(second).unwrap().shape.ends().unwrap()[0];
+        app.place_line_point(line_tool::Spot {
+            at: Point::new(13.0, 300.0),
+            end: Some(id),
+        });
+        // A move of the point moves the preview.
+        let sketch = &mut app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .sketch;
+        sketch.move_point(id, Point::new(14.0, 301.0)).unwrap();
+        app_frame(&mut app, &ctx, None);
+        let end = Point::new(30.0, 10.0);
+        let preview = app.line_tool.as_ref().unwrap().preview(end);
+        assert_eq!(preview, Some([Point::new(14.0, 301.0), end]));
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.line_tool.is_none());
+        assert_eq!(app.ribbon.tool, None);
+    }
+
+    /// The app with the Mounting plate: the layer Outline and its elements.
+    fn outline_app(ctx: &egui::Context) -> (SketchApp, Id, Vec<ElementRef>) {
+        let mut app = plate_app(ctx, None);
+        let layer = layer_id(&app.tabs[0], 0, "Outline");
+        let id = app.tabs[0].project.pages[0].id;
+        app.tabs[0].active_layers.insert(id, layer);
+        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
+        let refs = sketch.elements.iter().map(|e| ElementRef {
+            layer,
+            element: e.id,
+        });
+        let refs = refs.collect();
+        (app, layer, refs)
+    }
+
+    fn act(app: &mut SketchApp, ctx: &egui::Context, action: &'static str) {
+        app_frame(app, ctx, None);
+        app.ribbon.start_command(action);
+        app_frame(app, ctx, None);
+    }
+
+    #[test]
+    fn a_profile_from_one_edge_opens_closes_and_goes_away() {
+        let ctx = egui::Context::default();
+        let (mut app, layer, edges) = outline_app(&ctx);
+        let sketch = |app: &SketchApp| {
+            let page = &app.tabs[0].project.pages[0];
+            page.layer(layer).unwrap().sketch.clone()
+        };
+        app.tabs[0].selection = vec![edges[0]];
+        act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+        assert_eq!(app.ribbon.notice, None);
+        let [profile] = app.tabs[0].selection[..] else {
+            panic!("the profile is not the selection");
+        };
+        let members = |app: &SketchApp| {
+            let s = sketch(app);
+            s.element(profile.element).map(|p| p.members().len())
+        };
+        assert_eq!(members(&app), Some(5));
+
+        app.tabs[0].selection = vec![edges[1]];
+        act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
+        assert_eq!(members(&app), Some(4));
+        assert_eq!(sketch(&app).rows().len(), 2);
+
+        app.tabs[0].selection = vec![profile, edges[1]];
+        act(&mut app, &ctx, catalogue::ADD_TO_PROFILE);
+        assert_eq!(members(&app), Some(5));
+        let s = sketch(&app);
+        assert!(s.rings(s.element(profile.element).unwrap(), 96).is_some());
+
+        app.tabs[0].selection = vec![profile];
+        act(&mut app, &ctx, catalogue::DISSOLVE_PROFILE);
+        assert_eq!(members(&app), None);
+        assert!(app.tabs[0].selection.is_empty());
+        assert_eq!(sketch(&app).rows().len(), 5);
+    }
+
+    #[test]
+    fn a_pasted_profile_is_the_only_selection_and_is_ready_for_commands() {
+        let ctx = egui::Context::default();
+        let (mut app, _, edges) = outline_app(&ctx);
+        app.tabs[0].selection = vec![edges[0]];
+        act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+        let text = copy_text(&app.tabs[0]).unwrap();
+        let copy = sketchanova_io::geometry_from_text(&text).unwrap().unwrap();
+        paste_into(&mut app.tabs[0], &copy).unwrap();
+        let [pasted] = app.tabs[0].selection[..] else {
+            panic!("more than the profile is selected");
+        };
+        let page = &app.tabs[0].project.pages[0];
+        assert_eq!(page.element(pasted).unwrap().1.members().len(), 5);
+        // The first frame after a new selection has the correct state (FR-025).
+        app_frame(&mut app, &ctx, None);
+        let refused = |app: &SketchApp, label| app.ribbon.refused.iter().any(|r| r.0 == label);
+        assert!(!refused(&app, catalogue::DISSOLVE_PROFILE));
+        assert!(refused(&app, catalogue::CREATE_PROFILE));
+        app.tabs[0].project.validate().unwrap();
+    }
+
+    #[test]
+    fn a_point_is_not_a_part_of_a_profile() {
+        let mut project = Project::new("t");
+        let Project { pages, ids, .. } = &mut project;
+        let layer = pages[0].layers()[0].layer.id;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let p = sketch.add_point(ids, Point::new(1.0, 1.0)).unwrap();
+        let shape = sketchanova_sketch::Shape::Point { p };
+        let element = sketch.add_element(ids, "P", shape).unwrap();
+        let found = actions(&pages[0], &[ElementRef { layer, element }]);
+        assert!(found.menu.is_empty());
+        assert_eq!(found.refused.len(), 6);
+    }
+
+    /// Draws a triangle with three connected lines. Returns the number of profiles after each.
+    fn draw_triangle(app: &mut SketchApp, x: f64) -> [usize; 3] {
+        let corners = [(x, 0.0), (x + 20.0, 0.0), (x, 20.0)].map(|(x, y)| Point::new(x, y));
+        [0, 1, 2].map(|i| {
+            for at in [corners[i], corners[(i + 1) % 3]] {
+                let page = &app.tabs[0].project.pages[0];
+                let layer = page.layers()[0].layer.id;
+                let snap = page.snap_end(at, 0.001, layer);
+                let end = snap.and_then(|(_, id)| id);
+                app.place_line_point(line_tool::Spot { at, end });
+            }
+            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
+            sketch.elements.iter().filter(|e| e.is_profile()).count()
+        })
+    }
+
+    #[test]
+    fn the_setting_creates_profiles_for_new_outlines_only() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        assert!(!app.settings.auto_profile, "off by default");
+        app.ribbon.start_command(LINE);
+        app.sync_line_tool();
+        assert_eq!(draw_triangle(&mut app, 0.0), [0, 0, 0]);
+        app.settings.auto_profile = true;
+        assert_eq!(draw_triangle(&mut app, 50.0), [0, 0, 1]);
+        // The tool stays active, and the first triangle did not change.
+        assert!(app.line_tool.is_some());
+        app.tabs[0].project.validate().unwrap();
+    }
+
+    #[test]
+    fn the_settings_window_opens_blocks_the_canvas_and_its_value_stays() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app_frame(&mut app, &ctx, None);
+        let comma = egui::Event::Key {
+            key: egui::Key::Comma,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame_events(&mut app, &ctx, vec![comma]);
+        assert!(app.settings_open && app.window_open());
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.settings_open);
+
+        app.settings.auto_profile = true;
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert!(again.settings.auto_profile);
+        // A damaged value gives the default.
+        eframe::Storage::set_string(&mut storage, SETTINGS_KEY, "(((".to_owned());
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert!(!again.settings.auto_profile);
+    }
+
+    #[test]
+    fn no_command_starts_behind_the_settings_window() {
+        let press = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let enter = press(egui::Key::Enter, egui::Modifiers::NONE);
+        let search = press(egui::Key::K, egui::Modifiers::COMMAND);
+        let comma = press(egui::Key::Comma, egui::Modifiers::COMMAND);
+        for together in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, _, edges) = outline_app(&ctx);
+            app.tabs[0].selection = vec![edges[0]];
+            act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+            app_frame(&mut app, &ctx, None);
+            let before = app.tabs[0].project.clone();
+            frame_events(&mut app, &ctx, vec![search.clone()]);
+            app.ribbon.query = catalogue::DISSOLVE_PROFILE.to_owned();
+            app_frame(&mut app, &ctx, None);
+            if together {
+                frame_events(&mut app, &ctx, vec![comma.clone(), enter.clone()]);
+            } else {
+                frame_events(&mut app, &ctx, vec![comma.clone()]);
+            }
+            frame_events(&mut app, &ctx, vec![search.clone()]);
+            frame_events(&mut app, &ctx, vec![enter.clone()]);
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(app.tabs[0].project, before);
+        }
+    }
+
+    #[test]
+    fn join_and_separate_refuse_a_circle_in_the_selection() {
+        let mut project = Project::sample("t");
+        let Project { pages, ids, .. } = &mut project;
+        let layer = pages[0].layers()[0].layer.id;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let edges = sketch.rows();
+        let center = sketch.add_point(ids, Point::new(1.0, 1.0)).unwrap();
+        let circle = sketchanova_sketch::Shape::Circle {
+            center,
+            radius: 1.0,
+        };
+        let circle = sketch.add_element(ids, "C", circle).unwrap();
+        let refused = |elements: &[Id]| {
+            let refs = elements
+                .iter()
+                .map(|&element| ElementRef { layer, element });
+            let found = actions(&pages[0], &refs.collect::<Vec<_>>()).refused;
+            [catalogue::JOIN, catalogue::SEPARATE].map(|l| found.iter().any(|r| r.0 == l))
+        };
+        assert_eq!(refused(&edges[..2]), [false, false]);
+        assert_eq!(refused(&[edges[0], edges[1], circle]), [true, true]);
+    }
+
+    #[test]
+    fn a_shared_edge_needs_the_profile_for_a_removal() {
+        let ctx = egui::Context::default();
+        let (mut app, layer, edges) = outline_app(&ctx);
+        let Project { pages, ids, .. } = &mut app.tabs[0].project;
+        let all: Vec<Id> = edges.iter().map(|r| r.element).collect();
+        let first = pages[0].create_profile(ids, layer, &all).unwrap();
+        pages[0].create_profile(ids, layer, &all[..2]).unwrap();
+        let reason = |app: &SketchApp| {
+            let tab = &app.tabs[0];
+            let found = actions(&tab.project.pages[0], &tab.selection).refused;
+            let remove = catalogue::REMOVE_FROM_PROFILE;
+            found.iter().find(|r| r.0 == remove).map(|r| r.1)
+        };
+        app.tabs[0].selection = vec![edges[0]];
+        assert!(reason(&app).unwrap().contains("more than one profile"));
+        // A second element in only one profile does not make the target clear.
+        app.tabs[0].selection = vec![edges[0], edges[3]];
+        assert!(reason(&app).is_some());
+        app.tabs[0].selection = vec![
+            edges[0],
+            ElementRef {
+                layer,
+                element: first,
+            },
+        ];
+        assert_eq!(reason(&app), None);
+        act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
+        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
+        assert_eq!(sketch.element(first).unwrap().members().len(), 4);
+        assert_eq!(sketch.profiles_of(all[0]).count(), 1);
+    }
+
+    /// SC-007: one drag step with 1 000 elements in 100 filled profiles.
+    /// `cargo test --release -p sketchanova-ui-egui profile_drag_time -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing, only useful in a release build"]
+    fn profile_drag_time() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Time");
+        let Project { pages, ids, .. } = &mut project;
+        let layer = pages[0].layers()[0].layer.id;
+        for i in 0..100 {
+            let (x, y) = (
+                f64::from(i % 10) * 28.0 + 15.0,
+                f64::from(i / 10) * 20.0 + 12.0,
+            );
+            let corner = |k: u32| {
+                let t = f64::from(k) / 10.0 * std::f64::consts::TAU;
+                Point::new(x + 8.0 * t.cos(), y + 8.0 * t.sin())
+            };
+            let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+            let edges: Vec<Id> = (0..10)
+                .map(|k| sketch.add_line(ids, corner(k), corner(k + 1)).unwrap())
+                .collect();
+            let profile = pages[0].create_profile(ids, layer, &edges).unwrap();
+            let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+            if let sketchanova_sketch::Shape::Profile { fill, .. } =
+                &mut sketch.element_mut(profile).unwrap().shape
+            {
+                *fill = Some([50, 139, 211, 64]);
+            }
+        }
+        app.tabs[0] = Tab::new(project);
+        app_frame(&mut app, &ctx, None);
+        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
+        let edge = sketch.geometry().next().unwrap().id;
+        let r = ElementRef {
+            layer,
+            element: edge,
+        };
+        let key = sketch.control_points(edge)[0].key;
+        // First one edge, then everything (100 profiles and their elements).
+        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
+        let all = sketch.elements.iter().map(|e| ElementRef {
+            layer,
+            element: e.id,
+        });
+        for selection in [vec![r], all.collect()] {
+            let count = selection.len();
+            app.tabs[0].selection = selection;
+            let mut times = Vec::new();
+            for i in 0..60 {
+                let start = std::time::Instant::now();
+                let to = Point::new(23.0 + f64::from(i) * 0.1, 12.0);
+                app.tabs[0].project.pages[0]
+                    .drag_control(r, key, to)
+                    .unwrap();
+                app_frame(&mut app, &ctx, None);
+                times.push(start.elapsed().as_secs_f64() * 1e3);
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "{count} selected, drag step: median {:.1} ms, largest {:.1} ms",
+                times[30], times[59]
+            );
+            // shortcut: a selection of all elements takes about 22 ms, add an index of the points
+            // when a user selects more than 1 000 elements.
+            assert!(count > 1 || times[30] < 16.0);
+        }
+    }
+
+    fn set_layer_locked(app: &mut SketchApp, layer: Id) {
+        app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .locked = true;
+    }
+
     fn line_on_reference(ctx: &egui::Context) -> SketchApp {
         let mut app = plate_app(ctx, None);
         app.activate_project(2);
@@ -2093,6 +2880,7 @@ mod tests {
             app.sync_line_tool();
             app.place_line_point(Point::new(point.x - 5.0, point.y));
             app.place_line_point(Point::new(point.x + 5.0, point.y));
+            app.stop_tool();
             app.tabs[0].view.snap_grid = snap;
 
             for (pos, expected) in [(hit, 1), (empty, 0)] {
@@ -2177,10 +2965,12 @@ mod tests {
         );
         assert_cursor(
             &frame_events(&mut app, &ctx, vec![click(end, false)]),
-            None,
+            Some(LINE),
             &ctx,
         );
         assert!(app.tabs[0].changed());
+        app.stop_tool();
+        assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
 
         app.ribbon.start_command(LINE);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(LINE), &ctx);
@@ -2513,13 +3303,19 @@ mod tests {
         app.place_line_point(b);
         assert!(app.tabs[0].changed());
         assert_eq!(app.tabs[0].selection, selection);
+        // Line stays active, and the next line starts with a new first point (spec 005, FR-009).
+        let next = app.line_tool.as_ref().unwrap();
+        assert_eq!(next.preview(a), None);
+        assert_eq!(app.ribbon.tool, Some(LINE));
+        app.stop_tool();
         assert!(app.line_tool.is_none());
-        assert!(app.ribbon.tool.is_none());
+        assert_eq!(app.ribbon.tool, None);
     }
 
     #[test]
-    fn failed_line_stops_and_keeps_the_project() {
+    fn a_failed_line_keeps_the_project_and_the_tool() {
         let mut app = SketchApp::new(&egui::Context::default(), None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
         app.tabs[0].project.ids.next = u64::MAX;
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
@@ -2527,9 +3323,17 @@ mod tests {
         app.place_line_point(Point::default());
         app.place_line_point(Point::new(1.0, 2.0));
         assert_eq!(app.tabs[0].project, before);
-        assert!(app.line_tool.is_none());
-        assert!(app.ribbon.tool.is_none());
-        assert!(app.ribbon.notice.is_some());
+        assert!(app.line_tool.is_some());
+        assert_eq!(
+            app.ribbon.notice.as_deref(),
+            Some("The project has no space for three new IDs.")
+        );
+        // The next good line removes the message.
+        app.tabs[0].project.ids.next = 100;
+        app.place_line_point(Point::default());
+        app.place_line_point(Point::new(1.0, 2.0));
+        assert_ne!(app.tabs[0].project, before);
+        assert_eq!(app.ribbon.notice, None);
     }
 
     use super::*;

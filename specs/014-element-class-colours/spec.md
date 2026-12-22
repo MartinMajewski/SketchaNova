@@ -22,7 +22,7 @@ The user opens a group and a layer with similar names. The user identifies each 
 
 1. A group has a violet folder. An inactive layer without a state tint has a peach file. Visible geometry has an ice blue type icon.
 2. A nested group and an empty layer have the same class colours as their root equivalents.
-3. When the user selects an active layer, the active tint and the selection fill remain visible.
+3. When the user selects an active layer, the active tint of its name and the selection fill remain visible. Its icon stays peach.
 4. When a layer tool accepts or refuses a layer, its state tint takes priority. When the tool stops, the normal colours return.
 5. Hidden geometry stays dim. In monochrome, the user can still identify all three classes by shape.
 6. A row hover and a canvas reference retain their different highlights. The user can still see the selection and depth borders.
@@ -95,7 +95,7 @@ The user selects geometry and changes between two projects. A steady ice blue gl
 | Constraint | `#FF90CF` | Constrain category mark |
 | Utility | `#56E2CE` | Measure and Check category marks |
 
-- **FR-002** — Keep the name colour separate from the class colour. If an icon has an explicit state tint, keep that tint. Keep the current priority of refused, source and active layer tints.
+- **FR-002** — Keep the name colour separate from the class colour. If an icon has an explicit state tint, keep that tint. Keep the current priority of refused and source tints. The active layer tint applies only to the name; the icon keeps the class colour of a layer (changed after the user test on 2026-12-22).
 - **FR-003** — Keep the icon shapes, type labels, visibility controls, locks, row actions, depth borders and drop marks. Keep the row hover and reference rules of specification 013.
 - **FR-004** (changed by specification 017, FR-021 to FR-024) — Put one short horizontal mark beside each applicable category name. Keep the mark in all three ribbon modes. Keep command locations, availability, search results and cursor badges unchanged.
 - **FR-005** — Use `#15181C` for the floating card surfaces. Keep `#0F1114` for the normal row fill. Keep the thin ice blue border and the 14-point card radius.

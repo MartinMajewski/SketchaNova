@@ -16,6 +16,7 @@ eframe.workspace = true
 serde.workspace = true
 rfd.workspace = true
 resvg = { version = "0.50", default-features = false }
+lyon_tessellation = "1.0"
 
 [lints]
 workspace = true

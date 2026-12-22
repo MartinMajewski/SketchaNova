@@ -1,5 +1,5 @@
 //! Projections between the sketches of one page (data-model.md `Projection`, research D6).
-use crate::{Ids, Page};
+use crate::{Ids, LayerNode, Page};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Id, Ref, Shape, Sketch, SketchError};
 
@@ -10,6 +10,10 @@ fn source_geometry(sketch: &Sketch, source: Ref) -> Option<(Vec<Point>, Option<S
         Ref::Point(id) => Some((vec![sketch.point(id)?.pos], None)),
         Ref::Element(id) => {
             let shape = &sketch.element(id)?.shape;
+            // A profile has no geometry of its own (spec 019).
+            if matches!(shape, Shape::Profile { .. }) {
+                return None;
+            }
             let at = shape
                 .points()
                 .iter()
@@ -21,6 +25,27 @@ fn source_geometry(sketch: &Sketch, source: Ref) -> Option<(Vec<Point>, Option<S
 }
 
 type Geometry = Option<(Vec<Point>, Option<Shape>)>;
+
+/// Changes the source of each projection of a removed point: `merged` has the removed points of
+/// the layer `source` with their replacements.
+pub(crate) fn retarget(nodes: &mut [LayerNode], source: Id, merged: &[(Id, Id)]) {
+    for node in nodes {
+        match node {
+            LayerNode::Layer(l) => {
+                for p in l.sketch.projections.iter_mut() {
+                    if p.source_layer == source
+                        && let Some(&(_, keep)) = merged
+                            .iter()
+                            .find(|(gone, _)| p.source == Ref::Point(*gone))
+                    {
+                        p.source = Ref::Point(keep);
+                    }
+                }
+            }
+            LayerNode::Group(g) => retarget(&mut g.children, source, merged),
+        }
+    }
+}
 
 impl Page {
     /// Projects a point or an element of `source_layer` into the sketch of `target`
@@ -419,5 +444,65 @@ mod tests {
         l.sketch.move_point(p0, Point::new(2.0, 2.0)).unwrap();
         page.refresh_projections();
         assert_eq!(line_of(&page, cid, pc)[0], Point::new(2.0, 2.0));
+    }
+
+    #[test]
+    fn the_snap_uses_the_visible_end_of_an_old_arc() {
+        let mut project = crate::Project::new("t");
+        let crate::Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let layer = page.layers()[0].layer.id;
+        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
+        let [center, start, end] = [(0.0, 0.0), (10.0, 0.0), (0.0, 20.0)]
+            .map(|(x, y)| sketch.add_point(ids, Point::new(x, y)).unwrap());
+        sketch
+            .add_element(ids, "A", Shape::Arc { center, start, end })
+            .unwrap();
+        // The stored end is beside the circle, so the line gets its own point.
+        let (at, own) = page.snap_end(Point::new(0.1, 10.1), 0.5, layer).unwrap();
+        assert!(at.distance(Point::new(0.0, 10.0)) < 1e-9 && own.is_none());
+        assert_eq!(page.snap_end(Point::new(0.0, 20.0), 0.5, layer), None);
+        assert_eq!(
+            page.snap_end(Point::new(10.0, 0.0), 0.5, layer),
+            Some((Point::new(10.0, 0.0), Some(start)))
+        );
+    }
+
+    #[test]
+    fn a_projection_follows_a_joined_point() {
+        let mut project = crate::Project::new("t");
+        let crate::Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let a = page.layers()[0].layer.id;
+        let layer = crate::Layer::new(ids, "B");
+        let b = layer.id;
+        page.layers.push(LayerNode::Layer(layer));
+        let sketch = &mut page.layer_mut(a).unwrap().sketch;
+        let one = sketch
+            .add_line(ids, Point::new(0.0, 0.0), Point::new(10.0, 0.0))
+            .unwrap();
+        let two = sketch
+            .add_line(ids, Point::new(12.0, 0.0), Point::new(20.0, 0.0))
+            .unwrap();
+        let gone = sketch.element(two).unwrap().shape.ends().unwrap()[0];
+        page.project(ids, b, a, Ref::Point(gone)).unwrap();
+
+        page.layer_mut(a).unwrap().locked = true;
+        assert_eq!(page.join(a, &[one, two]), Err(SketchError::LockedLayer));
+        page.layer_mut(a).unwrap().locked = false;
+        page.join(a, &[one, two]).unwrap();
+        let s = &page.layer(b).unwrap().sketch;
+        assert!(!s.projections[0].lost);
+        assert_eq!(s.points[0].pos, Point::new(10.0, 0.0));
+
+        // An own end is used again. A projected end gives only its position.
+        let near = Point::new(10.2, 0.1);
+        let (at, end) = page.snap_end(near, 0.5, a).unwrap();
+        assert_eq!(at, Point::new(10.0, 0.0));
+        assert!(end.is_some());
+        assert_eq!(page.snap_end(near, 0.1, a), None);
+        page.project(ids, b, a, Ref::Element(one)).unwrap();
+        assert_eq!(page.snap_end(near, 0.5, b), Some((at, None)));
+        project.validate().unwrap();
     }
 }

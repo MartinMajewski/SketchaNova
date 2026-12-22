@@ -1,8 +1,8 @@
 //! Centre: the sketch plane. Model space is millimetres with y up; the camera is `View`.
 //! Scroll pans, pinch or Cmd/Ctrl+scroll zooms, middle or right drag pans, click selects.
-use crate::catalogue::{Command, commands_for};
+use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
-use crate::line_tool::LineTool;
+use crate::line_tool::{LineTool, Spot};
 use crate::project_tool::{ProjectTool, State};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
@@ -11,9 +11,10 @@ use egui::{
     Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
 };
-use sketchanova_doc::{Page, Style};
+use sketchanova_doc::{ElementRef, Id, Page, SAME_MM, Sketch, Style};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Entity, Ref};
+use std::collections::BTreeSet;
 
 /// Model ↔ screen mapping for one frame.
 struct Camera {
@@ -131,6 +132,15 @@ fn draw_grid(painter: &egui::Painter, cam: &Camera, view: &View, sheet: Rect, cl
     }
 }
 
+/// The elements of `refs` in one layer, with the elements of each profile.
+pub(crate) fn with_members(sketch: &Sketch, layer: Id, refs: &[ElementRef]) -> BTreeSet<Id> {
+    let in_layer = refs.iter().filter(|r| r.layer == layer);
+    let ids: BTreeSet<Id> = in_layer.map(|r| r.element).collect();
+    let profiles = sketch.elements.iter().filter(|e| ids.contains(&e.id));
+    let members: Vec<Id> = profiles.flat_map(|e| e.members()).copied().collect();
+    ids.into_iter().chain(members).collect()
+}
+
 fn draw_item(
     painter: &egui::Painter,
     cam: &Camera,
@@ -151,9 +161,6 @@ fn draw_item(
         match *entity {
             Entity::Circle { center, radius } => {
                 let (c, r) = (cam.to_screen(center), radius as f32 * cam.zoom);
-                if let Some(fill) = s.fill {
-                    painter.circle_filled(c, r, to_c(fill));
-                }
                 if s.construction {
                     let pts: Vec<Pos2> = (0..=96)
                         .map(|i| {
@@ -177,9 +184,6 @@ fn draw_item(
                     .into_iter()
                     .map(|p| cam.to_screen(p))
                     .collect();
-                if let (Some(fill), Entity::Polygon { .. }) = (s.fill, entity) {
-                    painter.add(Shape::convex_polygon(pts.clone(), to_c(fill), Stroke::NONE));
-                }
                 if s.construction {
                     painter.extend(Shape::dashed_line(&pts, stroke, 6.0, 4.0));
                 } else {
@@ -246,7 +250,6 @@ fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &Pr
                     // 0 mm gives the minimum width of 1 point; picked is 2.5 points.
                     stroke_mm: if picked { 2.5 / cam.zoom } else { 0.0 },
                     stroke: color.to_array(),
-                    fill: None,
                     construction: false,
                 };
                 draw_item(
@@ -281,7 +284,7 @@ pub struct Out {
     /// Enter finishes the Project tool.
     pub finish: bool,
     pub clip: Option<Clip>,
-    pub line_point: Option<Point>,
+    pub line_point: Option<Spot>,
     pub cancel_line: bool,
 }
 
@@ -498,7 +501,8 @@ pub fn show(
             a,
         )
     });
-    let hovered = at.and_then(|(p, tol, a)| page.pick(p, tol, a));
+    // An element has priority over a fill (spec 019, FR-042).
+    let hovered = at.and_then(|(p, tol, a)| page.pick(p, tol, a).or_else(|| page.pick_fill(p, a)));
     let reference = at
         .filter(|_| hovered.is_none())
         .and_then(|(p, tol, a)| page.hit(p, tol, a));
@@ -569,7 +573,11 @@ pub fn show(
             crate::select(&mut tab.selection, hovered, shift);
             tab.selected_group = None;
         } else if response.secondary_clicked()
-            && !hovered.is_some_and(|h| tab.selection.contains(&h))
+            && !hovered.is_some_and(|h| {
+                page.layer(h.layer).is_some_and(|l| {
+                    with_members(&l.sketch, h.layer, &tab.selection).contains(&h.element)
+                })
+            })
         {
             crate::select(&mut tab.selection, hovered, false);
             tab.selected_group = None;
@@ -582,7 +590,19 @@ pub fn show(
         .map(|(_, e)| e.shape.kind());
     let mut clip = None;
     if tool.is_none() {
-        response.context_menu(|ui| clip = context_menu(ui, ribbon, selected_kind));
+        // The selection can be new in this frame.
+        let crate::Actions { menu, refused } = crate::actions(page, &tab.selection);
+        ribbon.refused = refused;
+        response.context_menu(|ui| {
+            // A long menu scrolls, so that its last commands stay in the window.
+            let height = ui.ctx().content_rect().height() - 40.0;
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    clip = context_menu(ui, ribbon, selected_kind, &menu)
+                });
+        });
     }
     let preview = project.as_deref().and_then(|t| t.source);
     for v in page
@@ -591,17 +611,31 @@ pub fn show(
         .filter(|v| v.visible && Some(v.layer.id) != preview)
     {
         let sketch = &v.layer.sketch;
-        for e in sketch.elements.iter().filter(|e| e.visible) {
+        let opacity = if Some(v.layer.id) == active { 1.0 } else { 0.5 };
+        // An element has the highlight of its profile.
+        let selected = with_members(sketch, v.layer.id, &tab.selection);
+        let under_pointer = with_members(sketch, v.layer.id, hovered.as_slice());
+        for item in sketch.drawing().into_iter().filter(|item| item.visible) {
+            let e = item.element;
+            if let sketchanova_sketch::Shape::Profile {
+                fill: Some([r, g, b, a]),
+                ..
+            } = e.shape
+                && let Some(rings) = sketch.rings(e, 96)
+            {
+                let rings: Vec<Vec<Pos2>> = rings
+                    .iter()
+                    .map(|ring| ring.iter().map(|&p| cam.to_screen(p)).collect())
+                    .collect();
+                let color = Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(opacity);
+                painter.extend(crate::fill::mesh(&rings, color).map(Shape::mesh));
+            }
             let Some(entity) = sketch.resolve(e) else {
                 continue;
             };
-            let r = sketchanova_doc::ElementRef {
-                layer: v.layer.id,
-                element: e.id,
-            };
-            let highlight = if tab.selection.contains(&r) {
+            let highlight = if selected.contains(&e.id) {
                 Some(T.selection)
-            } else if hovered == Some(r) {
+            } else if under_pointer.contains(&e.id) {
                 Some(T.axis)
             } else {
                 None
@@ -615,7 +649,6 @@ pub fn show(
                     ..e.style.clone()
                 }
             });
-            let opacity = if Some(v.layer.id) == active { 1.0 } else { 0.5 };
             draw_item(
                 &painter,
                 &cam,
@@ -634,6 +667,24 @@ pub fn show(
         && let Some(entity) = layer.sketch.resolve(e)
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
+    }
+    // The open ends of a selected profile: a ring with a gap (spec 019, contract commands.md).
+    let layers = page.layers();
+    let shown = |r: &&ElementRef| layers.iter().any(|v| v.layer.id == r.layer && v.visible);
+    let marked = tab.selection.iter().filter(shown);
+    for (layer, e) in marked.filter_map(|&r| page.element(r)) {
+        if !e.visible {
+            continue;
+        }
+        for p in layer.sketch.open_ends(e) {
+            let at = cam.to_screen(p);
+            let stroke = Stroke::new(2.0, T.contextual);
+            let arc = (0..=20).map(|i| {
+                let t = (30.0 + 300.0 * i as f32 / 20.0).to_radians();
+                at + 9.0 * vec2(t.cos(), t.sin())
+            });
+            painter.add(Shape::line(arc.collect(), stroke));
+        }
     }
     // Control points of the selection, only when no tool accepts canvas input (FR-004, FR-006).
     if let Some(a) = active.filter(|_| !tool_input) {
@@ -666,7 +717,25 @@ pub fn show(
     } else {
         response.hover_pos()
     };
-    view.cursor_mm = drag_pos.or_else(|| screen.map(|screen| cursor_position(&cam, view, screen)));
+    // An end point has priority over the grid (spec 019, FR-002).
+    let snap = line
+        .filter(|_| view.snap_points)
+        .zip(screen)
+        .and_then(|(line, screen)| {
+            let layer = line.target.layer_id;
+            let tolerance = f64::from(6.0 / cam.zoom);
+            page.snap_end(cam.model_point(screen), tolerance, layer)
+                // The grid can put the marker on an end that is farther from the pointer.
+                .or_else(|| page.snap_end(cursor_position(&cam, view, screen), SAME_MM, layer))
+        });
+    let spot = snap.map_or_else(
+        || screen.map(|screen| cursor_position(&cam, view, screen).into()),
+        |(at, end)| Some(Spot { at, end }),
+    );
+    view.cursor_mm = drag_pos.or(spot.map(|s| s.at));
+    if let Some((at, _)) = snap {
+        painter.circle_stroke(cam.to_screen(at), 7.0, Stroke::new(2.0, T.accent));
+    }
     if let Some(segment) = line.and_then(|line| line.preview(view.cursor_mm?)) {
         painter.line_segment(
             segment.map(|p| cam.to_screen(p)),
@@ -700,7 +769,7 @@ pub fn show(
         FontId::proportional(12.0),
         T.text_dim,
     );
-    let line_point = view.cursor_mm.filter(|_| place_line);
+    let line_point = spot.filter(|_| place_line);
     let display = hover.map(|hover| CursorDisplay {
         painter: painter.with_clip_rect(rect),
         bounds: rect.intersect(painter.clip_rect()),
@@ -733,7 +802,12 @@ fn command_key(ui: &egui::Ui, key: egui::Key) -> String {
 
 /// The commands for the selected element kind (FR-014), then Copy Sketch Geometry. With no
 /// selection: Paste Sketch Geometry Here (contracts/ui-changes.md, Context menus).
-fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>) -> Option<Clip> {
+fn context_menu(
+    ui: &mut egui::Ui,
+    ribbon: &mut RibbonState,
+    kind: Option<&str>,
+    actions: &[&str],
+) -> Option<Clip> {
     let Some(kind) = kind else {
         let lock = crate::lock_reason(None, ribbon.sketch_locked, crate::Guarded::SketchTool);
         let paste = ui
@@ -750,8 +824,21 @@ fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>)
         });
     };
     ui.label(egui::RichText::new(kind).small().color(T.text_dim));
-    for cmd in commands_for(ribbon.ws(), kind) {
-        let row = ui.add(ribbon.command_row(ui, cmd));
+    // The full selection gives the real actions (spec 019, contract commands.md).
+    let real = |c: &&Command| (c.kind, c.status) == (Kind::Action, Status::Implemented);
+    let placeholders = commands_for(ribbon.ws(), kind);
+    let commands: Vec<_> = ribbon
+        .ws()
+        .commands()
+        .map(|(_, _, c)| c)
+        .filter(|c| real(c) && actions.contains(&c.label))
+        .chain(placeholders.into_iter().filter(|c| !real(c)))
+        .collect();
+    for cmd in commands {
+        let locked = ribbon.locked(cmd).filter(|_| real(&cmd));
+        let row = ui
+            .add_enabled(locked.is_none(), ribbon.command_row(ui, cmd))
+            .on_disabled_hover_text(locked.unwrap_or_default());
         if row.on_hover_text(cmd.description).clicked() {
             ribbon.start_command(cmd.label);
             ui.close();
@@ -769,6 +856,7 @@ fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>)
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use sketchanova_doc::Project;
 
     use crate::line_tool::{LINE, LineTarget};
     use egui::{Context, Event, Key, Modifiers, RawInput};
@@ -829,7 +917,7 @@ pub(crate) mod tests {
 
         fixture.press(canvas, PointerButton::Primary, false);
         let out = fixture.frame(vec![button(canvas, PointerButton::Primary, false)], false);
-        assert_eq!(out.line_point, fixture.tab.view.cursor_mm);
+        assert_eq!(out.line_point.map(|s| s.at), fixture.tab.view.cursor_mm);
         assert!(out.line_point.is_some());
         assert_eq!(
             fixture.line.preview(Point::default()),
@@ -867,6 +955,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_end_point_has_priority_over_the_grid() {
+        let mut fixture = CanvasTest::new(true);
+        let layer = fixture.line.target.layer_id;
+        let Project { pages, ids, .. } = &mut fixture.tab.project;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let end = Point::new(41.3, 57.2);
+        let line = sketch.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
+        let id = sketch.element(line).unwrap().shape.ends().unwrap()[1];
+        fixture.tab.view.snap_grid = true;
+        fixture.frame(Vec::new(), false);
+        let near = fixture.screen(41.3, 57.2) + vec2(4.0, -3.0);
+        for snap_points in [true, false] {
+            fixture.tab.view.snap_points = snap_points;
+            fixture.press(near, PointerButton::Primary, false);
+            let out = fixture.frame(vec![button(near, PointerButton::Primary, false)], false);
+            let spot = out.line_point.unwrap();
+            assert_eq!(spot.end, snap_points.then_some(id));
+            assert_eq!(spot.at == end, snap_points);
+            assert_eq!(fixture.tab.view.cursor_mm, Some(spot.at));
+        }
+    }
+
+    /// The grid can move the cursor marker farther than the 6 points of the end point snap.
+    #[test]
+    fn a_grid_position_on_an_end_point_uses_the_end_point() {
+        let mut fixture = CanvasTest::new(true);
+        let layer = fixture.line.target.layer_id;
+        let Project { pages, ids, .. } = &mut fixture.tab.project;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let end = Point::new(40.0, 60.0);
+        let line = sketch.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
+        let id = sketch.element(line).unwrap().shape.ends().unwrap()[1];
+        fixture.tab.view.snap_grid = true;
+        fixture.tab.view.grid_mm = 5.0;
+        fixture.frame(Vec::new(), false);
+        fixture.tab.view.zoom = 4.0;
+        fixture.tab.view.center = pos2(40.0, 60.0);
+        // 8 points from the end, and the grid interval is 20 points.
+        let near = fixture.screen(40.0, 60.0) + vec2(8.0, 0.0);
+        for snap_points in [true, false] {
+            fixture.tab.view.snap_points = snap_points;
+            fixture.press(near, PointerButton::Primary, false);
+            let out = fixture.frame(vec![button(near, PointerButton::Primary, false)], false);
+            let spot = out.line_point.unwrap();
+            assert_eq!(spot.at, end);
+            assert_eq!(spot.end, snap_points.then_some(id));
+        }
+    }
+
+    #[test]
     fn line_anchor_stays_at_the_preview_end_and_placement_point() {
         for snap in [false, true] {
             let mut fixture = CanvasTest::new(true);
@@ -878,7 +1016,8 @@ pub(crate) mod tests {
             assert_eq!(
                 fixture
                     .frame(vec![button(pos, PointerButton::Primary, false)], false)
-                    .line_point,
+                    .line_point
+                    .map(|s| s.at),
                 point
             );
             assert_eq!(fixture.line_anchor, anchor);

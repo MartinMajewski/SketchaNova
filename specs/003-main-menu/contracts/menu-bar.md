@@ -14,7 +14,7 @@ The title of the SketchCraft menu is the logo "◆ SketchCraft" (FR-001a). The s
 |---|---|---|
 | About | enabled | — |
 | *separator* | | |
-| Settings | Later | `Cmd/Ctrl+,` (shows when enabled) |
+| Settings | enabled (spec 019) | `Cmd/Ctrl+,` |
 | Update | Later | — |
 | *separator* | | |
 | Quit | enabled | `Cmd/Ctrl+Q` |

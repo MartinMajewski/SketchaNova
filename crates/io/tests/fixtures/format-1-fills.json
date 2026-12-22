@@ -1,0 +1,396 @@
+{
+  "format": 1,
+  "app": "SketchaNova",
+  "project": {
+    "name": "Fills",
+    "unit": "Mm",
+    "ids": {
+      "next": 70
+    },
+    "pages": [
+      {
+        "id": 1,
+        "name": "Page 1",
+        "width_mm": 297.0,
+        "height_mm": 210.0,
+        "layers": [
+          {
+            "Layer": {
+              "id": 2,
+              "name": "A",
+              "visible": true,
+              "locked": false,
+              "sketch": {
+                "points": [
+                  {
+                    "id": 10,
+                    "pos": {
+                      "x": 0,
+                      "y": 50
+                    }
+                  },
+                  {
+                    "id": 11,
+                    "pos": {
+                      "x": 100,
+                      "y": 50
+                    }
+                  },
+                  {
+                    "id": 12,
+                    "pos": {
+                      "x": 50,
+                      "y": 50
+                    }
+                  },
+                  {
+                    "id": 13,
+                    "pos": {
+                      "x": 0,
+                      "y": 60
+                    }
+                  },
+                  {
+                    "id": 14,
+                    "pos": {
+                      "x": 100,
+                      "y": 40
+                    }
+                  },
+                  {
+                    "id": 15,
+                    "pos": {
+                      "x": 150,
+                      "y": 50
+                    }
+                  },
+                  {
+                    "id": 16,
+                    "pos": {
+                      "x": 200,
+                      "y": 50
+                    }
+                  },
+                  {
+                    "id": 17,
+                    "pos": {
+                      "x": 210,
+                      "y": 50
+                    }
+                  },
+                  {
+                    "id": 18,
+                    "pos": {
+                      "x": 200,
+                      "y": 70
+                    }
+                  },
+                  {
+                    "id": 19,
+                    "pos": {
+                      "x": 200,
+                      "y": 120
+                    }
+                  },
+                  {
+                    "id": 20,
+                    "pos": {
+                      "x": 210,
+                      "y": 120
+                    }
+                  },
+                  {
+                    "id": 21,
+                    "pos": {
+                      "x": 200,
+                      "y": 140
+                    }
+                  },
+                  {
+                    "id": 22,
+                    "pos": {
+                      "x": 180,
+                      "y": 140
+                    }
+                  }
+                ],
+                "elements": [
+                  {
+                    "id": 30,
+                    "name": "Back",
+                    "shape": {
+                      "Line": {
+                        "a": 10,
+                        "b": 11
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": [
+                        1,
+                        2,
+                        3,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 31,
+                    "name": "Disc",
+                    "shape": {
+                      "Circle": {
+                        "center": 12,
+                        "radius": 20.0
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": [
+                        255,
+                        0,
+                        0,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 32,
+                    "name": "Front",
+                    "shape": {
+                      "Line": {
+                        "a": 13,
+                        "b": 14
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 33,
+                    "name": "Badge",
+                    "shape": {
+                      "Polygon": {
+                        "center": 15,
+                        "radius": 10.0,
+                        "sides": 6,
+                        "rotation_deg": 0.0
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": [
+                        0,
+                        0,
+                        255,
+                        80
+                      ],
+                      "construction": false
+                    },
+                    "visible": false,
+                    "locked": true
+                  },
+                  {
+                    "id": 34,
+                    "name": "Free arc",
+                    "shape": {
+                      "Arc": {
+                        "center": 16,
+                        "start": 17,
+                        "end": 18
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 35,
+                    "name": "Used arc",
+                    "shape": {
+                      "Arc": {
+                        "center": 19,
+                        "start": 20,
+                        "end": 21
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 36,
+                    "name": "Neighbour",
+                    "shape": {
+                      "Line": {
+                        "a": 21,
+                        "b": 22
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "fill": null,
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  }
+                ],
+                "constraints": [],
+                "projections": []
+              }
+            }
+          },
+          {
+            "Group": {
+              "id": 4,
+              "name": "G",
+              "visible": true,
+              "locked": false,
+              "children": [
+                {
+                  "Layer": {
+                    "id": 3,
+                    "name": "B",
+                    "visible": true,
+                    "locked": false,
+                    "sketch": {
+                      "points": [
+                        {
+                          "id": 50,
+                          "pos": {
+                            "x": 50,
+                            "y": 50
+                          },
+                          "link": 60
+                        },
+                        {
+                          "id": 51,
+                          "pos": {
+                            "x": 200,
+                            "y": 70
+                          },
+                          "link": 61
+                        }
+                      ],
+                      "elements": [
+                        {
+                          "id": 52,
+                          "name": "Disc",
+                          "shape": {
+                            "Circle": {
+                              "center": 50,
+                              "radius": 20.0
+                            }
+                          },
+                          "style": {
+                            "stroke_mm": 0.35,
+                            "stroke": [
+                              30,
+                              34,
+                              40,
+                              255
+                            ],
+                            "fill": [
+                              255,
+                              0,
+                              0,
+                              255
+                            ],
+                            "construction": false
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "link": 60
+                        }
+                      ],
+                      "constraints": [],
+                      "projections": [
+                        {
+                          "id": 60,
+                          "source_layer": 2,
+                          "source": {
+                            "Element": 31
+                          },
+                          "lost": false
+                        },
+                        {
+                          "id": 61,
+                          "source_layer": 2,
+                          "source": {
+                            "Point": 18
+                          },
+                          "lost": false
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

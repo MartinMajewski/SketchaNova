@@ -10,6 +10,8 @@ pub enum SketchError {
     WrongRefs(ConstraintKind),
     /// A value is not valid. The text tells which rule it breaks.
     BadValue(&'static str),
+    /// As `BadValue`, with a name in the text.
+    Refused(String),
     /// Projected geometry cannot change on its own.
     ReadOnly(Id),
     /// No part with this id.
@@ -37,6 +39,7 @@ impl fmt::Display for SketchError {
                 kind.name()
             ),
             SketchError::BadValue(why) => f.write_str(why),
+            SketchError::Refused(why) => f.write_str(why),
             SketchError::ReadOnly(_) => {
                 f.write_str("Projected geometry cannot change. Change its source.")
             }

@@ -8,6 +8,7 @@ use egui::{Button, Key, KeyboardShortcut, Modifiers, RichText};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     About,
+    Settings,
     NewProject,
     Open,
     Save,
@@ -77,7 +78,7 @@ pub const MENUS: &[Menu] = &[
         entries: &[
             cmd("About", Some(About), None),
             SEP,
-            cmd("Settings", None, Some(Key::Comma)),
+            cmd("Settings", Some(Settings), Some(Key::Comma)),
             cmd("Update", None, None),
             SEP,
             cmd("Quit", Some(Quit), Some(Key::Q)),
@@ -335,6 +336,7 @@ mod tests {
             enabled,
             [
                 ("About", About),
+                ("Settings", Settings),
                 ("Quit", Quit),
                 ("New", NewProject),
                 ("Open…", Open),

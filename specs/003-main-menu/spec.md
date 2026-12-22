@@ -86,7 +86,7 @@ The menu bar shows View, Window and Help. Their content comes in later specifica
 - **FR-004**: The Project menu MUST contain these commands in this sequence: New, Open, Open Recent, a separator, Save, Save As, a separator, Project Settings, a separator, Delete Current Page, a separator, Close Project. (Spec 004 added Save, Save As and Delete Current Page.)
 - **FR-005**: Open Recent MUST be a submenu. While no saved project exists, it MUST show one disabled entry "No recent projects".
 - **FR-006**: Window and Help MUST each contain one disabled entry "Coming later". View contains the three commands for the interface size (changed by specification 017, FR-017).
-- **FR-007**: A command without a function in this feature MUST show as disabled with the text "Coming later". These commands are Settings, Update and Project Settings. (Spec 004 enabled Open.) Open Recent is a submenu (FR-005). A later specification delivers the project file with save, open and the recent list. (User decision.)
+- **FR-007**: A command without a function in this feature MUST show as disabled with the text "Coming later". These commands are Update and Project Settings. (Spec 004 enabled Open, and spec 019 enabled Settings.) Open Recent is a submenu (FR-005). A later specification delivers the project file with save, open and the recent list. (User decision.)
 - **FR-008**: New MUST do the same function as the "+" button in the project tab bar.
 - **FR-009**: Close Project MUST do the same function as the "×" button of the active project tab.
 - **FR-010**: Quit MUST stop the application. The application MUST save the ribbon preferences before it stops, as it does when the user closes the window.

@@ -99,35 +99,50 @@ impl Sketch {
                 }));
                 v
             }),
+            Shape::Profile { .. } => None,
         };
         list.unwrap_or_default()
     }
 
-    /// The ids of the sketch points that a drag of `key` moves. Each arc that uses the grabbed
-    /// point moves its own points too (research Decision 4). Error if the key is not in the
-    /// control point set of the shape.
-    fn moved_points(
+    /// The new positions of the sketch points for a drag of `key` to `to`. The other points
+    /// follow in [`Sketch::move_points`]. Empty if the drag changes only values of the shape.
+    fn drag_moves(
         &self,
-        element: Id,
-        shape: &Shape,
+        e: &crate::Element,
         key: ControlKey,
-    ) -> Result<Vec<Id>, SketchError> {
-        match (shape, key) {
-            (_, ControlKey::Point(p)) if shape.points().contains(&p) => {
-                let mut ids = vec![p];
-                for e in &self.elements {
-                    if let Shape::Arc { center, start, end } = e.shape {
-                        if center == p {
-                            ids.extend([start, end]);
-                        } else if start == p {
-                            ids.push(end);
-                        } else if end == p && e.id != element {
-                            ids.push(start);
-                        }
-                    }
-                }
-                Ok(ids)
+        to: Point,
+    ) -> Result<Vec<(Id, Point)>, SketchError> {
+        let pos = |id| {
+            self.point(id)
+                .map(|p| p.pos)
+                .ok_or(SketchError::NotFound(id))
+        };
+        let connected = |id| {
+            self.elements
+                .iter()
+                .any(|o| o.id != e.id && o.shape.points().contains(&id))
+        };
+        match (&e.shape, key) {
+            // The arc keeps its centre if its opposite end is free (spec 012, FR-019).
+            (&Shape::Arc { center, start, end }, ControlKey::Point(p))
+                if p == start && !connected(end) =>
+            {
+                let c = pos(center)?;
+                let u = unit(sub(pos(end)?, c)).ok_or(ARC_AT_CENTRE)?;
+                let r = c.distance(to);
+                let end_pos = Point::new(c.x + r * u.x, c.y + r * u.y);
+                Ok(vec![(center, c), (start, to), (end, end_pos)])
             }
+            (&Shape::Arc { center, start, end }, ControlKey::Point(p))
+                if p == end && !connected(start) =>
+            {
+                let c = pos(center)?;
+                let u = unit(sub(to, c)).ok_or(ARC_AT_CENTRE)?;
+                let r = c.distance(pos(start)?);
+                let end_pos = Point::new(c.x + r * u.x, c.y + r * u.y);
+                Ok(vec![(center, c), (end, end_pos)])
+            }
+            (shape, ControlKey::Point(p)) if shape.points().contains(&p) => Ok(vec![(p, to)]),
             (Shape::Circle { .. }, ControlKey::Circumference) => Ok(Vec::new()),
             (Shape::Polygon { sides, .. }, ControlKey::Corner(k)) if k < *sides => Ok(Vec::new()),
             _ => Err(SketchError::BadValue(
@@ -136,43 +151,33 @@ impl Sketch {
         }
     }
 
-    /// The refusals that need no new position. Returns the moved points.
-    fn drag_refusals(&self, element: Id, key: ControlKey) -> Result<Vec<Id>, SketchError> {
-        let e = self
-            .element(element)
-            .ok_or(SketchError::NotFound(element))?;
-        if e.link.is_some() {
-            return Err(SketchError::ReadOnly(element));
-        }
-        let moved = self.moved_points(element, &e.shape, key)?;
-        for &id in &moved {
-            let p = self.point(id).ok_or(SketchError::NotFound(id))?;
-            if p.link.is_some() {
-                return Err(SketchError::ReadOnly(id));
-            }
-        }
-        if self
-            .affected(element, &moved)
-            .iter()
-            .any(|&id| self.element(id).is_some_and(|e| e.locked))
-        {
-            return Err(SketchError::BadValue("A locked element uses this point."));
-        }
-        Ok(moved)
-    }
-
-    /// The grabbed element and each element that uses a moved point.
-    fn affected(&self, element: Id, moved: &[Id]) -> Vec<Id> {
-        self.elements
-            .iter()
-            .filter(|e| e.id == element || e.shape.points().iter().any(|p| moved.contains(p)))
-            .map(|e| e.id)
-            .collect()
-    }
-
     /// True if [`Sketch::drag_control`] passes all refusals that need no new position.
     pub fn can_drag(&self, element: Id, key: ControlKey) -> bool {
-        self.drag_refusals(element, key).is_ok()
+        let Some(e) = self.element(element) else {
+            return false;
+        };
+        let at = match key {
+            ControlKey::Point(p) => self.point(p).map(|p| p.pos),
+            _ => None,
+        };
+        // The current position gives the ids of the moved points. An arc with its end at the
+        // centre has no direction; the drag itself gives that error.
+        let moves = match self.drag_moves(e, key, at.unwrap_or_default()) {
+            Ok(moves) => moves,
+            Err(error) => return error == ARC_AT_CENTRE,
+        };
+        self.drag_refusals(e, &moves).is_ok()
+    }
+
+    fn drag_refusals(&self, e: &crate::Element, moves: &[(Id, Point)]) -> Result<(), SketchError> {
+        if e.link.is_some() {
+            return Err(SketchError::ReadOnly(e.id));
+        }
+        if self.is_locked(e) {
+            return Err(SketchError::BadValue("A locked element uses this point."));
+        }
+        let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();
+        self.check_free(&self.touched(&ids))
     }
 
     /// Moves or changes the element so that the control point `key` is at `to`. All shared
@@ -186,32 +191,24 @@ impl Sketch {
         if !to.x.is_finite() || !to.y.is_finite() {
             return Err(SketchError::BadValue("A position must be a number."));
         }
-        let moved = self.drag_refusals(element, key)?;
-        let mut next = self.clone();
-        next.apply_drag(element, key, to)?;
-        for id in self.affected(element, &moved) {
-            if let Some(e) = next.element(id) {
-                next.check_geometry(e)?;
-            }
-        }
-        *self = next;
-        Ok(())
-    }
-
-    /// Writes the new positions and the new shape. It does not check the result.
-    fn apply_drag(&mut self, element: Id, key: ControlKey, to: Point) -> Result<(), SketchError> {
-        let shape = self
+        let e = self
             .element(element)
-            .ok_or(SketchError::NotFound(element))?
-            .shape
-            .clone();
-        let pos = |s: &Sketch, id| s.point(id).map(|p| p.pos).ok_or(SketchError::NotFound(id));
-        let mut moves: Vec<(Id, Point)> = Vec::new();
-        let mut new_shape = shape.clone();
-        match (&mut new_shape, key) {
-            (Shape::Circle { center, radius }, ControlKey::Circumference) => {
-                *radius = pos(self, *center)?.distance(to);
-            }
+            .ok_or(SketchError::NotFound(element))?;
+        let moves = self.drag_moves(e, key, to)?;
+        self.drag_refusals(e, &moves)?;
+        if !moves.is_empty() {
+            // The centre is in the list only for an arc with a free opposite end.
+            let free = (moves.len() > 1).then_some(element);
+            return self.move_points_except(&moves, free);
+        }
+        let mut changed = e.clone();
+        let centre = |id| {
+            self.point(id)
+                .map(|p| p.pos)
+                .ok_or(SketchError::NotFound(id))
+        };
+        match (&mut changed.shape, key) {
+            (Shape::Circle { center, radius }, _) => *radius = centre(*center)?.distance(to),
             (
                 Shape::Polygon {
                     center,
@@ -221,63 +218,23 @@ impl Sketch {
                 },
                 ControlKey::Corner(k),
             ) => {
-                let d = sub(to, pos(self, *center)?);
+                let d = sub(to, centre(*center)?);
                 *radius = d.x.hypot(d.y);
                 let deg = d.y.atan2(d.x).to_degrees() - 360.0 * f64::from(k) / f64::from(*sides);
                 *rotation_deg = deg.rem_euclid(360.0);
             }
-            (_, ControlKey::Point(p)) => {
-                let mut dest = to;
-                // The end of the grabbed arc stays on its circle.
-                if let Shape::Arc { center, start, end } = shape
-                    && end == p
-                {
-                    let c = pos(self, center)?;
-                    let u = unit(sub(to, c)).ok_or(ARC_AT_CENTRE)?;
-                    let r = c.distance(pos(self, start)?);
-                    dest = Point::new(c.x + r * u.x, c.y + r * u.y);
-                }
-                let old = pos(self, p)?;
-                moves.push((p, dest));
-                // Each other arc that uses the point stays joined (FR-019).
-                for e in &self.elements {
-                    let Shape::Arc { center, start, end } = e.shape else {
-                        continue;
-                    };
-                    let c = pos(self, center)?;
-                    if center == p {
-                        let off = sub(dest, old);
-                        for id in [start, end] {
-                            let q = pos(self, id)?;
-                            moves.push((id, Point::new(q.x + off.x, q.y + off.y)));
-                        }
-                    } else if start == p {
-                        let u = unit(sub(pos(self, end)?, c)).ok_or(ARC_AT_CENTRE)?;
-                        let r = c.distance(dest);
-                        moves.push((end, Point::new(c.x + r * u.x, c.y + r * u.y)));
-                    } else if end == p && e.id != element {
-                        // The end follows the drag. The start keeps its ray at the new radius.
-                        let u = unit(sub(pos(self, start)?, c)).ok_or(ARC_AT_CENTRE)?;
-                        let r = c.distance(dest);
-                        moves.push((start, Point::new(c.x + r * u.x, c.y + r * u.y)));
-                    }
-                }
-            }
             _ => {}
         }
-        for (id, at) in moves {
-            if let Some(p) = self.points.iter_mut().find(|p| p.id == id) {
-                p.pos = at;
-            }
-        }
+        changed.shape.check_values()?;
         if let Some(e) = self.element_mut(element) {
-            e.shape = new_shape;
+            *e = changed;
         }
         Ok(())
     }
 
-    /// The value rules of an element after a drag (research Decision 3).
-    fn check_geometry(&self, e: &crate::Element) -> Result<(), SketchError> {
+    /// The value rules of an element after a move (spec 012, research Decision 3). `full`: the
+    /// arc had a full turn before, so equal angles are correct.
+    pub(crate) fn check_geometry(&self, e: &crate::Element, full: bool) -> Result<(), SketchError> {
         e.shape.check_values()?;
         let Some(entity) = self.resolve(e) else {
             return Ok(());
@@ -296,7 +253,7 @@ impl Sketch {
                 }
                 let angle = |q: Point| (q.y - c.y).atan2(q.x - c.x).to_degrees();
                 let diff = (angle(t) - angle(s)).rem_euclid(360.0);
-                if diff.min(360.0 - diff) <= EPS {
+                if !full && diff.min(360.0 - diff) <= EPS {
                     return Err(SketchError::BadValue(
                         "An arc must have different start and end angles.",
                     ));
@@ -502,15 +459,16 @@ mod tests {
         let le = s
             .add_element(&mut ids, "LE", Shape::Line { a: en, b: far2 })
             .unwrap();
-        // Start drag: the shared end follows the true arc end at the new radius.
+        // Start drag: the connected end stays, and the centre follows (spec 019, FR-009).
         s.drag_control(arc, ControlKey::Point(st), p(20.0, 20.0))
             .unwrap();
-        assert!(near(pos(&s, le, ControlKey::Point(en)), p(0.0, 40.0)));
+        assert!(near(pos(&s, le, ControlKey::Point(en)), p(0.0, 30.0)));
+        assert!(near(pos(&s, arc, ControlKey::Point(m)), p(5.0, 15.0)));
         // Centre drag: both lines follow.
-        s.drag_control(arc, ControlKey::Point(m), p(1.0, 21.0))
+        s.drag_control(arc, ControlKey::Point(m), p(6.0, 16.0))
             .unwrap();
         assert!(near(pos(&s, ls, ControlKey::Point(st)), p(21.0, 21.0)));
-        assert!(near(pos(&s, le, ControlKey::Point(en)), p(1.0, 41.0)));
+        assert!(near(pos(&s, le, ControlKey::Point(en)), p(1.0, 31.0)));
     }
 
     #[test]
@@ -626,10 +584,12 @@ mod tests {
             .unwrap();
         s.drag_control(line, ControlKey::Point(st), p(20.0, 0.0))
             .unwrap();
-        assert!(near(pos(&s, arc, ControlKey::Point(en)), p(0.0, 20.0)));
-        s.drag_control(circle, ControlKey::Point(m), p(1.0, 1.0))
+        // The other end stays, and the centre follows with the circle (spec 019, FR-009).
+        assert!(near(pos(&s, arc, ControlKey::Point(en)), p(0.0, 10.0)));
+        assert!(near(pos(&s, circle, ControlKey::Point(m)), p(5.0, -5.0)));
+        s.drag_control(circle, ControlKey::Point(m), p(6.0, -4.0))
             .unwrap();
         assert!(near(pos(&s, arc, ControlKey::Point(st)), p(21.0, 1.0)));
-        assert!(near(pos(&s, arc, ControlKey::Point(en)), p(1.0, 21.0)));
+        assert!(near(pos(&s, arc, ControlKey::Point(en)), p(1.0, 11.0)));
     }
 }

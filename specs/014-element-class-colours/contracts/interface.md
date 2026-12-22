@@ -17,7 +17,8 @@ Use the [specification](../spec.md) for the exact class colours and the [state r
 
 In `row_label`, keep the explicit tint for the name.
 Give the icon the explicit tint if present. Otherwise use the class colour.
-Retain the caller order of refusal, source and active layer.
+Retain the caller order of refusal and source.
+The active layer colours only its name. Its icon keeps the class colour (changed on 2026-12-22).
 Keep hidden geometry dim and lock controls independent.
 Keep the existing selection response and click target.
 

@@ -38,6 +38,11 @@ pub struct RibbonState {
     pub prefs: RibbonPrefs,
     /// A message for the user, for example after a fifth pin.
     pub notice: Option<String>,
+    /// The action that the application must do (spec 019, research R8).
+    pub action: Option<&'static str>,
+    /// The actions that the selection does not permit, with the reason. The application sets it
+    /// before each frame.
+    pub refused: Vec<(&'static str, &'static str)>,
     /// The text in the command search field.
     pub query: String,
     /// True when the search field must get the focus in the next frame (FR-012).
@@ -93,6 +98,8 @@ impl RibbonState {
             sketch_locked: false,
             prefs,
             notice: None,
+            action: None,
+            refused: Vec::new(),
             query: String::new(),
             focus_search: false,
             menu_top: 0.0,
@@ -184,10 +191,25 @@ impl RibbonState {
         }
         match (cmd.status, cmd.kind) {
             (Status::Placeholder | Status::Implemented, Kind::Tool) => self.tool = Some(cmd.label),
-            (Status::Placeholder | Status::Implemented, Kind::Action) => {
+            (Status::Implemented, Kind::Action) => self.action = Some(cmd.label),
+            (Status::Placeholder, Kind::Action) => {
                 self.notice = Some(format!("{}: placeholder action, no change.", cmd.label));
             }
             (Status::ComingLater, _) => {}
+        }
+    }
+
+    /// A click on a command of the ribbon. A click on the active draw tool stops it (spec 005,
+    /// FR-009).
+    fn press(&mut self, cmd: &Command) {
+        let draws = |ws: &Workspace| {
+            let mut all = ws.commands();
+            all.any(|(_, cat, c)| cat.name == "Draw" && std::ptr::eq(c, cmd))
+        };
+        if self.tool == Some(cmd.label) && draws(self.ws()) {
+            self.stop_tool();
+        } else {
+            self.start_command(cmd.label);
         }
     }
 
@@ -207,10 +229,14 @@ impl RibbonState {
             .any(|(t, _, c)| t.name == "Sketch" && std::ptr::eq(c, cmd))
     }
 
-    /// Why `cmd` is disabled now, if it is (FR-069).
-    fn locked(&self, cmd: &Command) -> Option<&'static str> {
+    /// Why `cmd` is disabled now, if it is (FR-069; spec 019, FR-025).
+    pub(crate) fn locked(&self, cmd: &Command) -> Option<&'static str> {
         crate::lock_reason(None, self.sketch_locked, crate::Guarded::SketchTool)
             .filter(|_| self.changes_sketch(cmd))
+            .or_else(|| {
+                let refused = self.refused.iter().find(|(label, _)| *label == cmd.label);
+                refused.map(|(_, why)| *why)
+            })
     }
 
     /// The colours of the icon and of the label (spec 017, FR-021 to FR-023). A command that
@@ -685,7 +711,7 @@ impl RibbonState {
             egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, cmd.label)
         });
         if response.clicked() {
-            self.start_command(cmd.label);
+            self.press(cmd);
         }
         crate::theme::decorate(ui, &response, selected);
         response
@@ -745,7 +771,7 @@ impl RibbonState {
                     .on_disabled_hover_text(locked.unwrap_or_default());
                 crate::theme::decorate(ui, &row, active);
                 if row.clicked() {
-                    self.start_command(cmd.label);
+                    self.press(cmd);
                     ui.close();
                 }
                 if let Some(s) = cmd.shortcut {
@@ -1276,6 +1302,18 @@ mod tests {
         let tab = &ws.tabs[0];
         let cat = &tab.categories[0];
         (cat, key(ws, tab, cat))
+    }
+
+    #[test]
+    fn a_second_click_stops_only_a_draw_tool() {
+        let mut s = RibbonState::default();
+        for (label, after) in [("Line", None), ("Trim", Some("Trim"))] {
+            let cmd = s.ws().find(label).unwrap();
+            s.press(cmd);
+            assert_eq!(s.tool, Some(label));
+            s.press(cmd);
+            assert_eq!(s.tool, after);
+        }
     }
 
     #[test]

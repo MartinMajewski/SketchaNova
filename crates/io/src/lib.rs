@@ -127,6 +127,8 @@ pub fn open(path: &Path) -> Result<Opened, FileError> {
 }
 
 pub fn save(path: &Path, project: &Project) -> Result<(), FileError> {
+    // Never replace a good file with one that does not open again.
+    project.validate().map_err(FileError::Invalid)?;
     write_atomic(path, &to_json(project)?)
 }
 
@@ -168,7 +170,7 @@ mod tests {
             .unwrap();
         let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 1);
+        assert_eq!(FORMAT_VERSION, 2);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -359,7 +361,7 @@ mod tests {
         let directory = dir("reordered-tree");
         let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 1);
+        assert_eq!(FORMAT_VERSION, 2);
         let mut reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -422,6 +424,170 @@ mod tests {
         }
     }
 
+    fn sketch<'a>(p: &'a Project, layer: &str) -> &'a Sketch {
+        let layers = p.pages[0].layers();
+        let found = layers.iter().find(|v| v.layer.name == layer).unwrap();
+        &found.layer.sketch
+    }
+
+    /// Spec 019, FR-035: fills become profiles, and each arc end is on its circle.
+    #[test]
+    fn format_1_fills_become_profiles() {
+        let text = include_str!("../tests/fixtures/format-1-fills.json");
+        let opened = from_json(text).unwrap();
+        assert_eq!(opened.upgraded_from, Some(1));
+        let p = opened.project;
+        let a = sketch(&p, "A");
+        let order: Vec<_> = a
+            .drawing()
+            .iter()
+            .map(|d| {
+                (
+                    d.element.shape.kind(),
+                    d.element.name.clone(),
+                    d.visible,
+                    d.locked,
+                )
+            })
+            .collect();
+        let row = |kind, name: &str, state: bool| (kind, name.to_owned(), state, !state);
+        assert_eq!(
+            order[..6],
+            [
+                row("Line", "Back", true),
+                row("Profile", "Disc", true),
+                row("Circle", "Disc", true),
+                row("Line", "Front", true),
+                row("Profile", "Badge", false),
+                row("Polygon", "Badge", false),
+            ]
+        );
+        // The states belong to the profile now.
+        let badge = a.geometry().find(|e| e.name == "Badge").unwrap();
+        assert!(badge.visible && !badge.locked);
+        // The projected copy has no fill, and the projection of the old arc end does not move.
+        let b = sketch(&p, "B");
+        assert!(b.elements.iter().all(|e| !e.is_profile()));
+        let at = |s: &Sketch, id: u64| s.point(sketchanova_sketch::Id(id)).unwrap().pos;
+        assert_eq!((at(a, 18).y, at(b, 51).y), (70.0, 70.0));
+        assert_eq!(at(a, 21).y, 140.0, "the neighbour keeps its end");
+        for name in ["Free arc", "Used arc"] {
+            let arc = a.elements.iter().find(|e| e.name == name).unwrap();
+            assert!(a.end_error(&arc.shape) < 1e-9);
+        }
+        // The new file opens without a change.
+        let again = from_json(&to_json(&p).unwrap()).unwrap();
+        assert_eq!((again.upgraded_from, again.project), (None, p));
+    }
+
+    /// The first files of format 2 must open in all later versions.
+    #[test]
+    fn format_2_fixture_opens() {
+        let text = include_str!("../tests/fixtures/format-2-sample.json");
+        let opened = from_json(text).unwrap();
+        assert_eq!(opened.upgraded_from, (FORMAT_VERSION > 2).then_some(2));
+        let s = sketch(&opened.project, "Layer 1");
+        let profile = |name: &str| s.elements.iter().find(|e| e.name == name).unwrap();
+        let (plate, flap, open) = (profile("Plate"), profile("Flap"), profile("Open"));
+        assert_eq!(
+            s.rings(plate, 96).unwrap().len(),
+            2,
+            "an outline and a hole"
+        );
+        assert!(s.rings(flap, 96).is_some() && s.rings(open, 96).is_none());
+        let shared = plate
+            .members()
+            .iter()
+            .filter(|m| flap.members().contains(m));
+        assert_eq!(shared.count(), 1);
+    }
+
+    #[test]
+    fn hostile_format_1_files_are_refused() {
+        let text = include_str!("../tests/fixtures/format-1-fills.json");
+        let good: serde_json::Value = serde_json::from_str(text).unwrap();
+        let elements = "/project/pages/0/layers/0/Layer/sketch/elements";
+        let points = "/project/pages/0/layers/0/Layer/sketch/points";
+        let max = u64::MAX;
+        for (path, value) in [
+            ("/project/ids/next".to_owned(), serde_json::json!(max)),
+            ("/project/ids/next".to_owned(), serde_json::json!(40)),
+            ("/project/ids/next".to_owned(), serde_json::json!("x")),
+            (format!("{elements}/1/style"), serde_json::json!(3)),
+            (format!("{elements}/1/style/fill"), serde_json::json!("red")),
+            (format!("{elements}/1/id"), serde_json::json!(null)),
+            (
+                format!("{elements}/4/shape/Arc/end"),
+                serde_json::json!(999),
+            ),
+            // The end of the arc at its centre.
+            (format!("{points}/8/pos/y"), serde_json::json!(50.0)),
+            (
+                "/project/pages/0/layers/0".to_owned(),
+                serde_json::json!({}),
+            ),
+            ("/project".to_owned(), serde_json::json!(null)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(&path).unwrap() = value;
+            let result = from_json(&bad.to_string());
+            assert!(result.is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_line_width_that_is_not_a_number_never_reaches_a_file() {
+        let mut p = Project::sample("t");
+        let text = to_json(&p).unwrap();
+        let wide = text.replacen("\"stroke_mm\": 0.35", "\"stroke_mm\": 1e100", 1);
+        assert_ne!(text, wide);
+        assert!(matches!(from_json(&wide), Err(FileError::Invalid(_))));
+        let path = dir("width").join("p.sketchanova");
+        save(&path, &p).unwrap();
+        let layer = p.pages[0].layers()[0].layer.id;
+        let sketch = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
+        let id = sketch.elements[0].id;
+        sketch.element_mut(id).unwrap().style.stroke_mm = f32::INFINITY;
+        let copy = sketch.extract(&[id]);
+        assert!(sketch.insert(&mut p.ids, &copy).is_err());
+        assert!(save(&path, &p).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // The largest id leaves no space for an edit.
+        p = Project::sample("t");
+        p.ids.next = u64::MAX;
+        assert!(p.validate().is_err());
+    }
+
+    /// Rules 7 and 8 of the project file.
+    #[test]
+    fn wrong_profiles_are_refused() {
+        let mut p = Project::sample("t");
+        let outline = p.pages[0].layers()[0].layer.id;
+        let edge = p.pages[0].layer(outline).unwrap().sketch.elements[0].id;
+        let Project { pages, ids, .. } = &mut p;
+        let id = pages[0].create_profile(ids, outline, &[edge]).unwrap();
+        let good: serde_json::Value = serde_json::from_str(&to_json(&p).unwrap()).unwrap();
+        assert!(from_json(&good.to_string()).is_ok());
+        let members = "/project/pages/0/layers/0/Layer/sketch/elements/5/shape/Profile/elements";
+        assert_eq!(good.pointer(members).unwrap().as_array().unwrap().len(), 5);
+        for wrong in [
+            serde_json::json!([]),
+            serde_json::json!([edge.0, edge.0]),
+            serde_json::json!([id.0]),
+            serde_json::json!([9999]),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(members).unwrap() = wrong;
+            let error = from_json(&bad.to_string()).unwrap_err().to_string();
+            assert!(error.contains("Rule 7"), "{error}");
+        }
+        // A projection of a profile.
+        let source = "/project/pages/0/layers/1/Layer/sketch/projections/0/source/Element";
+        let mut bad = good.clone();
+        *bad.pointer_mut(source).unwrap() = serde_json::json!(id.0);
+        assert!(from_json(&bad.to_string()).is_err());
+    }
+
     /// The fixture of format 1 must open in all later versions (FR-055).
     #[test]
     fn format_1_fixture_opens() {
@@ -473,8 +639,8 @@ mod tests {
         assert!(old.contains("\"app\": \"SketchCraft\""));
         assert!(new.contains("\"app\": \"SketchaNova\""));
         let (old, new) = (from_json(old).unwrap(), from_json(new).unwrap());
-        assert_eq!(old, new);
-        assert_eq!(old.upgraded_from, None);
+        assert_eq!(old.project, new.project);
+        assert_eq!((old.upgraded_from, new.upgraded_from), (Some(1), None));
         let svg = |p: &Project| svg::to_svg(&p.pages[0], &svg::SvgOptions::default(), |_| {});
         assert_eq!(svg(&old.project), svg(&new.project));
     }
@@ -568,7 +734,7 @@ mod tests {
         project.validate().unwrap();
         let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 1);
+        assert_eq!(FORMAT_VERSION, 2);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);

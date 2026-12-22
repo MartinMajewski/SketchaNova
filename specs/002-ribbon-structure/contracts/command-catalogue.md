@@ -2,7 +2,7 @@
 
 **Source of truth**: `crates/ui-egui/src/catalogue.rs` (research R-2). This table copies it. A change to one MUST change the other in the same commit (FR-033).
 
-**Status values**: `I` = Implemented (the command works). `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
+**Status values**: `I` = Implemented (the command works). The context menu shows an implemented action as the command table of specification 019 gives it. If the selection does not permit the action, it is disabled with the reason. `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
 
 ## Sketching › Sketch
 
@@ -32,7 +32,12 @@
 | Modify | — | **Fillet** | Tool | P | round | — |
 | Modify | — | Chamfer | Tool | P | bevel | — |
 | Modify | — | Split | Tool | L | break | line, arc, circle |
-| Modify | — | Join | Action | L | merge, weld | line, arc |
+| Modify | Profile | Create Profile | Action | I | outline, region, area, closed path | line, arc, circle, polygon |
+| Modify | Profile | Add to Profile | Action | I | append | — |
+| Modify | Profile | Remove from Profile | Action | I | detach | — |
+| Modify | Profile | Dissolve Profile | Action | I | ungroup, explode | profile |
+| Modify | Profile | Join | Action | I | merge, weld, connect | line, arc |
+| Modify | Profile | Separate | Action | I | disconnect, unweld | line, arc |
 | Modify | Boolean | Union | Action | P | add, combine | polygon, circle |
 | Modify | Boolean | Subtract | Action | P | difference, minus | polygon, circle |
 | Modify | Boolean | Intersect | Action | P | common | polygon, circle |

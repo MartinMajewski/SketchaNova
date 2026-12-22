@@ -280,7 +280,7 @@ During text edit, a **Text** tab shows after the fixed tabs. It has a contextual
 | Tab | Category | Commands |
 |---|---|---|
 | Sketch | Draw | **Line**, **Rectangle**, **Circle**, **Arc**. Menu: Polyline, Polygon, Ellipse, Slot, Spline, Point, Text, Helper Geometry, Centre Line · *Generators*: Voronoi, Gear, Spiral, Lattice, Function Curve |
-| Sketch | Modify | **Trim**, **Extend**, **Offset**, **Fillet**. Menu: Chamfer, Split, Join · *Boolean*: Union, Subtract, Intersect, Exclude |
+| Sketch | Modify | **Trim**, **Extend**, **Offset**, **Fillet**. Menu: Chamfer, Split · *Profile* (spec 019): Create Profile, Add to Profile, Remove from Profile, Dissolve Profile, Join, Separate · *Boolean*: Union, Subtract, Intersect, Exclude |
 | Sketch | Constrain | **Dimension**, **Horizontal / Vertical**, **Coincident**, **Perpendicular**. Menu: Parallel, Tangent, Equal, Symmetric, Concentric, Midpoint, Fix · Distance, Radius / Diameter, Angle, Reference Dimension · Auto Constrain, Remove Constraints |
 | Sketch | Arrange | **Move**, **Mirror**, **Linear Pattern**, **Circular Pattern**. Menu: Rotate, Scale, Copy · *Patterns*: Grid Pattern, Pattern Along Path, Spiral Pattern · *Position*: Align, Distribute, Place Next To |
 | Sketch | Insert (spec 004) | **Insert from Sketch**, **Project**. Menu: Reference Image, Import Drawing |

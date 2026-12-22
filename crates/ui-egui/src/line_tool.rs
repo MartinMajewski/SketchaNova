@@ -1,6 +1,7 @@
 use crate::Tab;
 use sketchanova_doc::{Id, LayerNode, LayerView, Page};
 use sketchanova_geom::Point;
+use sketchanova_sketch::LineEnd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineTarget {
@@ -61,9 +62,29 @@ pub fn hidden_groups(nodes: &[LayerNode], layer_id: Id) -> Option<Vec<&str>> {
 
 pub const LINE: &str = "Line";
 
+/// A position for the Line tool. `end` is the end point that the line uses again (spec 019,
+/// FR-002).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub at: Point,
+    pub end: Option<Id>,
+}
+
+impl From<Point> for Spot {
+    fn from(at: Point) -> Self {
+        Self { at, end: None }
+    }
+}
+
+impl From<Spot> for LineEnd {
+    fn from(s: Spot) -> Self {
+        s.end.map_or(LineEnd::New(s.at), LineEnd::Shared)
+    }
+}
+
 pub struct LineTool {
     pub target: LineTarget,
-    first: Option<Point>,
+    first: Option<Spot>,
     retry: bool,
 }
 
@@ -76,22 +97,36 @@ impl LineTool {
         }
     }
 
-    pub fn place(&mut self, position: Point) -> Option<[Point; 2]> {
+    pub fn place(&mut self, position: impl Into<Spot>) -> Option<[Spot; 2]> {
+        let position = position.into();
         match self.first {
             None => {
                 self.first = Some(position);
                 None
             }
-            Some(first) if first == position => {
+            Some(first) if first.at == position.at => {
                 self.retry = true;
                 None
             }
-            Some(first) => Some([first, position]),
+            Some(first) => {
+                // The tool stays active for the next line (spec 005, FR-009).
+                (self.first, self.retry) = (None, false);
+                Some([first, position])
+            }
         }
     }
 
+    /// Reads the position of a used end point again, because an edit can move it. `None`: the
+    /// point does not exist any more.
+    pub fn refresh(&mut self, page: &Page) -> Option<()> {
+        if let Some(Spot { at, end: Some(id) }) = &mut self.first {
+            *at = self.target.layer_view(page)?.layer.sketch.point(*id)?.pos;
+        }
+        Some(())
+    }
+
     pub fn preview(&self, cursor: Point) -> Option<[Point; 2]> {
-        Some([self.first?, cursor])
+        Some([self.first?.at, cursor])
     }
 
     pub fn prompt(&self) -> &'static str {
@@ -130,7 +165,7 @@ mod tests {
         assert_eq!(line.place(first), None);
         assert_eq!(line.preview(new_interval), Some([first, new_interval]));
         assert_eq!(line.preview(free), Some([first, free]));
-        assert_eq!(line.place(free), Some([first, free]));
+        assert_eq!(line.place(free), Some([first.into(), free.into()]));
     }
 
     #[test]
@@ -155,7 +190,7 @@ mod tests {
             tool.prompt(),
             "Click a different second point. Press Escape to cancel."
         );
-        assert_eq!(tool.place(b), Some([a, b]));
+        assert_eq!(tool.place(b), Some([a.into(), b.into()]));
     }
 
     use super::*;

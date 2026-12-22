@@ -6,6 +6,10 @@
 
 **Status**: Implemented on 2026-12-14
 
+**Changed by [specification 019](../019-sketch-profiles/spec.md)**, FR-002 and FR-003: with Snap points on, a click near an end point uses this end point again. It has priority over Snap grid. This changes FR-006, FR-009 and the assumptions about Snap points and geometry snap.
+
+**Changed after the user test on 2026-12-22**: Line stays active after each line. It stops if the user presses Escape, clicks the right mouse button, starts another tool or clicks the active draw tool again. This changes story 1, FR-009, FR-011, FR-013 and the first assumption.
+
 **Input**: "a Line tool that creates geometry in the active sketch and uses the existing grid snap"
 
 ## User Scenarios & Testing
@@ -22,7 +26,7 @@ The user wants to draw a straight line between two positions on the canvas. The 
 
 1. **Given** an editable layer, **when** the user starts Line, **then** the ribbon marks Line. The canvas asks for the first point and shows how to cancel.
 2. **Given** an active Line tool, **when** the user clicks the canvas once, **then** the first point stays fixed. The prompt asks for the second point. The preview follows the cursor. The first click makes no project change.
-3. **Given** the preview, **when** the user clicks a different position, **then** one line replaces the preview. The project tab shows a change. Line stops.
+3. **Given** the preview, **when** the user clicks a different position, **then** one line replaces the preview. The project tab shows a change. Line stays active and asks for the first point of the next line.
 4. **Given** the saved line, **when** the user reopens the project and activates the second layer, **then** the user can select the line. Both points retain their positions. The first layer has no new geometry.
 
 ### User Story 2 - Place both points on the grid (Priority: P1)
@@ -79,11 +83,11 @@ The user needs to abandon a line without accidental changes to any sketch.
 - **FR-006** — With Snap grid on, Line must use the nearest grid intersection for each click. With Snap grid off, Line must use the pointer position. The cursor marker, page strip coordinates and preview must agree at the current display precision.
 - **FR-007** — After the first click, Line must show a temporary segment from the first point to the cursor marker on the canvas. Pan and zoom must preserve the first point in the sketch. No preview may change the project or appear in a saved file.
 - **FR-008** — If both positions coincide, Line must retain the first point and request a different second point. The project must stay unchanged.
-- **FR-009** — On a valid second click, Line must add one visible, unlocked line with two new end points as one project change. Line must then stop. The user must be able to select, save and reopen the line like any other line.
+- **FR-009** — On a valid second click, Line must add one visible, unlocked line with two new end points as one project change. Line must then stay active and request the first point of the next line. A click on the active draw tool in the ribbon must stop it. The user must be able to select, save and reopen the line like any other line.
 - **FR-010** — Escape or a right-click on the canvas must cancel Line at either prompt. The right-click must leave the context menu closed. A right drag must still pan the view.
 - **FR-011** — A change of tool or target must cancel Line. If the target loses edit access or visibility, Line must also cancel. Cancellation must remove the preview and discard both positions without a sketch change.
 - **FR-012** — A pan, a zoom or a click on a control must never place a point. A click that dismisses a menu or window must never place a point.
-- **FR-013** — If the application cannot add the line, it must give the reason and stop Line. The project must retain its state from before the failed operation.
+- **FR-013** — If the application cannot add the line, it must give the reason and discard both positions. Line stays active. The project must retain its state from before the failed operation.
 
 ### Key Entities
 
@@ -103,7 +107,7 @@ The user needs to abandon a line without accidental changes to any sketch.
 
 ## Assumptions
 
-- Each activation creates at most one line. The user starts Line again for a separate line.
+- One activation can create more than one line. Each line needs two clicks. The end of a line does not start the next line automatically.
 - The grid controls and cursor follow [specification 001](../001-ui-click-dummy/spec.md), FR-006. Snap points has no effect on Line.
 - The lock rule in [specification 004](../004-datamodel-and-file-operations/spec.md), FR-069, supersedes the earlier offer to unlock a layer in [specification 002](../002-ribbon-structure/spec.md). The offer to show a hidden layer still applies.
 - Line needs only one target sketch. The layer tree restrictions for Project and Insert from Sketch in specification 004, FR-070, remain specific to those tools.

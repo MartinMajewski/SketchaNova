@@ -1,12 +1,13 @@
 //! The clipboard text of copied sketch geometry (research D13; contracts/project-file.md,
 //! "Clipboard text").
 use crate::FileError;
+use crate::migrate::profiles::{largest_id, sketch_to_2};
 use serde::{Deserialize, Serialize};
 use sketchanova_sketch::Sketch;
+use std::collections::BTreeSet;
 
 /// The version of the clipboard text.
-// shortcut: clipboard geometry must have the same format version, migrate it when a format 2 exists.
-pub const GEOMETRY_VERSION: u32 = 1;
+pub const GEOMETRY_VERSION: u32 = 2;
 
 const KEY: &str = "sketchanova_geometry";
 /// The key of the earlier application name. Paste continues to accept it.
@@ -34,7 +35,7 @@ pub fn geometry_to_text(sketch: &Sketch) -> String {
 
 /// `None`: the text is not SketchaNova geometry, so a paste does nothing.
 pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
     let version = match (value.get(KEY), value.get(OLD_KEY)) {
         (Some(_), Some(_)) => {
             return Some(Err(FileError::Damaged(
@@ -45,9 +46,8 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
         (None, None) => return None,
     };
     Some(match version.as_u64() {
-        Some(v) if v == u64::from(GEOMETRY_VERSION) => serde_json::from_value::<Clip>(value)
-            .map(|c| c.sketch)
-            .map_err(|e| FileError::Damaged(e.to_string())),
+        Some(1) => upgrade(&mut value).and_then(|()| read(value)),
+        Some(v) if v == u64::from(GEOMETRY_VERSION) => read(value),
         Some(v) if v > u64::from(GEOMETRY_VERSION) => Err(FileError::Newer {
             file: u32::try_from(v).unwrap_or(u32::MAX),
             supported: GEOMETRY_VERSION,
@@ -56,6 +56,21 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
             "The copied geometry has a wrong version.".into(),
         )),
     })
+}
+
+fn read(value: serde_json::Value) -> Result<Sketch, FileError> {
+    serde_json::from_value::<Clip>(value)
+        .map(|c| c.sketch)
+        .map_err(|e| FileError::Damaged(e.to_string()))
+}
+
+/// Version 1 → 2, as the project file (spec 019, FR-038). The text has no id source, so the new
+/// ids start above the largest one. A paste gives new ids in each case.
+fn upgrade(value: &mut serde_json::Value) -> Result<(), FileError> {
+    let damaged = || FileError::Damaged("The copied geometry has no sketch.".into());
+    let sketch = value.get_mut("sketch").ok_or_else(damaged)?;
+    let mut next = largest_id(sketch).saturating_add(1);
+    sketch_to_2(sketch, &mut next, &BTreeSet::new()).map_err(FileError::Damaged)
 }
 
 #[cfg(test)]
@@ -82,6 +97,48 @@ mod tests {
         assert_eq!(geometry_from_text(&geometry_to_text(&s)), Some(Ok(s)));
     }
 
+    /// A copy from the version before the profiles (spec 019, FR-038).
+    #[test]
+    fn version_1_text_with_a_fill_gives_a_profile() {
+        let text = r#"{"sketchanova_geometry":1,"sketch":{"points":[{"id":4,"pos":{"x":1.0,"y":2.0}}],
+            "elements":[{"id":9,"name":"Disc","shape":{"Circle":{"center":4,"radius":3.0}},
+            "style":{"stroke_mm":0.35,"stroke":[0,0,0,255],"fill":[1,2,3,4],"construction":false},
+            "visible":true,"locked":false}],"constraints":[],"projections":[]}}"#;
+        let copy = geometry_from_text(text).unwrap().unwrap();
+        let mut target = Sketch::default();
+        let mut ids = sketchanova_sketch::Ids::default();
+        target.insert(&mut ids, &copy).unwrap();
+        let kinds: Vec<_> = target
+            .drawing()
+            .iter()
+            .map(|d| d.element.shape.kind())
+            .collect();
+        assert_eq!(kinds, ["Profile", "Circle"]);
+        let wrong = text.replace("\"id\":9", "\"id\":18446744073709551615");
+        assert!(geometry_from_text(&wrong).unwrap().is_err());
+    }
+
+    /// Rule 8: without this check, the saved project does not open again.
+    #[test]
+    fn a_copied_arc_with_a_wrong_end_is_refused() {
+        let point = |id: u64, x: f64, y: f64| format!(r#"{{"id":{id},"pos":{{"x":{x},"y":{y}}}}}"#);
+        let points = [point(1, 0.0, 0.0), point(2, 10.0, 0.0), point(3, 0.0, 20.0)].join(",");
+        let text = format!(
+            r#"{{"sketchanova_geometry":2,"sketch":{{"points":[{points}],"elements":[{{"id":9,
+            "name":"A","shape":{{"Arc":{{"center":1,"start":2,"end":3}}}},"style":{{"stroke_mm":0.35,
+            "stroke":[0,0,0,255],"construction":false}},"visible":true,"locked":false}}],
+            "constraints":[],"projections":[]}}}}"#
+        );
+        let copy = geometry_from_text(&text).unwrap().unwrap();
+        let (mut target, mut ids) = (Sketch::default(), sketchanova_sketch::Ids::default());
+        assert!(target.insert(&mut ids, &copy).is_err());
+        assert_eq!(target, Sketch::default());
+        // Version 1 text puts the end on the circle.
+        let old = text.replace("geometry\":2", "geometry\":1");
+        let copy = geometry_from_text(&old).unwrap().unwrap();
+        target.insert(&mut ids, &copy).unwrap();
+    }
+
     #[test]
     fn other_text_is_not_geometry() {
         assert_eq!(geometry_from_text("hello"), None);
@@ -91,7 +148,7 @@ mod tests {
     #[test]
     fn the_output_has_only_the_new_key() {
         let text = geometry_to_text(&outline());
-        assert!(text.contains("\"sketchanova_geometry\":1"));
+        assert!(text.contains("\"sketchanova_geometry\":2"));
         assert!(!text.contains(OLD_KEY));
     }
 
@@ -99,7 +156,7 @@ mod tests {
     fn the_old_key_is_accepted() {
         let s = outline();
         let text = geometry_to_text(&s).replace(KEY, OLD_KEY);
-        assert!(text.contains("\"sketchcraft_geometry\":1"));
+        assert!(text.contains("\"sketchcraft_geometry\":2"));
         assert_eq!(geometry_from_text(&text), Some(Ok(s)));
     }
 
@@ -122,11 +179,11 @@ mod tests {
     fn a_different_version_is_refused_for_each_key() {
         for key in [KEY, OLD_KEY] {
             let good = geometry_to_text(&outline()).replace(KEY, key);
-            let from = format!("\"{key}\":1");
-            let text = good.replace(&from, &format!("\"{key}\":2"));
+            let from = format!("\"{key}\":2");
+            let text = good.replace(&from, &format!("\"{key}\":3"));
             assert!(matches!(
                 geometry_from_text(&text),
-                Some(Err(FileError::Newer { file: 2, .. }))
+                Some(Err(FileError::Newer { file: 3, .. }))
             ));
             let text = good.replace(&from, &format!("\"{key}\":0"));
             assert!(matches!(

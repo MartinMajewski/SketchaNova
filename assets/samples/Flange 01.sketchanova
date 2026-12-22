@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "app": "SketchaNova",
   "project": {
     "name": "Flange 01",
@@ -83,7 +83,6 @@
                               147,
                               255
                             ],
-                            "fill": null,
                             "construction": true
                           },
                           "visible": true,
@@ -106,7 +105,6 @@
                               147,
                               255
                             ],
-                            "fill": null,
                             "construction": true
                           },
                           "visible": true,
@@ -129,7 +127,6 @@
                               147,
                               255
                             ],
-                            "fill": null,
                             "construction": true
                           },
                           "visible": true,
@@ -220,7 +217,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -243,7 +239,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -266,7 +261,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -289,7 +283,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -312,7 +305,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -335,7 +327,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -381,7 +372,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -404,7 +394,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,
@@ -427,7 +416,6 @@
                               38,
                               255
                             ],
-                            "fill": null,
                             "construction": false
                           },
                           "visible": true,

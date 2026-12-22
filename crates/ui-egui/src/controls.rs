@@ -5,8 +5,16 @@ use egui::{Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 /// The side of the checkbox square, in points.
 const BOX: f32 = 18.0;
 
+/// The tooltip of a control whose elements have different values (spec 019, FR-044).
+const MIXED_TIP: &str = "The elements have different values. A change applies to all.";
+
 /// A checkbox. The label and the space between belong to the hit area.
 pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    tri_checkbox(ui, checked, false, label)
+}
+
+/// A checkbox with a dash if `mixed`. A click on a mixed checkbox switches it on.
+pub(crate) fn tri_checkbox(ui: &mut Ui, checked: &mut bool, mixed: bool, label: &str) -> Response {
     let gap = if label.is_empty() { 0.0 } else { 8.0 };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, T.text);
@@ -14,17 +22,19 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     let width = (BOX + gap + text.size().x).max(height);
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response.clicked() {
-        *checked = !*checked;
+        *checked = mixed || !*checked;
         response.mark_changed();
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *checked, label)
+        // The accessibility data has no third state, so the name tells it.
+        let name = if mixed { "Mixed" } else { label };
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *checked, name)
     });
     let square = egui::Rect::from_min_size(
         egui::pos2(rect.left(), rect.center().y - BOX / 2.0),
         vec2(BOX, BOX),
     );
-    let (fill, edge) = match (*checked, response.hovered()) {
+    let (fill, edge) = match (*checked || mixed, response.hovered()) {
         (true, false) => (T.selection_edge, T.selection_edge),
         (true, true) => (T.reference_edge, T.reference_edge),
         (false, false) => (T.chrome, T.border_control),
@@ -32,7 +42,14 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     };
     let painter = ui.painter();
     painter.rect(square, 4, fill, Stroke::new(1.5, edge), StrokeKind::Inside);
-    if *checked {
+    if mixed {
+        let dash = [square.left() + 4.5, square.right() - 4.5];
+        painter.hline(
+            dash[0]..=dash[1],
+            square.center().y,
+            Stroke::new(2.0, T.chrome),
+        );
+    } else if *checked {
         let at = |x: f32, y: f32| square.min + vec2(x, y);
         let mark = vec![at(4.5, 9.5), at(7.5, 12.5), at(13.5, 6.0)];
         painter.line(mark, Stroke::new(2.0, T.chrome));
@@ -42,6 +59,9 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     let mut focus = response.clone();
     focus.rect = square;
     decorate(ui, &focus, false);
+    if mixed {
+        response = response.on_hover_text(MIXED_TIP);
+    }
     response
 }
 
@@ -53,6 +73,101 @@ pub(crate) fn colour(ui: &mut Ui, value: &mut [u8; 4]) -> Response {
         .rect_stroke(response.rect, 6, edge, StrokeKind::Inside);
     decorate(ui, &response, false);
     response
+}
+
+/// The colour index of the four quads (top left, top right, bottom left, bottom right) for
+/// `count` different colours. Adjacent quads always differ.
+const fn quads(count: usize) -> [usize; 4] {
+    match count {
+        0 | 1 => [0; 4],
+        2 => [0, 1, 1, 0],
+        3 => [0, 1, 2, 0],
+        _ => [0, 1, 2, 3],
+    }
+}
+
+/// A colour field. `colours`: the different colours of the elements, `value` first. Two or more
+/// show as four quads.
+pub(crate) fn mixed_colour(ui: &mut Ui, value: &mut [u8; 4], colours: &[[u8; 4]]) -> Response {
+    let response = colour(ui, value);
+    if colours.len() < 2 {
+        return response;
+    }
+    let field = response.rect.shrink(1.0);
+    let corners = [
+        (
+            field.left_top(),
+            egui::CornerRadius {
+                nw: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            field.right_top(),
+            egui::CornerRadius {
+                ne: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            field.left_bottom(),
+            egui::CornerRadius {
+                sw: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            field.right_bottom(),
+            egui::CornerRadius {
+                se: 5,
+                ..Default::default()
+            },
+        ),
+    ];
+    for ((corner, radius), index) in corners.into_iter().zip(quads(colours.len())) {
+        if let Some(&[r, g, b, a]) = colours.get(index) {
+            let quad = egui::Rect::from_two_pos(corner, field.center());
+            let color = Color32::from_rgba_unmultiplied(r, g, b, a);
+            ui.painter().rect_filled(quad, radius, color);
+        }
+    }
+    response.on_hover_text(MIXED_TIP)
+}
+
+/// The width of a line in mm, or "Mixed". True if the user gave a value.
+pub(crate) fn line_width(ui: &mut Ui, value: &mut f32, mixed: bool) -> bool {
+    const RANGE: std::ops::RangeInclusive<f32> = 0.0..=20.0;
+    // A file can have a wider line. The field must not change it without an input.
+    let field = |value| {
+        egui::DragValue::new(value)
+            .speed(0.01)
+            .range(RANGE)
+            .clamp_existing_to_range(false)
+    };
+    if !mixed {
+        return number(ui, field(value).suffix(" mm")).changed();
+    }
+    // The first element can have the typed value already. Then the field reports no change.
+    let typed = std::cell::Cell::new(None);
+    let mut shown = *value;
+    let response = number(
+        ui,
+        field(&mut shown)
+            .custom_formatter(|_, _| "Mixed".to_owned())
+            .custom_parser(|text| {
+                let text = text.trim().trim_end_matches("mm").trim().replace(',', ".");
+                let number = text.parse::<f64>().ok().filter(|n| n.is_finite());
+                typed.set(number.or(typed.get()));
+                number
+            }),
+    );
+    let changed = response.changed() || typed.get().is_some();
+    if changed {
+        *value = typed.get().map_or(shown, |n| n as f32);
+        *value = value.clamp(*RANGE.start(), *RANGE.end());
+    }
+    response.on_hover_text(MIXED_TIP);
+    changed
 }
 
 /// The one main action of a panel (FR-005).
@@ -143,6 +258,16 @@ pub(crate) fn value_group<V: PartialEq + Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn up_to_four_colours_show_and_adjacent_quads_differ() {
+        for count in 2..7 {
+            let [a, b, c, d] = quads(count);
+            assert!(a != b && a != c && b != d && c != d, "{count}");
+            let shown = std::collections::BTreeSet::from([a, b, c, d]);
+            assert_eq!(shown.len(), count.min(4));
+        }
+    }
 
     #[test]
     fn a_dark_colour_has_a_visible_edge() {

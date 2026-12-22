@@ -1,5 +1,7 @@
 # Contract: SVG file
 
+**Changed by specification 019**: the [profile contract](../../019-sketch-profiles/contracts/svg-profile.md) defines the shape of a profile. Only a profile has a fill.
+
 ## Example
 
 ```xml

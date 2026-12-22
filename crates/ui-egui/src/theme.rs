@@ -440,7 +440,7 @@ mod tests {
                 assert!(contrast(colour, fill) >= 3.);
             }
         }
-        for colour in [t.group_icon, t.layer_icon, t.geometry_icon] {
+        for colour in [t.group_icon, t.layer_icon, t.geometry_icon, t.modify_icon] {
             for fill in [
                 t.panel,
                 t.card,

@@ -79,6 +79,8 @@ enum Class {
     Round,
     /// A point element or a polygon.
     Other,
+    /// No constraint accepts a profile (spec 019).
+    Profile,
 }
 
 /// Checks `refs` against the reference table of `kind` (spec FR-013, data-model.md
@@ -95,6 +97,7 @@ pub fn check_refs(kind: &ConstraintKind, refs: &[Ref], sketch: &Sketch) -> Resul
                 Shape::Line { .. } => Class::Line,
                 Shape::Circle { .. } | Shape::Arc { .. } => Class::Round,
                 Shape::Point { .. } | Shape::Polygon { .. } => Class::Other,
+                Shape::Profile { .. } => Class::Profile,
             }),
         };
         classes.push(class.ok_or(SketchError::UnknownRef(*r))?);

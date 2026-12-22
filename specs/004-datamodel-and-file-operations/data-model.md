@@ -4,6 +4,8 @@
 
 All lengths are f64 millimetres, y up. All angles are f64 degrees. Names in `code` are Rust names.
 
+**Changed by [specification 019](../019-sketch-profiles/data-model.md)**: the shape `Profile` is new, and `Style.fill` does not exist any more. The file has format 2.
+
 ## Overview
 
 ```text

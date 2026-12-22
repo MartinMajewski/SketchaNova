@@ -1,17 +1,21 @@
 //! The rules that a project must obey after it is read from a file (contracts/project-file.md,
 //! "Rules checked after reading"; research D11). The file is hostile input (constitution IV).
 use crate::{LayerNode, Page, Project};
-use sketchanova_sketch::{Id, Ref, Sketch, check_refs};
+use sketchanova_sketch::{Id, Ref, SAME_MM, Sketch, check_refs};
 use std::collections::BTreeSet;
 
 impl Project {
-    /// Checks the six rules. The text of the error gives the first rule that fails.
+    /// Checks the eight rules. The text of the error gives the first rule that fails.
     pub fn validate(&self) -> Result<(), String> {
         // Rule 1: pages and layers.
         if self.pages.is_empty() {
             return Err("Rule 1: the project has no page.".into());
         }
-        // Rule 2: unique ids, and `ids.next` above all of them.
+        // Rule 2: unique ids, and `ids.next` above all of them. The space above it is so large
+        // that no edit can use all ids.
+        if self.ids.next > u64::MAX - (1 << 32) {
+            return Err("Rule 2: the next id is too large.".into());
+        }
         let mut seen = BTreeSet::new();
         for page in &self.pages {
             if page.layers().is_empty() {
@@ -105,6 +109,25 @@ fn check_page(page: &Page) -> Result<(), String> {
                     ),
                 ));
             }
+            if e.is_profile() {
+                if e.link.is_some() {
+                    return Err(at(7, format!("the profile \"{}\" is projected.", e.name)));
+                }
+                s.check_members(e.members())
+                    .map_err(|err| at(7, format!("the profile \"{}\": {err}", e.name)))?;
+            }
+            if s.end_error(&e.shape) > SAME_MM || s.end_error(&e.shape).is_nan() {
+                return Err(at(
+                    8,
+                    format!("the end of the arc \"{}\" is not on its circle.", e.name),
+                ));
+            }
+            if !e.style.stroke_mm.is_finite() {
+                return Err(at(
+                    5,
+                    format!("the line width of \"{}\" is not a number.", e.name),
+                ));
+            }
             e.shape
                 .check_values()
                 .map_err(|err| at(5, format!("the element \"{}\": {err}", e.name)))?;
@@ -133,7 +156,7 @@ fn check_page(page: &Page) -> Result<(), String> {
                 .layer(p.source_layer)
                 .is_some_and(|src| match p.source {
                     Ref::Point(id) => src.sketch.point(id).is_some(),
-                    Ref::Element(id) => src.sketch.element(id).is_some(),
+                    Ref::Element(id) => src.sketch.element(id).is_some_and(|e| !e.is_profile()),
                 });
             if !found {
                 return Err(at(
