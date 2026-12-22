@@ -348,6 +348,24 @@ impl Sketch {
             .collect();
         let merged = self.join_same(&ends)?;
         self.check_joined(before, &merged)?;
+        // A small move of an arc end can move its centre, and a line can end there.
+        for id in before
+            .elements
+            .iter()
+            .filter_map(|e| e.shape.ends())
+            .flatten()
+        {
+            let new = merged
+                .iter()
+                .find(|(gone, _)| *gone == id)
+                .map_or(id, |m| m.1);
+            let at = |s: &Sketch, id| s.point(id).map(|p| p.pos).ok_or(SketchError::NotFound(id));
+            if at(before, id)?.distance(at(self, new)?) > SAME_MM {
+                return Err(SketchError::BadValue(
+                    "The small gaps cannot close without a larger movement. Use Join first.",
+                ));
+            }
+        }
         Ok(merged)
     }
 

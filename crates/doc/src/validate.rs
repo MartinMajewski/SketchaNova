@@ -11,7 +11,11 @@ impl Project {
         if self.pages.is_empty() {
             return Err("Rule 1: the project has no page.".into());
         }
-        // Rule 2: unique ids, and `ids.next` above all of them.
+        // Rule 2: unique ids, and `ids.next` above all of them. The space above it is so large
+        // that no edit can use all ids.
+        if self.ids.next > u64::MAX - (1 << 32) {
+            return Err("Rule 2: the next id is too large.".into());
+        }
         let mut seen = BTreeSet::new();
         for page in &self.pages {
             if page.layers().is_empty() {
@@ -116,6 +120,12 @@ fn check_page(page: &Page) -> Result<(), String> {
                 return Err(at(
                     8,
                     format!("the end of the arc \"{}\" is not on its circle.", e.name),
+                ));
+            }
+            if !e.style.stroke_mm.is_finite() {
+                return Err(at(
+                    5,
+                    format!("the line width of \"{}\" is not a number.", e.name),
                 ));
             }
             e.shape

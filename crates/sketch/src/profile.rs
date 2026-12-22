@@ -61,23 +61,56 @@ impl Element {
     }
 }
 
-/// True if the even-odd interior of the closed outlines `rings` is not empty. It looks at two
-/// scan lines between each two adjacent heights (research R2).
-fn has_area(rings: &[Vec<Point>]) -> bool {
-    let mut heights: Vec<f64> = rings.iter().flatten().map(|p| p.y).collect();
+/// True if the even-odd interior of a closed outline is not empty. It looks at two scan lines
+/// between each two adjacent heights (research R2). It uses the exact lines and arcs, because the
+/// points of a display outline can lie on a chord of a flat arc.
+fn has_area(outline: &[Entity]) -> bool {
+    let mut heights = Vec::new();
+    for entity in outline {
+        match *entity {
+            Entity::Line { a, b } => heights.extend([a.y, b.y]),
+            Entity::Arc { center, radius, .. } => {
+                heights.extend([center.y - radius, center.y + radius]);
+                heights.extend(entity.polyline(1).iter().map(|p| p.y));
+            }
+            // A circle and a polygon always have an area.
+            _ => return true,
+        }
+    }
     heights.sort_by(f64::total_cmp);
-    heights.dedup();
-    heights.windows(2).any(|w| {
+    // A lower band comes from the rounding of equal heights.
+    heights.windows(2).filter(|w| w[1] - w[0] > 1e-9).any(|w| {
         [0.37, 0.61].iter().any(|f| {
             let y = w[0] + (w[1] - w[0]) * f;
-            let crossings = crossings(rings, y);
-            crossings
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .any(|[a, b]| b - a > 1e-9)
+            let mut x: Vec<f64> = outline.iter().flat_map(|e| exact_crossings(e, y)).collect();
+            x.sort_by(f64::total_cmp);
+            let (pairs, rest) = x.as_chunks::<2>();
+            rest.is_empty() && pairs.iter().any(|[a, b]| b - a > 1e-9)
         })
     })
+}
+
+/// The x positions where a line or an arc crosses the height `y`.
+fn exact_crossings(entity: &Entity, y: f64) -> Vec<f64> {
+    match *entity {
+        Entity::Line { a, b } if (a.y > y) != (b.y > y) => {
+            vec![a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x)]
+        }
+        Entity::Arc {
+            center,
+            radius,
+            start_deg,
+            sweep_deg,
+        } if (y - center.y).abs() < radius => {
+            let right = ((y - center.y) / radius).asin().to_degrees();
+            [right, 180.0 - right]
+                .into_iter()
+                .filter(|t| (t - start_deg).rem_euclid(360.0) < sweep_deg)
+                .map(|t| center.x + radius * t.to_radians().cos())
+                .collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The sorted x positions where the outlines cross the height `y`.
@@ -263,7 +296,11 @@ impl Sketch {
                 });
                 tip = if b == tip { a } else { b };
             }
-            let closed = tip == start && has_area(&[self.ring(&chain, 96)]);
+            let outline: Vec<Entity> = chain
+                .iter()
+                .filter_map(|e| self.resolve(self.element(e.element)?))
+                .collect();
+            let closed = tip == start && has_area(&outline);
             if closed {
                 out.closed.push(chain);
             } else {
@@ -339,8 +376,8 @@ impl Sketch {
     }
 
     /// The elements that a profile from the one selected `element` gets: its chain through common
-    /// ends, and with `near` also through ends at the same position. Construction geometry and
-    /// other geometry stay apart.
+    /// ends. `near` is for the manual command: also through ends at the same position, and only
+    /// elements with the same construction state.
     fn trace(&self, element: &Element, near: bool) -> Result<Vec<Id>, SketchError> {
         let mut found = vec![element.id];
         let Some(ends) = element.shape.ends() else {
@@ -349,7 +386,8 @@ impl Sketch {
         let candidates: Vec<(Id, [(Id, Point); 2])> = self
             .elements
             .iter()
-            .filter(|e| e.link.is_none() && e.style.construction == element.style.construction)
+            .filter(|e| e.link.is_none())
+            .filter(|e| !near || e.style.construction == element.style.construction)
             .filter_map(|e| {
                 let [a, b] = e.shape.ends()?;
                 Some((e.id, [(a, self.point(a)?.pos), (b, self.point(b)?.pos)]))
@@ -792,6 +830,10 @@ mod tests {
         damaged.elements[0].id = damaged.elements[2].id;
         let (before, next) = (s.clone(), ids.next);
         assert!(s.insert(&mut ids, &damaged).is_err());
+        // An element with the id of a point.
+        let mut damaged = copy.clone();
+        damaged.elements[2].id = damaged.points[0].id;
+        assert!(s.insert(&mut ids, &damaged).is_err());
         assert_eq!((s, ids.next), (before, next));
     }
 
@@ -930,5 +972,81 @@ mod tests {
         let copy = locked.clone();
         locked.auto_profiles(&mut ids, &empty, &all[..1]);
         assert_eq!(locked, copy);
+    }
+
+    #[test]
+    fn a_flat_arc_and_two_chords_have_an_area() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let on = |deg: f64| {
+            p(
+                100.0 * deg.to_radians().cos(),
+                100.0 * deg.to_radians().sin(),
+            )
+        };
+        let c = s.add_point(&mut ids, p(0.0, 0.0)).unwrap();
+        let [a, m, b] = [0.0, 3.0, 6.0].map(|t| s.add_point(&mut ids, on(t)).unwrap());
+        let shapes = [
+            Shape::Arc {
+                center: c,
+                start: a,
+                end: b,
+            },
+            Shape::Line { a: b, b: m },
+            Shape::Line { a: m, b: a },
+        ];
+        let edges = shapes.map(|shape| s.add_element(&mut ids, "E", shape).unwrap());
+        assert!(s.loops(&edges).is_closed());
+        s.auto_profiles(&mut ids, &Sketch::default(), &edges[2..]);
+        assert_eq!(s.rows().len(), 1);
+    }
+
+    #[test]
+    fn the_automatic_creation_counts_construction_edges() {
+        let empty = Sketch::default();
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        s.join(&edges).unwrap();
+        s.element_mut(edges[0]).unwrap().style.construction = true;
+        let mut mixed = s.clone();
+        mixed.auto_profiles(&mut ids, &empty, &edges[1..2]);
+        assert_eq!(mixed.rows().len(), 1, "one outline without a branch");
+        // A construction line at one corner is a third edge.
+        let corner = get(&s, edges[1]).shape.ends().unwrap()[0];
+        let far = s.add_point(&mut ids, p(30.0, 30.0)).unwrap();
+        let shape = Shape::Line { a: corner, b: far };
+        let extra = s.add_element(&mut ids, "X", shape).unwrap();
+        s.element_mut(extra).unwrap().style.construction = true;
+        s.auto_profiles(&mut ids, &empty, &edges[1..2]);
+        assert_eq!(s.rows().len(), 5);
+    }
+
+    #[test]
+    fn create_profile_moves_no_end_farther_than_the_tolerance() {
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let line = s
+            .add_line(&mut ids, p(100.0009, 0.0), p(150.0, 0.0))
+            .unwrap();
+        let t = 1.0_f64.to_radians();
+        let [c, a, b, far] = [
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (100.0 * t.cos(), 100.0 * t.sin()),
+            (0.0, -50.0),
+        ]
+        .map(|(x, y)| s.add_point(&mut ids, p(x, y)).unwrap());
+        let arc = Shape::Arc {
+            center: c,
+            start: a,
+            end: b,
+        };
+        let arc = s.add_element(&mut ids, "A", arc).unwrap();
+        // This line ends at the centre of the arc.
+        let other = s
+            .add_element(&mut ids, "O", Shape::Line { a: c, b: far })
+            .unwrap();
+        let before = s.clone();
+        assert!(s.create_profile(&mut ids, &[line, arc, other]).is_err());
+        assert_eq!(s, before);
+        assert!(s.create_profile(&mut ids, &[arc, line, other]).is_ok());
     }
 }

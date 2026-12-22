@@ -134,15 +134,40 @@ pub(crate) fn mixed_colour(ui: &mut Ui, value: &mut [u8; 4], colours: &[[u8; 4]]
     response.on_hover_text(MIXED_TIP)
 }
 
-/// The width of a line in mm, or "Mixed".
-pub(crate) fn line_width(ui: &mut Ui, value: &mut f32, mixed: bool) -> Response {
-    let field = egui::DragValue::new(value).speed(0.01).range(0.0..=20.0);
-    if mixed {
-        let field = field.custom_formatter(|_, _| "Mixed".to_owned());
-        number(ui, field).on_hover_text(MIXED_TIP)
-    } else {
-        number(ui, field.suffix(" mm"))
+/// The width of a line in mm, or "Mixed". True if the user gave a value.
+pub(crate) fn line_width(ui: &mut Ui, value: &mut f32, mixed: bool) -> bool {
+    const RANGE: std::ops::RangeInclusive<f32> = 0.0..=20.0;
+    // A file can have a wider line. The field must not change it without an input.
+    let field = |value| {
+        egui::DragValue::new(value)
+            .speed(0.01)
+            .range(RANGE)
+            .clamp_existing_to_range(false)
+    };
+    if !mixed {
+        return number(ui, field(value).suffix(" mm")).changed();
     }
+    // The first element can have the typed value already. Then the field reports no change.
+    let typed = std::cell::Cell::new(None);
+    let mut shown = *value;
+    let response = number(
+        ui,
+        field(&mut shown)
+            .custom_formatter(|_, _| "Mixed".to_owned())
+            .custom_parser(|text| {
+                let text = text.trim().trim_end_matches("mm").trim().replace(',', ".");
+                let number = text.parse::<f64>().ok().filter(|n| n.is_finite());
+                typed.set(number.or(typed.get()));
+                number
+            }),
+    );
+    let changed = response.changed() || typed.get().is_some();
+    if changed {
+        *value = typed.get().map_or(shown, |n| n as f32);
+        *value = value.clamp(*RANGE.start(), *RANGE.end());
+    }
+    response.on_hover_text(MIXED_TIP);
+    changed
 }
 
 /// The one main action of a panel (FR-005).

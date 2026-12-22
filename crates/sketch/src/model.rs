@@ -746,11 +746,22 @@ impl Sketch {
         if !copy.projections.is_empty() {
             return Err(DAMAGED);
         }
+        // An id is unique for all kinds of parts.
+        let mut seen = BTreeSet::new();
+        let all = copy.points.iter().map(|p| p.id);
+        let all = all.chain(copy.elements.iter().map(|e| e.id));
+        if !all
+            .chain(copy.constraints.iter().map(|c| c.id))
+            .all(|id| seen.insert(id))
+        {
+            return Err(DAMAGED);
+        }
         let (mut next, mut new_ids) = (self.clone(), ids.clone());
         let mut points = BTreeMap::new();
         for p in &copy.points {
             let id = next.add_point(&mut new_ids, p.pos)?;
-            if points.insert(p.id, id).is_some() || p.link.is_some() {
+            points.insert(p.id, id);
+            if p.link.is_some() {
                 return Err(DAMAGED);
             }
         }
@@ -763,7 +774,9 @@ impl Sketch {
         // First all ids, because a profile can come before its elements.
         let mut elements = BTreeMap::new();
         for e in &copy.elements {
-            if elements.insert(e.id, new_ids.fresh()).is_some() || e.link.is_some() {
+            elements.insert(e.id, new_ids.fresh());
+            // The file cannot hold a width that is not a number.
+            if e.link.is_some() || !e.style.stroke_mm.is_finite() {
                 return Err(DAMAGED);
             }
         }

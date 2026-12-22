@@ -110,7 +110,7 @@ T018 to T025 are one commit, because the fill changes its owner.
 ## Phase 9: Verification
 
 - [x] T036 Measure SC-007 with an ignored release test in `crates/ui-egui/src/lib.rs`
-- [ ] T037 Run the full quickstart, take the screenshots at 1× and 2×, and write `specs/019-sketch-profiles/verification.md`
+- [x] T037 Run the full quickstart, take the screenshots at 1× and 2×, and write `specs/019-sketch-profiles/verification.md`
 
 ## Dependencies
 

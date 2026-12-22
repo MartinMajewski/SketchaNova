@@ -10,8 +10,8 @@ The [command catalogue](../../002-ribbon-structure/contracts/command-catalogue.m
 | Add to Profile | Action | append | 1 profile and 1 or more elements that are not in it | "Select one profile and the elements to add. Hold Shift to select more." |
 | Remove from Profile | Action | detach | 1 or more elements that are only in one common profile, or elements and their applicable profile | "Select elements of a profile." or "These elements are in more than one profile. Select the profile also." |
 | Dissolve Profile | Action | ungroup, explode | 1 profile | "Select one profile." |
-| Join | Action | merge, weld, connect | 2 or more lines or arcs | "Select two or more lines or arcs." |
-| Separate | Action | disconnect, unweld | 1 or more lines or arcs with a common end point | "Select a line or an arc that is connected." |
+| Join | Action | merge, weld, connect | only lines or arcs, 2 or more | "Select two or more lines or arcs, and nothing else." |
+| Separate | Action | disconnect, unweld | only lines or arcs, with a common end point | "Select only lines and arcs that are connected." |
 
 All conditions use the full selection, not only its first element. A locked layer, profile or element has priority over these reasons. The context menu shows the commands of the table in the specification.
 

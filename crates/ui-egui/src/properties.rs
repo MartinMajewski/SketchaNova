@@ -369,7 +369,7 @@ fn appearance(
                 ui.add_enabled_ui(!locked, |ui| {
                     ui.horizontal(|ui| {
                         changed[0] = mixed_colour(ui, &mut new.stroke, &colours).changed();
-                        changed[1] = line_width(ui, &mut new.stroke_mm, width).changed();
+                        changed[1] = line_width(ui, &mut new.stroke_mm, width);
                     });
                 });
             });
@@ -389,7 +389,7 @@ fn appearance(
         let text = "An element of the profile is locked, so its line cannot change.";
         ui.label(RichText::new(text).color(T.text_dim));
     }
-    if changed.contains(&true) {
+    if changed.contains(&true) && ui.is_enabled() {
         // The controls are disabled if an element is locked, so this has no other refusal.
         let _ = sketch.set_profile_style(profile.id, |style| {
             if changed[0] {
@@ -903,5 +903,66 @@ mod tests {
         assert!(after.iter().all(|s| s.construction));
         let widths = |all: &[Style]| all.iter().map(|s| s.stroke_mm).collect::<Vec<_>>();
         assert_eq!(widths(&after), widths(&before), "only one setting changes");
+    }
+
+    /// A file can have a line that is wider than the range of the field.
+    #[test]
+    fn a_look_at_a_wide_line_changes_nothing_and_a_typed_value_reaches_all() {
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for (first, typed, want) in [(25.0, None, None), (1.0, Some("1"), Some(1.0))] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::theme::fonts(&[]));
+            let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
+            let layer = tab.project.pages[0].layers()[0].layer.id;
+            let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
+            let edges = pages[0].layer(layer).unwrap().sketch.rows();
+            let id = pages[0].create_profile(ids, layer, &edges).unwrap();
+            let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+            sketch.element_mut(edges[0]).unwrap().style.stroke_mm = first;
+            tab.selection = vec![ElementRef { layer, element: id }];
+            let before = tab.project.clone();
+            for _ in 0..3 {
+                props_frame(&ctx, vec![], &mut tab, None);
+            }
+            assert_eq!(tab.project, before);
+            let (Some(typed), Some(want)) = (typed, want) else {
+                continue;
+            };
+            let out = props_frame(&ctx, vec![], &mut tab, None);
+            let pos = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Mixed" => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            });
+            let pos = pos.unwrap();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for events in [
+                vec![egui::Event::PointerMoved(pos)],
+                vec![button(true)],
+                vec![button(false)],
+                vec![],
+                vec![egui::Event::Text(typed.into())],
+                vec![key(egui::Key::Enter)],
+                vec![],
+            ] {
+                props_frame(&ctx, events, &mut tab, None);
+            }
+            let sketch = &tab.project.pages[0].layer(layer).unwrap().sketch;
+            for e in &edges {
+                assert_eq!(sketch.element(*e).unwrap().style.stroke_mm, want);
+            }
+        }
     }
 }

@@ -434,15 +434,15 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
         ),
         (
             catalogue::JOIN,
-            only_elements && ends >= 2,
+            only_elements && ends >= 2 && ends == count,
             only_elements && ends >= 1 && count >= 2,
-            "Select two or more lines or arcs.",
+            "Select two or more lines or arcs, and nothing else.",
         ),
         (
             catalogue::SEPARATE,
-            only_elements && separate,
+            only_elements && separate && ends == count,
             only_elements && ends >= 1,
-            "Select a line or an arc that is connected.",
+            "Select only lines and arcs that are connected.",
         ),
     ] {
         if shown && !all().any(|e| e.link.is_some()) {
@@ -767,7 +767,11 @@ impl SketchApp {
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
-            Settings => self.settings_open = true,
+            Settings => {
+                self.settings_open = true;
+                // A text field behind the window must not get more text.
+                ctx.memory_mut(egui::Memory::stop_text_input);
+            }
             NewProject => self.new_project(),
             Open => self.open(),
             Save => {
@@ -1061,11 +1065,19 @@ impl eframe::App for SketchApp {
             self.clipboard(&ctx);
         }
         // The search shortcuts (FR-012). `S` operates only when no text field has the focus.
-        if ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
-                || (!typing && i.consume_key(egui::Modifiers::NONE, egui::Key::S))
-        }) {
+        let window = self.window_open();
+        if !window
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
+                    || (!typing && i.consume_key(egui::Modifiers::NONE, egui::Key::S))
+            })
+        {
             self.ribbon.focus_search = true;
+        }
+        // The search behind a modal window must not start a command (spec 019, FR-039).
+        if window {
+            self.ribbon.query.clear();
+            self.ribbon.focus_search = false;
         }
         let mut action = None;
         Panel::top("menu_bar")
@@ -2039,7 +2051,7 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         assert_eq!(
             app.ribbon.notice.as_deref(),
-            Some("Select two or more lines or arcs.")
+            Some("Select two or more lines or arcs, and nothing else.")
         );
         assert_eq!(app.tabs[0].project, before);
 
@@ -2331,6 +2343,64 @@ mod tests {
         eframe::Storage::set_string(&mut storage, SETTINGS_KEY, "(((".to_owned());
         let again = SketchApp::new(&ctx, Some(&storage));
         assert!(!again.settings.auto_profile);
+    }
+
+    #[test]
+    fn no_command_starts_behind_the_settings_window() {
+        let press = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let enter = press(egui::Key::Enter, egui::Modifiers::NONE);
+        let search = press(egui::Key::K, egui::Modifiers::COMMAND);
+        let comma = press(egui::Key::Comma, egui::Modifiers::COMMAND);
+        for together in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, _, edges) = outline_app(&ctx);
+            app.tabs[0].selection = vec![edges[0]];
+            act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+            app_frame(&mut app, &ctx, None);
+            let before = app.tabs[0].project.clone();
+            frame_events(&mut app, &ctx, vec![search.clone()]);
+            app.ribbon.query = catalogue::DISSOLVE_PROFILE.to_owned();
+            app_frame(&mut app, &ctx, None);
+            if together {
+                frame_events(&mut app, &ctx, vec![comma.clone(), enter.clone()]);
+            } else {
+                frame_events(&mut app, &ctx, vec![comma.clone()]);
+            }
+            frame_events(&mut app, &ctx, vec![search.clone()]);
+            frame_events(&mut app, &ctx, vec![enter.clone()]);
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(app.tabs[0].project, before);
+        }
+    }
+
+    #[test]
+    fn join_and_separate_refuse_a_circle_in_the_selection() {
+        let mut project = Project::sample("t");
+        let Project { pages, ids, .. } = &mut project;
+        let layer = pages[0].layers()[0].layer.id;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let edges = sketch.rows();
+        let center = sketch.add_point(ids, Point::new(1.0, 1.0)).unwrap();
+        let circle = sketchanova_sketch::Shape::Circle {
+            center,
+            radius: 1.0,
+        };
+        let circle = sketch.add_element(ids, "C", circle).unwrap();
+        let refused = |elements: &[Id]| {
+            let refs = elements
+                .iter()
+                .map(|&element| ElementRef { layer, element });
+            let found = actions(&pages[0], &refs.collect::<Vec<_>>()).refused;
+            [catalogue::JOIN, catalogue::SEPARATE].map(|l| found.iter().any(|r| r.0 == l))
+        };
+        assert_eq!(refused(&edges[..2]), [false, false]);
+        assert_eq!(refused(&[edges[0], edges[1], circle]), [true, true]);
     }
 
     #[test]

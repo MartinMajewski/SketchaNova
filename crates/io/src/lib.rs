@@ -127,6 +127,8 @@ pub fn open(path: &Path) -> Result<Opened, FileError> {
 }
 
 pub fn save(path: &Path, project: &Project) -> Result<(), FileError> {
+    // Never replace a good file with one that does not open again.
+    project.validate().map_err(FileError::Invalid)?;
     write_atomic(path, &to_json(project)?)
 }
 
@@ -531,6 +533,29 @@ mod tests {
             let result = from_json(&bad.to_string());
             assert!(result.is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn a_line_width_that_is_not_a_number_never_reaches_a_file() {
+        let mut p = Project::sample("t");
+        let text = to_json(&p).unwrap();
+        let wide = text.replacen("\"stroke_mm\": 0.35", "\"stroke_mm\": 1e100", 1);
+        assert_ne!(text, wide);
+        assert!(matches!(from_json(&wide), Err(FileError::Invalid(_))));
+        let path = dir("width").join("p.sketchanova");
+        save(&path, &p).unwrap();
+        let layer = p.pages[0].layers()[0].layer.id;
+        let sketch = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
+        let id = sketch.elements[0].id;
+        sketch.element_mut(id).unwrap().style.stroke_mm = f32::INFINITY;
+        let copy = sketch.extract(&[id]);
+        assert!(sketch.insert(&mut p.ids, &copy).is_err());
+        assert!(save(&path, &p).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // The largest id leaves no space for an edit.
+        p = Project::sample("t");
+        p.ids.next = u64::MAX;
+        assert!(p.validate().is_err());
     }
 
     /// Rules 7 and 8 of the project file.
