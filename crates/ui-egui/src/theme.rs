@@ -191,8 +191,22 @@ pub fn decorate(ui: &egui::Ui, response: &egui::Response, active: bool) {
     }
 }
 
+/// The class colour of a command that comes later (spec 017, FR-022).
+pub fn later(class: Color32) -> Color32 {
+    class.gamma_multiply(0.65)
+}
+
 /// Keep the centre clear on short labels. Each band is one logical point wide.
 pub fn glow(rect: egui::Rect, tab: bool) -> Vec<egui::Shape> {
+    glow_shapes(rect, tab, 3.0)
+}
+
+/// The glow of a box with a larger corner radius.
+pub fn glow_rounded(rect: egui::Rect, radius: f32) -> Vec<egui::Shape> {
+    glow_shapes(rect, false, radius)
+}
+
+fn glow_shapes(rect: egui::Rect, tab: bool, radius: f32) -> Vec<egui::Shape> {
     let mut bands = Vec::new();
     let depth = if tab {
         6.0
@@ -217,7 +231,7 @@ pub fn glow(rect: egui::Rect, tab: bool) -> Vec<egui::Shape> {
         } else {
             bands.push(egui::Shape::rect_stroke(
                 rect.shrink(d),
-                (3. - d).max(0.),
+                (radius - d).max(0.),
                 Stroke::new(1., color),
                 egui::StrokeKind::Inside,
             ));
@@ -462,6 +476,16 @@ mod tests {
         for class in [t.modify_icon, t.arrange_icon, t.insert_icon] {
             assert!(contrast(class, t.card) >= 4.5);
             assert!(contrast(class, t.row_hover_fill) >= 3.0);
+        }
+        for class in [
+            t.geometry_icon,
+            t.modify_icon,
+            t.constraint_icon,
+            t.arrange_icon,
+            t.insert_icon,
+            t.utility_icon,
+        ] {
+            assert!(contrast(on_card(later(class)), t.card) >= 3.0);
         }
     }
 

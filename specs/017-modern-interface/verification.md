@@ -7,7 +7,7 @@ A temporary test setup outside the repository opened the application with Flange
 
 | Check | Result |
 |---|---|
-| Workspace tests | All 293 tests pass, 198 of them in `sketchcraft-ui-egui` |
+| Workspace tests | All 294 tests pass, 199 of them in `sketchcraft-ui-egui` |
 | Format, Clippy with warnings as errors | Pass |
 | `Cargo.lock` | No change, thus the licence check is not necessary |
 | SC-001, contrast | Pass: tests `control_contrast` and `a_dark_colour_has_a_visible_edge` |
@@ -26,6 +26,13 @@ A temporary test setup outside the repository opened the application with Flange
 | A pinned and an unpinned command looked almost the same. | A pinned command has a filled pin. |
 | The swatch of a dark stroke colour was not visible on the card. | The swatch has the control edge. |
 | After a restart at 150 %, the minimum window would be 1440 points wide. | The application corrects the minimum window size. |
+
+## Changes after the first user test
+
+| Report of the user | Change |
+|---|---|
+| The layer tree of the 01.5 study is better, with the count at the right end. | The rows agree with the study: pills in one column, controls with no gap, round corners, upright group names. Test `pills_are_at_the_right_end_of_the_row`. |
+| Some ribbon icons are grey, for example Dimension. | "Coming later" and disabled icons keep their class colour with less strength. Tests `a_state_colour_has_priority_over_the_class_colour` and `control_contrast`. |
 
 ## Differences from the plan
 

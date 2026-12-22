@@ -213,21 +213,22 @@ impl RibbonState {
             .filter(|_| self.changes_sketch(cmd))
     }
 
-    /// The state colours have priority over the class colour (spec 017, FR-021 to FR-023).
+    /// The colours of the icon and of the label (spec 017, FR-021 to FR-023). A command that
+    /// comes later keeps its class colour with less strength, and its label is grey. The button
+    /// fades all colours of a disabled command.
     fn tints(&self, cmd: &Command) -> Tints {
-        let both = |color| (Some(color), Some(color));
+        let class = self
+            .ws()
+            .commands()
+            .find(|(_, _, c)| std::ptr::eq(*c, cmd))
+            .and_then(|(_, cat, _)| category_mark(cat.name));
         if cmd.status == Status::ComingLater {
-            both(T.border_control)
-        } else if self.locked(cmd).is_some() {
-            (None, None)
-        } else if self.tool == Some(cmd.label) {
-            both(T.reference_edge)
+            let icon = class.map_or(T.border_control, crate::theme::later);
+            (Some(icon), Some(T.border_control))
+        } else if self.tool == Some(cmd.label) && self.locked(cmd).is_none() {
+            (Some(T.reference_edge), Some(T.reference_edge))
         } else {
-            let category = self.ws().commands().find(|(_, _, c)| std::ptr::eq(*c, cmd));
-            (
-                category.and_then(|(_, cat, _)| category_mark(cat.name)),
-                None,
-            )
+            (class, None)
         }
     }
 
@@ -896,17 +897,22 @@ mod tests {
         ] {
             assert_eq!(tints(&ribbon, label), (Some(class), None), "{label}");
         }
-        let later = (Some(T.border_control), Some(T.border_control));
+        let later = (
+            Some(crate::theme::later(T.geometry_icon)),
+            Some(T.border_control),
+        );
         assert_eq!(tints(&ribbon, "Ellipse"), later);
         ribbon.tool = Some("Line");
         let active = (Some(T.reference_edge), Some(T.reference_edge));
         assert_eq!(tints(&ribbon, "Line"), active);
         ribbon.sketch_locked = true;
-        assert_eq!(tints(&ribbon, "Line"), (None, None));
+        assert_eq!(tints(&ribbon, "Line"), (Some(T.geometry_icon), None));
         assert_eq!(tints(&ribbon, "Ellipse"), later);
         // The Exporting categories have no class (FR-028).
         ribbon.set_workspace(1);
         assert_eq!(tints(&ribbon, "SVG"), (None, None));
+        let grey = Some(T.border_control);
+        assert_eq!(tints(&ribbon, "DXF"), (grey, grey));
     }
 
     fn texture_rect(output: &egui::FullOutput, id: egui::TextureId) -> egui::Rect {

@@ -16,6 +16,7 @@ const BOX_PAD_X: f32 = 6.0;
 const BOX_PAD_Y: f32 = 1.0;
 /// The count pill is smaller than the other hit areas (spec 017, FR-009).
 const PILL_HEIGHT: f32 = 22.0;
+const ROW_RADIUS: f32 = 7.0;
 const PREVIEW_BAR_HALF: f32 = 1.5;
 const LOCKED_SKETCH_TIP: &str = "The layer is locked. Unlock it first.";
 
@@ -112,9 +113,9 @@ fn disclosure_pill(
         egui::Button::new(atoms)
     };
     let tip = if open {
-        "Hide contents"
+        format!("Hide contents ({count})")
     } else {
-        "Show contents"
+        "Show contents".to_owned()
     };
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
@@ -225,7 +226,10 @@ fn row_box(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     let mut reserved = Vec::new();
-    child.horizontal(|ui| add_contents(ui, &mut reserved));
+    child.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        add_contents(ui, &mut reserved);
+    });
     let content_height = child.min_rect().height().max(ui.spacing().interact_size.y);
     let total_height = BOX_PAD_Y + content_height + BOX_PAD_Y;
     let (row_rect, _) =
@@ -273,18 +277,20 @@ fn row_box(
     } else {
         colours.map_or(T.panel, |c| c.0)
     };
-    ui.painter()
-        .set(fill_slot, egui::Shape::rect_filled(box_rect, 0.0, fill));
+    ui.painter().set(
+        fill_slot,
+        egui::Shape::rect_filled(box_rect, ROW_RADIUS, fill),
+    );
     if spec.selected || body.has_focus() {
         ui.painter().set(
             glow_slot,
-            egui::Shape::Vec(crate::theme::glow(box_rect, false)),
+            egui::Shape::Vec(crate::theme::glow_rounded(box_rect, ROW_RADIUS)),
         );
     }
     if body.has_focus() {
         ui.painter().rect_stroke(
             box_rect.shrink(1.),
-            3,
+            ROW_RADIUS - 1.0,
             egui::Stroke::new(1., T.text),
             egui::StrokeKind::Inside,
         );
@@ -292,7 +298,7 @@ fn row_box(
     if let Some((_, edge)) = colours {
         ui.painter().rect_stroke(
             box_rect,
-            0.0,
+            ROW_RADIUS,
             egui::Stroke::new(THIN_BORDER, edge),
             egui::StrokeKind::Inside,
         );
@@ -351,10 +357,12 @@ fn toggle(
     lock: Option<&str>,
     reserved: &mut Vec<egui::Rect>,
 ) {
-    let (role, color) = if *on {
-        (on_role, T.text)
+    let role = if *on { on_role } else { off_role };
+    // Only the unusual states stand out.
+    let color = if matches!(role, Role::Hide | Role::Lock) {
+        T.text
     } else {
-        (off_role, T.text_dim.gamma_multiply(0.5))
+        T.text_dim
     };
     let clicked = ui
         .add_enabled_ui(lock.is_none(), |ui| {
@@ -406,8 +414,22 @@ fn row_label(
     atoms.push_left(role.atom(ui, tint.or(Some(class))));
     egui::WidgetAtom::new(atoms)
         .sense(egui::Sense::empty())
+        .wrap_mode(egui::TextWrapMode::Truncate)
         .show(ui)
         .response
+}
+
+/// The part of a row after its toggles: the name, and `trailing` at the right end beside the
+/// grip (spec 017, FR-012). A long name becomes shorter, so that `trailing` stays visible.
+fn name_and_trailing(
+    ui: &mut egui::Ui,
+    name: impl FnOnce(&mut egui::Ui),
+    trailing: impl FnOnce(&mut egui::Ui),
+) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        trailing(ui);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), name);
+    });
 }
 
 /// The state that each row needs.
@@ -548,21 +570,24 @@ fn layer_ui(
             } else {
                 None
             };
-            row_label(ui, Role::Layer, name, tint);
-            if count == 0 {
-                ui.label(RichText::new("0").small().color(T.text_dim));
-            } else {
-                if disclosure_pill(ui, is_open, count, reserved) {
-                    if is_open {
-                        expanded_layers.remove(&layer.id);
-                    } else {
-                        expanded_layers.insert(layer.id);
+            name_and_trailing(
+                ui,
+                |ui| {
+                    row_label(ui, Role::Layer, name, tint);
+                },
+                |ui| {
+                    if count == 0 {
+                        ui.add_space(BOX_PAD_X);
+                        ui.label(RichText::new("0").small().color(T.text_dim));
+                    } else if disclosure_pill(ui, is_open, count, reserved) {
+                        if is_open {
+                            expanded_layers.remove(&layer.id);
+                        } else {
+                            expanded_layers.insert(layer.id);
+                        }
                     }
-                }
-                if is_open {
-                    ui.label(RichText::new(count.to_string()).small().color(T.text_dim));
-                }
-            }
+                },
+            );
         },
     );
     layer_box.body.clone().on_hover_text(tip);
@@ -649,9 +674,9 @@ fn layer_ui(
                     let tint = (!(shown && e.visible)).then_some(T.text_dim);
                     let kind = e.shape.kind();
                     row_label(ui, Role::for_kind(kind), RichText::new(&e.name), tint);
-                    ui.label(RichText::new(kind).small().color(T.text_dim));
                 },
             );
+            elem_box.body.clone().on_hover_text(e.shape.kind());
             if elem_box.clicked() && !rows.tool_active {
                 let shift = ui.input(|i| i.modifiers.shift);
                 clicks.element = Some((elem_ref, shift));
@@ -760,17 +785,22 @@ fn nodes_ui(
                             reserved,
                         );
                         let size = egui::TextStyle::Body.resolve(ui.style()).size;
-                        let name = RichText::new(&g.name)
-                            .font(crate::theme::display(size))
-                            .italics();
-                        row_label(ui, Role::Group, name, None);
-                        if disclosure_pill(ui, is_open, child_count, reserved) {
-                            if is_open {
-                                closed_groups.insert(g.id);
-                            } else {
-                                closed_groups.remove(&g.id);
-                            }
-                        }
+                        let name = RichText::new(&g.name).font(crate::theme::display(size));
+                        name_and_trailing(
+                            ui,
+                            |ui| {
+                                row_label(ui, Role::Group, name, None);
+                            },
+                            |ui| {
+                                if disclosure_pill(ui, is_open, child_count, reserved) {
+                                    if is_open {
+                                        closed_groups.insert(g.id);
+                                    } else {
+                                        closed_groups.remove(&g.id);
+                                    }
+                                }
+                            },
+                        );
                     },
                 );
                 if child_count > 0 && rows.choose.is_none() {
@@ -2362,8 +2392,10 @@ mod tests {
         assert_eq!(panel.labels(first).count(), 1);
         let second = "Second added line";
         add_line(&mut panel, 50.0, second);
-        panel.control("Outline", &(count + 2).to_string());
         assert_eq!(panel.labels(second).count(), 1);
+        panel.double_click(panel.pos("Outline"));
+        panel.control("Outline", &(count + 2).to_string());
+        panel.double_click(panel.pos("Outline"));
         panel.control("Holes", "4");
         assert_eq!(panel.labels("Hole A").count(), 0);
         assert!(panel.control(second, "👁").x > panel.control("Outline", "👁").x);
@@ -2384,6 +2416,35 @@ mod tests {
         assert_eq!(panel.tab.active_layer(), Some(outline));
         assert_eq!(panel.tab.expanded_layers, BTreeSet::from([outline]));
         assert!(!panel.tab.expanded_layers.contains(&holes));
+    }
+
+    /// The pills are in one column beside the grip, also with a long name (spec 017, FR-012).
+    #[test]
+    fn pills_are_at_the_right_end_of_the_row() {
+        let mut project = sketchcraft_doc::Project::sample("Panel");
+        let id = project.pages[0].layers()[0].layer.id;
+        project.pages[0].layer_mut(id).unwrap().name = "A very long layer name ".repeat(4);
+        let mut panel = Panel::new(project);
+        panel.width = 248.0;
+        panel.refresh();
+        let pills: Vec<_> = panel
+            .output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == T.panel_raised && r.stroke.color == T.border_control =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pills.len(), 3);
+        let grip = panel.panel_left() + panel.width - GRAB_WIDTH;
+        for pill in pills {
+            assert!((grip - BOX_PAD_X - pill.right()).abs() < 1.0, "{pill}");
+        }
     }
 
     #[test]
@@ -3075,7 +3136,6 @@ mod tests {
         assert_eq!(panel.labels("Hole A").count(), 1);
         panel.hover(egui::pos2(390.0, 590.0));
         panel.control("Holes", "−");
-        panel.control("Holes", "4");
         assert_eq!(panel.tab.active_layer(), Some(outline));
         assert_eq!(panel.tab.selected_layers, expected_selected);
 

@@ -101,10 +101,10 @@ A maker finds Tangent, Offset or DXF from the icon. All icons have the same line
 
 1. **Given** the ribbon, a category menu, the search or the workspace button, **When** a command or a workspace shows, **Then** it shows a drawn icon and no text character.
 2. **Given** two different commands, **When** they show in the same workspace, **Then** their icons are different.
-3. **Given** a command that comes later, **When** it shows, **Then** its icon and its label have the same dim colour.
+3. **Given** a command that comes later, **When** it shows, **Then** its icon has the class colour with less strength, and its label is grey.
 4. **Given** the page strip, **When** it shows Zoom, Fit, Grid and Snap, **Then** these controls show drawn icons.
 5. **Given** the Sketch tab, **When** it shows, **Then** each of its five categories has a mark and icons in its class colour.
-6. **Given** a tool that is active, or a command that comes later, **When** it shows, **Then** its state colour replaces the class colour.
+6. **Given** a tool that is active, **When** it shows, **Then** its state colour replaces the class colour.
 7. **Given** a user who wants to move an element, **When** the user opens Arrange, **Then** Move is in the ribbon and Rotate, Scale and Copy are in the menu.
 
 ---
@@ -151,7 +151,7 @@ A maker with a large or dense screen makes the complete interface larger or smal
 - **FR-009**: Each hit area must measure 28 × 28 points or more. Three controls have an exception: the count pill (22 points high), the row grip (22 points wide) and the scroll bar (10 points wide, the wheel has the same function).
 - **FR-010**: The sizes and distances must agree with the size table.
 - **FR-011**: The window must stay usable at 960 × 600 points. If the ribbon does not have space for all labels, it must hide them from the right, one category at a time. Only then does it change categories into single buttons. This changes specification 002, FR-011.
-- **FR-012**: Each level of the layer tree must keep the indentation of 4 points (specification 015, FR-013).
+- **FR-012** (extended after the user test on 2026-12-22): Each level of the layer tree must keep the indentation of 4 points (specification 015, FR-013). A row must agree with the study of revision 01.5: the count pill is at the right end beside the grip, the visibility and lock controls have no gap, and the row has round corners. A long name must become shorter before the pill moves. A group name is upright. The tooltip of an element shows its type.
 
 **Icons (Story 3)**
 
@@ -163,7 +163,7 @@ A maker with a large or dense screen makes the complete interface larger or smal
 **Class colours and categories (Story 3)**
 
 - **FR-021**: The class colours in the table below must apply to the category marks and to the ribbon icons. The labels keep the text colour. This changes specification 014, FR-001 and FR-004.
-- **FR-022**: The active state, the "Coming later" state and the disabled state must have priority over the class colour.
+- **FR-022** (changed after the user test on 2026-12-22): The active state must have priority over the class colour. The icon of a "Coming later" command must have its class colour at 65 % strength, and its label must be grey. A disabled command must keep its class colour with the fade of all disabled controls.
 - **FR-023**: Icons in a category menu must have the class colour of their category. Icons in the search results must have it also.
 - **FR-024**: Align must get the name Arrange. Move, Rotate, Scale and Copy must go from Modify to Arrange. Reference Image and Import Drawing must go from Draw to Insert. This changes specification 002, FR-004 and FR-029.
 - **FR-025**: The promoted commands of Arrange must be Move, Mirror, Linear Pattern and Circular Pattern. The command Align goes into the menu, below the heading Position, with Distribute and Place Next To.
@@ -191,7 +191,7 @@ A maker with a large or dense screen makes the complete interface larger or smal
 | Control edge | none | `#808A93` (5.1:1) | **new role**: `color.semantic.border-control`, value of `graphite.600` |
 | Field fill | `#05070A` or none | `#05070A` | `color.core.bg` |
 | Main button | none | `#9FE0FF`, text `#05070A` | `ice.300` |
-| Command that comes later | 4.3:1 | `#808A93` (5.1:1) | `graphite.600` |
+| Label of a command that comes later | 4.3:1 | `#808A93` (5.1:1) | `graphite.600` |
 
 ### Class colours
 

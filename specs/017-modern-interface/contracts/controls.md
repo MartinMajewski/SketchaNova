@@ -13,7 +13,7 @@ The colours are the roles in the [specification](../spec.md). All sizes are in p
 | Ribbon button | 60 × 60, or 44 × 60 without a label | Icon of 24 in the class colour | Hover fill | State colour and glow | Dim icon and label |
 | Menu row, search row | 30 high | Icon of 18 in the class colour | Hover fill | Selection glow | Dim icon and label |
 | Layer row | 32 high | Icon of 18 | Hover fill and edge | Selection fill and glow | Not applicable |
-| Count pill | 22 high | Raised fill, control edge | Lighter text | Not applicable | Not applicable |
+| Count pill | 22 high, at the right end of the row beside the grip | Raised fill, control edge | Lighter text | Not applicable | Not applicable |
 | Row grip | 22 wide, row high | Dim icon | Text colour | Not applicable | Dim icon and lock reason |
 | Separator | 1 | Strong border | Not applicable | Not applicable | Not applicable |
 
