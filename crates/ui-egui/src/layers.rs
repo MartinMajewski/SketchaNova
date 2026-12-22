@@ -124,6 +124,7 @@ fn disclosure_pill(
                 .stroke(egui::Stroke::new(THIN_BORDER, T.border)),
         );
         reserved.push(response.rect);
+        crate::theme::decorate(ui, &response, false);
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip)
@@ -310,6 +311,9 @@ fn row_box(
         grab_resp.on_hover_cursor(egui::CursorIcon::Grab)
     };
 
+    if spec.grab_lock.is_none() {
+        crate::theme::decorate(ui, &grab_resp, false);
+    }
     let grip_color = if spec.grab_lock.is_some() {
         T.text_dim.gamma_multiply(0.35)
     } else if grab_resp.hovered() {
