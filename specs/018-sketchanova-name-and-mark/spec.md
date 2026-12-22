@@ -84,7 +84,7 @@ A maker finds SketchaNova in the Dock or in the taskbar from its mark.
 
 1. **Given** the application, **When** it operates, **Then** the Dock or the taskbar shows the mark on the dark tile with the neon glow.
 2. **Given** the menu bar and About, **When** they show the name, **Then** the mark is beside it in place of `◆`.
-3. **Given** a mark of 24 pixels or smaller, **When** it shows, **Then** it uses the small drawing with the thicker line and no glow.
+3. **Given** a mark of 24 pixels or smaller that the application draws, **When** it shows, **Then** it uses the small drawing with the thicker line and no glow. The operating system makes the small sizes of the application icon itself.
 
 ---
 
