@@ -29,10 +29,10 @@ Each phase is one work package and one commit. The phases run one after the othe
 
 ## Phase 3: Mark (package C, Story 3, P2)
 
-- [ ] T018 [US3] Copy `app-icon.svg`, `mark.svg` and `mark-small.svg` from `mark/` to `assets/brand/` with the licence identifier in the first line. Add a row to `ATTRIBUTION.md`.
-- [ ] T019 [US3] Make `app_icon()` in `crates/ui-egui/src/scene_tree_icons.rs`, export it from `lib.rs` and use it in `apps/sketchanova/src/main.rs` (R6)
-- [ ] T020 [US3] Show the mark beside the name in the menu bar and in About, remove `◆`, and change the licence lines in `crates/ui-egui/src/menu_bar.rs` (FR-013)
-- [ ] T021 [US3] Test: square image, red centre, transparent corner, straight colours, colours of `mark.svg` equal to the theme tokens, accessible name and focus of the menu
+- [x] T018 [US3] Copy `app-icon.svg`, `mark.svg` and `mark-small.svg` from `mark/` to `assets/brand/` with the licence identifier in the first line. Add a row to `ATTRIBUTION.md`.
+- [x] T019 [US3] Make `app_icon()` in `crates/ui-egui/src/scene_tree_icons.rs`, export it from `lib.rs` and use it in `apps/sketchanova/src/main.rs` (R6)
+- [x] T020 [US3] Show the mark beside the name in the menu bar and in About, remove `◆`, and change the licence lines in `crates/ui-egui/src/menu_bar.rs` (FR-013)
+- [x] T021 [US3] Test: square image, red centre, transparent corner, straight colours, colours of `mark.svg` equal to the theme tokens, accessible name and focus of the menu
 
 ## Phase 4: Samples (package D, Story 5, P2)
 

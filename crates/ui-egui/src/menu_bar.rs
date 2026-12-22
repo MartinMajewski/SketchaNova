@@ -1,6 +1,7 @@
 //! The main menu bar: application and project commands (spec 003).
 //! This is the source of `specs/003-main-menu/contracts/menu-bar.md`. Change both in the same
 //! commit. Sketch and export commands go into the ribbon, not here (FR-017).
+use crate::scene_tree_icons::{MARK, MARK_SMALL, NO_TINT, atom};
 use crate::theme::DARK as T;
 use egui::{Button, Key, KeyboardShortcut, Modifiers, RichText};
 
@@ -38,6 +39,9 @@ pub struct Menu {
     pub entries: &'static [Entry],
 }
 
+/// The side of the mark in About, in points (spec 018).
+const ABOUT_MARK_SIZE: f32 = 56.0;
+
 const LATER: &str = "Coming later";
 
 const fn cmd(label: &'static str, action: Option<MenuAction>, key: Option<Key>) -> Entry {
@@ -69,7 +73,7 @@ use MenuAction::*;
 
 pub const MENUS: &[Menu] = &[
     Menu {
-        title: "◆ SketchaNova",
+        title: "SketchaNova",
         entries: &[
             cmd("About", Some(About), None),
             SEP,
@@ -134,19 +138,17 @@ pub fn show(ui: &mut egui::Ui, disabled: Disabled<'_>) -> Option<MenuAction> {
     egui::MenuBar::new().ui(ui, |ui| {
         let size = egui::TextStyle::Button.resolve(ui.style()).size;
         for (i, menu) in MENUS.iter().enumerate() {
-            // The first title is the logo (FR-001a).
-            let title = if i == 0 {
-                RichText::new(menu.title)
+            let add = |ui: &mut egui::Ui| add_entries(ui, menu.entries, disabled, &mut action);
+            // The first title is the logo (FR-001a): the mark and the name.
+            let response = if i == 0 {
+                let mark = atom(ui, MARK_SMALL, crate::scene_tree_icons::SIZE, Some(NO_TINT));
+                let name = RichText::new(menu.title)
                     .font(crate::theme::display(size))
-                    .color(T.accent)
+                    .color(T.accent);
+                ui.menu_button((mark, name), add).response
             } else {
-                RichText::new(menu.title)
+                ui.menu_button(menu.title, add).response
             };
-            let response = ui
-                .menu_button(title, |ui| {
-                    add_entries(ui, menu.entries, disabled, &mut action)
-                })
-                .response;
             crate::theme::decorate(ui, &response, false);
         }
     });
@@ -246,13 +248,19 @@ pub fn about(ctx: &egui::Context, open: &mut bool) {
     }
     let response = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
         let heading_size = egui::TextStyle::Heading.resolve(ui.style()).size;
-        ui.label(
-            RichText::new("◆ SketchaNova")
-                .font(crate::theme::display(heading_size))
-                .color(T.accent),
-        );
+        ui.horizontal(|ui| {
+            // The mark is decoration: the name beside it is the text for screen readers.
+            let mark = atom(ui, MARK, ABOUT_MARK_SIZE, Some(NO_TINT));
+            ui.add(egui::WidgetAtom::new(mark));
+            ui.label(
+                RichText::new("SketchaNova")
+                    .font(crate::theme::display(heading_size))
+                    .color(T.accent),
+            );
+        });
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-        ui.label("Licence: MIT or Apache-2.0");
+        ui.label("Code licence: MIT or Apache-2.0");
+        ui.label("Name, mark and icons: LICENSE-BRAND");
         ui.label("See the NOTICE file.");
         let licence = ui.collapsing("Oxanium font licence", |ui| {
             ui.set_width(420.);
@@ -308,7 +316,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                "◆ SketchaNova: About | - | Settings | Update | - | Quit",
+                "SketchaNova: About | - | Settings | Update | - | Quit",
                 "Project: New | Open… | Open Recent > No recent projects | - | Save | Save As… | - | Project Settings | - | Delete Current Page | - | Close Project",
                 "View: Larger Interface | Smaller Interface | Standard Interface Size",
                 "Window: Coming later",
@@ -383,6 +391,45 @@ mod tests {
     }
 
     #[test]
+    fn the_logo_menu_shows_the_mark_and_has_the_name_and_the_focus() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let run = |events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    show(ui, &|_| None);
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+        run(vec![]);
+        let out = run(vec![egui::Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        // The mark has its own colours, so its mesh has a neutral tint.
+        assert!(out.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == NO_TINT)
+        )));
+        let update = out.platform_output.accesskit_update.unwrap();
+        let (_, node) = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == update.focus)
+            .unwrap();
+        assert_eq!(node.label(), Some("SketchaNova"));
+    }
+
+    #[test]
     fn brand_titles_use_semibold_and_menu_focus_skips_disabled_entries() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::theme::fonts(&[]));
@@ -403,7 +450,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == "◆ SketchaNova" => {
+                egui::Shape::Text(t) if t.galley.text() == "SketchaNova" => {
                     Some(t.galley.job.sections[0].format.font_id.family.clone())
                 }
                 _ => None,

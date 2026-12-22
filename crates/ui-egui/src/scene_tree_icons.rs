@@ -12,6 +12,13 @@ pub(super) const WORKSPACE_SIZE: f32 = 32.0;
 /// The side of the hit area of an icon button.
 pub(super) const TARGET: f32 = 28.0;
 pub(super) const CARET_SIZE: f32 = 12.0;
+/// The mark of the application (spec 018). The two files have their own colours.
+pub(super) const MARK: &str = include_str!("../../../assets/brand/mark.svg");
+pub(super) const MARK_SMALL: &str = include_str!("../../../assets/brand/mark-small.svg");
+/// The tint that keeps the colours of an image.
+pub(super) const NO_TINT: Color32 = Color32::WHITE;
+const APP_ICON: &str = include_str!("../../../assets/brand/app-icon.svg");
+const APP_ICON_PIXELS: u32 = 512;
 const CACHE_ID: &str = "scene tree icons";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,7 +184,31 @@ pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
     ))
 }
 
-/// The white image of `svg`. The paint operation gives it a colour.
+/// The image of the application icon for the window and the Dock. `None` if it cannot be made.
+pub fn app_icon() -> Option<egui::IconData> {
+    let svg = if cfg!(target_os = "macos") {
+        // The macOS Dock icons use approximately 80 % of the area (spec 018, R6).
+        let drawing = &APP_ICON[APP_ICON.find("<svg")?..];
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 120 120">{drawing}</svg>"#
+        )
+    } else {
+        APP_ICON.to_owned()
+    };
+    let image = rasterize(&svg, APP_ICON_PIXELS)?;
+    Some(egui::IconData {
+        // The window system needs straight colours, not premultiplied colours.
+        rgba: image
+            .pixels
+            .iter()
+            .flat_map(|p| p.to_srgba_unmultiplied())
+            .collect(),
+        width: APP_ICON_PIXELS,
+        height: APP_ICON_PIXELS,
+    })
+}
+
+/// The image of `svg`. A white icon gets its colour from the paint operation.
 pub(super) fn texture(ctx: &Context, svg: &'static str, size: f32) -> Option<TextureHandle> {
     let density = ctx.pixels_per_point().to_bits();
     let pixels = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
@@ -329,6 +360,35 @@ mod tests {
                 let [r, g, b, a] = p.to_array();
                 assert_eq!([r, g, b], [a; 3], "{name} is not white");
             }
+        }
+    }
+
+    #[test]
+    fn app_icon_is_square_with_a_red_centre_and_straight_colours() {
+        let icon = app_icon().unwrap();
+        assert_eq!((icon.width, icon.height), (512, 512));
+        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+        let at = |x: usize, y: usize| &icon.rgba[(y * 512 + x) * 4..][..4];
+        assert_eq!(at(256, 256), [255, 42, 42, 255]);
+        assert_eq!(at(0, 0)[3], 0);
+        // The tile starts at 1.5 units; the macOS margin moves it from pixel 8 to pixel 58.
+        assert_eq!(at(30, 256)[3] == 0, cfg!(target_os = "macos"));
+        // The tile edge is `#c7eeff66`: premultiplied colours would be much darker.
+        let (pixels, _) = icon.rgba.as_chunks::<4>();
+        assert!(
+            pixels
+                .iter()
+                .any(|p| p[3] < 128 && p[3] > 64 && p[2] > p[3])
+        );
+    }
+
+    #[test]
+    fn mark_colours_are_the_theme_tokens() {
+        let hex = |c: Color32| format!("fill=\"#{:02x}{:02x}{:02x}\"", c.r(), c.g(), c.b());
+        for svg in [MARK, MARK_SMALL] {
+            assert_eq!(svg.matches("fill=").count(), 2);
+            assert!(svg.contains(&hex(T.mark_line)));
+            assert!(svg.contains(&hex(T.mark_star)));
         }
     }
 

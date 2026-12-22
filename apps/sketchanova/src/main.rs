@@ -17,6 +17,9 @@ fn main() -> eframe::Result {
         })),
         ..Default::default()
     };
+    if let Some(icon) = sketchanova_ui_egui::app_icon() {
+        options.viewport = options.viewport.with_icon(icon);
+    }
     // Before `run_native`: `eframe` reads the preferences before it makes the application.
     if let (Some(old), Some(new)) = (eframe::storage_dir("SketchCraft"), eframe::storage_dir(APP))
         && let Err(e) = preferences::take_old(&old, &new)

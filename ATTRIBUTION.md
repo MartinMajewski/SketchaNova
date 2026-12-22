@@ -7,6 +7,7 @@
 | Design ideas for the data model: shared points with ids, linked projected geometry, arc by centre and end points, format number with a chain of migration steps | [SolidCraft](https://github.com/tangency-labs/solidcraft) | MIT OR Apache-2.0 | `crates/sketch`, `crates/doc`, `crates/io` |
 | Spec-driven workflow templates and commands | [GitHub Spec Kit](https://github.com/github/spec-kit) | MIT | `.specify/`, `.agents/commands/` |
 | UI toolkit | [egui / eframe](https://github.com/emilk/egui) | MIT OR Apache-2.0 | dependency |
+| Application mark (3 files) | SketchaNova contributors | LicenseRef-SketchaNova-Brand | `assets/brand/`; used by `scene_tree_icons.rs`, `menu_bar.rs` |
 | Original icon artwork (42 files) | SketchaNova contributors | LicenseRef-SketchaNova-Brand | `assets/icons/scene-tree/arc.svg`, `assets/icons/commands/` |
 | Icons (67 files, fill changed to white). Copyright (c) 2023 Phosphor Icons | [Phosphor Icons 2.1.1](https://github.com/phosphor-icons/core) | MIT | `assets/icons/phosphor/`; used by `scene_tree_icons.rs`, `ribbon.rs`, `hand_cursor.rs`, `layers.rs`, `cards.rs`, `canvas.rs`, `lib.rs` |
 | Brand colours, type and radii, design tokens v1.4.0 | MartinMajewski.net: the corporate `tokens.json` v1.4.0 and https://www.martinmajewski.net/styles.css | Project owner's own brand values | `crates/ui-egui/src/theme.rs` |

@@ -35,7 +35,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ◆ SketchaNova  Project  View  Window  Help        menu_bar.rs   │ menu bar (spec 003)
+│ SketchaNova  Project  View  Window  Help          menu_bar.rs   │ menu bar (spec 003)
 ├──────────────────────────────────────────────────────────────────┤
 │ [Project A ×] [Project B ×] [+]                         lib.rs   │ project tab bar
 ├──────────────────────────────────────────────────────────────────┤

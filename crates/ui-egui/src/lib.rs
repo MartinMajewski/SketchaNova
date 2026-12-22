@@ -20,6 +20,8 @@ mod scene_tree_icons;
 mod search;
 mod theme;
 
+pub use scene_tree_icons::app_icon;
+
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
 use sketchanova_doc::{ElementRef, Id, Project, SketchError};
