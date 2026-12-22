@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Approved. The user approved this specification with the interface size on 2026-12-22.
+**Status**: Implemented. The user approved this specification with the interface size on 2026-12-22.
 
 **Input**: User description (2026-12-22), with two screenshots of the Exporting workspace:
 

@@ -45,7 +45,7 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 ## Phase 6: Verification
 
 - [x] T024 Update `docs/architecture.md` and run the workspace checks
-- [ ] T025 (the screenshots are complete; the checks and the acceptance of the user are open) Do the quickstart steps and make the six screenshots (SC-002 to SC-006)
+- [x] T025 Do the quickstart steps and make the six screenshots (SC-002 to SC-006)
 - [x] T026 Record the results in `verification.md`
 
 ## Dependencies

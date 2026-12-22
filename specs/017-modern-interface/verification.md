@@ -41,6 +41,8 @@ A temporary test setup outside the repository opened the application with Flange
 
 ## Screenshots for the user (SC-006)
 
+The user tested the application, requested two changes, and then requested the merge on 2026-12-22.
+
 1. [Sketch tab with a selected element](evidence/1-sketch-selection.webp)
 2. [Arrange menu](evidence/2-arrange-menu.webp)
 3. [SVG export](evidence/3-svg-export.webp)
@@ -50,7 +52,6 @@ A temporary test setup outside the repository opened the application with Flange
 
 ## Open checks
 
-- The user accepts the screenshots (SC-006).
 - A restart of the real application with a changed interface size.
 - A resize of the real window with a large interface size.
 - The monochrome screen, a display at 1×, Windows and Linux.
