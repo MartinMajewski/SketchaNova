@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft for owner review. See Corporate Design 01.3 and 01.4 in the Second Brain.
+**Status**: The owner approved revision 01.4 on 2026-12-22, including group selection. See Corporate Design 01.3 and 01.4 in the Second Brain.
 
 **Input**: “I like it. Can we use Oxanium and the glow for the entire UI?”
 
@@ -98,7 +98,7 @@ Use a copy for edits. Use additional samples for deeper nesting and other states
 ## Assumptions and dependencies
 
 The row rules replace the conflicting border and disclosure rules of specification 011 and the depth borders of 013.
-They replace the label-only selection and group exclusion of 014. The owner must confirm the group behaviour.
+They replace the label-only selection and group exclusion of 014. The owner approved selection of the group alone.
 The proposal extends [014](../014-element-class-colours/spec.md) and supersedes its font and glow scope, including the Arial rule of specification 013.
 It applies to SketchCraft first. The catalogue shows the reusable direction for other projects.
 The preview compares styles. Its controls do not edit a document.
