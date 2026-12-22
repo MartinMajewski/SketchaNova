@@ -183,6 +183,11 @@ mod tests {
         for p in [
             Project::sample("Mounting plate"),
             Project::showcase("Structure sample"),
+            from_json(include_str!(
+                "../../../assets/samples/Flange 01.sketchcraft"
+            ))
+            .unwrap()
+            .project,
         ] {
             let path = d.join("p.sketchcraft");
             save(&path, &p).unwrap();

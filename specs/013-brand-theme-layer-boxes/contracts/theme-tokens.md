@@ -1,5 +1,7 @@
 # Contract: Theme tokens (`crates/ui-egui/src/theme.rs`, `DARK`)
 
+[Specification 015](../../015-interface-wide-oxanium/contracts/interface.md) defines the current tree layout and application font roles.
+
 [Specification 014](../../014-element-class-colours/contracts/interface.md) adds class marks, selection edges and Oxanium. It changes the card surface.
 
 Source: MartinMajewski.net Design Tokens v1.3.0 (Vitrine `assets/design-tokens.json`). Spec: FR-013, FR-015, FR-023, FR-024, token mapping table.

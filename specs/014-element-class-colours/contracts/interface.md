@@ -1,5 +1,7 @@
 # Interface contract — Preview 01.2
 
+[Specification 015](../../015-interface-wide-oxanium/contracts/interface.md) extends the font and glow roles and moves the tree selection effect to the row.
+
 All dimensions use logical points. All colours come from `theme.rs`.
 Use the [specification](../spec.md) for the exact class colours and the [state rules](../data-model.md) for transitions.
 

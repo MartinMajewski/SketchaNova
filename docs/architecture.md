@@ -58,8 +58,8 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
-- `theme.rs`: The dark theme uses corporate tokens v1.3.0. State tints have priority over class colours. Only selected tree labels and the active project tab have an inner glow.
-- The side card titles and project tabs use embedded Oxanium SemiBold. The proportional fallback list starts with Arial if the system has it.
+- `theme.rs`: The dark theme uses corporate tokens v1.3.0. State tints have priority over class colours. The [015 interface contract](../specs/015-interface-wide-oxanium/contracts/interface.md) defines the inner glow for selection and focus.
+- The embedded Oxanium Regular face supplies UI text and numeric values. Oxanium SemiBold supplies titles and emphasis. Local Arial and bundled fonts supply missing glyphs.
 - `ribbon.rs` includes each class mark in the category button width. See the [interface contract](../specs/014-element-class-colours/contracts/interface.md).
 - `scene_tree_icons.rs`: SVG icons rasterized to textures. The sources are the Phosphor files in `assets/icons/phosphor/` and the own file `assets/icons/scene-tree/arc.svg`.
 - `hand_cursor.rs`: the hand cursors (`Grab`, `Grabbing`, `PointingHand`) are painted from Phosphor icons in the pointer colours of the system. On macOS, the pointer colours come from the `defaults` tool.

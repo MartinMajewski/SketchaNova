@@ -576,10 +576,12 @@ pub fn show(
         let shift = ui.input(|i| i.modifiers.shift);
         if response.clicked() {
             crate::select(&mut tab.selection, hovered, shift);
+            tab.selected_group = None;
         } else if response.secondary_clicked()
             && !hovered.is_some_and(|h| tab.selection.contains(&h))
         {
             crate::select(&mut tab.selection, hovered, false);
+            tab.selected_group = None;
         }
     }
     let selected_kind = tab

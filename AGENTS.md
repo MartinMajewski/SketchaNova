@@ -68,6 +68,12 @@ If a spec adds, moves or removes a ribbon command, do these steps:
 | `NOTICE` | the licence, brand material, a notable third-party source or a named trademark changes |
 | `DISCLAIMER.md` | a new kind of output people rely on appears (e.g. machine control, G-code, direct laser output) |
 
+## Reference sample
+
+Use [Flange 01](assets/samples/README.md) for future SketchCraft plans, previews, reviews and tests.
+Use the native project as the common reference. Add other samples for cases that it cannot show.
+Use a temporary copy for tests that change the project.
+
 ## Before you finish
 ```sh
 cargo fmt --all

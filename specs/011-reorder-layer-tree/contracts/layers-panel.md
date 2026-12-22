@@ -2,6 +2,8 @@
 
 This contract extends the Layers panel rules in [Spec 004](../../004-datamodel-and-file-operations/contracts/ui-changes.md), [Spec 007](../../007-layer-tree-contents/spec.md), [Spec 008](../../008-scene-tree-icons/spec.md) and [Spec 010](../../010-group-layers/contracts/layers-panel.md). No ribbon command or main-menu command changes.
 
+[Specification 015](../../015-interface-wide-oxanium/contracts/interface.md) replaces the grey border strips with physical indentation and gives the full row a selection response.
+
 ## 1. Box Container and Border Geometry
 
 | Visual element | Required layout and theme rule |
