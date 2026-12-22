@@ -10,7 +10,7 @@ The row test checks the leftmost margin, including one point outside a root box.
 
 ## Flange 01
 
-A local capture tool opened the [native project](../../assets/samples/Flange%2001.sketchcraft) with the application code.
+A local capture tool opened the [native project](../../crates/io/tests/fixtures/Flange%2001.sketchcraft) with the application code.
 It set the view and selection, focused search, and supplied pointer events for the drag.
 The reference view uses 1280 × 800 logical points. Compare with the [014 baseline](../014-element-class-colours/flange-01-baseline.png).
 

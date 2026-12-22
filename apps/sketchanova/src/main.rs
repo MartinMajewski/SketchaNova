@@ -21,18 +21,9 @@ fn main() -> eframe::Result {
         options.viewport = options.viewport.with_icon(icon);
     }
     // Before `run_native`: `eframe` reads the preferences before it makes the application.
-    if let (Some(old), Some(new)) = (eframe::storage_dir("SketchCraft"), eframe::storage_dir(APP))
-        && let Err(e) = preferences::take_old(&old, &new)
-    {
-        eprintln!(
-            "SketchaNova cannot copy the SketchCraft preferences: {e}. \
-             It uses standard settings. The next start tries again."
-        );
-        // Without this, `eframe` makes the new file, and no later start copies the old one.
-        let name = format!("sketchanova-{}.ron", std::process::id());
-        options.persistence_path = Some(std::env::temp_dir().join(name));
-    }
-    eframe::run_native(
+    options.persistence_path = preferences::prepare(eframe::storage_dir(APP));
+    let temporary = options.persistence_path.clone();
+    let result = eframe::run_native(
         APP,
         options,
         Box::new(|cc| {
@@ -41,5 +32,10 @@ fn main() -> eframe::Result {
                 cc.storage,
             )))
         }),
-    )
+    );
+    if let Some(folder) = temporary.as_deref().and_then(std::path::Path::parent) {
+        // The folder is missing if the application saved nothing.
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    result
 }

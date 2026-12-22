@@ -38,7 +38,7 @@ bin="$PWD/target/debug/sketchanova"
 |---|---|---|
 | 1 | Export an unchanged copy of Flange 01 as SVG with the standard options. Do this first. | The file is identical to the file from the preparation. |
 | 1 | Start with the old preferences. Close the program. | The window size, the interface size and the pins are the same. The checksum of the old file is the same after the program closed. |
-| 1 | Make the new preferences folder read-only and start. Then permit writing and start again. | The first start shows standard settings and a message. The second start has the old settings. |
+| 1 | Make a third temporary home with only the old file and an empty, read-only new folder. Start. Then permit writing and start again. | The first start shows standard settings and a message. The second start has the old settings. |
 | 1 | Open a copy of `crates/io/tests/fixtures/Flange 01.sketchcraft`. | The project is complete. No message shows. |
 | 1 | Change it and select Save. | The same file changes. No new file shows. |
 | 1 | Select Save As. | The dialog proposes `Flange 01.sketchanova`. |

@@ -22,7 +22,7 @@ All tests ran on 2026-12-22 in temporary directories on macOS.
 
 **Reason**: `eframe::storage_dir` is public and gives the correct folder on macOS, Windows and Linux. The complete file contains the window position, the interface size and the pins. `eframe` uses standard values if it cannot read the file, so a damaged file needs no special rule.
 
-**If the copy fails**: Write a message to the error output. Use a temporary `persistence_path` for this run, so that `eframe` does not create the new file with standard values. The next start tries again.
+**If the copy fails**: Write a message to the error output. Use a temporary `persistence_path` in a new folder for this run, so that `eframe` does not create the new file with standard values. Remove the folder at the end. The same rule applies if the new file is not readable or is a symbolic link to the old file. The next start tries again.
 
 **Limit**: If two instances start for the first time at the same moment, the second can replace the first copy. The two copies come from the same file, so the loss is one window position at most.
 

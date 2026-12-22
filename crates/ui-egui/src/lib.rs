@@ -2720,6 +2720,14 @@ mod tests {
             again.is_none().then(|| dir.join("Part"))
         });
         assert_eq!(cancelled, None);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("missing"), dir.join("Link.sketchanova")).unwrap();
+            let link = export::ask_new_path(project_path, |again| {
+                again.is_none().then(|| dir.join("Link"))
+            });
+            assert_eq!(link, None, "a link to a missing file needs a question");
+        }
         // The system asked already if the user typed the full name. A new file needs no question.
         for typed in [existing, dir.join("New")] {
             let mut count = 0;

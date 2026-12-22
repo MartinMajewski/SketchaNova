@@ -222,7 +222,12 @@ pub fn ask_new_path(
     loop {
         let selected = window(again.as_deref())?;
         let path = complete(selected.clone());
-        if path == selected || !path.exists() {
+        // A link to a missing file is also a file that the save replaces.
+        let free = || {
+            std::fs::symlink_metadata(&path)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        if path == selected || free() {
             return Some(path);
         }
         again = Some(path);

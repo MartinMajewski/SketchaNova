@@ -45,9 +45,9 @@ Each phase is one work package and one commit. The phases run one after the othe
 
 ## Phase 5: Verification
 
-- [ ] T028 Independent test and review by a different model family (package E)
-- [ ] T029 Correct the confirmed findings
-- [ ] T030 Do the quickstart steps for macOS and write `verification.md` with the open checks
+- [x] T028 Independent test and review by a different model family (package E)
+- [x] T029 Correct the confirmed findings
+- [x] T030 Do the quickstart steps for macOS and write `verification.md` with the open checks
 - [ ] T031 The user tests the application and accepts the mark (SC-004)
 
 ## Phase 6: Merge and repository
