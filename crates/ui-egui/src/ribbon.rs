@@ -328,17 +328,26 @@ impl RibbonState {
     /// The icon and the name of the current workspace. A click opens the workspace list.
     pub fn workspace_button(&mut self, ui: &mut egui::Ui) {
         let ws = self.ws();
-        let text = RichText::new(format!("{}\n{} ▾", ws.icon, ws.name)).size(13.0);
-        let menu = ui.menu_button(text, |ui| {
+        let label = format!("{} ▾", ws.name);
+        let atom = match workspace_texture(ui, ws) {
+            Some(texture) => egui::Atoms::new(stacked(ui, texture, &label, None)),
+            None => egui::Atoms::new(RichText::new(format!("{}\n{label}", ws.icon)).size(13.0)),
+        };
+        let menu = ui.menu_button(atom, |ui| {
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             for (i, w) in CATALOGUE.iter().enumerate() {
                 let current = i == self.workspace;
                 let mark = if current { "•" } else { "  " };
-                let text = format!("{mark} {}  {}", w.icon, w.name);
-                let response = ui.selectable_label(
-                    current,
-                    RichText::new(text).font(crate::theme::display(size)),
-                );
+                let text = |text: String| RichText::new(text).font(crate::theme::display(size));
+                let atoms = match workspace_texture(ui, w) {
+                    Some(texture) => egui::Atoms::new((
+                        text(mark.to_owned()),
+                        icons::atom(ui, texture, None),
+                        text(w.name.to_owned()),
+                    )),
+                    None => egui::Atoms::new(text(format!("{mark} {}  {}", w.icon, w.name))),
+                };
+                let response = ui.add(egui::Button::selectable(current, atoms));
                 crate::theme::decorate(ui, &response, current);
                 if response.clicked() {
                     self.set_workspace(i);
@@ -346,6 +355,10 @@ impl RibbonState {
                 }
                 ui.label(RichText::new(w.description).small().color(T.text_dim));
             }
+        });
+        // The painted text is not in the accessibility data.
+        menu.response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), ws.name)
         });
         crate::theme::decorate(ui, &menu.response, false);
     }
@@ -582,27 +595,7 @@ impl RibbonState {
         let mapped = texture.is_some();
         let button = if let Some(texture) = texture {
             let atom = if labels {
-                let name = ui.painter().layout_no_wrap(
-                    cmd.label.to_owned(),
-                    egui::FontId::proportional(13.0),
-                    egui::Color32::PLACEHOLDER,
-                );
-                let size = egui::vec2(name.size().x.max(icons::SIZE), icons::SIZE + name.size().y);
-                let tint = tint.or(ui.visuals().override_text_color);
-                egui::Atom::paint(size, move |ui, args| {
-                    let color = tint.unwrap_or(args.fallback_text_color);
-                    let top = args.rect.center_top();
-                    let image = egui::Rect::from_min_size(
-                        top - egui::vec2(icons::SIZE / 2.0, 0.0),
-                        egui::Vec2::splat(icons::SIZE),
-                    );
-                    icons::paint(ui.painter(), image, &texture, color);
-                    ui.painter().galley(
-                        top + egui::vec2(-name.size().x / 2.0, icons::SIZE),
-                        name.clone(),
-                        color,
-                    );
-                })
+                stacked(ui, texture, cmd.label, tint)
             } else {
                 icons::atom(ui, texture, tint)
             };
@@ -725,6 +718,40 @@ impl RibbonState {
     }
 }
 
+fn workspace_texture(ui: &egui::Ui, ws: &Workspace) -> Option<egui::TextureHandle> {
+    icons::Role::for_workspace(ws.name)?.texture(ui.ctx())
+}
+
+/// An icon with its text below, as wide as the text.
+fn stacked(
+    ui: &egui::Ui,
+    texture: egui::TextureHandle,
+    text: &str,
+    tint: Option<egui::Color32>,
+) -> egui::Atom<'static> {
+    let name = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(13.0),
+        egui::Color32::PLACEHOLDER,
+    );
+    let size = egui::vec2(name.size().x.max(icons::SIZE), icons::SIZE + name.size().y);
+    let tint = tint.or(ui.visuals().override_text_color);
+    egui::Atom::paint(size, move |ui, args| {
+        let color = tint.unwrap_or(args.fallback_text_color);
+        let top = args.rect.center_top();
+        let image = egui::Rect::from_min_size(
+            top - egui::vec2(icons::SIZE / 2.0, 0.0),
+            egui::Vec2::splat(icons::SIZE),
+        );
+        icons::paint(ui.painter(), image, &texture, color);
+        ui.painter().galley(
+            top + egui::vec2(-name.size().x / 2.0, icons::SIZE),
+            name.clone(),
+            color,
+        );
+    })
+}
+
 fn command_row(ui: &egui::Ui, cmd: &Command, tint: Option<egui::Color32>) -> egui::Button<'static> {
     let label = |text| {
         let text = RichText::new(text);
@@ -811,6 +838,32 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_the_exporting_workspace_has_a_drawn_icon() {
+        for (i, ws) in CATALOGUE.iter().enumerate() {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::theme::fonts(&[]));
+            let mut ribbon = RibbonState::default();
+            ribbon.set_workspace(i);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| ribbon.workspace_button(ui));
+            out.textures_delta.clear();
+            let glyph = out.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(ws.icon)),
+            );
+            let image = icons::Role::for_workspace(ws.name)
+                .and_then(|role| role.texture(&ctx))
+                .is_some_and(|t| {
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Mesh(m) if m.texture_id == t.id()))
+                });
+            assert_eq!(
+                (glyph, image),
+                (ws.name != "Exporting", ws.name == "Exporting")
+            );
+        }
+    }
 
     fn texture_rect(output: &egui::FullOutput, id: egui::TextureId) -> egui::Rect {
         let meshes: Vec<_> = output

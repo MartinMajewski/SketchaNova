@@ -179,7 +179,7 @@ pub struct Projection {
 }
 
 /// The geometry of one layer. All lists are in drawing order.
-/// shortcut: linear search by id, add an id index when a page holds more than 100 000 elements.
+/// shortcut: linear search by id for elements, add an id index when a page holds more than 100 000 elements.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sketch {
     pub points: Vec<SketchPoint>,
@@ -197,8 +197,13 @@ fn finite(p: Point) -> Result<(), SketchError> {
 }
 
 impl Sketch {
+    /// Points are added with increasing ids, so the binary search finds them. The linear search
+    /// is for a file with a different sequence.
     pub fn point(&self, id: Id) -> Option<&SketchPoint> {
-        self.points.iter().find(|p| p.id == id)
+        match self.points.binary_search_by_key(&id, |p| p.id) {
+            Ok(i) => self.points.get(i),
+            Err(_) => self.points.iter().find(|p| p.id == id),
+        }
     }
 
     pub fn element(&self, id: Id) -> Option<&Element> {
@@ -737,6 +742,25 @@ impl Sketch {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn point_finds_each_id_in_any_sequence() {
+        let point = |id| SketchPoint {
+            id: Id(id),
+            pos: Point::new(id as f64, 0.0),
+            link: None,
+        };
+        for ids in [vec![1, 4, 7, 9], vec![9, 1, 7, 4], vec![4, 9, 1, 7]] {
+            let sketch = Sketch {
+                points: ids.iter().copied().map(point).collect(),
+                ..Sketch::default()
+            };
+            for id in ids {
+                assert_eq!(sketch.point(Id(id)), Some(&point(id)));
+            }
+            assert_eq!(sketch.point(Id(5)), None);
+        }
+    }
 
     #[test]
     fn add_line_publishes_all_three_records_or_none() {

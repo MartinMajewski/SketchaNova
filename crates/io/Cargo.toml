@@ -1,6 +1,6 @@
 [package]
 name = "sketchcraft-io"
-description = "L3: project file, format versions and clipboard text."
+description = "L3: project file, format versions, clipboard text and SVG export."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 sketchcraft-doc.workspace = true
+sketchcraft-geom.workspace = true
 sketchcraft-sketch.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -16,4 +17,4 @@ serde_json.workspace = true
 workspace = true
 
 [dev-dependencies]
-sketchcraft-geom.workspace = true
+resvg = { version = "0.50", default-features = false }

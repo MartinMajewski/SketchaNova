@@ -1,7 +1,9 @@
-//! L3: the project file, its format versions and migration steps, and the clipboard text
-//! (`specs/004-datamodel-and-file-operations/contracts/project-file.md`).
+//! L3: the project file, its format versions and migration steps, the clipboard text
+//! (`specs/004-datamodel-and-file-operations/contracts/project-file.md`) and the SVG export
+//! (`specs/016-svg-export/contracts/svg-file.md`).
 mod clipboard;
 mod migrate;
+pub mod svg;
 
 pub use clipboard::{GEOMETRY_VERSION, geometry_from_text, geometry_to_text};
 pub use migrate::{FORMAT_VERSION, MIGRATIONS, Step, migrate};
@@ -119,10 +121,13 @@ pub fn open(path: &Path) -> Result<Opened, FileError> {
     from_json(&std::fs::read_to_string(path)?)
 }
 
-/// Saves atomically: writes a temporary file in the same folder, then renames it over `path`.
-/// If a step fails, the old file stays as it was (research D10, FR-046).
 pub fn save(path: &Path, project: &Project) -> Result<(), FileError> {
-    let text = to_json(project)?;
+    write_atomic(path, &to_json(project)?)
+}
+
+/// Writes a temporary file in the same folder, then renames it over `path`.
+/// If a step fails, the old file stays as it was (research D10, FR-046).
+fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);

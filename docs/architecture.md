@@ -7,7 +7,7 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 | L0 | `crates/geom` (`sketchcraft-geom`) | `Point`, `Rect`, display `Unit`s; distances. No deps. |
 | L1 | `crates/sketch` (`sketchcraft-sketch`) | `Sketch`: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. **The constraint solver goes here.** |
 | L2 | `crates/doc` (`sketchcraft-doc`) | `Project` → `Page` → layer tree (`Layer`, `Group`); projections between the sketches of a page; `Project::validate`; sample content. |
-| L3 | `crates/io` (`sketchcraft-io`) | The project file (JSON, format version, migration steps, atomic save) and the clipboard text. Later: SVG / DXF / DWG / PDF export and import. |
+| L3 | `crates/io` (`sketchcraft-io`) | The project file (JSON, format version, migration steps, atomic save) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
 | L4 | *(planned)* `crates/engine` | Commands, undo/redo, session ("everything is a command", as in SolidCraft). |
 | L5 | `crates/ui-egui` (`sketchcraft-ui-egui`) | The egui front end. |
 | app | `apps/sketchcraft` | `main.rs`: window + `SketchApp`. |
@@ -62,6 +62,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - The embedded Oxanium Regular face supplies UI text and numeric values. Oxanium SemiBold supplies titles and emphasis. Local Arial and bundled fonts supply missing glyphs.
 - `ribbon.rs` includes each class mark in the category button width. See the [interface contract](../specs/014-element-class-colours/contracts/interface.md).
 - `scene_tree_icons.rs`: SVG icons rasterized to textures. The sources are the Phosphor files in `assets/icons/phosphor/` and the own file `assets/icons/scene-tree/arc.svg`.
+- `export.rs`: the SVG export panel, its options and the worker thread that writes the file (spec 016). `SketchApp.export` holds its state. The panel shows while SVG is the active ribbon tool.
 - `hand_cursor.rs`: the hand cursors (`Grab`, `Grabbing`, `PointingHand`) are painted from Phosphor icons in the pointer colours of the system. On macOS, the pointer colours come from the `defaults` tool.
 - State: `SketchApp { tabs: Vec<Tab>, active, ribbon, ribbon_height, about_open, modal, quit_confirmed, layer_tool }`.
 - Each `Tab` has its `Project`, the `saved` copy (a different project shows "●"), the file `path`, `upgraded_from`, the current page, the selection, the active layer of each page and the `View` (camera, grid and snap settings).

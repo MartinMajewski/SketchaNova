@@ -4,6 +4,7 @@ mod canvas;
 mod cards;
 mod catalogue;
 mod control;
+mod export;
 mod hand_cursor;
 mod insert_tool;
 mod layers;
@@ -280,13 +281,17 @@ fn canonical(path: PathBuf) -> PathBuf {
     std::fs::canonicalize(&path).unwrap_or(path)
 }
 
-/// Adds the extension `.sketchcraft` if the file window did not add it.
-fn with_extension(path: PathBuf) -> PathBuf {
-    if path.extension().is_some_and(|e| e == "sketchcraft") {
+/// Adds the extension `ext` if the file window did not add it.
+fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    {
         path
     } else {
         let mut s = path.into_os_string();
-        s.push(".sketchcraft");
+        s.push(".");
+        s.push(ext);
         PathBuf::from(s)
     }
 }
@@ -362,6 +367,8 @@ pub struct SketchApp {
     /// The active layer tool and the index of its tab.
     layer_tool: Option<(usize, LayerTool)>,
     line_tool: Option<LineTool>,
+    /// The SVG export: its options and the export in progress (spec 016).
+    export: export::SvgExport,
 }
 
 impl SketchApp {
@@ -405,6 +412,7 @@ impl SketchApp {
             quit_confirmed: false,
             layer_tool: None,
             line_tool: None,
+            export: export::SvgExport::default(),
         }
     }
 
@@ -688,7 +696,7 @@ impl SketchApp {
                 .set_file_name(format!("{}.sketchcraft", tab.project.name))
                 .save_file()
             {
-                Some(p) => with_extension(p),
+                Some(p) => with_extension(p, "sketchcraft"),
                 None => return Ok(false),
             },
         };
@@ -717,6 +725,18 @@ impl SketchApp {
                 self.modal = Some(Modal::Error(e.to_string()));
                 false
             }
+        }
+    }
+
+    /// Takes the result of an export. An error waits until no other window is open.
+    fn poll_export(&mut self, ctx: &egui::Context) {
+        if self.modal.is_none()
+            && let Some(e) = self.export.poll(ctx)
+        {
+            self.modal = Some(Modal::Error(e.to_string()));
+        }
+        if self.ribbon.tool != Some(export::SVG) {
+            self.export.done = None;
         }
     }
 
@@ -774,6 +794,7 @@ impl eframe::App for SketchApp {
             self.ribbon.stop_tool();
         }
         self.sync_layer_tool();
+        self.poll_export(&ctx);
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !menu_open && !typing && self.ribbon.tool.is_none() {
             self.clipboard(&ctx);
@@ -904,13 +925,24 @@ impl eframe::App for SketchApp {
             _ => None,
         };
         let properties = card(&ctx, "properties", c.properties, false, |ui| {
-            ask = properties::show(ui, tab, analyse, tool);
+            ask = if self.ribbon.tool == Some(export::SVG) {
+                properties::export(ui, tab, &mut self.export)
+            } else {
+                properties::show(ui, tab, analyse, tool)
+            };
         });
         if ask == properties::Ask::RemoveProjection || (delete && self.layer_tool.is_none()) {
             self.modal = remove_request(tab, index).or(self.modal.take());
         }
         if ask == properties::Ask::StopTool {
             self.ribbon.stop_tool();
+        }
+        if ask == properties::Ask::ExportSvg
+            && let Some(page) = tab.project.pages.get(tab.page)
+            && let Some(path) = export::ask_path(&tab.project, page)
+            && let Err(e) = self.export.start(page.clone(), path, &ctx)
+        {
+            self.modal = Some(Modal::Error(e.to_string()));
         }
         if (finish || ask == properties::Ask::Project)
             && let Some((_, LayerTool::Project(t))) = &self.layer_tool
@@ -1693,6 +1725,58 @@ mod tests {
     }
 
     #[test]
+    fn svg_shows_the_export_panel_until_the_tool_stops() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let texts = |out: &egui::FullOutput| -> Vec<(String, egui::Pos2)> {
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        t.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect()
+        };
+        let find = |out: &egui::FullOutput, text: &str| {
+            texts(out).into_iter().find(|t| t.0 == text).map(|t| t.1)
+        };
+        let open = |app: &mut SketchApp| {
+            app.ribbon.set_workspace(1);
+            app.ribbon.start_command(export::SVG);
+            frame_events(app, &ctx, vec![]);
+            frame_events(app, &ctx, vec![])
+        };
+        let before = app.tabs[0].project.clone();
+
+        let out = open(&mut app);
+        assert!(find(&out, "Export…").is_some());
+        let cancel = find(&out, "Cancel").unwrap();
+        frame_events(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(cancel), click(cancel, true)],
+        );
+        frame_events(&mut app, &ctx, vec![click(cancel, false)]);
+        assert_eq!(app.ribbon.tool, None);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(find(&out, "Export…"), None);
+
+        open(&mut app);
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        assert_eq!(app.ribbon.tool, None);
+
+        open(&mut app);
+        app.ribbon.set_workspace(0);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(find(&out, "Export…"), None);
+        assert_eq!(app.tabs[0].project, before);
+        assert!(!app.tabs[0].changed());
+    }
+
+    #[test]
     fn selection_and_deselection_keep_the_standard_pointer() {
         for snap in [false, true] {
             let ctx = egui::Context::default();
@@ -2276,9 +2360,11 @@ mod tests {
     #[test]
     fn save_path_gets_the_extension_once() {
         let p = |s: &str| PathBuf::from(s);
-        assert_eq!(with_extension(p("/a/b")), p("/a/b.sketchcraft"));
-        assert_eq!(with_extension(p("/a/b.sketchcraft")), p("/a/b.sketchcraft"));
-        assert_eq!(with_extension(p("/a/b.v2")), p("/a/b.v2.sketchcraft"));
+        let project = |s: &str| with_extension(p(s), "sketchcraft");
+        assert_eq!(project("/a/b"), p("/a/b.sketchcraft"));
+        assert_eq!(project("/a/b.sketchcraft"), p("/a/b.sketchcraft"));
+        assert_eq!(project("/a/b.v2"), p("/a/b.v2.sketchcraft"));
+        assert_eq!(with_extension(p("/a/b.SVG"), "svg"), p("/a/b.SVG"));
     }
 
     #[test]
