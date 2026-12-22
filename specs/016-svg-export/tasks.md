@@ -6,8 +6,8 @@
 
 ## Phase 1: Base
 
-- [ ] T001 [P] `Sketch::point` uses a binary search with a linear fallback, with a test, in `crates/sketch/src/model.rs` (R5)
-- [ ] T002 [P] `Entity::bounds` gives the exact bounds of an arc, with a test, in `crates/sketch/src/entity.rs` (R4)
+- [x] T001 [P] `Sketch::point` uses a binary search with a linear fallback, with a test, in `crates/sketch/src/model.rs` (R5)
+- [x] T002 [P] `Entity::bounds` gives the exact bounds of an arc, with a test, in `crates/sketch/src/entity.rs` (R4)
 
 ## Phase 2: Story 1, export the current page (P1)
 

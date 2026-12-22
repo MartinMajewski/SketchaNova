@@ -85,6 +85,21 @@ impl Entity {
                 min: Point::new(center.x - radius, center.y - radius),
                 max: Point::new(center.x + radius, center.y + radius),
             }),
+            // The two ends and each quadrant point inside the sweep.
+            Entity::Arc {
+                center,
+                radius,
+                start_deg,
+                sweep_deg,
+            } => {
+                let quadrants = (0..4)
+                    .map(|i| (f64::from(i) * 90.0 - start_deg).rem_euclid(360.0))
+                    .filter(|turn| *turn < sweep_deg);
+                Rect::around([0.0, sweep_deg].into_iter().chain(quadrants).map(|turn| {
+                    let t = (start_deg + turn).to_radians();
+                    Point::new(center.x + radius * t.cos(), center.y + radius * t.sin())
+                }))
+            }
             _ => Rect::around(self.polyline(72)),
         }
     }
@@ -106,6 +121,32 @@ impl Entity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arc_bounds_are_exact() {
+        let bounds = |start_deg, sweep_deg| {
+            let arc = Entity::Arc {
+                center: Point::new(1.0, 2.0),
+                radius: 100.0,
+                start_deg,
+                sweep_deg,
+            };
+            let b = arc.bounds().unwrap();
+            [b.min.x, b.min.y, b.max.x, b.max.y]
+        };
+        let d = 100.0 * 45_f64.to_radians().cos();
+        for (got, want) in [
+            (bounds(45.0, 90.0), [1.0 - d, 2.0 + d, 1.0 + d, 102.0]),
+            (bounds(-45.0, 90.0), [1.0 + d, 2.0 - d, 101.0, 2.0 + d]),
+            (bounds(0.0, 90.0), [1.0, 2.0, 101.0, 102.0]),
+            (bounds(90.0, 270.0), [-99.0, -98.0, 101.0, 102.0]),
+            (bounds(17.0, 360.0), [-99.0, -98.0, 101.0, 102.0]),
+        ] {
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() < 1e-9, "{got:?} {want:?}");
+            }
+        }
+    }
 
     #[test]
     fn picking_distance() {
