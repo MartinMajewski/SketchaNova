@@ -44,7 +44,7 @@ As a keyboard user, I want to identify the control that receives my next input.
 
 As a designer, I want to select an item anywhere in its box and identify its depth from its position.
 
-**Priority and independent test** — Open a group with two layers and several elements. Click each row near its right edge, beside the grip.
+**Priority and independent test** — Open [Flange 01](../../assets/samples/README.md). Expand Profile and Holes. Click each row near its right edge, beside the grip.
 
 1. When I click a type icon, label, blank area or padding, the entire row shows the same selection.
 2. When I click the eye, lock or disclosure button, only that control acts. A grip press does not select the row.
@@ -83,11 +83,17 @@ As a designer, I want to select an item anywhere in its box and identify its dep
 - **SC-001** — At 1× and 2×, all surfaces in FR-001 and FR-002 use the specified weights without a system installation. All test symbols remain legible.
 - **SC-002** — At 960 × 600 and 1440 × 900 points, no previously visible control becomes inaccessible. No new overlap occurs.
 - **SC-003** — Every state in FR-004 and FR-006 has one bounded glow. No inactive or disabled control retains it after a state change.
-- **SC-004** — All three story tests pass at both densities. Keyboard focus remains identifiable in monochrome. Normal text retains at least 4.5:1 contrast on normal surfaces.
+- **SC-004** — All four story tests pass at both densities. Keyboard focus remains identifiable in monochrome. Normal text retains at least 4.5:1 contrast on normal surfaces.
 - **SC-005** — Equal-length numeric samples retain their width. A visual state change leaves the saved sample and its exported drawing unchanged.
 
 - **SC-006** — At depths 0 through 3, the left offsets are 4, 8, 12 and 16 points. All right edges align. No permanent divider remains.
 - **SC-007** — At both densities, each body test selects exactly its target. Each control test produces zero extra row clicks. All five scenarios in story 4 pass.
+
+## Reference project
+
+Use [Flange 01](../../assets/samples/README.md) for the plan, previews, review and tests.
+Compare the same view with the [014 baseline](../../assets/samples/flange-01-baseline.png).
+Use a copy for edits. Use additional samples for deeper nesting and other states.
 
 ## Assumptions and dependencies
 
