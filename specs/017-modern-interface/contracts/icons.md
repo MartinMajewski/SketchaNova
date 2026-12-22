@@ -1,6 +1,6 @@
 # Contract: icons
 
-This contract is the source for the icon names in `catalogue.rs`. It has 83 commands: 43 use Phosphor Regular 2.1.1, 39 use a new drawing, and Arc keeps its drawing.
+This contract is the source for the icon names in `catalogue.rs`. It has 83 commands: 41 use Phosphor Regular 2.1.1, 41 use a new drawing, and Arc keeps its drawing.
 
 ## Rules for a drawing
 
@@ -20,7 +20,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 83 comm
 | Draw | Polyline | Phosphor `line-segments` |
 | Draw | Polygon | Phosphor `hexagon` |
 | Draw | Ellipse | Drawing: a flat ellipse |
-| Draw | Slot | Phosphor `pill` |
+| Draw | Slot | Drawing: a flat outline with two round ends |
 | Draw | Spline | Phosphor `bezier-curve` |
 | Draw | Point | Phosphor `dot-outline` |
 | Draw | Text | Phosphor `text-t` |
@@ -38,7 +38,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 83 comm
 | Modify | Chamfer | Drawing: a cut corner with a dotted corner |
 | Modify | Split | Drawing: a line with a gap and a cross line |
 | Modify | Join | Drawing: two lines that meet in a point |
-| Modify | Union | Phosphor `unite` |
+| Modify | Union | Drawing: the common outline of two circles |
 | Modify | Subtract | Phosphor `subtract` |
 | Modify | Intersect | Phosphor `intersect` |
 | Modify | Exclude | Phosphor `exclude` |
@@ -53,7 +53,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 83 comm
 | Constrain | Concentric | Drawing: two circles with one centre |
 | Constrain | Midpoint | Drawing: a line with a triangle at its middle |
 | Constrain | Fix | Phosphor `anchor` |
-| Constrain | Distance | Drawing: two points with an arrow between them |
+| Constrain | Distance | Drawing: two points above an arrow |
 | Constrain | Radius / Diameter | Drawing: a circle with a radius arrow |
 | Constrain | Angle | Phosphor `angle` |
 | Constrain | Reference Dimension | Drawing: a dimension line in brackets |
@@ -67,7 +67,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 83 comm
 | Arrange | Linear Pattern | Drawing: three squares in a row |
 | Arrange | Circular Pattern | Drawing: six circles around a point |
 | Arrange | Grid Pattern | Phosphor `grid-four` |
-| Arrange | Pattern Along Path | Drawing: three squares on a curve |
+| Arrange | Pattern Along Path | Drawing: three filled squares on a curve |
 | Arrange | Spiral Pattern | Drawing: points on a spiral |
 | Arrange | Align | Phosphor `align-left` |
 | Arrange | Distribute | Drawing: three bars with equal space |
@@ -79,7 +79,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 83 comm
 | Measure | Measure | Phosphor `ruler` |
 | Measure | Measure Angle | Drawing: an angle with a scale arc |
 | Measure | Area | Phosphor `selection` |
-| Measure | Perimeter | Drawing: a pentagon with an arrow on its edge |
+| Measure | Perimeter | Drawing: a pentagon with a start point |
 | Measure | Ruler | Phosphor `pencil-ruler` |
 | Check | Constraint Status | Phosphor `check-circle` |
 | Check | Open Paths | Drawing: a circle with a gap and two end points |

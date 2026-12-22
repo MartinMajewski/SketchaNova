@@ -1,8 +1,10 @@
-SketchCraft Scene Tree Artwork Licence
+SketchCraft Icon Artwork Licence
 SPDX identifier: LicenseRef-SketchCraft-Brand
 Copyright (c) 2026 SketchCraft contributors.
 
-This licence covers the original SVG artwork in assets/icons/scene-tree/arc.svg.
+This licence covers the original SVG artwork in these locations:
+- assets/icons/scene-tree/arc.svg
+- assets/icons/commands/ (all files)
 
 You may use, modify and redistribute the artwork, including modified versions,
 with SketchCraft and its forks.

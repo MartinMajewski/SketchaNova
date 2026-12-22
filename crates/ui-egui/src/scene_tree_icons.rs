@@ -6,7 +6,12 @@ use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui
 use resvg::{tiny_skia, usvg};
 use std::collections::BTreeMap;
 
-pub(super) const SIZE: f32 = 16.0;
+/// The side of an icon in a panel, a menu and the page strip, in points (spec 017).
+pub(super) const SIZE: f32 = 18.0;
+pub(super) const RIBBON_SIZE: f32 = 24.0;
+pub(super) const WORKSPACE_SIZE: f32 = 32.0;
+/// The side of the hit area of an icon button.
+pub(super) const TARGET: f32 = 28.0;
 const CACHE_ID: &str = "scene tree icons";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +32,12 @@ pub(super) enum Role {
     Add,
     Close,
     Grip,
+    /// The page strip, the menus and the search (spec 017).
+    Remove,
+    Fit,
+    Grid,
+    SnapGrid,
+    SnapPoints,
     /// The ribbon commands that had a colour emoji (spec 013).
     InsertFromSketch,
     Measure,
@@ -95,6 +106,11 @@ impl Role {
             Self::Add => phosphor!("plus"),
             Self::Close => phosphor!("x"),
             Self::Grip => phosphor!("dots-six-vertical"),
+            Self::Remove => phosphor!("minus"),
+            Self::Fit => phosphor!("frame-corners"),
+            Self::Grid => phosphor!("grid-four"),
+            Self::SnapGrid => phosphor!("magnet-straight"),
+            Self::SnapPoints => phosphor!("magnet"),
             Self::InsertFromSketch => phosphor!("download-simple"),
             Self::Measure => phosphor!("ruler"),
             Self::Ruler => phosphor!("pencil-ruler"),
@@ -107,11 +123,15 @@ impl Role {
     }
 
     pub(super) fn texture(self, ctx: &Context) -> Option<TextureHandle> {
-        texture(ctx, self.svg()).or_else(|| {
+        self.texture_at(ctx, SIZE)
+    }
+
+    pub(super) fn texture_at(self, ctx: &Context, size: f32) -> Option<TextureHandle> {
+        texture(ctx, self.svg(), size).or_else(|| {
             if self == Self::Geometry {
                 None
             } else {
-                texture(ctx, Self::Geometry.svg())
+                texture(ctx, Self::Geometry.svg(), size)
             }
         })
     }
@@ -125,8 +145,7 @@ impl Role {
 /// A frameless icon button. `name` is the accessible name. The caller adds the tooltip. A
 /// disabled `ui` gives a disabled button.
 pub(super) fn icon_button(ui: &mut Ui, role: Role, tint: Color32, name: &str) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(SIZE + 6.0, SIZE + 4.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(TARGET, TARGET), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     crate::theme::decorate(ui, &response, false);
     if let Some(handle) = role.texture(ui.ctx()) {
@@ -141,13 +160,26 @@ pub(super) fn icon_button(ui: &mut Ui, role: Role, tint: Color32, name: &str) ->
     response
 }
 
-pub(super) fn command_texture(ctx: &Context, command: &Command) -> Option<TextureHandle> {
-    texture(ctx, Role::for_command(command)?.svg())
+pub(super) fn command_texture(
+    ctx: &Context,
+    command: &Command,
+    size: f32,
+) -> Option<TextureHandle> {
+    texture(ctx, Role::for_command(command)?.svg(), size)
 }
 
 pub(super) fn atom(ui: &Ui, handle: TextureHandle, tint: Option<Color32>) -> egui::Atom<'static> {
+    atom_at(ui, handle, SIZE, tint)
+}
+
+pub(super) fn atom_at(
+    ui: &Ui,
+    handle: TextureHandle,
+    size: f32,
+    tint: Option<Color32>,
+) -> egui::Atom<'static> {
     let tint = tint.or(ui.visuals().override_text_color);
-    egui::Atom::paint(vec2(SIZE, SIZE), move |ui, args| {
+    egui::Atom::paint(vec2(size, size), move |ui, args| {
         paint(
             ui.painter(),
             args.rect,
@@ -159,8 +191,10 @@ pub(super) fn atom(ui: &Ui, handle: TextureHandle, tint: Option<Color32>) -> egu
 
 #[derive(Clone, Default)]
 struct IconCache {
-    pixel_size: u32,
-    handles: BTreeMap<&'static str, Option<TextureHandle>>,
+    /// The bits of the density of the textures.
+    density: u32,
+    /// The key is the SVG and its side in pixels.
+    handles: BTreeMap<(&'static str, u32), Option<TextureHandle>>,
 }
 
 pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
@@ -177,16 +211,17 @@ pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
     ))
 }
 
-fn texture(ctx: &Context, svg: &'static str) -> Option<TextureHandle> {
-    let pixels = (SIZE * ctx.pixels_per_point()).round().max(1.0) as u32;
+fn texture(ctx: &Context, svg: &'static str, size: f32) -> Option<TextureHandle> {
+    let density = ctx.pixels_per_point().to_bits();
+    let pixels = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
     let id = egui::Id::unique(CACHE_ID);
     let entry = ctx.data_mut(|data| {
         let cache = data.get_temp_mut_or_default::<IconCache>(id);
-        if cache.pixel_size != pixels {
-            cache.pixel_size = pixels;
+        if cache.density != density {
+            cache.density = density;
             cache.handles.clear();
         }
-        cache.handles.get(svg).cloned()
+        cache.handles.get(&(svg, pixels)).cloned()
     });
     if let Some(handle) = entry {
         return handle;
@@ -197,7 +232,7 @@ fn texture(ctx: &Context, svg: &'static str) -> Option<TextureHandle> {
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<IconCache>(id)
             .handles
-            .insert(svg, handle.clone());
+            .insert((svg, pixels), handle.clone());
     });
     handle
 }
@@ -205,7 +240,7 @@ fn texture(ctx: &Context, svg: &'static str) -> Option<TextureHandle> {
 pub(super) fn paint(painter: &egui::Painter, rect: Rect, handle: &TextureHandle, tint: Color32) {
     let rect = Rect::from_min_size(
         rect.min.round_to_pixels(painter.ctx().pixels_per_point()),
-        vec2(SIZE, SIZE),
+        rect.size(),
     );
     painter.image(
         handle.id(),
@@ -262,7 +297,7 @@ mod tests {
             for (_, _, command) in workspace.commands() {
                 if command.icon.chars().any(is_colour_emoji) {
                     assert!(
-                        command_texture(&Context::default(), command).is_some(),
+                        command_texture(&Context::default(), command, SIZE).is_some(),
                         "{} has a colour emoji and no icon",
                         command.label
                     );
@@ -367,7 +402,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 29);
+        assert_eq!(svgs.len(), 67);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();
@@ -407,7 +442,7 @@ mod tests {
                 .native_pixels_per_point = Some(density);
             let mut output = ctx.run_ui(input, |ui| {
                 let command = crate::catalogue::CATALOGUE[0].find("Line").unwrap();
-                let handle = command_texture(&ctx, command).unwrap();
+                let handle = command_texture(&ctx, command, SIZE).unwrap();
                 assert_eq!(handle.id(), Role::Line.texture(&ctx).unwrap().id());
                 assert_eq!(handle.size(), [(SIZE * density) as usize; 2]);
                 ids.push(handle.id());
@@ -439,5 +474,12 @@ mod tests {
                 .unwrap();
             assert_eq!(cache.handles.len(), 1);
         });
+        // Two sizes in one frame stay in the cache together (spec 017, R3).
+        let ribbon = Role::Line.texture_at(&ctx, RIBBON_SIZE).unwrap();
+        assert_ne!(ribbon.id(), Role::Line.texture(&ctx).unwrap().id());
+        assert_eq!(
+            Role::Line.texture_at(&ctx, RIBBON_SIZE).unwrap().id(),
+            ribbon.id()
+        );
     }
 }

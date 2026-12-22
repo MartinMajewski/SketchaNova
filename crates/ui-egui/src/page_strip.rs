@@ -1,4 +1,5 @@
 //! Bottom strip: pages, zoom, grid and snap settings, cursor position.
+use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, delete_page_lock, lock_reason, theme::DARK as T};
 use egui::{DragValue, RichText};
 use sketchcraft_geom::{Point, Unit};
@@ -15,6 +16,8 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
     let mut delete = None;
     let delete_lock = delete_page_lock(tab.project.pages.len(), tool);
     ui.horizontal_centered(|ui| {
+        // The row height is known before the first small label.
+        ui.set_min_height(ui.spacing().interact_size.y);
         ui.label(RichText::new("Pages").small().color(T.text_dim));
         let mut show = None;
         for (i, page) in tab.project.pages.iter().enumerate() {
@@ -46,10 +49,12 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
         }
         let lock = lock_reason(tool, false, Guarded::PageChange);
         let add = ui
-            .add_enabled(lock.is_none(), egui::Button::new("+").small())
+            .add_enabled_ui(lock.is_none(), |ui| {
+                icon_button(ui, Role::Add, T.text, "Add page")
+            })
+            .inner
             .on_hover_text("Add page")
             .on_disabled_hover_text(lock.unwrap_or_default());
-        crate::theme::decorate(ui, &add, false);
         if add.clicked() {
             let i = tab.project.add_page();
             tab.show_page(i);
@@ -57,8 +62,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
         ui.separator();
 
         let view = &mut tab.view;
-        let zoom_out = ui.small_button("−").on_hover_text("Zoom out");
-        crate::theme::decorate(ui, &zoom_out, false);
+        let zoom_out = icon_button(ui, Role::Remove, T.text, "Zoom out").on_hover_text("Zoom out");
         if zoom_out.clicked() {
             view.zoom /= 1.25;
         }
@@ -72,25 +76,22 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
         if zoom.changed() {
             view.zoom = percent / 100.0 * POINTS_PER_MM_100;
         }
-        let zoom_in = ui.small_button("+").on_hover_text("Zoom in");
-        crate::theme::decorate(ui, &zoom_in, false);
+        let zoom_in = icon_button(ui, Role::Add, T.text, "Zoom in").on_hover_text("Zoom in");
         if zoom_in.clicked() {
             view.zoom *= 1.25;
         }
-        let fit = ui.small_button("Fit").on_hover_text("Fit page");
-        crate::theme::decorate(ui, &fit, false);
+        let fit = icon_button(ui, Role::Fit, T.text, "Fit page").on_hover_text("Fit page");
         if fit.clicked() {
             view.fit_pending = true;
         }
-        let reset = ui.small_button("100 %");
+        let reset = ui.button("100 %");
         crate::theme::decorate(ui, &reset, false);
         if reset.clicked() {
             view.zoom = POINTS_PER_MM_100;
         }
         ui.separator();
 
-        let grid = ui.toggle_value(&mut view.show_grid, "Grid");
-        crate::theme::decorate(ui, &grid, view.show_grid);
+        toggle(ui, &mut view.show_grid, Role::Grid, "Grid");
         let step_combo = egui::ComboBox::from_id_salt("grid_step")
             .width(80.0)
             .selected_text(format!(
@@ -113,12 +114,9 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
                 }
             });
         crate::theme::decorate(ui, &step_combo.response, false);
-        let snap_grid = ui.toggle_value(&mut view.snap_grid, "Snap grid");
-        crate::theme::decorate(ui, &snap_grid, view.snap_grid);
-        let snap_points = ui
-            .toggle_value(&mut view.snap_points, "Snap points")
+        toggle(ui, &mut view.snap_grid, Role::SnapGrid, "Snap grid");
+        toggle(ui, &mut view.snap_points, Role::SnapPoints, "Snap points")
             .on_hover_text("Placeholder: snapping to geometry");
-        crate::theme::decorate(ui, &snap_points, view.snap_points);
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let text = coordinates(view.cursor_mm, unit);
@@ -126,6 +124,17 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
         });
     });
     delete
+}
+
+/// A setting with an icon and a label that is on or off.
+fn toggle(ui: &mut egui::Ui, on: &mut bool, role: Role, label: &str) -> egui::Response {
+    let mut atoms = egui::Atoms::new(label);
+    if let Some(icon) = role.atom(ui, None) {
+        atoms.push_left(icon);
+    }
+    let response = ui.toggle_value(on, atoms);
+    crate::theme::decorate(ui, &response, *on);
+    response
 }
 
 fn coordinates(position: Option<Point>, unit: Unit) -> String {

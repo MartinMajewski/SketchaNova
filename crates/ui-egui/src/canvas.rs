@@ -337,7 +337,7 @@ impl CursorDisplay {
             self.painter
                 .line_segment([centre - arm, centre + arm], stroke);
         }
-        let texture = icons::command_texture(self.painter.ctx(), command);
+        let texture = icons::command_texture(self.painter.ctx(), command, icons::SIZE);
         let galley = texture.is_none().then(|| {
             self.painter
                 .layout_no_wrap(command.icon.to_owned(), FontId::proportional(14.0), T.text)

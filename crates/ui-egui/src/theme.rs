@@ -91,7 +91,7 @@ pub const DARK: Tokens = Tokens {
     constraint: Color32::from_rgb(193, 99, 88),
     card: Color32::from_rgb(21, 24, 28),
     card_shadow: Color32::from_rgba_premultiplied(0, 0, 0, 140),
-    card_gap: 8.0,
+    card_gap: 12.0,
     card_radius: 14,
     contextual: Color32::from_rgb(255, 180, 61),
     projected: Color32::from_rgb(142, 98, 214),
@@ -260,8 +260,22 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
     v.widgets.active.weak_bg_fill = t.accent_soft;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        s.spacing.button_padding = egui::vec2(6.0, 3.0);
+        // The sizes of spec 017. The smallest corporate text size is 11 points.
+        for (style, size) in [
+            (egui::TextStyle::Small, 11.0),
+            (egui::TextStyle::Body, 13.0),
+            (egui::TextStyle::Button, 13.0),
+            (egui::TextStyle::Monospace, 13.0),
+        ] {
+            if let Some(font) = s.text_styles.get_mut(&style) {
+                font.size = size;
+            }
+        }
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(10.0, 4.0);
+        s.spacing.interact_size = egui::vec2(40.0, 30.0);
+        // The scroll bar does not cover the controls.
+        s.spacing.scroll.floating_allocated_width = s.spacing.scroll.bar_width;
     });
 }
 
@@ -337,7 +351,7 @@ mod tests {
         assert_eq!(t.axis, rgb(170, 182, 198));
         assert_eq!(t.constraint, rgb(193, 99, 88));
         assert_eq!(t.projected, rgb(142, 98, 214));
-        assert_eq!(t.card_gap, 8.0);
+        assert_eq!(t.card_gap, 12.0);
     }
 
     /// The looks of canvas geometry differ from each other (FR-017, SC-005).

@@ -10,10 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 const THIN_BORDER: f32 = 1.0;
 const DEPTH_STEP: f32 = 4.0;
 const DEPTH_X_STEP: f32 = 24.0;
-const GRAB_WIDTH: f32 = 18.0;
+const GRAB_WIDTH: f32 = 22.0;
 const DRAG_START_DISTANCE: f32 = 6.0;
-const BOX_PAD_X: f32 = 4.0;
-const BOX_PAD_Y: f32 = 3.0;
+const BOX_PAD_X: f32 = 6.0;
+const BOX_PAD_Y: f32 = 1.0;
+/// The count pill is smaller than the other hit areas (spec 017, FR-009).
+const PILL_HEIGHT: f32 = 22.0;
 const PREVIEW_BAR_HALF: f32 = 1.5;
 const LOCKED_SKETCH_TIP: &str = "The layer is locked. Unlock it first.";
 
@@ -115,13 +117,15 @@ fn disclosure_pill(
         "Show contents"
     };
     ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
+        ui.spacing_mut().interact_size.y = PILL_HEIGHT;
         ui.spacing_mut().icon_spacing = 1.0;
         let response = ui.add(
             button
                 .frame(true)
                 .fill(T.panel_raised)
-                .stroke(egui::Stroke::new(THIN_BORDER, T.border)),
+                .stroke(egui::Stroke::new(THIN_BORDER, T.border_control))
+                .min_size(egui::Vec2::splat(PILL_HEIGHT)),
         );
         reserved.push(response.rect);
         crate::theme::decorate(ui, &response, false);
@@ -322,7 +326,10 @@ fn row_box(
         T.text_dim
     };
     if let Some(handle) = Role::Grip.texture(ui.ctx()) {
-        let rect = egui::Rect::from_center_size(grab_rect.center(), egui::Vec2::splat(16.0));
+        let rect = egui::Rect::from_center_size(
+            grab_rect.center(),
+            egui::Vec2::splat(crate::scene_tree_icons::SIZE),
+        );
         crate::scene_tree_icons::paint(ui.painter(), rect, &handle, grip_color);
     }
 
@@ -534,7 +541,12 @@ fn layer_ui(
             } else if rows.source == Some(layer.id) {
                 Some(T.candidate)
             } else if rows.active == Some(layer.id) {
-                Some(T.accent)
+                // The accent has a contrast of only 3.6:1 on the selection fill.
+                Some(if rows.selected_layers.contains(&layer.id) {
+                    T.selection_edge
+                } else {
+                    T.accent
+                })
             } else {
                 None
             };
@@ -1193,6 +1205,7 @@ pub fn show(
                 .push(LayerNode::Layer(Layer::new(&mut project.ids, name)));
         }
     });
+    ui.separator();
     // The source of a selected projected element (FR-067).
     let source = match selection[..] {
         [r] => page.element(r).and_then(|(l, e)| {
@@ -1773,6 +1786,7 @@ mod tests {
     fn layer_labels_select_and_retarget_the_context_menu() {
         let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
+        panel.refresh();
         let outline = panel.layer("Outline");
         let holes = panel.layer("Holes");
         let construction = panel.layer("Construction");
@@ -1786,7 +1800,7 @@ mod tests {
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline, holes]));
         assert_eq!(panel.tab.active_layer(), Some(outline));
-        assert_eq!(panel.icon_tint("Outline"), T.accent);
+        assert_eq!(panel.icon_tint("Outline"), T.selection_edge);
         assert_eq!(panel.tab.selection, geometry);
         for name in ["Outline", "Holes"] {
             let pos = panel.pos(name);
@@ -2299,7 +2313,7 @@ mod tests {
         let circle = Role::Circle.texture(&panel.ctx).unwrap();
         assert_eq!(panel.image("Hole A").texture_id, circle.id());
         panel.press(panel.icon_pos("Hole A"));
-        assert_eq!(panel.icon_tint("Holes"), T.accent);
+        assert_eq!(panel.icon_tint("Holes"), T.selection_edge);
         let foreground = panel.labels("Hole A").next().unwrap().galley.job.sections[0]
             .format
             .color;
@@ -3331,6 +3345,7 @@ mod tests {
     fn selection_look_shows_inside_a_highlighted_box() {
         let mut panel = Panel::new(sketchcraft_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
+        panel.refresh();
         let outline = panel.layer("Outline");
         panel.press(panel.icon_pos("Outline"));
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
@@ -3356,7 +3371,7 @@ mod tests {
                 matches!(&entry.shape, egui::Shape::Rect(rect)
                     if rect.rect.contains(pos) && rect.fill == T.accent_soft)
             }));
-            assert_eq!(panel.icon_tint("Outline"), T.accent);
+            assert_eq!(panel.icon_tint("Outline"), T.selection_edge);
         }
     }
 

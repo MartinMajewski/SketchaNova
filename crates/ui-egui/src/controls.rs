@@ -98,6 +98,14 @@ pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
     response
 }
 
+/// A text field of one line.
+pub(crate) fn text(ui: &mut Ui, value: &mut String) -> Response {
+    let field = egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER);
+    let response = ui.add(field);
+    decorate(ui, &response, false);
+    response
+}
+
 /// Exclusive values in one frame, so that they look like one setting (FR-006). The tooltip
 /// shows on each value.
 pub(crate) fn value_group<V: PartialEq + Copy>(

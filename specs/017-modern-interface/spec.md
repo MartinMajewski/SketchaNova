@@ -148,7 +148,7 @@ A maker with a large or dense screen makes the complete interface larger or smal
 
 **Size and space (Story 2)**
 
-- **FR-009**: Each hit area must measure 28 × 28 points or more. Two controls have an exception: the count pill (22 points high) and the row grip (22 points wide).
+- **FR-009**: Each hit area must measure 28 × 28 points or more. Three controls have an exception: the count pill (22 points high), the row grip (22 points wide) and the scroll bar (10 points wide, the wheel has the same function).
 - **FR-010**: The sizes and distances must agree with the size table.
 - **FR-011**: The window must stay usable at 960 × 600 points. If the ribbon does not have space for all labels, it must hide them from the right, one category at a time. Only then does it change categories into single buttons. This changes specification 002, FR-011.
 - **FR-012**: Each level of the layer tree must keep the indentation of 4 points (specification 015, FR-013).

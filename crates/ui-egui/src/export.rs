@@ -53,7 +53,7 @@ fn options(ui: &mut egui::Ui, o: &mut SvgOptions, unit: Unit) {
     heading(ui, "Output");
     Grid::new("svg_output")
         .num_columns(2)
-        .spacing([8.0, 6.0])
+        .spacing([12.0, 8.0])
         .show(ui, |ui| {
             let areas = [(Area::Page, "Page"), (Area::Drawing, "Drawing")];
             choice(ui, "Area", &mut o.area, areas, AREA);
@@ -166,7 +166,7 @@ impl SvgExport {
         heading(ui, "SVG export");
         ui.label(RichText::new("Export the current page as an SVG file.").color(T.text_dim));
         options(ui, &mut self.options, unit);
-        ui.add_space(8.0);
+        ui.add_space(16.0);
         let why = self.blocked(page);
         let mut ask = Ask::Nothing;
         ui.horizontal(|ui| {

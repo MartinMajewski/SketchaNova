@@ -1,6 +1,6 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
-use crate::controls::{checkbox, main_button, number};
+use crate::controls::{checkbox, main_button, number, text};
 use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
@@ -227,11 +227,10 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
     heading(ui, "Page");
     Grid::new("page_props")
         .num_columns(2)
-        .spacing([8.0, 6.0])
+        .spacing([12.0, 8.0])
         .show(ui, |ui| {
             row(ui, "Name", |ui| {
-                let name = ui.text_edit_singleline(&mut page.name);
-                crate::theme::decorate(ui, &name, false);
+                text(ui, &mut page.name);
             });
             row(ui, "Width", |ui| {
                 length(ui, &mut page.width_mm, *unit);
@@ -243,7 +242,7 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
     heading(ui, "Project");
     Grid::new("project_props")
         .num_columns(2)
-        .spacing([8.0, 6.0])
+        .spacing([12.0, 8.0])
         .show(ui, |ui| {
             row(ui, "Units", |ui| {
                 let units = egui::ComboBox::from_id_salt("units")
@@ -303,12 +302,11 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
         }
         Grid::new("item_props")
             .num_columns(2)
-            .spacing([8.0, 6.0])
+            .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 if let Some(el) = sketch.element_mut(e.id) {
                     row(ui, "Name", |ui| {
-                        let name = ui.text_edit_singleline(&mut el.name);
-                        crate::theme::decorate(ui, &name, false);
+                        text(ui, &mut el.name);
                     });
                 }
             });
@@ -316,7 +314,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
         heading(ui, "Geometry");
         Grid::new("geometry")
             .num_columns(2)
-            .spacing([8.0, 6.0])
+            .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 let points: Vec<(&str, _)> = match e.shape {
                     Shape::Point { p } => vec![("Position", p)],
@@ -389,7 +387,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
             let style = &mut el.style;
             Grid::new("style")
                 .num_columns(2)
-                .spacing([8.0, 6.0])
+                .spacing([12.0, 8.0])
                 .show(ui, |ui| {
                     row(ui, "Stroke", |ui| {
                         let color = ui.color_edit_button_srgba_unmultiplied(&mut style.stroke);
@@ -433,11 +431,11 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
             .filter(|r| !own.contains(r))
             .map(|&r| sketch.ref_name(r))
             .collect();
-        let mut text = format!("●  {}", c.kind.label());
+        let mut line = format!("●  {}", c.kind.label());
         if !others.is_empty() {
-            text = format!("{text} — {}", others.join(", "));
+            line = format!("{line} — {}", others.join(", "));
         }
-        ui.label(RichText::new(text).color(T.constraint));
+        ui.label(RichText::new(line).color(T.constraint));
     }
     ui.add_space(6.0);
     ui.label(

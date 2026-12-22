@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: LicenseRef-SketchCraft-Brand -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M48 216V136L136 48H216"/><circle cx="48" cy="92" r="10" fill="#fff" stroke="none"/><circle cx="48" cy="48" r="10" fill="#fff" stroke="none"/><circle cx="92" cy="48" r="10" fill="#fff" stroke="none"/>
+</svg>
