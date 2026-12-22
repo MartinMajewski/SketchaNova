@@ -111,8 +111,48 @@ mod tests {
             }
         }
         assert_eq!(images, 1);
-        assert!(output.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Text(t)
-            if t.galley.text()=="TITLE" && t.galley.job.sections[0].format.font_id==crate::theme::display(12.))));
+        assert!(output.shapes.iter().any(|entry| matches!(
+            &entry.shape,
+            egui::Shape::Text(t)
+                if t.galley.text() == "TITLE"
+                    && t.galley.job.sections[0].format.font_id == crate::theme::display(12.)
+                    && t.galley.job.sections[0].format.extra_letter_spacing == 1.5
+                    && t.galley.job.sections[0].format.color == T.reference_edge
+        )));
+    }
+
+    #[test]
+    fn grip_hover_adds_no_glow() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let mut grip_pos = egui::Pos2::ZERO;
+        let mut first = ctx.run_ui(egui::RawInput::default(), |ui| {
+            side_header(ui, "Properties", |_| {});
+        });
+        first.textures_delta.clear();
+        let grip = Role::Grip.texture(&ctx).map(|handle| handle.id());
+        for shape in &first.shapes {
+            if let egui::Shape::Mesh(mesh) = &shape.shape
+                && Some(mesh.texture_id) == grip
+            {
+                grip_pos = mesh.calc_bounds().center();
+            }
+        }
+        let mut hovered = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::PointerMoved(grip_pos)],
+                ..Default::default()
+            },
+            |ui| {
+                side_header(ui, "Properties", |_| {});
+            },
+        );
+        hovered.textures_delta.clear();
+        assert!(!hovered.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Rect(r) if r.stroke.color == T.selection_edge
+        )));
     }
 
     #[test]

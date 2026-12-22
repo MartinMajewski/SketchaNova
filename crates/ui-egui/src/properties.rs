@@ -11,17 +11,29 @@ use sketchcraft_sketch::{Entity, Ref, Shape};
 /// A length field shown in the project unit, stored in millimetres.
 fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) {
     let mut v = unit.from_mm(*mm);
-    if ui
-        .add(
-            DragValue::new(&mut v)
-                .speed(0.1)
-                .max_decimals(3)
-                .suffix(format!(" {}", unit.suffix())),
-        )
-        .changed()
-    {
+    let response = ui.add(
+        DragValue::new(&mut v)
+            .speed(0.1)
+            .max_decimals(3)
+            .suffix(format!(" {}", unit.suffix())),
+    );
+    crate::theme::decorate(ui, &response, false);
+    if response.changed() {
         *mm = unit.to_mm(v);
     }
+}
+
+/// Decorates the visible checkbox square without changing the click target of `response`.
+fn checkbox(ui: &mut egui::Ui, checked: &mut bool) -> egui::Response {
+    let response = ui.checkbox(checked, "");
+    let side = ui.spacing().icon_width;
+    let mut box_response = response.clone();
+    box_response.rect = egui::Rect::from_center_size(
+        egui::pos2(response.rect.left() + side * 0.5, response.rect.center().y),
+        egui::Vec2::splat(side),
+    );
+    crate::theme::decorate(ui, &box_response, *checked);
+    response
 }
 
 fn point(ui: &mut egui::Ui, label: &str, p: &mut Point, unit: Unit) {
@@ -70,26 +82,35 @@ fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
     ui.horizontal(|ui| {
         match (&chosen, tool.choosing) {
             (Some(_), false) => {
-                if ui.button("Take This Sketch").clicked() {
+                let take = ui.button("Take This Sketch");
+                crate::theme::decorate(ui, &take, false);
+                if take.clicked() {
                     ask = Ask::Insert;
                 }
             }
             _ => {
-                if ui
+                let choose = ui
                     .button("Choose Page and Sketch")
-                    .on_hover_text("Then click a layer in the layers panel")
-                    .clicked()
-                {
+                    .on_hover_text("Then click a layer in the layers panel");
+                crate::theme::decorate(ui, &choose, false);
+                if choose.clicked() {
                     tool.choosing = true;
                 }
             }
         }
         if let Some(name) = &chosen {
-            ui.label(RichText::new(name).color(T.candidate).strong());
+            let size = egui::TextStyle::Body.resolve(ui.style()).size;
+            ui.label(
+                RichText::new(name)
+                    .font(crate::theme::display(size))
+                    .color(T.candidate),
+            );
         }
     });
     ui.add_space(6.0);
-    if ui.button("Cancel").on_hover_text("Esc").clicked() {
+    let cancel = ui.button("Cancel").on_hover_text("Esc");
+    crate::theme::decorate(ui, &cancel, false);
+    if cancel.clicked() {
         ask = Ask::StopTool;
     }
     ask
@@ -107,35 +128,46 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
     if tool.choosing {
         ui.label("Click a layer in the layers panel.");
     } else if let Some(source) = tool.source.and_then(|id| page.layer(id)) {
-        ui.label(RichText::new(&source.name).color(T.candidate).strong());
+        let size = egui::TextStyle::Body.resolve(ui.style()).size;
+        ui.label(
+            RichText::new(&source.name)
+                .font(crate::theme::display(size))
+                .color(T.candidate),
+        );
         ui.label(format!("{} selected", tool.picked.len()));
         ui.horizontal(|ui| {
-            if ui.button("Select All").clicked() {
+            let all = ui.button("Select All");
+            crate::theme::decorate(ui, &all, false);
+            if all.clicked() {
                 tool.select_all(page);
             }
-            if ui.button("Clear").clicked() {
+            let clear = ui.button("Clear");
+            crate::theme::decorate(ui, &clear, false);
+            if clear.clicked() {
                 tool.clear();
             }
         });
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui
+        let choose = ui
             .button("Choose Sketch")
-            .on_hover_text("Then click a layer in the layers panel")
-            .clicked()
-        {
+            .on_hover_text("Then click a layer in the layers panel");
+        crate::theme::decorate(ui, &choose, false);
+        if choose.clicked() {
             tool.choosing = true;
         }
-        if ui
+        let project = ui
             .add_enabled(!tool.picked.is_empty(), egui::Button::new("Project"))
             .on_hover_text("Project the selected geometry (Enter)")
-            .on_disabled_hover_text("Select geometry of the chosen sketch first")
-            .clicked()
-        {
+            .on_disabled_hover_text("Select geometry of the chosen sketch first");
+        crate::theme::decorate(ui, &project, false);
+        if project.clicked() {
             ask = Ask::Project;
         }
-        if ui.button("Cancel").on_hover_text("Esc").clicked() {
+        let cancel = ui.button("Cancel").on_hover_text("Esc");
+        crate::theme::decorate(ui, &cancel, false);
+        if cancel.clicked() {
             ask = Ask::StopTool;
         }
     });
@@ -203,7 +235,8 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
             row(ui, "Name", |ui| {
-                ui.text_edit_singleline(&mut page.name);
+                let name = ui.text_edit_singleline(&mut page.name);
+                crate::theme::decorate(ui, &name, false);
             });
             row(ui, "Width", |ui| length(ui, &mut page.width_mm, *unit));
             row(ui, "Height", |ui| length(ui, &mut page.height_mm, *unit));
@@ -214,13 +247,15 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
         .spacing([8.0, 6.0])
         .show(ui, |ui| {
             row(ui, "Units", |ui| {
-                egui::ComboBox::from_id_salt("units")
+                let units = egui::ComboBox::from_id_salt("units")
                     .selected_text(unit.suffix())
                     .show_ui(ui, |ui| {
                         for u in Unit::ALL {
-                            ui.selectable_value(unit, u, u.suffix());
+                            let entry = ui.selectable_value(unit, u, u.suffix());
+                            crate::theme::decorate(ui, &entry, *unit == u);
                         }
                     });
+                crate::theme::decorate(ui, &units.response, false);
             });
         });
     ui.add_space(8.0);
@@ -257,10 +292,11 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
     let mut remove = false;
     if let Some(state) = state {
         ui.label(RichText::new(state).color(T.text_dim));
-        remove = ui
+        let button = ui
             .button("Remove Projection")
-            .on_hover_text("Remove the projected geometry and its constraints (Delete)")
-            .clicked();
+            .on_hover_text("Remove the projected geometry and its constraints (Delete)");
+        crate::theme::decorate(ui, &button, false);
+        remove = button.clicked();
     }
     ui.scope(|ui| {
         if e.link.is_some() {
@@ -272,7 +308,8 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
             .show(ui, |ui| {
                 if let Some(el) = sketch.element_mut(e.id) {
                     row(ui, "Name", |ui| {
-                        ui.text_edit_singleline(&mut el.name);
+                        let name = ui.text_edit_singleline(&mut el.name);
+                        crate::theme::decorate(ui, &name, false);
                     });
                 }
             });
@@ -330,10 +367,13 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                     ) => {
                         row(ui, "Radius", |ui| length(ui, radius, unit));
                         row(ui, "Sides", |ui| {
-                            ui.add(DragValue::new(sides).range(3..=64));
+                            let sides_edit = ui.add(DragValue::new(sides).range(3..=64));
+                            crate::theme::decorate(ui, &sides_edit, false);
                         });
                         row(ui, "Rotation", |ui| {
-                            ui.add(DragValue::new(rotation_deg).speed(0.5).suffix("°"));
+                            let rotation =
+                                ui.add(DragValue::new(rotation_deg).speed(0.5).suffix("°"));
+                            crate::theme::decorate(ui, &rotation, false);
                         });
                     }
                     _ => {}
@@ -352,25 +392,28 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
                     row(ui, "Stroke", |ui| {
-                        ui.color_edit_button_srgba_unmultiplied(&mut style.stroke);
-                        ui.add(
+                        let color = ui.color_edit_button_srgba_unmultiplied(&mut style.stroke);
+                        crate::theme::decorate(ui, &color, false);
+                        let stroke_width = ui.add(
                             DragValue::new(&mut style.stroke_mm)
                                 .speed(0.01)
                                 .range(0.0..=20.0)
                                 .suffix(" mm"),
                         );
+                        crate::theme::decorate(ui, &stroke_width, false);
                     });
                     row(ui, "Fill", |ui| {
                         let mut on = style.fill.is_some();
-                        if ui.checkbox(&mut on, "").changed() {
+                        if checkbox(ui, &mut on).changed() {
                             style.fill = on.then_some([50, 139, 211, 64]);
                         }
                         if let Some(fill) = &mut style.fill {
-                            ui.color_edit_button_srgba_unmultiplied(fill);
+                            let color = ui.color_edit_button_srgba_unmultiplied(fill);
+                            crate::theme::decorate(ui, &color, false);
                         }
                     });
                     row(ui, "Construction", |ui| {
-                        ui.checkbox(&mut style.construction, "");
+                        checkbox(ui, &mut style.construction);
                     });
                 });
         }
@@ -405,4 +448,157 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
             .color(T.text_dim),
     );
     remove
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn props_frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        tab: &mut Tab,
+        mut tool: Option<&mut LayerTool>,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(320.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            show(ui, tab, None, tool.as_deref_mut());
+        });
+        out.textures_delta.clear();
+        out
+    }
+
+    fn count_strokes(out: &egui::FullOutput, color: egui::Color32) -> usize {
+        out.shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == color))
+            .count()
+    }
+
+    #[test]
+    fn focus_and_checked_boxes_preserve_selection_and_skip_disabled_fields() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let mut tab = Tab::new(sketchcraft_doc::Project::sample("Props"));
+        let layer_id = tab.project.pages[0].layers()[0].layer.id;
+        let elem_id = tab.project.pages[0]
+            .layer(layer_id)
+            .unwrap()
+            .sketch
+            .elements[0]
+            .id;
+        let selected = ElementRef {
+            layer: layer_id,
+            element: elem_id,
+        };
+        tab.selection = vec![selected];
+        {
+            let el = tab.project.pages[0]
+                .layer_mut(layer_id)
+                .unwrap()
+                .sketch
+                .element_mut(elem_id)
+                .unwrap();
+            el.style.fill = Some([50, 139, 211, 64]);
+            el.style.construction = true;
+        }
+
+        // Two checked controls (Fill and Construction) each show one bounded glow inside the box.
+        let both = props_frame(&ctx, vec![], &mut tab, None);
+        assert_eq!(count_strokes(&both, T.selection_edge), 2);
+        assert_eq!(count_strokes(&both, T.text), 0);
+
+        // Clear one checked control: only the remaining checked box keeps its glow.
+        tab.project.pages[0]
+            .layer_mut(layer_id)
+            .unwrap()
+            .sketch
+            .element_mut(elem_id)
+            .unwrap()
+            .style
+            .construction = false;
+        let one = props_frame(&ctx, vec![], &mut tab, None);
+        assert_eq!(count_strokes(&one, T.selection_edge), 1);
+
+        // Focus a field with Tab: the element keeps its selection and the field gets a focus outline.
+        let tab_key = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let focused = props_frame(&ctx, vec![tab_key.clone()], &mut tab, None);
+        assert_eq!(tab.selection, vec![selected]);
+        assert_eq!(count_strokes(&focused, T.selection_edge), 2);
+        assert_eq!(count_strokes(&focused, T.text), 1);
+
+        // Projected elements disable their editors: only Remove Projection can receive focus.
+        let showcase = sketchcraft_doc::Project::showcase("Projected");
+        let mut proj_tab = Tab::new(showcase);
+        let projected_ref = proj_tab.project.pages[0]
+            .layers()
+            .into_iter()
+            .find_map(|v| {
+                v.layer
+                    .sketch
+                    .elements
+                    .iter()
+                    .find(|e| e.link.is_some())
+                    .map(|e| ElementRef {
+                        layer: v.layer.id,
+                        element: e.id,
+                    })
+            })
+            .unwrap();
+        proj_tab.selection = vec![projected_ref];
+        let name_pos = props_frame(&ctx, vec![], &mut proj_tab, None)
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Name" => {
+                    Some(t.visual_bounding_rect().right_center() + egui::vec2(24.0, 0.0))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let hovered_disabled = props_frame(
+            &ctx,
+            vec![egui::Event::PointerMoved(name_pos)],
+            &mut proj_tab,
+            None,
+        );
+        assert_eq!(count_strokes(&hovered_disabled, T.selection_edge), 0);
+
+        // Chosen source names in layer tools use Oxanium SemiBold.
+        let active = tab.active_layer().unwrap();
+        let source = tab.project.pages[0]
+            .layers()
+            .into_iter()
+            .find(|v| v.layer.name == "Construction")
+            .unwrap()
+            .layer
+            .id;
+        let source_name = tab.project.pages[0].layer(source).unwrap().name.clone();
+        let mut pt = ProjectTool::start(&tab.project.pages[0], active).unwrap();
+        pt.choose(&tab.project.pages[0], source).unwrap();
+        let mut layer_tool = LayerTool::Project(pt);
+        let tool_out = props_frame(&ctx, vec![], &mut tab, Some(&mut layer_tool));
+        let display_family = crate::theme::display(13.).family;
+        assert!(tool_out.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Text(t)
+                if t.galley.text() == source_name
+                    && t.galley.job.sections[0].format.font_id.family == display_family
+                    && t.galley.job.sections[0].format.color == T.candidate
+        )));
+    }
 }

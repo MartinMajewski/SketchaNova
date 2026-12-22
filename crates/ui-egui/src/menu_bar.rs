@@ -117,16 +117,22 @@ pub type Disabled<'a> = &'a dyn Fn(MenuAction) -> Option<&'static str>;
 pub fn show(ui: &mut egui::Ui, disabled: Disabled<'_>) -> Option<MenuAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
+        let size = egui::TextStyle::Button.resolve(ui.style()).size;
         for (i, menu) in MENUS.iter().enumerate() {
             // The first title is the logo (FR-001a).
             let title = if i == 0 {
-                RichText::new(menu.title).strong().color(T.accent)
+                RichText::new(menu.title)
+                    .font(crate::theme::display(size))
+                    .color(T.accent)
             } else {
                 RichText::new(menu.title)
             };
-            ui.menu_button(title, |ui| {
-                add_entries(ui, menu.entries, disabled, &mut action)
-            });
+            let response = ui
+                .menu_button(title, |ui| {
+                    add_entries(ui, menu.entries, disabled, &mut action)
+                })
+                .response;
+            crate::theme::decorate(ui, &response, false);
         }
     });
     action
@@ -144,7 +150,10 @@ fn add_entries(
                 ui.separator();
             }
             Entry::Submenu { label, entries } => {
-                ui.menu_button(*label, |ui| add_entries(ui, entries, disabled, action));
+                let response = ui
+                    .menu_button(*label, |ui| add_entries(ui, entries, disabled, action))
+                    .response;
+                crate::theme::decorate(ui, &response, false);
             }
             Entry::Command {
                 label,
@@ -156,18 +165,20 @@ fn add_entries(
                     button = button.shortcut_text(ui.ctx().format_shortcut(s));
                 }
                 let why = disabled(*a);
-                if ui
+                let response = ui
                     .add_enabled(why.is_none(), button)
-                    .on_disabled_hover_text(why.unwrap_or_default())
-                    .clicked()
-                {
+                    .on_disabled_hover_text(why.unwrap_or_default());
+                crate::theme::decorate(ui, &response, false);
+                if response.clicked() {
                     *action = Some(*a);
                     ui.close();
                 }
             }
             Entry::Command { label, .. } => {
-                ui.add_enabled(false, Button::new(*label))
+                let response = ui
+                    .add_enabled(false, Button::new(*label))
                     .on_disabled_hover_text(LATER);
+                crate::theme::decorate(ui, &response, false);
             }
         }
     }
@@ -214,11 +225,16 @@ pub fn about(ctx: &egui::Context, open: &mut bool) {
         return;
     }
     let response = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
-        ui.label(RichText::new("◆ SketchCraft").heading().color(T.accent));
+        let heading_size = egui::TextStyle::Heading.resolve(ui.style()).size;
+        ui.label(
+            RichText::new("◆ SketchCraft")
+                .font(crate::theme::display(heading_size))
+                .color(T.accent),
+        );
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         ui.label("Licence: MIT or Apache-2.0");
         ui.label("See the NOTICE file.");
-        ui.collapsing("Oxanium font licence", |ui| {
+        let licence = ui.collapsing("Oxanium font licence", |ui| {
             ui.set_width(420.);
             egui::ScrollArea::vertical()
                 .max_height(240.)
@@ -226,8 +242,11 @@ pub fn about(ctx: &egui::Context, open: &mut bool) {
                     ui.label(include_str!("../../../assets/fonts/oxanium/OFL.txt"));
                 });
         });
+        crate::theme::decorate(ui, &licence.header_response, false);
         ui.add_space(8.0);
-        ui.button("Close").clicked()
+        let close = ui.button("Close");
+        crate::theme::decorate(ui, &close, false);
+        close.clicked()
     });
     if response.inner || response.should_close() {
         *open = false;
@@ -327,5 +346,125 @@ mod tests {
         for menu in MENUS {
             check(menu.entries);
         }
+    }
+
+    fn text_rect(output: &egui::FullOutput, label: &str) -> egui::Rect {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn brand_titles_use_semibold_and_menu_focus_skips_disabled_entries() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let mut open = true;
+        let mut first_bar = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show(ui, &|_| None);
+            about(ui.ctx(), &mut open);
+        });
+        first_bar.textures_delta.clear();
+        let mut bar = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show(ui, &|_| None);
+            about(ui.ctx(), &mut open);
+        });
+        bar.textures_delta.clear();
+        let display_family = crate::theme::display(13.).family;
+        let brand_fonts: Vec<_> = bar
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "◆ SketchCraft" => {
+                    Some(t.galley.job.sections[0].format.font_id.family.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(brand_fonts.len(), 2);
+        assert!(brand_fonts.iter().all(|f| *f == display_family));
+        assert!(bar.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Text(t)
+                if t.galley.text() == "Project"
+                    && t.galley.job.sections[0].format.font_id.family
+                        == egui::FontFamily::Proportional
+        )));
+
+        // Move focus through menu entries: only the focused enabled entry gets glow and outline.
+        let run_entries = |events: Vec<egui::Event>| {
+            let mut action = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    add_entries(
+                        ui,
+                        MENUS[1].entries,
+                        &|a| (a == DeletePage).then_some("Locked"),
+                        &mut action,
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+        let initial = run_entries(vec![]);
+        let disabled_pos = text_rect(&initial, "Project Settings").center();
+        let hovered_disabled = run_entries(vec![egui::Event::PointerMoved(disabled_pos)]);
+        assert!(!hovered_disabled.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Rect(r) if r.stroke.color == T.selection_edge
+        )));
+
+        let tab_event = || egui::Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let first = run_entries(vec![tab_event()]);
+        let new_rect = text_rect(&first, "New");
+        let edges_first: Vec<_> = first
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.color == T.selection_edge => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let outlines_first: Vec<_> = first
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.color == T.text => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(edges_first.len(), 1);
+        assert_eq!(outlines_first.len(), 1);
+        assert!(edges_first[0].contains(new_rect.center()));
+
+        let second = run_entries(vec![tab_event()]);
+        let open_rect = text_rect(&second, "Open…");
+        let edges_second: Vec<_> = second
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.color == T.selection_edge => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(edges_second.len(), 1);
+        assert!(edges_second[0].contains(open_rect.center()));
+        assert!(!edges_second[0].contains(new_rect.center()));
     }
 }

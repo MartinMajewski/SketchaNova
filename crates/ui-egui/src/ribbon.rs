@@ -329,21 +329,25 @@ impl RibbonState {
     pub fn workspace_button(&mut self, ui: &mut egui::Ui) {
         let ws = self.ws();
         let text = RichText::new(format!("{}\n{} ▾", ws.icon, ws.name)).size(13.0);
-        ui.menu_button(text, |ui| {
+        let menu = ui.menu_button(text, |ui| {
+            let size = egui::TextStyle::Button.resolve(ui.style()).size;
             for (i, w) in CATALOGUE.iter().enumerate() {
                 let current = i == self.workspace;
                 let mark = if current { "•" } else { "  " };
                 let text = format!("{mark} {}  {}", w.icon, w.name);
-                if ui
-                    .selectable_label(current, RichText::new(text).strong())
-                    .clicked()
-                {
+                let response = ui.selectable_label(
+                    current,
+                    RichText::new(text).font(crate::theme::display(size)),
+                );
+                crate::theme::decorate(ui, &response, current);
+                if response.clicked() {
                     self.set_workspace(i);
                     ui.close();
                 }
                 ui.label(RichText::new(w.description).small().color(T.text_dim));
             }
         });
+        crate::theme::decorate(ui, &menu.response, false);
     }
 
     fn search_disabled(&self, command: &Command) -> Option<&'static str> {
@@ -378,6 +382,7 @@ impl RibbonState {
         if std::mem::take(&mut self.focus_search) {
             field.request_focus();
         }
+        crate::theme::decorate(ui, &field, false);
         let hits = search(&self.query, self.ws());
         let (enter, escape) = ui.input(|i| {
             (
@@ -416,6 +421,10 @@ impl RibbonState {
                                             .frame(false),
                                     )
                                     .on_disabled_hover_text(disabled.unwrap_or_default());
+                                let active = self.tool == Some(h.command.label)
+                                    && disabled.is_none()
+                                    && !later;
+                                crate::theme::decorate(ui, &r, active);
                                 let place = format!("{} › {}", h.tab, h.category);
                                 let place = if later {
                                     format!("{place} · Coming later")
@@ -446,16 +455,24 @@ impl RibbonState {
         ui.horizontal(|ui| {
             let open = self.open_tab();
             for (i, t) in ws.tabs.iter().enumerate() {
-                if t.context.is_none()
-                    && ui.selectable_label(std::ptr::eq(t, open), t.name).clicked()
-                {
-                    self.set_tab(i);
+                if t.context.is_none() {
+                    let active = std::ptr::eq(t, open);
+                    let response = ui.selectable_label(active, t.name);
+                    crate::theme::decorate(ui, &response, active);
+                    if response.clicked() {
+                        self.set_tab(i);
+                    }
                 }
             }
             // The contextual tab has the `contextual` mark (FR-010).
             if let Some(t) = self.contextual_tab() {
-                let text = RichText::new(t.name).color(T.contextual).strong();
-                if ui.selectable_label(self.on_context, text).clicked() {
+                let size = egui::TextStyle::Button.resolve(ui.style()).size;
+                let text = RichText::new(t.name)
+                    .font(crate::theme::display(size))
+                    .color(T.contextual);
+                let response = ui.selectable_label(self.on_context, text);
+                crate::theme::decorate(ui, &response, self.on_context);
+                if response.clicked() {
                     self.on_context = true;
                 }
             }
@@ -527,7 +544,9 @@ impl RibbonState {
                 }
                 let k = key(ws, tab, cat);
                 if mode == Mode::Collapsed {
-                    category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
+                    let (response, _) =
+                        category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
+                    crate::theme::decorate(ui, &response, false);
                     continue;
                 }
                 ui.vertical(|ui| {
@@ -536,7 +555,9 @@ impl RibbonState {
                             self.command_button(ui, cmd, mode == Mode::Full);
                         }
                     });
-                    category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
+                    let (response, _) =
+                        category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
+                    crate::theme::decorate(ui, &response, false);
                 });
             }
         });
@@ -624,6 +645,7 @@ impl RibbonState {
         if response.clicked() {
             self.start_command(cmd.label);
         }
+        crate::theme::decorate(ui, &response, selected);
         response
     }
 
@@ -643,7 +665,12 @@ impl RibbonState {
                 heading = cmd.heading;
                 ui.separator();
                 if let Some(h) = heading {
-                    ui.label(RichText::new(h).small().strong().color(T.text_dim));
+                    let size = egui::TextStyle::Small.resolve(ui.style()).size;
+                    ui.label(
+                        RichText::new(h)
+                            .font(crate::theme::display(size))
+                            .color(T.text_dim),
+                    );
                 }
             }
             ui.horizontal(|ui| {
@@ -658,11 +685,11 @@ impl RibbonState {
                 } else {
                     "Pin to the ribbon"
                 };
-                if ui
+                let pin_btn = ui
                     .add(egui::Button::new(pin).frame(false))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
+                    .on_hover_text(tip);
+                crate::theme::decorate(ui, &pin_btn, false);
+                if pin_btn.clicked() {
                     if is_pinned {
                         self.unpin(key, cat, cmd.label);
                     } else {
@@ -672,12 +699,15 @@ impl RibbonState {
                 let tint =
                     (cmd.status == Status::ComingLater).then_some(T.text_dim.gamma_multiply(0.6));
                 let locked = self.locked(cmd);
-                if ui
+                let active = self.tool == Some(cmd.label)
+                    && locked.is_none()
+                    && cmd.status != Status::ComingLater;
+                let row = ui
                     .add_enabled(locked.is_none(), command_row(ui, cmd, tint))
                     .on_hover_text(tooltip(cmd))
-                    .on_disabled_hover_text(locked.unwrap_or_default())
-                    .clicked()
-                {
+                    .on_disabled_hover_text(locked.unwrap_or_default());
+                crate::theme::decorate(ui, &row, active);
+                if row.clicked() {
                     self.start_command(cmd.label);
                     ui.close();
                 }
@@ -687,7 +717,9 @@ impl RibbonState {
             });
         }
         ui.separator();
-        if ui.button("Reset category").clicked() {
+        let reset = ui.button("Reset category");
+        crate::theme::decorate(ui, &reset, false);
+        if reset.clicked() {
             self.reset(key);
         }
     }
@@ -1306,5 +1338,133 @@ mod tests {
             fit_categories(&full, &icons, &[30.; 3], 10.0),
             [Mode::Collapsed; 3]
         );
+    }
+
+    #[test]
+    fn active_tabs_tools_contextual_headings_and_search_focus_glow() {
+        let (draw, key) = draw();
+        let display_family = crate::theme::display(13.).family;
+        for density in [1.0, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::theme::fonts(&[]));
+            crate::theme::apply(&ctx, &T);
+            let mut ribbon = RibbonState::default();
+            ribbon.start_command("Line");
+
+            // Active Sketch tab and active Line tool keep their glow when the pointer moves away.
+            let out = ribbon_frame(
+                &ctx,
+                density,
+                vec![egui::Event::PointerMoved(egui::Pos2::ZERO)],
+                |ui| {
+                    ui.set_width(1200.0);
+                    ribbon.show(ui);
+                },
+            );
+            let edges: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.stroke.color == T.selection_edge => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(edges.len(), 2, "density={density}");
+            let text_center = |out: &egui::FullOutput, label: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.visual_bounding_rect().center())
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let line_pos =
+                texture_rect(&out, icons::Role::Line.texture(&ctx).unwrap().id()).center();
+            assert!(
+                edges
+                    .iter()
+                    .any(|r| r.contains(text_center(&out, "Sketch")))
+            );
+            assert!(edges.iter().any(|r| r.contains(line_pos)));
+
+            // Hovering an inactive tool adds no glow; cancelling Line removes its glow.
+            let circle_pos =
+                texture_rect(&out, icons::Role::Circle.texture(&ctx).unwrap().id()).center();
+            let hovered = ribbon_frame(
+                &ctx,
+                density,
+                vec![egui::Event::PointerMoved(circle_pos)],
+                |ui| {
+                    ui.set_width(1200.0);
+                    ribbon.show(ui);
+                },
+            );
+            let hover_edges = hovered
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == T.selection_edge))
+                .count();
+            assert_eq!(hover_edges, 2);
+
+            ribbon.stop_tool();
+            ribbon.focus_search = true;
+            let focused_search = ribbon_frame(&ctx, density, vec![], |ui| {
+                ui.set_width(1200.0);
+                ribbon.show(ui);
+            });
+            // Active Sketch tab + focused Search field, plus one focus outline on Search.
+            let search_edges = focused_search
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == T.selection_edge))
+                .count();
+            let search_outlines = focused_search
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == T.text))
+                .count();
+            assert_eq!(search_edges, 2);
+            assert_eq!(search_outlines, 1);
+
+            // Contextual tab uses Oxanium SemiBold with T.contextual and takes the tab glow.
+            ribbon.start_context(Context::TextEdit);
+            let ctx_out = ribbon_frame(&ctx, density, vec![], |ui| {
+                // Move focus away from Search by not requesting it and clicking Text tab.
+                ui.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+                ui.set_width(1200.0);
+                ribbon.show(ui);
+            });
+            assert!(ctx_out.shapes.iter().any(|s| matches!(
+                &s.shape,
+                egui::Shape::Text(t)
+                    if t.galley.text() == "Text"
+                        && t.galley.job.sections[0].format.font_id.family == display_family
+                        && t.galley.job.sections[0].format.color == T.contextual
+            )));
+            let ctx_edges: Vec<_> = ctx_out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.stroke.color == T.selection_edge => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ctx_edges.len(), 1);
+            assert!(ctx_edges[0].contains(text_center(&ctx_out, "Text")));
+
+            // Category menu section headings use Oxanium SemiBold.
+            let menu_out = ribbon_frame(&ctx, density, vec![], |ui| {
+                ribbon.category_menu_rows(ui, &key, draw);
+            });
+            assert!(menu_out.shapes.iter().any(|s| matches!(
+                &s.shape,
+                egui::Shape::Text(t)
+                    if draw.commands.iter().filter_map(|c| c.heading).any(|h| h == t.galley.text())
+                        && t.galley.job.sections[0].format.font_id.family == display_family
+            )));
+        }
     }
 }
