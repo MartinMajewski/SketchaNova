@@ -438,6 +438,16 @@ impl SketchApp {
                             Some(p) => label.on_hover_text(p.display().to_string()),
                             None => label,
                         };
+                        if !selected {
+                            theme::decorate(ui, &label, false);
+                        } else if label.has_focus() {
+                            ui.painter().rect_stroke(
+                                label.rect,
+                                3,
+                                egui::Stroke::new(1., T.text),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         if label.clicked() {
                             activate = Some(i);
                         }
@@ -1261,7 +1271,9 @@ impl SketchApp {
             ui.horizontal(|ui| {
                 let mut choice = None;
                 for &b in buttons {
-                    if ui.button(b).clicked() {
+                    let response = ui.button(b);
+                    theme::decorate(ui, &response, false);
+                    if response.clicked() {
                         choice = Some(b);
                     }
                 }

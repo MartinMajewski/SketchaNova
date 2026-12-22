@@ -176,7 +176,7 @@ struct BoxOutcome {
 
 impl BoxOutcome {
     fn clicked(&self) -> bool {
-        self.clean && self.body.clicked()
+        self.body.clicked() && (self.clean || !self.body.clicked_by(egui::PointerButton::Primary))
     }
 
     fn double_clicked(&self) -> bool {
@@ -227,6 +227,12 @@ fn row_box(
         ui.allocate_exact_size(egui::vec2(full_width, total_height), egui::Sense::empty());
     let box_rect = egui::Rect::from_min_max(egui::pos2(box_left, row_rect.top()), row_rect.max);
 
+    let grab_rect = egui::Rect::from_min_max(
+        egui::pos2(box_rect.right() - GRAB_WIDTH, box_rect.top()),
+        box_rect.max,
+    );
+    reserved.push(grab_rect);
+    let accepts_pointer = |pos| box_rect.contains(pos) && !reserved.iter().any(|r| r.contains(pos));
     let body = ui.interact(box_rect, spec.body_id, egui::Sense::click());
     body.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -240,12 +246,12 @@ fn row_box(
     let pressed = ui.input(|input| input.pointer.any_pressed());
     if pressed {
         let origin = ui.input(|input| input.pointer.press_origin());
-        let inside = origin.is_some_and(|o| reserved.iter().any(|r| r.contains(o)));
+        let inside = origin.is_some_and(|pos| !accepts_pointer(pos));
         ui.data_mut(|data| data.insert_temp(spec.body_id, inside));
     }
     let by_pointer = ui.input(|input| input.pointer.interact_pos());
     let clean = by_pointer.is_none_or(|pos| {
-        !reserved.iter().any(|r| r.contains(pos))
+        accepts_pointer(pos)
             && !ui
                 .data(|data| data.get_temp::<bool>(spec.body_id))
                 .unwrap_or(false)
@@ -264,10 +270,18 @@ fn row_box(
     };
     ui.painter()
         .set(fill_slot, egui::Shape::rect_filled(box_rect, 0.0, fill));
-    if spec.selected {
+    if spec.selected || body.has_focus() {
         ui.painter().set(
             glow_slot,
             egui::Shape::Vec(crate::theme::glow(box_rect, false)),
+        );
+    }
+    if body.has_focus() {
+        ui.painter().rect_stroke(
+            box_rect.shrink(1.),
+            3,
+            egui::Stroke::new(1., T.text),
+            egui::StrokeKind::Inside,
         );
     }
     if let Some((_, edge)) = colours {
@@ -279,10 +293,6 @@ fn row_box(
         );
     }
 
-    let grab_rect = egui::Rect::from_min_max(
-        egui::pos2(box_rect.right() - GRAB_WIDTH, box_rect.top()),
-        box_rect.max,
-    );
     let grab_sense = if spec.grab_lock.is_none() {
         egui::Sense::click_and_drag()
     } else {
@@ -3387,6 +3397,9 @@ mod tests {
             );
             assert_eq!(panel.tab.active_layer(), Some(holes));
         }
+        panel.press(panel.pos("Outline"));
+        panel.press(egui::pos2(rect.left() - 1., rect.center().y));
+        assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
         // The indentation is outside the hit area. A deep row has a wide indentation.
         let mut deep = Panel::new(sketchcraft_doc::Project::showcase("Deep"));
         let y = deep.row_box_rect("Centre lines").center().y;
