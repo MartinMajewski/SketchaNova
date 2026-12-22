@@ -36,5 +36,5 @@
 ## Phase 6: Verification
 
 - [x] T015 Update `docs/architecture.md`
-- [ ] T016 Run the workspace checks and the licence check
+- [x] T016 Run the workspace checks and the licence check
 - [ ] T017 Do the manual checks of [quickstart.md](quickstart.md), measure the speed and record the results in `verification.md`
