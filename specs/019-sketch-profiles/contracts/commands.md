@@ -45,7 +45,7 @@ Create Profile from one edge follows only elements with the same construction st
 | Elements | the number |
 | Appearance: Fill, Stroke, Construction | Fill belongs to the profile. Stroke and Construction show and change the values of all elements (FR-044). |
 
-Mixed state: the colour field shows the colour of the first element at the left and a different colour at the right. The width field shows "Mixed". The checkbox shows a dash. Tooltip: "The elements have different values. A change applies to all."
+Mixed state: the colour field has four quads with up to four different colours, in the sequence of the elements. Adjacent quads always differ. If there are more than four colours, the first four show. The width field shows "Mixed". The checkbox shows a dash. Tooltip: "The elements have different values. A change applies to all."
 
 A locked profile, element or layer disables the fields. If the app refuses a typed coordinate, the old value returns and the notice line gives the reason.
 

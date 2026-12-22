@@ -8,7 +8,7 @@ use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
 use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
-use sketchanova_doc::{ElementRef, Page, Style};
+use sketchanova_doc::{ElementRef, Page};
 use sketchanova_geom::{Point, Unit};
 use sketchanova_sketch::{Entity, Id, Ids, Ref, Shape, SketchError};
 
@@ -343,13 +343,16 @@ fn appearance(
     let Some(first) = members.first().map(|e| e.style.clone()) else {
         return;
     };
-    let other = |differs: &dyn Fn(&Style) -> bool| {
-        let mut styles = members.iter().map(|e| &e.style);
-        styles.find(|s| differs(s)).cloned()
-    };
-    let colour = other(&|s| s.stroke != first.stroke).map(|s| s.stroke);
-    let width = other(&|s| s.stroke_mm != first.stroke_mm).is_some();
-    let construction = other(&|s| s.construction != first.construction).is_some();
+    // In the sequence of the elements, so that the quads do not change in each frame.
+    let mut colours: Vec<sketchanova_doc::Rgba> = Vec::new();
+    for e in &members {
+        if !colours.contains(&e.style.stroke) {
+            colours.push(e.style.stroke);
+        }
+    }
+    let mut styles = members.iter().map(|e| &e.style);
+    let width = styles.clone().any(|s| s.stroke_mm != first.stroke_mm);
+    let construction = styles.any(|s| s.construction != first.construction);
     let locked = members.iter().any(|e| sketch.is_locked(e));
     let mut new = first;
     let mut changed = [false; 3];
@@ -365,7 +368,7 @@ fn appearance(
             row(ui, "Stroke", |ui| {
                 ui.add_enabled_ui(!locked, |ui| {
                     ui.horizontal(|ui| {
-                        changed[0] = mixed_colour(ui, &mut new.stroke, colour).changed();
+                        changed[0] = mixed_colour(ui, &mut new.stroke, &colours).changed();
                         changed[1] = line_width(ui, &mut new.stroke_mm, width).changed();
                     });
                 });
@@ -638,6 +641,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, uni
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sketchanova_doc::Style;
 
     fn props_frame(
         ctx: &egui::Context,

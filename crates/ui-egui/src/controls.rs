@@ -75,23 +75,62 @@ pub(crate) fn colour(ui: &mut Ui, value: &mut [u8; 4]) -> Response {
     response
 }
 
-/// A colour field. `other`: a second colour of the elements, shown in the right half.
-pub(crate) fn mixed_colour(ui: &mut Ui, value: &mut [u8; 4], other: Option<[u8; 4]>) -> Response {
+/// The colour index of the four quads (top left, top right, bottom left, bottom right) for
+/// `count` different colours. Adjacent quads always differ.
+const fn quads(count: usize) -> [usize; 4] {
+    match count {
+        0 | 1 => [0; 4],
+        2 => [0, 1, 1, 0],
+        3 => [0, 1, 2, 0],
+        _ => [0, 1, 2, 3],
+    }
+}
+
+/// A colour field. `colours`: the different colours of the elements, `value` first. Two or more
+/// show as four quads.
+pub(crate) fn mixed_colour(ui: &mut Ui, value: &mut [u8; 4], colours: &[[u8; 4]]) -> Response {
     let response = colour(ui, value);
-    let Some([r, g, b, a]) = other else {
+    if colours.len() < 2 {
         return response;
-    };
-    let mut half = response.rect.shrink(1.0);
-    half.min.x = half.center().x;
-    let corners = egui::CornerRadius {
-        ne: 5,
-        se: 5,
-        ..Default::default()
-    };
-    let color = Color32::from_rgba_unmultiplied(r, g, b, a);
-    ui.painter().rect_filled(half, corners, color);
-    let edge = Stroke::new(1.0, T.border_control);
-    ui.painter().vline(half.left(), half.y_range(), edge);
+    }
+    let field = response.rect.shrink(1.0);
+    let corners = [
+        (
+            field.left_top(),
+            egui::CornerRadius {
+                nw: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            field.right_top(),
+            egui::CornerRadius {
+                ne: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            field.left_bottom(),
+            egui::CornerRadius {
+                sw: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            field.right_bottom(),
+            egui::CornerRadius {
+                se: 5,
+                ..Default::default()
+            },
+        ),
+    ];
+    for ((corner, radius), index) in corners.into_iter().zip(quads(colours.len())) {
+        if let Some(&[r, g, b, a]) = colours.get(index) {
+            let quad = egui::Rect::from_two_pos(corner, field.center());
+            let color = Color32::from_rgba_unmultiplied(r, g, b, a);
+            ui.painter().rect_filled(quad, radius, color);
+        }
+    }
     response.on_hover_text(MIXED_TIP)
 }
 
@@ -194,6 +233,16 @@ pub(crate) fn value_group<V: PartialEq + Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn up_to_four_colours_show_and_adjacent_quads_differ() {
+        for count in 2..7 {
+            let [a, b, c, d] = quads(count);
+            assert!(a != b && a != c && b != d && c != d, "{count}");
+            let shown = std::collections::BTreeSet::from([a, b, c, d]);
+            assert_eq!(shown.len(), count.min(4));
+        }
+    }
 
     #[test]
     fn a_dark_colour_has_a_visible_edge() {
