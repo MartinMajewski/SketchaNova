@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: The owner approved revision 01.4 on 2026-12-22, including group selection. See Corporate Design 01.3 and 01.4 in the Second Brain.
+**Status**: Implemented and verified on macOS. The owner approved revision 01.4 on 2026-12-22, including group selection. See Corporate Design 01.3 and 01.4 in the Second Brain.
 
 **Input**: “I like it. Can we use Oxanium and the glow for the entire UI?”
 
