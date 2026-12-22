@@ -366,13 +366,21 @@ impl SketchApp {
     /// The app for the program start: it also reads the system Arial font and the system
     /// pointer colours. `new` does not, so tests do not depend on the host.
     pub fn with_system(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
-        ctx.set_fonts(theme::fonts(&theme::ARIAL_PATHS));
-        let mut app = Self::new(ctx, storage);
+        let mut app = Self::with_fonts(ctx, storage, &theme::ARIAL_PATHS);
         app.pointer_colours = hand_cursor::PointerColours::read();
         app
     }
 
     pub fn new(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
+        Self::with_fonts(ctx, storage, &[])
+    }
+
+    fn with_fonts(
+        ctx: &egui::Context,
+        storage: Option<&dyn eframe::Storage>,
+        paths: &[&str],
+    ) -> Self {
+        ctx.set_fonts(theme::fonts(paths));
         theme::apply(ctx, &T);
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
@@ -402,7 +410,7 @@ impl SketchApp {
             let mut activate = None;
             for (i, tab) in self.tabs.iter().enumerate() {
                 let selected = i == self.active;
-                Frame::new()
+                let frame = Frame::new()
                     .fill(if selected { T.panel } else { T.chrome })
                     .corner_radius(egui::CornerRadius {
                         nw: 6,
@@ -412,13 +420,15 @@ impl SketchApp {
                     })
                     .inner_margin(Margin::symmetric(10, 5))
                     .show(ui, |ui| {
+                        let slot = selected.then(|| ui.painter().add(egui::Shape::Noop));
                         let name = if tab.changed() {
                             format!("{} ●", tab.project.name)
                         } else {
                             tab.project.name.clone()
                         };
-                        let text =
-                            RichText::new(name).color(if selected { T.text } else { T.text_dim });
+                        let text = RichText::new(name)
+                            .font(theme::display(13.))
+                            .color(if selected { T.text } else { T.text_dim });
                         let label = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
                         let label = match &tab.path {
                             Some(p) => label.on_hover_text(p.display().to_string()),
@@ -438,7 +448,14 @@ impl SketchApp {
                         {
                             close = Some(i);
                         }
+                        slot
                     });
+                if let Some(slot) = frame.inner {
+                    ui.painter().set(
+                        slot,
+                        egui::Shape::Vec(theme::glow(frame.response.rect, true)),
+                    );
+                }
             }
             if let Some(i) = activate {
                 self.activate_project(i);
@@ -2359,6 +2376,34 @@ mod tests {
         assert_eq!(hands.len(), 2);
         assert_eq!(hands[0].vertices[0].color, green);
         assert_eq!(hands[1].vertices[0].color, app.pointer_colours.outline);
+    }
+
+    #[test]
+    fn tab_edge_follows_the_active_project_without_system_fonts() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0].project.name = "Gehäuse – Lüftungsöffnung".into();
+        for active in [0, 1, 2] {
+            app.activate_project(active);
+            let out = frame_events(&mut app, &ctx, vec![]);
+            let close = role_images(&out, &ctx, scene_tree_icons::Role::Close);
+            let edges: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Vec(parts) => parts.iter().find_map(|p| match p {
+                        egui::Shape::Rect(r) if r.fill == T.selection_edge => Some(r.rect),
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(edges.len(), 1);
+            assert_eq!(edges[0].height(), 2.);
+            assert!(edges[0].x_range().contains(close[active].x));
+            assert!(out.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Text(t)
+                if t.galley.text()=="Gehäuse – Lüftungsöffnung ●" && t.galley.job.sections[0].format.font_id==theme::display(13.))));
+        }
     }
 
     #[test]

@@ -68,7 +68,14 @@ pub fn shadow(t: &Tokens) -> egui::Shadow {
 /// The title of a side card and a grip mark. In this feature, the grip mark has no function (FR-023).
 pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        crate::heading(ui, title);
+        ui.add_space(4.);
+        ui.label(
+            egui::RichText::new(title.to_uppercase())
+                .font(crate::theme::display(12.))
+                .extra_letter_spacing(1.5)
+                .color(T.reference_edge),
+        );
+        ui.add_space(2.);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(handle) = Role::Grip.texture(ui.ctx()) {
                 let (rect, response) =
@@ -89,6 +96,7 @@ mod tests {
     #[test]
     fn card_handle_is_an_icon() {
         let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             side_header(ui, "Title", |_| {});
         });
@@ -103,6 +111,8 @@ mod tests {
             }
         }
         assert_eq!(images, 1);
+        assert!(output.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Text(t)
+            if t.galley.text()=="TITLE" && t.galley.job.sections[0].format.font_id==crate::theme::display(12.))));
     }
 
     #[test]

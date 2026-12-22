@@ -218,6 +218,14 @@ pub fn about(ctx: &egui::Context, open: &mut bool) {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         ui.label("Licence: MIT or Apache-2.0");
         ui.label("See the NOTICE file.");
+        ui.collapsing("Oxanium font licence", |ui| {
+            ui.set_width(420.);
+            egui::ScrollArea::vertical()
+                .max_height(240.)
+                .show(ui, |ui| {
+                    ui.label(include_str!("../../../assets/fonts/oxanium/OFL.txt"));
+                });
+        });
         ui.add_space(8.0);
         ui.button("Close").clicked()
     });

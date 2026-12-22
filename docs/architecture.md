@@ -58,7 +58,9 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
-- `theme.rs`: all colour and card tokens (dark theme, brand values v1.2.0), applied one time to egui `Visuals`. It also puts Arial first in the font list if the system has it.
+- `theme.rs`: The dark theme uses corporate tokens v1.3.0. State tints have priority over class colours. Only selected tree labels and the active project tab have an inner glow.
+- The side card titles and project tabs use embedded Oxanium SemiBold. The proportional fallback list starts with Arial if the system has it.
+- `ribbon.rs` includes each class mark in the category button width. See the [interface contract](../specs/014-element-class-colours/contracts/interface.md).
 - `scene_tree_icons.rs`: SVG icons rasterized to textures. The sources are the Phosphor files in `assets/icons/phosphor/` and the own file `assets/icons/scene-tree/arc.svg`.
 - `hand_cursor.rs`: the hand cursors (`Grab`, `Grabbing`, `PointingHand`) are painted from Phosphor icons in the pointer colours of the system. On macOS, the pointer colours come from the `defaults` tool.
 - State: `SketchApp { tabs: Vec<Tab>, active, ribbon, ribbon_height, about_open, modal, quit_confirmed, layer_tool }`.

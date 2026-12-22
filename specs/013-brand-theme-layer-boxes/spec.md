@@ -2,6 +2,8 @@
 
 **Feature Branch**: `013-brand-theme-layer-boxes`
 
+[Specification 014](../014-element-class-colours/spec.md) changes FR-013 for the card surface and FR-016 for side card titles and project tabs.
+
 **Created**: 2026-12-17
 
 **Status**: Implemented. The user approved this specification on 2026-12-17.

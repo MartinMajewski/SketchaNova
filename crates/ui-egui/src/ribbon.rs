@@ -265,7 +265,7 @@ pub enum Mode {
 }
 
 /// First hide the labels of all categories. Then collapse categories from the right.
-pub fn fit_categories(full: &[f32], icons: &[f32], collapsed: f32, available: f32) -> Vec<Mode> {
+pub fn fit_categories(full: &[f32], icons: &[f32], collapsed: &[f32], available: f32) -> Vec<Mode> {
     if full.iter().sum::<f32>() <= available {
         return vec![Mode::Full; full.len()];
     }
@@ -275,7 +275,7 @@ pub fn fit_categories(full: &[f32], icons: &[f32], collapsed: f32, available: f3
         if total <= available {
             break;
         }
-        total += collapsed - icons[i];
+        total += collapsed[i] - icons[i];
         modes[i] = Mode::Collapsed;
     }
     modes
@@ -284,13 +284,40 @@ pub fn fit_categories(full: &[f32], icons: &[f32], collapsed: f32, available: f3
 /// The width of a category with buttons of the minimum width `min`. A text wider than `min`
 /// makes its button wider.
 fn category_width(texts: &[f32], min: f32) -> f32 {
-    texts.iter().map(|&t| min.max(t) + 6.0).sum::<f32>() + CATEGORY_PADDING
+    texts.iter().map(|&t| min.max(t)).sum::<f32>() + texts.len().saturating_sub(1) as f32 * 6.
 }
 
 const BUTTON_FULL: Vec2 = Vec2::new(58.0, 44.0);
 const BUTTON_ICON: Vec2 = Vec2::new(34.0, 44.0);
-const COLLAPSED_WIDTH: f32 = 72.0;
-const CATEGORY_PADDING: f32 = 16.0;
+const MARK: Vec2 = Vec2::new(19., 4.);
+const GAP: f32 = 7.;
+
+fn category_mark(name: &str) -> Option<egui::Color32> {
+    match name {
+        "Draw" => Some(T.geometry_icon),
+        "Constrain" => Some(T.constraint_icon),
+        "Measure" | "Check" => Some(T.utility_icon),
+        _ => None,
+    }
+}
+
+fn caption(name: &str) -> String {
+    format!("{name} ▾")
+}
+
+fn category_button(name: &str) -> egui::containers::menu::MenuButton<'static> {
+    let mut atoms = egui::Atoms::new(RichText::new(caption(name)).size(13.).color(T.text_dim));
+    if let Some(color) = category_mark(name) {
+        atoms.push_left(egui::Atom::paint(MARK, move |ui, args| {
+            ui.painter().rect_filled(args.rect, 2, color);
+        }));
+    }
+    egui::containers::menu::MenuButton::from_button(
+        egui::Button::new(atoms)
+            .gap(GAP)
+            .wrap_mode(egui::TextWrapMode::Extend),
+    )
+}
 
 impl RibbonState {
     /// The tabs and the categories. The workspace button is a separate card (FR-021).
@@ -456,38 +483,51 @@ impl RibbonState {
                     .x
             }) + pad
         };
+        let collapsed: Vec<_> = tab
+            .categories
+            .iter()
+            .map(|cat| {
+                let mark = if category_mark(cat.name).is_some() {
+                    MARK.x + GAP
+                } else {
+                    0.
+                };
+                label(&caption(cat.name)) + mark
+            })
+            .collect();
         let width = |labels: bool| -> Vec<f32> {
             promoted
                 .iter()
-                .map(|cmds| {
+                .zip(&collapsed)
+                .map(|(cmds, &title)| {
                     let texts: Vec<f32> = if labels {
                         cmds.iter().map(|c| label(c.label)).collect()
                     } else {
                         vec![0.0; cmds.len()]
                     };
                     let min = if labels { BUTTON_FULL.x } else { BUTTON_ICON.x };
-                    category_width(&texts, min)
+                    category_width(&texts, min).max(title)
                 })
                 .collect()
         };
         let modes = fit_categories(
             &width(true),
             &width(false),
-            COLLAPSED_WIDTH,
-            ui.available_width(),
+            &collapsed,
+            ui.available_width()
+                - collapsed.len().saturating_sub(1) as f32
+                    * (2. * ui.spacing().item_spacing.x + 6.),
         );
         ui.horizontal(|ui| {
             for (i, ((cat, cmds), mode)) in
                 tab.categories.iter().zip(promoted).zip(modes).enumerate()
             {
                 if i > 0 {
-                    ui.separator();
+                    ui.add(egui::Separator::default().spacing(6.));
                 }
                 let k = key(ws, tab, cat);
                 if mode == Mode::Collapsed {
-                    ui.menu_button(format!("{} ▾", cat.name), |ui| {
-                        self.category_menu(ui, &k, cat)
-                    });
+                    category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
                     continue;
                 }
                 ui.vertical(|ui| {
@@ -496,10 +536,7 @@ impl RibbonState {
                             self.command_button(ui, cmd, mode == Mode::Full);
                         }
                     });
-                    let label = RichText::new(format!("{} ▾", cat.name))
-                        .small()
-                        .color(T.text_dim);
-                    ui.menu_button(label, |ui| self.category_menu(ui, &k, cat));
+                    category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
                 });
             }
         });
@@ -511,9 +548,15 @@ impl RibbonState {
         cmd: &'static Command,
         labels: bool,
     ) -> egui::Response {
-        let tint = (cmd.status == Status::ComingLater).then_some(T.text_dim.gamma_multiply(0.6));
+        let locked = self.locked(cmd);
+        let selected =
+            self.tool == Some(cmd.label) && locked.is_none() && cmd.status != Status::ComingLater;
+        let tint = if cmd.status == Status::ComingLater {
+            Some(T.text_dim.gamma_multiply(0.6))
+        } else {
+            selected.then_some(T.reference_edge)
+        };
         let size = if labels { BUTTON_FULL } else { BUTTON_ICON };
-        let selected = self.tool == Some(cmd.label);
         let texture = icons::command_texture(ui.ctx(), cmd);
         let mapped = texture.is_some();
         let button = if let Some(texture) = texture {
@@ -559,7 +602,11 @@ impl RibbonState {
                 },
             )
         };
-        let locked = self.locked(cmd);
+        let button = if selected {
+            button.fill(T.row_hover_fill)
+        } else {
+            button
+        };
         let response = ui
             .add_enabled(locked.is_none(), button.min_size(size))
             .on_hover_text(tooltip(cmd))
@@ -768,6 +815,124 @@ mod tests {
         let mut output = ctx.run_ui(input, show);
         output.textures_delta.clear();
         output
+    }
+
+    #[test]
+    fn marks_survive_width_changes() {
+        for density in [1., 2.] {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx, &T);
+            let mut ribbon = RibbonState::default();
+            for (index, marks) in [
+                (0, [T.geometry_icon, T.constraint_icon]),
+                (1, [T.utility_icon; 2]),
+            ] {
+                ribbon.set_tab(index);
+                for width in [2100., 820., 500., 2100.] {
+                    let output = ribbon_frame(&ctx, density, vec![], |ui| {
+                        ui.set_width(width);
+                        ribbon.show(ui);
+                    });
+                    let bars: Vec<_> = output
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Rect(r)
+                                if marks.contains(&r.fill) && r.rect.size() == MARK =>
+                            {
+                                Some(r.fill)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(bars, marks, "{density} {index} {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn marks_open_the_category_menu() {
+        for density in [1., 2.] {
+            for name in ["Draw", "Constrain", "Measure", "Check"] {
+                let ctx = egui::Context::default();
+                crate::theme::apply(&ctx, &T);
+                let mut target = egui::Rect::NOTHING;
+                let mut show = |ui: &mut egui::Ui| {
+                    target = category_button(name)
+                        .ui(ui, |ui| {
+                            ui.label("Menu");
+                        })
+                        .0
+                        .rect;
+                };
+                let out = ribbon_frame(&ctx, density, vec![], &mut show);
+                let mark = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if Some(r.fill) == category_mark(name) => Some(r.rect),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(mark.size(), MARK);
+                let pos = mark.center();
+                for pressed in [true, false] {
+                    ribbon_frame(
+                        &ctx,
+                        density,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            super::super::tests::click(pos, pressed),
+                        ],
+                        &mut show,
+                    );
+                }
+                assert!(target.contains_rect(mark));
+                assert!(egui::Popup::is_any_open(&ctx));
+            }
+        }
+    }
+
+    #[test]
+    fn active_tool_fill_for_both_icon_paths() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        for mapped in [true, false] {
+            let cmd = CATALOGUE[0]
+                .commands()
+                .map(|(_, _, c)| c)
+                .find(|c| {
+                    c.status != Status::ComingLater
+                        && icons::command_texture(&ctx, c).is_some() == mapped
+                })
+                .unwrap();
+            let mut ribbon = RibbonState::default();
+            for density in [1., 2.] {
+                for labels in [false, true] {
+                    let mut pos = egui::Pos2::ZERO;
+                    ribbon_frame(&ctx, density, vec![], |ui| {
+                        pos = ribbon.command_button(ui, cmd, labels).rect.center();
+                    });
+                    for (tool, fill) in
+                        [(None, T.panel_raised), (Some(cmd.label), T.row_hover_fill)]
+                    {
+                        ribbon.tool = tool;
+                        let out = ribbon_frame(
+                            &ctx,
+                            density,
+                            vec![egui::Event::PointerMoved(pos)],
+                            |ui| {
+                                ribbon.command_button(ui, cmd, labels);
+                            },
+                        );
+                        assert!(out.shapes.iter().any(
+                            |entry| matches!(&entry.shape,egui::Shape::Rect(r) if r.fill==fill && r.rect.contains(pos))
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1095,9 +1260,25 @@ mod tests {
     }
 
     #[test]
+    fn marks_and_measured_boundaries() {
+        for (name, expected) in [
+            ("Draw", T.geometry_icon),
+            ("Constrain", T.constraint_icon),
+            ("Check", T.utility_icon),
+            ("Measure", T.utility_icon),
+        ] {
+            assert_eq!(category_mark(name), Some(expected));
+        }
+        assert_eq!(category_mark("Modify"), None);
+        let fit = |w| fit_categories(&[140.; 2], &[100.; 2], &[45., 82.], w);
+        assert_eq!(fit(182.), [Mode::IconsOnly, Mode::Collapsed]);
+        assert_eq!(fit(181.), [Mode::Collapsed; 2]);
+    }
+
+    #[test]
     fn long_labels_make_a_category_wider() {
         let short = category_width(&[30.0, 40.0], BUTTON_FULL.x);
-        assert_eq!(short, 2.0 * (BUTTON_FULL.x + 6.0) + CATEGORY_PADDING);
+        assert_eq!(short, 2.0 * BUTTON_FULL.x + 6.0);
         // "Horizontal / Vertical" is wider than the minimum button.
         assert_eq!(
             category_width(&[30.0, 140.0], BUTTON_FULL.x),
@@ -1109,17 +1290,20 @@ mod tests {
     fn fit_hides_labels_then_collapses_from_the_right() {
         let full = [100.0, 100.0, 100.0];
         let icons = [60.0, 60.0, 60.0];
-        assert_eq!(fit_categories(&full, &icons, 30.0, 300.0), [Mode::Full; 3]);
         assert_eq!(
-            fit_categories(&full, &icons, 30.0, 200.0),
+            fit_categories(&full, &icons, &[30.; 3], 300.0),
+            [Mode::Full; 3]
+        );
+        assert_eq!(
+            fit_categories(&full, &icons, &[30.; 3], 200.0),
             [Mode::IconsOnly; 3]
         );
         assert_eq!(
-            fit_categories(&full, &icons, 30.0, 160.0),
+            fit_categories(&full, &icons, &[30.; 3], 160.0),
             [Mode::IconsOnly, Mode::IconsOnly, Mode::Collapsed]
         );
         assert_eq!(
-            fit_categories(&full, &icons, 30.0, 10.0),
+            fit_categories(&full, &icons, &[30.; 3], 10.0),
             [Mode::Collapsed; 3]
         );
     }
