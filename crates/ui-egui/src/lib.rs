@@ -77,6 +77,8 @@ pub struct Tab {
     /// The layers with an open child list in this tab.
     expanded_layers: BTreeSet<Id>,
     selected_layers: BTreeSet<Id>,
+    /// The selected group of the current page. It excludes selected layers and elements.
+    selected_group: Option<Id>,
     closed_groups: BTreeSet<Id>,
     layer_menu: Option<layers::LayerMenu>,
     pub(crate) layer_drag: Option<layers::LayerDrag>,
@@ -103,6 +105,7 @@ impl Tab {
             active_layers: BTreeMap::new(),
             expanded_layers: BTreeSet::new(),
             selected_layers: BTreeSet::new(),
+            selected_group: None,
             closed_groups: BTreeSet::new(),
             layer_menu: None,
             layer_drag: None,
@@ -144,6 +147,7 @@ impl Tab {
         self.page = index;
         self.selection.clear();
         self.selected_layers.clear();
+        self.selected_group = None;
         self.layer_menu = None;
         self.layer_drag = None;
         self.cancel_control_drag();
@@ -1379,8 +1383,9 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
     ui.label(
         RichText::new(text.to_uppercase())
-            .small()
-            .strong()
+            .font(theme::display(
+                egui::TextStyle::Small.resolve(ui.style()).size,
+            ))
             .color(T.text_dim),
     );
     ui.add_space(2.0);
