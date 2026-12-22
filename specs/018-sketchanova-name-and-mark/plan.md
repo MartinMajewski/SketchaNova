@@ -31,7 +31,7 @@ Tests outside the repository showed that the rename changes only the own six pac
 | III. Layers | Pass | Pass. The file rules are in `io` (L3), the dialogs and the mark in `ui-egui` (L5), the preferences folder in the application. |
 | IV. Never crash | Pass | Pass. Old files, old preferences and the clipboard are hostile input. Each failure gives a message or the standard settings. |
 | V. Tested logic, lean code | Pass | Pass. One small new module for the preferences. All other changes are in current functions. |
-| Colour rule | Pass | Pass with one note. The mark keeps its own colours. A test compares `#9FE0FF` and `#E50000` in the artwork with the theme tokens. |
+| Colour rule | Pass | Pass with one note. The mark keeps its own colours. A test compares them with the corporate colours `#9FE0FF` and `#E50000`. |
 | VI. Clean-room | Pass | Pass. The mark is own work. The user approves the text of `LICENSE-BRAND` with this plan ([contracts/licence.md](contracts/licence.md)). |
 
 ## Project Structure

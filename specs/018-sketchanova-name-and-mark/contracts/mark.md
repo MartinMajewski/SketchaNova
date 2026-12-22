@@ -61,6 +61,6 @@ The mark is decoration beside the text SketchaNova. The accessible name of the m
 - The end of each element and the start of the next one are the same point. The distance of the calculated ends is less than 0.000001 mm.
 - Each end point of the tables is in the path data of `mark.svg`.
 - `app_icon()` gives a square image. Its centre pixel is red, and its corner is transparent.
-- The colours of `mark.svg` are equal to the theme tokens.
+- The line of `mark.svg` has the ice blue of the theme, and the star has the corporate red `#E50000`.
 - The menu shows the accessible name `SketchaNova` and the focus.
 - The user accepts the mark at 16, 24, 32 and 48 pixels.

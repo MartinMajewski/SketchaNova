@@ -383,12 +383,13 @@ mod tests {
     }
 
     #[test]
-    fn mark_colours_are_the_theme_tokens() {
-        let hex = |c: Color32| format!("fill=\"#{:02x}{:02x}{:02x}\"", c.r(), c.g(), c.b());
+    fn mark_has_the_corporate_colours() {
+        let c = T.geometry_icon;
+        let line = format!("fill=\"#{:02x}{:02x}{:02x}\"", c.r(), c.g(), c.b());
         for svg in [MARK, MARK_SMALL] {
             assert_eq!(svg.matches("fill=").count(), 2);
-            assert!(svg.contains(&hex(T.mark_line)));
-            assert!(svg.contains(&hex(T.mark_star)));
+            assert!(svg.contains(&line));
+            assert!(svg.contains("fill=\"#e50000\""));
         }
     }
 

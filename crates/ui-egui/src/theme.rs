@@ -58,12 +58,6 @@ pub struct Tokens {
     pub row_hover_edge: Color32,
     /// The corner radius of widgets, in points.
     pub widget_radius: u8,
-    /// The line and the star of the application mark. The SVG files in `assets/brand/` have the
-    /// same values (spec 018).
-    #[allow(dead_code)] // The files have the colours; a test compares them.
-    pub mark_line: Color32,
-    #[allow(dead_code)]
-    pub mark_star: Color32,
 }
 
 /// The MartinMajewski.net brand values (design tokens v1.4.0), copied into the code (spec 014).
@@ -109,8 +103,6 @@ pub const DARK: Tokens = Tokens {
     row_hover_fill: Color32::from_rgb(42, 48, 55),
     row_hover_edge: Color32::from_rgb(90, 100, 110),
     widget_radius: 7,
-    mark_line: Color32::from_rgb(159, 224, 255),
-    mark_star: Color32::from_rgb(229, 0, 0),
 };
 
 /// The Arial files of the supported systems. The font stays on the system (spec 013, FR-016).
