@@ -409,6 +409,8 @@ fn row_label(
     let class = match role {
         Role::Group => T.group_icon,
         Role::Layer => T.layer_icon,
+        // As the commands that make it (spec 019, FR-030).
+        Role::Profile => T.modify_icon,
         _ => T.geometry_icon,
     };
     atoms.push_left(role.atom(ui, tint.or(Some(class))));
