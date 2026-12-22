@@ -2,7 +2,7 @@
 
 **Branch** `015-interface-wide-oxanium` · **Date** 2026-12-22 · [Approved specification](spec.md)
 
-**Status** — The owner approved the specification, including group-only selection. The plan awaits approval.
+**Status** — The owner approved the specification, including group-only selection. The owner approved the implementation plan on 2026-12-22.
 
 ## Summary
 
