@@ -493,6 +493,14 @@ impl Page {
         Ok(id)
     }
 
+    /// Makes a profile for each outline that an edit of `changed` closed
+    /// ([`Sketch::auto_profiles`]). `before` is the sketch before the edit.
+    pub fn auto_profiles(&mut self, ids: &mut Ids, layer: Id, before: &Sketch, changed: &[Id]) {
+        if let Ok(sketch) = self.open_sketch(layer) {
+            sketch.auto_profiles(ids, before, changed);
+        }
+    }
+
     /// Adds `elements` to a profile ([`Sketch::add_to_profile`]).
     pub fn add_to_profile(
         &mut self,

@@ -64,4 +64,4 @@ For a circle or a polygon, the Fill row has the rules of FR-029. If the element 
 - The entry Settings in the SketchaNova menu, `Cmd/Ctrl+,`. The menu contract of specification 003 changes in the same commit.
 - Modal, with the look of About. Esc, a click outside and the Close button close it.
 - One heading "Drawing" with one checkbox "Create a profile when an outline closes".
-- Tooltip: "If a new line or Join closes an outline, SketchaNova creates a profile without a fill. Existing outlines do not change."
+- Text below it: "If a new line or Join closes an outline, SketchaNova creates a profile without a fill. Existing outlines do not change."

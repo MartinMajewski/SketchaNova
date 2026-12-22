@@ -339,8 +339,9 @@ impl Sketch {
     }
 
     /// The elements that a profile from the one selected `element` gets: its chain through common
-    /// ends and ends at the same position. Construction geometry and other geometry stay apart.
-    fn trace(&self, element: &Element) -> Result<Vec<Id>, SketchError> {
+    /// ends, and with `near` also through ends at the same position. Construction geometry and
+    /// other geometry stay apart.
+    fn trace(&self, element: &Element, near: bool) -> Result<Vec<Id>, SketchError> {
         let mut found = vec![element.id];
         let Some(ends) = element.shape.ends() else {
             return Ok(found);
@@ -359,11 +360,11 @@ impl Sketch {
             .filter_map(|&p| Some((p, self.point(p)?.pos)))
             .collect();
         while let Some((id, at)) = open.pop() {
-            let here = |p: &(Id, Point)| p.0 == id || p.1.distance(at) <= SAME_MM;
             // Connected ends have priority: two of them are complete, also in a very thin outline.
             let shared = |ends: &[(Id, Point); 2]| ends.iter().any(|p| p.0 == id);
             let connected = candidates.iter().filter(|(_, ends)| shared(ends)).count() >= 2;
-            let here = |p: &(Id, Point)| p.0 == id || (!connected && here(p));
+            let near = near && !connected;
+            let here = |p: &(Id, Point)| p.0 == id || (near && p.1.distance(at) <= SAME_MM);
             let meet: Vec<_> = candidates
                 .iter()
                 .filter(|(_, ends)| ends.iter().any(here))
@@ -389,7 +390,7 @@ impl Sketch {
         elements: &[Id],
     ) -> Result<(Id, Vec<(Id, Id)>), SketchError> {
         let members = match elements {
-            [one] => self.trace(self.element(*one).ok_or(SketchError::NotFound(*one))?)?,
+            [one] => self.trace(self.element(*one).ok_or(SketchError::NotFound(*one))?, true)?,
             _ => elements.to_vec(),
         };
         self.check_types(&members)?;
@@ -431,6 +432,29 @@ impl Sketch {
         *self = next;
         *ids = new_ids;
         Ok((id, merged))
+    }
+
+    /// The connected outline of `element`, if it is closed and has no branch.
+    fn closed_outline(&self, element: Id) -> Option<BTreeSet<Id>> {
+        let element = self.element(element).filter(|e| e.shape.ends().is_some())?;
+        let members = self.trace(element, false).ok()?;
+        let closed = self.loops(&members).is_closed();
+        closed.then(|| members.into_iter().collect())
+    }
+
+    /// Makes a profile without a fill for each outline that an edit of `changed` closed (FR-041).
+    /// `before` is the sketch before the edit: outlines that were closed already do not change. An
+    /// outline that cannot be a profile, for example with a locked edge, stays as it is.
+    pub fn auto_profiles(&mut self, ids: &mut Ids, before: &Sketch, changed: &[Id]) {
+        for &id in changed {
+            let outline = self.closed_outline(id);
+            if let Some(outline) = outline.filter(|o| before.closed_outline(id).as_ref() != Some(o))
+            {
+                let members: Vec<Id> = outline.into_iter().collect();
+                // A second edge of the same outline finds the profile of the first one.
+                let _ = self.create_profile(ids, &members);
+            }
+        }
     }
 
     /// Refuses points, profiles and projected or locked elements.
@@ -860,5 +884,51 @@ mod tests {
                 .is_err()
         );
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn only_a_newly_closed_outline_becomes_a_profile() {
+        let empty = Sketch::default();
+        let count = |s: &Sketch| s.elements.iter().filter(|e| e.is_profile()).count();
+        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        // Equal positions without a connection do not close an outline.
+        let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
+        s.auto_profiles(&mut ids, &empty, &edges);
+        assert_eq!(count(&s), 0);
+
+        // Join closes two outlines in one edit: two profiles, and no third one for more edges.
+        let mut all = edges.clone();
+        all.extend(square(&mut s, &mut ids, (50.0, 0.0), 10.0));
+        let before = s.clone();
+        s.join(&all).unwrap();
+        let joined = s.clone();
+        s.auto_profiles(&mut ids, &before, &all);
+        assert_eq!(count(&s), 2);
+        let new: Vec<_> = s.elements.iter().filter(|e| e.is_profile()).collect();
+        assert!(new.iter().all(|e| {
+            e.members().len() == 4 && matches!(e.shape, Shape::Profile { fill: None, .. })
+        }));
+
+        // An outline that was closed before the edit does not change.
+        let mut same = joined.clone();
+        same.auto_profiles(&mut ids, &joined, &all);
+        assert_eq!(same, joined);
+
+        // A diagonal makes a branch.
+        let mut branch = joined.clone();
+        let ends = |s: &Sketch, e| s.element(e).unwrap().shape.ends().unwrap();
+        let (a, b) = (ends(&branch, all[0])[0], ends(&branch, all[2])[0]);
+        let diagonal = branch
+            .add_element(&mut ids, "D", Shape::Line { a, b })
+            .unwrap();
+        branch.auto_profiles(&mut ids, &empty, &[diagonal]);
+        assert_eq!(count(&branch), 0);
+
+        // A locked edge cannot get a profile.
+        let mut locked = joined.clone();
+        locked.element_mut(all[1]).unwrap().locked = true;
+        let copy = locked.clone();
+        locked.auto_profiles(&mut ids, &empty, &all[..1]);
+        assert_eq!(locked, copy);
     }
 }

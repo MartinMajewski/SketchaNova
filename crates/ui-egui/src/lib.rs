@@ -19,13 +19,14 @@ mod properties;
 mod ribbon;
 mod scene_tree_icons;
 mod search;
+mod settings;
 mod theme;
 
 pub use scene_tree_icons::app_icon;
 
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
-use sketchanova_doc::{ElementRef, Id, Project, SketchError};
+use sketchanova_doc::{ElementRef, Id, Project, Sketch, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ use theme::DARK as T;
 
 const PREFS_KEY: &str = "ribbon";
 const INTERFACE_SIZE_KEY: &str = "interface_size";
+const SETTINGS_KEY: &str = "settings";
 /// The two embedded samples. Their files are the only source (spec 018, FR-021).
 const FLANGE_SAMPLE: &str = include_str!("../../../assets/samples/Flange 01.sketchanova");
 const MARK_SAMPLE: &str = include_str!("../../../assets/samples/Application mark.sketchanova");
@@ -556,6 +558,8 @@ pub struct SketchApp {
     /// The ribbon card height of the last frame.
     ribbon_height: f32,
     about_open: bool,
+    settings_open: bool,
+    settings: settings::Settings,
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
     quit_confirmed: bool,
@@ -595,6 +599,9 @@ impl SketchApp {
         let interface_size = interface_size::from_saved(
             storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
         );
+        let settings = storage
+            .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
+            .unwrap_or_default();
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
@@ -607,6 +614,8 @@ impl SketchApp {
             untitled: 0,
             ribbon_height: 90.0,
             about_open: false,
+            settings_open: false,
+            settings,
             modal: None,
             pointer_colours: hand_cursor::PointerColours::default(),
             quit_confirmed: false,
@@ -758,6 +767,7 @@ impl SketchApp {
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
+            Settings => self.settings_open = true,
             NewProject => self.new_project(),
             Open => self.open(),
             Save => {
@@ -1005,6 +1015,7 @@ fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
 impl eframe::App for SketchApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
+        eframe::set_value(storage, SETTINGS_KEY, &self.settings);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
     }
 
@@ -1013,9 +1024,8 @@ impl eframe::App for SketchApp {
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
-        let menu_open = egui::Popup::is_any_open(&ctx) || self.about_open || self.modal.is_some();
-        if !self.about_open
-            && self.modal.is_none()
+        let menu_open = egui::Popup::is_any_open(&ctx) || self.window_open();
+        if !self.window_open()
             && let Some(action) = menu_bar::shortcuts(&ctx)
         {
             egui::Popup::close_all(&ctx);
@@ -1093,10 +1103,11 @@ impl eframe::App for SketchApp {
             .show(ui, |ui| self.project_tabs(ui));
 
         menu_bar::about(&ctx, &mut self.about_open);
+        settings::window(&ctx, &mut self.settings_open, &mut self.settings);
         self.show_modal(&ctx);
         self.sync_line_tool();
         self.update_sketch_access();
-        let canvas_blocked = menu_open || search_open || self.about_open || self.modal.is_some();
+        let canvas_blocked = menu_open || search_open || self.window_open();
         // A tool change, an active layer change or a blocked canvas cancels a control point
         // drag (FR-023). A page or tab change cancels it in `show_page` and `activate_project`.
         // shortcut: a save during a drag saves the drag geometry, cancel the drag first when the command engine (L4) exists.
@@ -1273,10 +1284,8 @@ impl eframe::App for SketchApp {
         {
             ctx.request_repaint();
         }
-        let control_open = egui::Popup::is_any_open(&ctx)
-            || self.ribbon.search_open()
-            || self.about_open
-            || self.modal.is_some();
+        let control_open =
+            egui::Popup::is_any_open(&ctx) || self.ribbon.search_open() || self.window_open();
         if canvas_blocked && !control_open {
             ctx.request_repaint();
         }
@@ -1385,6 +1394,11 @@ impl SketchApp {
         }
     }
 
+    /// True if a modal window is open. It blocks the canvas and the shortcuts.
+    const fn window_open(&self) -> bool {
+        self.about_open || self.settings_open || self.modal.is_some()
+    }
+
     /// Does the action that the user started in this frame, as one project change (spec 019,
     /// FR-025). It runs before the next shortcut can change the tab or the selection.
     fn run_action(&mut self) {
@@ -1407,8 +1421,16 @@ impl SketchApp {
         let target = selected.profile_of_all();
         let missing = || SketchError::BadValue("Select one profile.");
         let mut open = false;
+        let auto = self.settings.auto_profile;
         let result = match action {
-            catalogue::JOIN => page.join(layer, &elements),
+            catalogue::JOIN => {
+                let before = page.layer(layer).map(|l| l.sketch.clone());
+                page.join(layer, &elements).inspect(|()| {
+                    if let Some(before) = before.filter(|_| auto) {
+                        page.auto_profiles(ids, layer, &before, &elements);
+                    }
+                })
+            }
             catalogue::SEPARATE => page.separate(ids, layer, &elements),
             catalogue::CREATE_PROFILE => page.create_profile(ids, layer, &elements).map(|id| {
                 let r = ElementRef { layer, element: id };
@@ -1533,14 +1555,21 @@ impl SketchApp {
         let Some([a, b]) = tool.place(point) else {
             return;
         };
+        let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
         let Project { pages, ids, .. } = &mut tab.project;
         let layer = tool.target.layer_id;
         let result = pages
             .get_mut(tab.page)
-            .and_then(|page| page.layer_mut(layer))
             .ok_or(SketchError::NotFound(layer))
-            .and_then(|layer| layer.sketch.add_line(ids, a, b));
+            .and_then(|page| {
+                let target = page.layer_mut(layer).ok_or(SketchError::NotFound(layer))?;
+                let line = target.sketch.add_line(ids, a, b)?;
+                if auto {
+                    page.auto_profiles(ids, layer, &Sketch::default(), &[line]);
+                }
+                Ok(())
+            });
         self.ribbon.notice = result.err().map(|error| error.to_string());
     }
 
@@ -2241,6 +2270,67 @@ mod tests {
         let found = actions(&pages[0], &[ElementRef { layer, element }]);
         assert!(found.menu.is_empty());
         assert_eq!(found.refused.len(), 6);
+    }
+
+    /// Draws a triangle with three connected lines. Returns the number of profiles after each.
+    fn draw_triangle(app: &mut SketchApp, x: f64) -> [usize; 3] {
+        let corners = [(x, 0.0), (x + 20.0, 0.0), (x, 20.0)].map(|(x, y)| Point::new(x, y));
+        [0, 1, 2].map(|i| {
+            for at in [corners[i], corners[(i + 1) % 3]] {
+                let page = &app.tabs[0].project.pages[0];
+                let layer = page.layers()[0].layer.id;
+                let snap = page.snap_end(at, 0.001, layer);
+                let end = snap.and_then(|(_, id)| id);
+                app.place_line_point(line_tool::Spot { at, end });
+            }
+            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
+            sketch.elements.iter().filter(|e| e.is_profile()).count()
+        })
+    }
+
+    #[test]
+    fn the_setting_creates_profiles_for_new_outlines_only() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        assert!(!app.settings.auto_profile, "off by default");
+        app.ribbon.start_command(LINE);
+        app.sync_line_tool();
+        assert_eq!(draw_triangle(&mut app, 0.0), [0, 0, 0]);
+        app.settings.auto_profile = true;
+        assert_eq!(draw_triangle(&mut app, 50.0), [0, 0, 1]);
+        // The tool stays active, and the first triangle did not change.
+        assert!(app.line_tool.is_some());
+        app.tabs[0].project.validate().unwrap();
+    }
+
+    #[test]
+    fn the_settings_window_opens_blocks_the_canvas_and_its_value_stays() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app_frame(&mut app, &ctx, None);
+        let comma = egui::Event::Key {
+            key: egui::Key::Comma,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame_events(&mut app, &ctx, vec![comma]);
+        assert!(app.settings_open && app.window_open());
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.settings_open);
+
+        app.settings.auto_profile = true;
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert!(again.settings.auto_profile);
+        // A damaged value gives the default.
+        eframe::Storage::set_string(&mut storage, SETTINGS_KEY, "(((".to_owned());
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert!(!again.settings.auto_profile);
     }
 
     #[test]

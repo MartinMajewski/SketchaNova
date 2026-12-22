@@ -100,8 +100,8 @@ T018 to T025 are one commit, because the fill changes its owner.
 
 **Independent test**: quickstart, stage 3.
 
-- [ ] T034 [US7] Add the settings window in `crates/ui-egui/src/settings.rs`, `menu_bar.rs` and `lib.rs`. Obey `Settings.auto_profile` in data-model.md. Update the contract of specification 003
-- [ ] T035 [US7] Create profiles for new loops (research R11) in `crates/sketch/src/profile.rs` and `crates/ui-egui/src/lib.rs`
+- [x] T034 [US7] Add the settings window in `crates/ui-egui/src/settings.rs`, `menu_bar.rs` and `lib.rs`. Obey `Settings.auto_profile` in data-model.md. Update the contract of specification 003
+- [x] T035 [US7] Create profiles for new loops (research R11) in `crates/sketch/src/profile.rs` and `crates/ui-egui/src/lib.rs`
 
 **Stop point 3**: The user tests stage 3.
 
@@ -109,7 +109,7 @@ T018 to T025 are one commit, because the fill changes its owner.
 
 ## Phase 9: Verification
 
-- [ ] T036 Measure SC-007 with an ignored release test in `crates/ui-egui/src/canvas.rs`
+- [x] T036 Measure SC-007 with an ignored release test in `crates/ui-egui/src/lib.rs`
 - [ ] T037 Run the full quickstart, take the screenshots at 1× and 2×, and write `specs/019-sketch-profiles/verification.md`
 
 ## Dependencies

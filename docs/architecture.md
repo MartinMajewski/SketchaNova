@@ -57,6 +57,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `catalogue.rs`: the command catalogue as constant data. A workspace has tabs, a tab has categories, and a category has commands. Unit tests check the content rules (spec 002, FR-026 to FR-035).
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
+- `settings.rs`: the settings of the application and their window (spec 019). The app storage keeps them, not the project file.
 - `fill.rs`: the triangles for the fill of a profile, with `lyon_tessellation` (spec 019). egui fills only convex shapes.
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
 - `theme.rs`: The dark theme uses corporate tokens v1.4.0. State tints have priority over class colours. The [015 interface contract](../specs/015-interface-wide-oxanium/contracts/interface.md) defines the inner glow for selection and focus.
