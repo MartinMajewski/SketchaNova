@@ -4,6 +4,7 @@ mod canvas;
 mod cards;
 mod catalogue;
 mod control;
+mod controls;
 mod export;
 mod hand_cursor;
 mod insert_tool;
@@ -1303,8 +1304,17 @@ impl SketchApp {
             ui.horizontal(|ui| {
                 let mut choice = None;
                 for &b in buttons {
-                    let response = ui.button(b);
-                    theme::decorate(ui, &response, false);
+                    let response = match b {
+                        "Remove" | "Delete" | "Discard" | "Discard All" => {
+                            controls::danger_button(ui, b)
+                        }
+                        "Cancel" => {
+                            let response = ui.button(b);
+                            theme::decorate(ui, &response, false);
+                            response
+                        }
+                        _ => controls::main_button(ui, true, b),
+                    };
                     if response.clicked() {
                         choice = Some(b);
                     }

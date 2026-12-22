@@ -50,10 +50,12 @@ pub fn card_frame() -> Frame {
     Frame::new()
         .fill(T.card)
         .corner_radius(T.card_radius)
+        .stroke(egui::Stroke::new(1.0, T.border))
         .shadow(shadow(&T))
-        .inner_margin(Margin::same(CARD_MARGIN))
+        .inner_margin(Margin::same(CARD_MARGIN - 1))
 }
 
+/// The distance between the card edge and the content. It includes the border of one point.
 pub const CARD_MARGIN: i8 = 8;
 
 pub fn shadow(t: &Tokens) -> egui::Shadow {

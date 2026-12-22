@@ -8,15 +8,15 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 
 - [ ] T001 Export Flange 01 with the current code and keep the checksum in `verification.md` (SC-005)
 - [ ] T002 Add the two border roles and the three class colours to the corporate token file
-- [ ] T003 Copy the values to `theme.rs` and extend the contrast tests (R9)
-- [ ] T004 Correct the text position in `theme.rs`, with a test of the capital letters (R1, FR-007)
+- [x] T003 Copy the values to `theme.rs` and extend the contrast tests (R9)
+- [x] T004 Correct the text position in `theme.rs`, with a test of the capital letters (R1, FR-007)
 
 ## Phase 2: Story 1, see each control (P1)
 
-- [ ] T005 Set the control edges, fills and separators in `theme.rs` (FR-001, FR-002)
-- [ ] T006 Make `controls.rs` with the checkbox, the main button and the value group (FR-004 to FR-006)
-- [ ] T007 Use the controls in `properties.rs`, `export.rs`, `page_strip.rs` and the question windows
-- [ ] T008 Add the card edge in `cards.rs` and the viewport background in `canvas.rs` (FR-003)
+- [x] T005 Set the control edges, fills and separators in `theme.rs` (FR-001, FR-002)
+- [x] T006 Make `controls.rs` with the checkbox, the main button and the value group (FR-004 to FR-006)
+- [x] T007 Use the controls in `properties.rs`, `export.rs`, `page_strip.rs` and the question windows
+- [x] T008 Add the card edge in `cards.rs` and the viewport background in `canvas.rs` (FR-003)
 
 ## Phase 3: Story 2, hit each control easily (P1)
 

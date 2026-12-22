@@ -1,5 +1,6 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
+use crate::controls::{checkbox, main_button, number};
 use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
@@ -12,29 +13,14 @@ use sketchcraft_sketch::{Entity, Ref, Shape};
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
     let mut v = unit.from_mm(*mm);
-    let response = ui.add(
-        DragValue::new(&mut v)
-            .speed(0.1)
-            .max_decimals(3)
-            .suffix(format!(" {}", unit.suffix())),
-    );
-    crate::theme::decorate(ui, &response, false);
+    let field = DragValue::new(&mut v)
+        .speed(0.1)
+        .max_decimals(3)
+        .suffix(format!(" {}", unit.suffix()));
+    let response = number(ui, field);
     if response.changed() {
         *mm = unit.to_mm(v);
     }
-    response
-}
-
-/// Decorates the visible checkbox square without changing the click target of `response`.
-pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui::Response {
-    let response = ui.checkbox(checked, label);
-    let side = ui.spacing().icon_width;
-    let mut box_response = response.clone();
-    box_response.rect = egui::Rect::from_center_size(
-        egui::pos2(response.rect.left() + side * 0.5, response.rect.center().y),
-        egui::Vec2::splat(side),
-    );
-    crate::theme::decorate(ui, &box_response, *checked);
     response
 }
 
@@ -86,9 +72,7 @@ fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
     ui.horizontal(|ui| {
         match (&chosen, tool.choosing) {
             (Some(_), false) => {
-                let take = ui.button("Take This Sketch");
-                crate::theme::decorate(ui, &take, false);
-                if take.clicked() {
+                if main_button(ui, true, "Take This Sketch").clicked() {
                     ask = Ask::Insert;
                 }
             }
@@ -161,11 +145,9 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
         if choose.clicked() {
             tool.choosing = true;
         }
-        let project = ui
-            .add_enabled(!tool.picked.is_empty(), egui::Button::new("Project"))
+        let project = main_button(ui, !tool.picked.is_empty(), "Project")
             .on_hover_text("Project the selected geometry (Enter)")
             .on_disabled_hover_text("Select geometry of the chosen sketch first");
-        crate::theme::decorate(ui, &project, false);
         if project.clicked() {
             ask = Ask::Project;
         }
@@ -388,13 +370,10 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                             length(ui, radius, unit);
                         });
                         row(ui, "Sides", |ui| {
-                            let sides_edit = ui.add(DragValue::new(sides).range(3..=64));
-                            crate::theme::decorate(ui, &sides_edit, false);
+                            number(ui, DragValue::new(sides).range(3..=64));
                         });
                         row(ui, "Rotation", |ui| {
-                            let rotation =
-                                ui.add(DragValue::new(rotation_deg).speed(0.5).suffix("°"));
-                            crate::theme::decorate(ui, &rotation, false);
+                            number(ui, DragValue::new(rotation_deg).speed(0.5).suffix("°"));
                         });
                     }
                     _ => {}
@@ -415,13 +394,11 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                     row(ui, "Stroke", |ui| {
                         let color = ui.color_edit_button_srgba_unmultiplied(&mut style.stroke);
                         crate::theme::decorate(ui, &color, false);
-                        let stroke_width = ui.add(
-                            DragValue::new(&mut style.stroke_mm)
-                                .speed(0.01)
-                                .range(0.0..=20.0)
-                                .suffix(" mm"),
-                        );
-                        crate::theme::decorate(ui, &stroke_width, false);
+                        let stroke_width = DragValue::new(&mut style.stroke_mm)
+                            .speed(0.01)
+                            .range(0.0..=20.0)
+                            .suffix(" mm");
+                        number(ui, stroke_width);
                     });
                     row(ui, "Fill", |ui| {
                         let mut on = style.fill.is_some();
@@ -532,12 +509,18 @@ mod tests {
             el.style.construction = true;
         }
 
-        // Two checked controls (Fill and Construction) each show one bounded glow inside the box.
+        // Two checked controls (Fill and Construction) each show one filled box.
+        let checked = |out: &egui::FullOutput| {
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == T.selection_edge))
+                .count()
+        };
         let both = props_frame(&ctx, vec![], &mut tab, None);
-        assert_eq!(count_strokes(&both, T.selection_edge), 2);
+        assert_eq!(checked(&both), 2);
         assert_eq!(count_strokes(&both, T.text), 0);
 
-        // Clear one checked control: only the remaining checked box keeps its glow.
+        // Clear one checked control: only the remaining box keeps its fill.
         tab.project.pages[0]
             .layer_mut(layer_id)
             .unwrap()
@@ -547,7 +530,7 @@ mod tests {
             .style
             .construction = false;
         let one = props_frame(&ctx, vec![], &mut tab, None);
-        assert_eq!(count_strokes(&one, T.selection_edge), 1);
+        assert_eq!(checked(&one), 1);
 
         // Focus a field with Tab: the element keeps its selection and the field gets a focus outline.
         let tab_key = egui::Event::Key {
@@ -560,6 +543,7 @@ mod tests {
         let focused = props_frame(&ctx, vec![tab_key.clone()], &mut tab, None);
         assert_eq!(tab.selection, vec![selected]);
         assert_eq!(count_strokes(&focused, T.selection_edge), 2);
+        assert_eq!(checked(&focused), 1);
         assert_eq!(count_strokes(&focused, T.text), 1);
 
         // Projected elements disable their editors: only Remove Projection can receive focus.

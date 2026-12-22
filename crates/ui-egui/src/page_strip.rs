@@ -63,14 +63,12 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
             view.zoom /= 1.25;
         }
         let mut percent = view.zoom / POINTS_PER_MM_100 * 100.0;
-        let zoom = ui.add(
-            DragValue::new(&mut percent)
-                .range(2.0..=10000.0)
-                .speed(1.0)
-                .max_decimals(0)
-                .suffix(" %"),
-        );
-        crate::theme::decorate(ui, &zoom, false);
+        let field = DragValue::new(&mut percent)
+            .range(2.0..=10000.0)
+            .speed(1.0)
+            .max_decimals(0)
+            .suffix(" %");
+        let zoom = crate::controls::number(ui, field);
         if zoom.changed() {
             view.zoom = percent / 100.0 * POINTS_PER_MM_100;
         }

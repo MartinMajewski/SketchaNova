@@ -295,7 +295,10 @@ const GAP: f32 = 7.;
 fn category_mark(name: &str) -> Option<egui::Color32> {
     match name {
         "Draw" => Some(T.geometry_icon),
+        "Modify" => Some(T.modify_icon),
         "Constrain" => Some(T.constraint_icon),
+        "Align" => Some(T.arrange_icon),
+        "Insert" => Some(T.insert_icon),
         "Measure" | "Check" => Some(T.utility_icon),
         _ => None,
     }
@@ -315,6 +318,7 @@ fn category_button(name: &str) -> egui::containers::menu::MenuButton<'static> {
     egui::containers::menu::MenuButton::from_button(
         egui::Button::new(atoms)
             .gap(GAP)
+            .frame_when_inactive(false)
             .wrap_mode(egui::TextWrapMode::Extend),
     )
 }
@@ -333,7 +337,9 @@ impl RibbonState {
             Some(texture) => egui::Atoms::new(stacked(ui, texture, &label, None)),
             None => egui::Atoms::new(RichText::new(format!("{}\n{label}", ws.icon)).size(13.0)),
         };
-        let menu = ui.menu_button(atom, |ui| {
+        // The card is already the frame of this button.
+        let button = egui::Button::new(atom).frame_when_inactive(false);
+        let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             for (i, w) in CATALOGUE.iter().enumerate() {
                 let current = i == self.workspace;
@@ -357,10 +363,10 @@ impl RibbonState {
             }
         });
         // The painted text is not in the accessibility data.
-        menu.response.widget_info(|| {
+        menu.0.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), ws.name)
         });
-        crate::theme::decorate(ui, &menu.response, false);
+        crate::theme::decorate(ui, &menu.0, false);
     }
 
     fn search_disabled(&self, command: &Command) -> Option<&'static str> {
@@ -430,8 +436,12 @@ impl RibbonState {
                                 let r = ui
                                     .add_enabled(
                                         disabled.is_none(),
-                                        command_row(ui, h.command, later.then_some(T.text_dim))
-                                            .frame(false),
+                                        command_row(
+                                            ui,
+                                            h.command,
+                                            later.then_some(T.border_control),
+                                        )
+                                        .frame(false),
                                     )
                                     .on_disabled_hover_text(disabled.unwrap_or_default());
                                 let active = self.tool == Some(h.command.label)
@@ -586,7 +596,7 @@ impl RibbonState {
         let selected =
             self.tool == Some(cmd.label) && locked.is_none() && cmd.status != Status::ComingLater;
         let tint = if cmd.status == Status::ComingLater {
-            Some(T.text_dim.gamma_multiply(0.6))
+            Some(T.border_control)
         } else {
             selected.then_some(T.reference_edge)
         };
@@ -689,8 +699,7 @@ impl RibbonState {
                         self.pin(key, cat, cmd.label);
                     }
                 }
-                let tint =
-                    (cmd.status == Status::ComingLater).then_some(T.text_dim.gamma_multiply(0.6));
+                let tint = (cmd.status == Status::ComingLater).then_some(T.border_control);
                 let locked = self.locked(cmd);
                 let active = self.tool == Some(cmd.label)
                     && locked.is_none()
@@ -1354,7 +1363,7 @@ mod tests {
         ] {
             assert_eq!(category_mark(name), Some(expected));
         }
-        assert_eq!(category_mark("Modify"), None);
+        assert_eq!(category_mark("Modify"), Some(T.modify_icon));
         let fit = |w| fit_categories(&[140.; 2], &[100.; 2], &[45., 82.], w);
         assert_eq!(fit(182.), [Mode::IconsOnly, Mode::Collapsed]);
         assert_eq!(fit(181.), [Mode::Collapsed; 2]);

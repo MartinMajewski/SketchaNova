@@ -8,10 +8,17 @@ pub struct Tokens {
     pub constraint_icon: Color32,
     pub utility_icon: Color32,
     pub geometry_icon: Color32,
+    pub modify_icon: Color32,
+    pub arrange_icon: Color32,
+    pub insert_icon: Color32,
     pub chrome: Color32,
     pub panel: Color32,
     pub panel_raised: Color32,
+    /// The edge of a card.
     pub border: Color32,
+    pub border_strong: Color32,
+    /// The edge of a control, and the colour of a command that comes later.
+    pub border_control: Color32,
     pub text: Color32,
     pub text_dim: Color32,
     pub accent: Color32,
@@ -53,23 +60,28 @@ pub struct Tokens {
     pub widget_radius: u8,
 }
 
-/// The MartinMajewski.net brand values (design tokens v1.3.0), copied into the code (spec 014).
+/// The MartinMajewski.net brand values (design tokens v1.4.0), copied into the code (spec 014).
 pub const DARK: Tokens = Tokens {
     group_icon: Color32::from_rgb(190, 162, 255),
     layer_icon: Color32::from_rgb(255, 189, 133),
     constraint_icon: Color32::from_rgb(255, 144, 207),
     utility_icon: Color32::from_rgb(86, 226, 206),
     geometry_icon: Color32::from_rgb(159, 224, 255),
+    modify_icon: Color32::from_rgb(210, 242, 74),
+    arrange_icon: Color32::from_rgb(125, 141, 249),
+    insert_icon: Color32::from_rgb(201, 148, 120),
     chrome: Color32::from_rgb(5, 7, 10),
     panel: Color32::from_rgb(15, 17, 20),
     panel_raised: Color32::from_rgb(29, 33, 38),
     border: Color32::from_rgba_unmultiplied_const(199, 238, 255, 0x2e),
+    border_strong: Color32::from_rgba_unmultiplied_const(199, 238, 255, 0x66),
+    border_control: Color32::from_rgb(128, 138, 147),
     text: Color32::from_rgb(243, 245, 246),
     text_dim: Color32::from_rgb(184, 192, 196),
     accent: Color32::from_rgb(61, 179, 230),
     selection_edge: Color32::from_rgb(159, 224, 255),
     accent_soft: Color32::from_rgb(17, 80, 109),
-    canvas: Color32::from_rgb(21, 24, 28),
+    canvas: Color32::from_rgb(5, 7, 10),
     sheet: Color32::from_rgb(250, 251, 252),
     sheet_shadow: Color32::from_rgba_premultiplied(0, 0, 0, 90),
     grid_minor: Color32::from_rgb(232, 236, 241),
@@ -121,9 +133,9 @@ pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
     let regular = "Oxanium Regular".to_owned();
     fonts.font_data.insert(
         regular.clone(),
-        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+        oxanium(include_bytes!(
             "../../../assets/fonts/oxanium/Oxanium-Regular.ttf"
-        ))),
+        )),
     );
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         fonts
@@ -135,14 +147,22 @@ pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
     let name = "Oxanium".to_owned();
     fonts.font_data.insert(
         name.clone(),
-        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+        oxanium(include_bytes!(
             "../../../assets/fonts/oxanium/Oxanium-SemiBold.ttf"
-        ))),
+        )),
     );
     let mut list = fonts.families[&egui::FontFamily::Proportional].clone();
     list.insert(0, name);
     fonts.families.insert(display(13.).family, list);
     fonts
+}
+
+/// The Oxanium files have a line gap of 25 %, and epaint puts it below the text. The offset
+/// moves the capital letters back to the centre of the line (spec 017, R1).
+fn oxanium(file: &'static [u8]) -> std::sync::Arc<egui::FontData> {
+    let mut data = egui::FontData::from_static(file);
+    data.tweak.y_offset_factor = 0.18;
+    std::sync::Arc::new(data)
 }
 
 pub fn display(size: f32) -> egui::FontId {
@@ -231,11 +251,12 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
     ] {
         w.corner_radius = r;
     }
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border);
-    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border_strong);
+    v.widgets.inactive.weak_bg_fill = t.panel_raised;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, t.border_control);
     v.widgets.inactive.bg_fill = t.panel_raised;
     v.widgets.hovered.weak_bg_fill = t.panel_raised;
-    v.widgets.hovered.bg_stroke = Stroke::NONE;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, t.text_dim);
     v.widgets.active.weak_bg_fill = t.accent_soft;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
@@ -279,7 +300,15 @@ mod tests {
         assert_eq!(t.text_dim, rgb(0xb8, 0xc0, 0xc4));
         assert_eq!(t.accent, rgb(0x3d, 0xb3, 0xe6));
         assert_eq!(t.accent_soft, rgb(0x11, 0x50, 0x6d));
-        assert_eq!(t.canvas, rgb(0x15, 0x18, 0x1c));
+        assert_eq!(t.canvas, rgb(0x05, 0x07, 0x0a));
+        assert_eq!(
+            t.border_strong,
+            Color32::from_rgba_unmultiplied(0xc7, 0xee, 0xff, 0x66)
+        );
+        assert_eq!(t.border_control, rgb(0x80, 0x8a, 0x93));
+        assert_eq!(t.modify_icon, rgb(0xd2, 0xf2, 0x4a));
+        assert_eq!(t.arrange_icon, rgb(0x7d, 0x8d, 0xf9));
+        assert_eq!(t.insert_icon, rgb(0xc9, 0x94, 0x78));
         assert_eq!(t.selection, rgb(0x21, 0x90, 0xc2));
         assert_eq!(t.card, rgb(0x15, 0x18, 0x1c));
         assert_eq!(
@@ -392,6 +421,57 @@ mod tests {
                 t.accent_soft,
             ] {
                 assert!(contrast(colour, fill) >= 3.0);
+            }
+        }
+    }
+
+    /// Edges and separators have 3:1, class icons have 4.5:1 on the card (spec 017, SC-001).
+    #[test]
+    fn control_contrast() {
+        let t = &DARK;
+        // The colours are premultiplied, so the sum with the rest of the card is the result.
+        let on_card = |c: Color32| {
+            let rest = 1.0 - f32::from(c.a()) / 255.0;
+            let mix = |a: u8, b: u8| (f32::from(a) + f32::from(b) * rest).round() as u8;
+            Color32::from_rgb(
+                mix(c.r(), t.card.r()),
+                mix(c.g(), t.card.g()),
+                mix(c.b(), t.card.b()),
+            )
+        };
+        for edge in [t.border_strong, t.border_control] {
+            assert!(contrast(on_card(edge), t.card) >= 3.0);
+        }
+        assert!(contrast(t.border_control, t.card) >= 4.5);
+        assert!(contrast(t.danger, t.card) >= 4.5);
+        assert!(contrast(t.chrome, t.selection_edge) >= 4.5);
+        for class in [t.modify_icon, t.arrange_icon, t.insert_icon] {
+            assert!(contrast(class, t.card) >= 4.5);
+            assert!(contrast(class, t.row_hover_fill) >= 3.0);
+        }
+    }
+
+    /// The capital letters are in the centre of the line (spec 017, FR-007).
+    #[test]
+    fn capital_letters_are_centred() {
+        for (density, tolerance) in [(1.0, 1.0), (2.0, 0.5)] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(fonts(&[]));
+            ctx.set_pixels_per_point(density);
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(Default::default(), |ui| {
+                    if ui.ctx().pixels_per_point() != density {
+                        return;
+                    }
+                    for size in [11.0, 13.0, 14.0, 18.0] {
+                        for font in [egui::FontId::proportional(size), display(size)] {
+                            let text = ui.painter().layout_no_wrap("H".into(), font, DARK.text);
+                            let offset = text.mesh_bounds.center().y - text.size().y / 2.0;
+                            assert!(offset.abs() <= tolerance, "{size} at {density}: {offset}");
+                        }
+                    }
+                });
+                output.textures_delta.clear();
             }
         }
     }
