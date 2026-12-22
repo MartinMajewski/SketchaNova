@@ -21,6 +21,8 @@ The version rules are the same for the two keys. If the text has the two keys, i
 
 ## Preferences
 
+These are the usual folders. `eframe::storage_dir` gives the correct one, for example with `XDG_DATA_HOME` on Linux.
+
 | Platform | Old file | New file |
 |---|---|---|
 | macOS | `~/Library/Application Support/SketchCraft/app.ron` | `~/Library/Application Support/SketchaNova/app.ron` |
@@ -31,9 +33,10 @@ The version rules are the same for the two keys. If the text has the two keys, i
 |---|---|---|
 | Exists | Any | No action |
 | Missing | Exists | Copy the old file. The old file stays. |
-| Missing | Missing or not readable | Standard settings |
+| Missing | Missing | Standard settings |
+| Missing | Exists, but the copy fails | A message and standard settings for this run. The new file stays missing. |
 
-If the copy fails, remove the temporary file and start with the standard settings.
+If the copy fails, remove the temporary file.
 
 ## File names
 
@@ -48,6 +51,9 @@ If the copy fails, remove the temporary file and start with the standard setting
 | `Part` | `Part.sketchanova` |
 | `Part.sketchcraft` | `Part.sketchcraft` |
 | `Part.v2` | `Part.v2.sketchanova` |
+| `Part.SketchaNova` | No change |
+
+If the application adds the extension and the file exists, the dialog opens again and the system asks.
 
 ## Start projects
 

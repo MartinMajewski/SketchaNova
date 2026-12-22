@@ -82,7 +82,7 @@ A maker finds SketchaNova in the Dock or in the taskbar from its mark.
 
 **Acceptance Scenarios**:
 
-1. **Given** the application, **When** it operates, **Then** the Dock or the taskbar shows the mark on the dark tile with the neon glow.
+1. **Given** the application, **When** it operates, **Then** the Dock or the taskbar shows the mark on the dark tile with the neon glow. On Linux with Wayland, the system shows this icon only for an installed application. An installer is not part of this feature.
 2. **Given** the menu bar and About, **When** they show the name, **Then** the mark is beside it in place of `◆`.
 3. **Given** a mark of 24 pixels or smaller that the application draws, **When** it shows, **Then** it uses the small drawing with the thicker line and no glow. The operating system makes the small sizes of the application icon itself.
 
@@ -147,8 +147,8 @@ The tester also finds the application mark as an editable drawing.
 - **FR-006**: The application must open project files that contain the old or the new application name. A file with a different application name must be refused.
 - **FR-007**: The application must write the new application name in each saved file. The version of the file format must not change.
 - **FR-008**: The Open dialog must show `.sketchanova` and `.sketchcraft` files. A new project must get `.sketchanova`.
-- **FR-009**: Save must keep the path of an old file. Save As must propose the new extension.
-- **FR-010**: At the first start, the application must take the preferences of SketchCraft. It must not change or delete the old preferences.
+- **FR-009**: Save must keep the path of an old file. Save As must propose the new extension. If the application adds an extension and a file with that name exists, it must ask before it replaces the file.
+- **FR-010**: At the first start, the application must take the preferences of SketchCraft. It must not change or delete the old preferences. If the copy fails, the application must tell the user, and the next start must try again.
 - **FR-011**: Paste must accept geometry from SketchCraft and from SketchaNova.
 
 **Mark (Story 3)**
@@ -160,7 +160,7 @@ The tester also finds the application mark as an editable drawing.
 **Licences**
 
 - **FR-015**: `LICENSE-BRAND` must cover the name and the mark in addition to the icons. `NOTICE` must agree with it.
-- **FR-016**: The terms are: a fork may use the mark only to refer to SketchaNova. A fork that is distributed as its own product must use a different name and mark. The current terms for the command icons stay the same. The user must approve the final text before the merge.
+- **FR-016**: The terms are: a fork may use the mark only to refer to SketchaNova. A fork that is distributed as its own product must use a different name and mark. Unchanged copies may circulate with the name and the mark. The current terms for the command icons stay the same. The user must approve the final text before the merge.
 
 **Samples (Story 5)**
 
