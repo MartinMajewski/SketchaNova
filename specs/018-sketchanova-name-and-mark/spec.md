@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft
+**Status**: Approved. The user approved this specification on 2026-12-22.
 
 **Input**: User description (2026-12-22): "merge 017 into main and start spec 018". Specification 017 records that this feature changes the name and the mark.
 
@@ -201,7 +201,7 @@ The tester also finds the application mark as an editable drawing.
 ## Assumptions
 
 - SketchCraft has no public release and no installer. Thus this feature adds no installer, no file association and no website.
-- The feature does not register a domain, a trademark or a store name. The user decides about these steps.
+- The user registers `sketchanova.com`, `.de`, `.eu` and `.app` (2026-12-22). This feature does not use the domains and adds no website. The user also decides about a trademark and a store name.
 - The application cannot fill a contour of lines and arcs yet. Thus the sample shows the contours without a fill. A later specification can add this function.
 - Logo study has the same content as Mounting plate. Thus its removal loses no test content.
 - "During development" means the time before the first public release, not a type of build. The user tests release builds also. A later specification decides what a released application shows at its start.

@@ -10,4 +10,4 @@
 - [x] The success criteria are measurable.
 - [x] The edge cases, the scope and the assumptions are clear.
 - [x] The steps that need a separate confirmation are in FR-016, FR-017 and FR-018.
-- [ ] The user approved the specification.
+- [x] The user approved the specification.
