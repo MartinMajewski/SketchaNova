@@ -439,6 +439,29 @@ mod tests {
     }
 
     #[test]
+    fn focus_and_selection_share_one_edge() {
+        for (active, focused, enabled, expected) in [
+            (true, false, true, 1),
+            (false, true, true, 1),
+            (true, true, true, 1),
+            (false, false, true, 0),
+            (true, false, false, 0),
+        ] {
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let response = ui.add_enabled(enabled, egui::Button::new("Profile"));
+                if focused {
+                    response.request_focus();
+                }
+                decorate(ui, &response, active);
+            });
+            let edges=output.shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.stroke.color==DARK.selection_edge)).count();
+            output.textures_delta.clear();
+            assert_eq!(edges, expected);
+        }
+    }
+
+    #[test]
     fn regular_font_preserves_measurements_and_shortcuts() {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts(&[]));
