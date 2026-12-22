@@ -100,7 +100,7 @@ pub const ARIAL_PATHS: [&str; 3] = [
     "C:\\Windows\\Fonts\\arial.ttf",
 ];
 
-/// The egui fonts with Arial first in the proportional family, from the first readable path.
+/// Register the embedded UI fonts and use the first readable Arial file as a fallback.
 /// Oxanium uses the proportional family for missing characters.
 pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
@@ -112,6 +112,25 @@ pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
         if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
             family.insert(0, "Arial".to_owned());
         }
+    }
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .push("Hack".to_owned());
+    let regular = "Oxanium Regular".to_owned();
+    fonts.font_data.insert(
+        regular.clone(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../../assets/fonts/oxanium/Oxanium-Regular.ttf"
+        ))),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, regular.clone());
     }
     let name = "Oxanium".to_owned();
     fonts.font_data.insert(
@@ -128,6 +147,28 @@ pub fn fonts(paths: &[&str]) -> egui::FontDefinitions {
 
 pub fn display(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("Oxanium".into()))
+}
+
+/// Paint an active or focused control inside its existing hit area.
+pub fn decorate(ui: &egui::Ui, response: &egui::Response, active: bool) {
+    if !response.enabled()
+        || !(active || response.has_focus())
+        || !ui.is_rect_visible(response.rect)
+    {
+        return;
+    }
+    let painter = ui
+        .painter()
+        .with_clip_rect(response.rect.intersect(ui.clip_rect()));
+    painter.extend(glow(response.rect, false));
+    if response.has_focus() {
+        painter.rect_stroke(
+            response.rect.shrink(1.),
+            3,
+            Stroke::new(1., DARK.text),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// Keep the centre clear on short labels. Each band is one logical point wide.
@@ -398,13 +439,35 @@ mod tests {
     }
 
     #[test]
+    fn regular_font_preserves_measurements_and_shortcuts() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts(&[]));
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            ui.fonts_mut(|f| {
+                let face = egui::FontId::proportional(14.);
+                for c in "Øä±°−●⌘⇧".chars() {
+                    assert!(f.has_glyph(&face, c), "{c}");
+                }
+                let mut width = |s: &str| {
+                    f.layout_no_wrap(s.to_owned(), face.clone(), DARK.text)
+                        .size()
+                        .x
+                };
+                assert_eq!(width("111.00"), width("888.00"));
+            });
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn fonts_fall_back_without_arial() {
         let fonts = fonts(&["/no/such/dir/Arial.ttf", "/no/such/dir/arial.ttf"]);
         let default = egui::FontDefinitions::default();
-        assert_eq!(
-            fonts.families[&egui::FontFamily::Proportional],
-            default.families[&egui::FontFamily::Proportional]
-        );
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            let names = &fonts.families[&family];
+            assert_eq!(names[0], "Oxanium Regular");
+            assert!(names[1..].starts_with(&default.families[&family]));
+        }
         assert!(!fonts.font_data.contains_key("Arial"));
     }
 }

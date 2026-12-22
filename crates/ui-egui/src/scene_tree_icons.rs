@@ -117,6 +117,7 @@ pub(super) fn icon_button(ui: &mut Ui, role: Role, tint: Color32, name: &str) ->
     let (rect, response) =
         ui.allocate_exact_size(vec2(SIZE + 6.0, SIZE + 4.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    crate::theme::decorate(ui, &response, false);
     if let Some(handle) = role.texture(ui.ctx()) {
         let tint = if response.hovered() { T.text } else { tint };
         paint(
