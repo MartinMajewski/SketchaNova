@@ -10,7 +10,7 @@ use sketchcraft_geom::{Point, Unit};
 use sketchcraft_sketch::{Entity, Ref, Shape};
 
 /// A length field shown in the project unit, stored in millimetres.
-fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) {
+pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
     let mut v = unit.from_mm(*mm);
     let response = ui.add(
         DragValue::new(&mut v)
@@ -22,11 +22,12 @@ fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) {
     if response.changed() {
         *mm = unit.to_mm(v);
     }
+    response
 }
 
 /// Decorates the visible checkbox square without changing the click target of `response`.
-fn checkbox(ui: &mut egui::Ui, checked: &mut bool) -> egui::Response {
-    let response = ui.checkbox(checked, "");
+pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui::Response {
+    let response = ui.checkbox(checked, label);
     let side = ui.spacing().icon_width;
     let mut box_response = response.clone();
     box_response.rect = egui::Rect::from_center_size(
@@ -250,8 +251,12 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
                 let name = ui.text_edit_singleline(&mut page.name);
                 crate::theme::decorate(ui, &name, false);
             });
-            row(ui, "Width", |ui| length(ui, &mut page.width_mm, *unit));
-            row(ui, "Height", |ui| length(ui, &mut page.height_mm, *unit));
+            row(ui, "Width", |ui| {
+                length(ui, &mut page.width_mm, *unit);
+            });
+            row(ui, "Height", |ui| {
+                length(ui, &mut page.height_mm, *unit);
+            });
         });
     heading(ui, "Project");
     Grid::new("project_props")
@@ -361,7 +366,9 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                         ));
                     }),
                     (Shape::Circle { radius, .. }, _) => {
-                        row(ui, "Radius", |ui| length(ui, radius, unit));
+                        row(ui, "Radius", |ui| {
+                            length(ui, radius, unit);
+                        });
                     }
                     (Shape::Arc { .. }, Some(Entity::Arc { radius, .. })) => {
                         row(ui, "Radius", |ui| {
@@ -377,7 +384,9 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                         },
                         _,
                     ) => {
-                        row(ui, "Radius", |ui| length(ui, radius, unit));
+                        row(ui, "Radius", |ui| {
+                            length(ui, radius, unit);
+                        });
                         row(ui, "Sides", |ui| {
                             let sides_edit = ui.add(DragValue::new(sides).range(3..=64));
                             crate::theme::decorate(ui, &sides_edit, false);
@@ -416,7 +425,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                     });
                     row(ui, "Fill", |ui| {
                         let mut on = style.fill.is_some();
-                        if checkbox(ui, &mut on).changed() {
+                        if checkbox(ui, &mut on, "").changed() {
                             style.fill = on.then_some([50, 139, 211, 64]);
                         }
                         if let Some(fill) = &mut style.fill {
@@ -425,7 +434,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                         }
                     });
                     row(ui, "Construction", |ui| {
-                        checkbox(ui, &mut style.construction);
+                        checkbox(ui, &mut style.construction, "");
                     });
                 });
         }

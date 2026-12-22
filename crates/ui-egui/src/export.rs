@@ -1,20 +1,85 @@
 //! The SVG export in the properties panel (`specs/016-svg-export/contracts/export-panel.md`).
 //! A worker thread writes a copy of the page, so the application continues to react.
-use crate::properties::Ask;
+use crate::properties::{Ask, checkbox, length};
 use crate::{heading, theme, theme::DARK as T, with_extension};
-use egui::RichText;
+use egui::{Grid, RichText};
 use sketchcraft_doc::{Page, Project};
 use sketchcraft_geom::Unit;
 use sketchcraft_io::FileError;
-use sketchcraft_io::svg::{self, SvgOptions};
+use sketchcraft_io::svg::{self, Area, SvgOptions};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 /// The label of the ribbon command.
 pub const SVG: &str = "SVG";
 
+// The tooltip texts of the option table in the specification (FR-019).
+const CONSTRUCTION: &str = "Construction geometry only helps you to draw. If you include it, the file contains it as dashed lines. A laser would cut or engrave these lines as part of the workpiece.";
+const HIDDEN: &str = "Include layers and elements that are hidden on the canvas. They stay hidden in the file, and you can show them in Inkscape, for example. Caution: some laser programs ignore the hidden state and cut this geometry.";
+const PROJECTED: &str = "Projected geometry is a copy of geometry from a different layer. The file usually contains the source already. If you include projected geometry, the same line appears two or more times in the file, exactly on top of itself. Example: a laser cuts or engraves this line two times. This burns the edge, makes the cut wider and takes more time. Include it only if you use each layer separately, or if the source layer is hidden or deleted.";
+const FILLS: &str = "Include the fill colours of closed shapes. Example: many laser programs engrave a filled area line by line and do not only cut its outline. Set this option to off for a file that you only want to cut.";
+const AREA: &str = "Page: the file has the size of the page, and all positions on the page stay the same. Geometry outside the page stays in the file, but a viewer does not show it. Drawing: the file fits tightly around the exported geometry, plus the margin. The scale is 1:1 in the two cases.";
+const MARGIN: &str =
+    "The empty space between the exported geometry and the edge of the file, on all four sides.";
+const LINES: &str = "As drawn: each line keeps its width from the drawing. Hairline: all lines are 0.01 mm wide and keep their colours. Many laser programs cut only very thin lines and engrave thicker lines. Hairlines are almost invisible on a screen.";
+
+/// One setting with its label and its values. The tooltip shows on all of them (FR-019).
+fn choice<V: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut V,
+    values: [(V, &str); 2],
+    tip: &str,
+) {
+    ui.label(label).on_hover_text(tip);
+    ui.horizontal(|ui| {
+        for (v, name) in values {
+            let response = ui.selectable_value(value, v, name).on_hover_text(tip);
+            theme::decorate(ui, &response, *value == v);
+        }
+    });
+    ui.end_row();
+}
+
+fn options(ui: &mut egui::Ui, o: &mut SvgOptions, unit: Unit) {
+    heading(ui, "Content");
+    for (value, label, tip) in [
+        (&mut o.construction, "Construction geometry", CONSTRUCTION),
+        (&mut o.hidden, "Hidden layers", HIDDEN),
+        (&mut o.projected, "Projected geometry", PROJECTED),
+        (&mut o.fills, "Fills", FILLS),
+    ] {
+        checkbox(ui, value, label).on_hover_text(tip);
+    }
+    heading(ui, "Output");
+    Grid::new("svg_output")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            let areas = [(Area::Page, "Page"), (Area::Drawing, "Drawing")];
+            choice(ui, "Area", &mut o.area, areas, AREA);
+            if o.area == Area::Drawing {
+                ui.label("Margin").on_hover_text(MARGIN);
+                length(ui, &mut o.margin_mm, unit).on_hover_text(MARGIN);
+                o.margin_mm = o.margin_mm.max(0.0);
+                ui.end_row();
+            }
+            let lines = [(false, "As drawn"), (true, "Hairline")];
+            choice(ui, "Lines", &mut o.hairline, lines, LINES);
+        });
+}
+
+/// An export that is shorter shows no progress bar (FR-023).
+const BAR_DELAY: Duration = Duration::from_millis(500);
+
 /// An export in progress.
 struct Job {
+    started: Instant,
+    /// The completed part, 0.0 to 1.0, as the bits of an `f32`.
+    part: Arc<AtomicU32>,
     result: Receiver<Result<(), FileError>>,
     file: String,
 }
@@ -45,24 +110,37 @@ impl SvgExport {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let (sender, result) = channel();
+        let part = Arc::new(AtomicU32::new(0));
+        let written_part = part.clone();
         let (options, ctx) = (self.options, ctx.clone());
         std::thread::Builder::new()
             .name("svg export".into())
             .spawn(move || {
-                let written = svg::export_svg(&path, &page, &options, |_| {});
+                let written = svg::export_svg(&path, &page, &options, |p| {
+                    written_part.store(p.to_bits(), Relaxed);
+                });
                 // The receiver is gone only if the application closes.
                 let _ = sender.send(written);
                 ctx.request_repaint();
             })?;
-        self.job = Some(Job { result, file });
+        self.job = Some(Job {
+            started: Instant::now(),
+            part,
+            result,
+            file,
+        });
         Ok(())
     }
 
     /// Ends a completed export. The result is the cause of a failure.
-    pub fn poll(&mut self, _ctx: &egui::Context) -> Option<FileError> {
+    pub fn poll(&mut self, ctx: &egui::Context) -> Option<FileError> {
         let result = match self.job.as_ref()?.result.try_recv() {
             Ok(result) => result,
-            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Empty) => {
+                // The bar moves also when the user does nothing.
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return None;
+            }
             Err(TryRecvError::Disconnected) => {
                 Err(FileError::Io("The export stopped before its end.".into()))
             }
@@ -77,17 +155,23 @@ impl SvgExport {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, page: &Page, _unit: Unit) -> Ask {
-        heading(ui, "SVG export");
-        ui.label(RichText::new("Export the current page as an SVG file.").color(T.text_dim));
-        ui.add_space(6.0);
-        let why = if self.job.is_some() {
+    /// Why the Export button is disabled, if it is (FR-021, FR-024).
+    fn blocked(&self, page: &Page) -> Option<&'static str> {
+        if self.job.is_some() {
             Some("An export is in progress.")
         } else if !svg::has_geometry(page, &self.options) {
             Some("The page has no geometry for these options.")
         } else {
             None
-        };
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, page: &Page, unit: Unit) -> Ask {
+        heading(ui, "SVG export");
+        ui.label(RichText::new("Export the current page as an SVG file.").color(T.text_dim));
+        options(ui, &mut self.options, unit);
+        ui.add_space(8.0);
+        let why = self.blocked(page);
         let mut ask = Ask::Nothing;
         ui.horizontal(|ui| {
             let export = ui
@@ -104,6 +188,17 @@ impl SvgExport {
                 ask = Ask::StopTool;
             }
         });
+        if let Some(job) = &self.job
+            && job.started.elapsed() > BAR_DELAY
+        {
+            ui.add_space(6.0);
+            let part = f32::from_bits(job.part.load(Relaxed));
+            ui.add(
+                egui::ProgressBar::new(part)
+                    .show_percentage()
+                    .fill(T.accent_soft),
+            );
+        }
         if let Some(file) = &self.done {
             ui.add_space(6.0);
             ui.label(format!("Exported: {file}"));
@@ -166,6 +261,87 @@ mod tests {
             std::thread::yield_now();
         }
         None
+    }
+
+    /// The texts of the panel.
+    fn panel(export: &mut SvgExport, page: &Page) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts(&[]));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            export.show(ui, page, Unit::Mm);
+        });
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tooltips_are_the_texts_of_the_specification() {
+        let spec = include_str!("../../../specs/016-svg-export/spec.md");
+        for tip in [CONSTRUCTION, HIDDEN, PROJECTED, FILLS, AREA, MARGIN, LINES] {
+            assert!(spec.contains(&format!("| \"{tip}\" |")), "{tip}");
+        }
+    }
+
+    #[test]
+    fn the_margin_shows_only_for_the_drawing_and_is_not_negative() {
+        let project = Project::sample("Mounting plate");
+        let page = &project.pages[0];
+        let mut export = SvgExport::default();
+        let has = |texts: &[String]| texts.iter().any(|t| t == "Margin");
+        assert!(!has(&panel(&mut export, page)));
+        export.options.area = Area::Drawing;
+        export.options.margin_mm = -3.0;
+        assert!(has(&panel(&mut export, page)));
+        assert_eq!(export.options.margin_mm, 0.0);
+    }
+
+    #[test]
+    fn a_page_without_geometry_disables_export() {
+        let mut export = SvgExport::default();
+        let project = Project::sample("Mounting plate");
+        assert_eq!(export.blocked(&project.pages[0]), None);
+        let empty = Project::new("Empty");
+        assert_eq!(
+            export.blocked(&empty.pages[0]),
+            Some("The page has no geometry for these options.")
+        );
+        let (_sender, result) = channel();
+        export.job = Some(Job {
+            started: Instant::now(),
+            part: Arc::default(),
+            result,
+            file: String::new(),
+        });
+        assert_eq!(
+            export.blocked(&project.pages[0]),
+            Some("An export is in progress.")
+        );
+    }
+
+    #[test]
+    fn the_bar_shows_after_the_delay_with_the_completed_part() {
+        let project = Project::sample("Mounting plate");
+        let (_sender, result) = channel();
+        let mut export = SvgExport {
+            job: Some(Job {
+                started: Instant::now(),
+                part: Arc::new(AtomicU32::new(0.62_f32.to_bits())),
+                result,
+                file: String::new(),
+            }),
+            ..SvgExport::default()
+        };
+        let bar = |texts: Vec<String>| texts.iter().any(|t| t.trim() == "62%");
+        assert!(!bar(panel(&mut export, &project.pages[0])));
+        let job = export.job.as_mut().unwrap();
+        job.started = Instant::now().checked_sub(BAR_DELAY * 2).unwrap();
+        assert!(bar(panel(&mut export, &project.pages[0])));
     }
 
     #[test]

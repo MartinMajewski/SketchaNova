@@ -26,15 +26,15 @@
 
 ## Phase 4: Story 2, options (P2)
 
-- [ ] T012 Add the seven options with the tooltip texts of the specification to `export.rs`
-- [ ] T013 Disable Export with the reason if there is no geometry; keep the margin at 0 or more; test both
+- [x] T012 Add the seven options with the tooltip texts of the specification to `export.rs`
+- [x] T013 Disable Export with the reason if there is no geometry; keep the margin at 0 or more; test both
 
 ## Phase 5: Story 3, progress (P3)
 
-- [ ] T014 Show the progress bar after 0.5 seconds in `export.rs`, with a test
+- [x] T014 Show the progress bar after 0.5 seconds in `export.rs`, with a test
 
 ## Phase 6: Verification
 
-- [ ] T015 Update `docs/architecture.md`
+- [x] T015 Update `docs/architecture.md`
 - [ ] T016 Run the workspace checks and the licence check
 - [ ] T017 Do the manual checks of [quickstart.md](quickstart.md), measure the speed and record the results in `verification.md`
