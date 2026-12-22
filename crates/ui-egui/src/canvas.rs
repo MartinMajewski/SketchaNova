@@ -11,7 +11,7 @@ use egui::{
     Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
 };
-use sketchanova_doc::{Page, Style};
+use sketchanova_doc::{Page, SAME_MM, Style};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Entity, Ref};
 
@@ -672,8 +672,11 @@ pub fn show(
         .filter(|_| view.snap_points)
         .zip(screen)
         .and_then(|(line, screen)| {
+            let layer = line.target.layer_id;
             let tolerance = f64::from(6.0 / cam.zoom);
-            page.snap_end(cam.model_point(screen), tolerance, line.target.layer_id)
+            page.snap_end(cam.model_point(screen), tolerance, layer)
+                // The grid can put the marker on an end that is farther from the pointer.
+                .or_else(|| page.snap_end(cursor_position(&cam, view, screen), SAME_MM, layer))
         });
     let spot = snap.map_or_else(
         || screen.map(|screen| cursor_position(&cam, view, screen).into()),
@@ -921,6 +924,33 @@ pub(crate) mod tests {
             assert_eq!(spot.end, snap_points.then_some(id));
             assert_eq!(spot.at == end, snap_points);
             assert_eq!(fixture.tab.view.cursor_mm, Some(spot.at));
+        }
+    }
+
+    /// The grid can move the cursor marker farther than the 6 points of the end point snap.
+    #[test]
+    fn a_grid_position_on_an_end_point_uses_the_end_point() {
+        let mut fixture = CanvasTest::new(true);
+        let layer = fixture.line.target.layer_id;
+        let Project { pages, ids, .. } = &mut fixture.tab.project;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let end = Point::new(40.0, 60.0);
+        let line = sketch.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
+        let id = sketch.element(line).unwrap().shape.ends().unwrap()[1];
+        fixture.tab.view.snap_grid = true;
+        fixture.tab.view.grid_mm = 5.0;
+        fixture.frame(Vec::new(), false);
+        fixture.tab.view.zoom = 4.0;
+        fixture.tab.view.center = pos2(40.0, 60.0);
+        // 8 points from the end, and the grid interval is 20 points.
+        let near = fixture.screen(40.0, 60.0) + vec2(8.0, 0.0);
+        for snap_points in [true, false] {
+            fixture.tab.view.snap_points = snap_points;
+            fixture.press(near, PointerButton::Primary, false);
+            let out = fixture.frame(vec![button(near, PointerButton::Primary, false)], false);
+            let spot = out.line_point.unwrap();
+            assert_eq!(spot.at, end);
+            assert_eq!(spot.end, snap_points.then_some(id));
         }
     }
 
