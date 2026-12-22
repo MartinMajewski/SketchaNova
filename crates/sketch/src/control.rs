@@ -196,7 +196,9 @@ impl Sketch {
         let moves = self.drag_moves(e, key, to)?;
         self.drag_refusals(e, &moves)?;
         if !moves.is_empty() {
-            return self.move_points(&moves);
+            // The centre is in the list only for an arc with a free opposite end.
+            let free = (moves.len() > 1).then_some(element);
+            return self.move_points_except(&moves, free);
         }
         let mut changed = e.clone();
         let centre = |id| {

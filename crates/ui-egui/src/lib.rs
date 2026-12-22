@@ -343,36 +343,60 @@ fn remove_request(tab: &Tab, index: usize) -> Option<Modal> {
 }
 
 /// The selected elements in the sequence of the selection, with their layer.
-fn selected_elements(tab: &Tab) -> Option<(Id, Vec<Id>)> {
-    let layer = tab.selection.first()?.layer;
-    let ids = tab.selection.iter().filter(|r| r.layer == layer);
+fn selected_elements(selection: &[ElementRef]) -> Option<(Id, Vec<Id>)> {
+    let layer = selection.first()?.layer;
+    let ids = selection.iter().filter(|r| r.layer == layer);
     Some((layer, ids.map(|r| r.element).collect()))
 }
 
-/// The actions that the selection does not permit, with the reason (spec 019, contract
-/// commands.md).
-fn refused_actions(tab: &Tab) -> Vec<(&'static str, &'static str)> {
-    let selected = selected_elements(tab);
-    let sketch = selected.as_ref().and_then(|(layer, ids)| {
-        let page = tab.project.pages.get(tab.page)?;
-        Some((&page.layer(*layer)?.sketch, ids))
-    });
-    let has_ends = |s: &sketchanova_sketch::Sketch, id: Id| {
-        s.element(id)
-            .is_some_and(|e| e.link.is_none() && e.shape.ends().is_some())
+/// The actions of the context menu for the selection (spec 019, command table), and the actions
+/// that the selection does not permit, with the reason (contract commands.md).
+#[derive(Default)]
+pub(crate) struct Actions {
+    pub menu: Vec<&'static str>,
+    pub refused: Vec<(&'static str, &'static str)>,
+}
+
+pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) -> Actions {
+    let selected = selected_elements(selection)
+        .and_then(|(layer, ids)| Some((&page.layer(layer)?.sketch, ids)));
+    let elements: Vec<_> = selected
+        .iter()
+        .flat_map(|(s, ids)| ids.iter().filter_map(|&id| s.element(id)))
+        .collect();
+    let ends = elements.iter().filter(|e| e.shape.ends().is_some()).count();
+    let projected = elements.iter().any(|e| e.link.is_some());
+    let common = if projected {
+        Some("Projected geometry cannot change. Change its source.")
+    } else if elements.iter().any(|e| e.locked) {
+        Some("The selection contains a locked element.")
+    } else {
+        None
     };
-    let join =
-        sketch.is_some_and(|(s, ids)| ids.iter().filter(|&&id| has_ends(s, id)).count() >= 2);
-    let separate = sketch.is_some_and(|(s, ids)| s.can_separate(ids));
-    let mut out = Vec::new();
-    if !join {
-        out.push((catalogue::JOIN, "Select two or more lines or arcs."));
-    }
-    if !separate {
-        out.push((
+    let separate = selected
+        .as_ref()
+        .is_some_and(|(s, ids)| s.can_separate(ids));
+    let mut out = Actions::default();
+    for (label, permitted, shown, why) in [
+        (
+            catalogue::JOIN,
+            ends >= 2,
+            ends >= 1 && elements.len() >= 2,
+            "Select two or more lines or arcs.",
+        ),
+        (
             catalogue::SEPARATE,
+            separate,
+            ends >= 1,
             "Select a line or an arc that is connected.",
-        ));
+        ),
+    ] {
+        if shown && !projected {
+            out.menu.push(label);
+        }
+        if let Some(why) = common.or((!permitted).then_some(why)) {
+            out.refused.push((label, why));
+        }
     }
     out
 }
@@ -968,7 +992,6 @@ impl eframe::App for SketchApp {
         menu_bar::about(&ctx, &mut self.about_open);
         self.show_modal(&ctx);
         self.sync_line_tool();
-        self.run_action();
         self.update_sketch_access();
         let canvas_blocked = menu_open || search_open || self.about_open || self.modal.is_some();
         // A tool change, an active layer change or a blocked canvas cancels a control point
@@ -1121,6 +1144,11 @@ impl eframe::App for SketchApp {
         if let Some(page) = delete_page {
             self.modal = Some(Modal::ConfirmDeletePage { tab: index, page });
         }
+        if self.ribbon.action.is_some() {
+            self.run_action();
+            // The next frame shows the result.
+            ctx.request_repaint();
+        }
         self.sync_line_tool();
         if out.cancel_line {
             self.stop_line(None);
@@ -1245,8 +1273,8 @@ impl SketchApp {
         }
     }
 
-    /// Does the action that the user started in the last frame, as one project change
-    /// (spec 019, FR-025).
+    /// Does the action that the user started in this frame, as one project change (spec 019,
+    /// FR-025). It runs before the next shortcut can change the tab or the selection.
     fn run_action(&mut self) {
         let Some(action) = self.ribbon.action.take() else {
             return;
@@ -1254,7 +1282,7 @@ impl SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        let Some((layer, elements)) = selected_elements(tab) else {
+        let Some((layer, elements)) = selected_elements(&tab.selection) else {
             return;
         };
         let Project { pages, ids, .. } = &mut tab.project;
@@ -1281,7 +1309,7 @@ impl SketchApp {
         self.ribbon.refused = self
             .tabs
             .get(self.active)
-            .map(refused_actions)
+            .and_then(|tab| Some(actions(tab.project.pages.get(tab.page)?, &tab.selection).refused))
             .unwrap_or_default();
 
         let notice = self.ribbon.notice.as_deref();
@@ -1327,10 +1355,22 @@ impl SketchApp {
         }
         self.drop_layer_tool();
         let target = self.line_target();
-        if let Some(line) = &self.line_tool {
-            let access = self.line_access(line.target);
+        if let Some(line) = &mut self.line_tool {
+            let access = self
+                .tabs
+                .get(line.target.tab)
+                .and_then(|t| t.project.pages.iter().find(|p| p.id == line.target.page_id))
+                .map_or(Access::Missing, |page| line.target.access(page));
             if Some(line.target) != target || access != Access::Editable {
                 self.stop_line(access.reason());
+                return;
+            }
+            // An edit can move or remove the first point (spec 019, FR-002).
+            let pages = self.tabs.get(line.target.tab).map(|t| &t.project.pages);
+            let page = pages.and_then(|p| p.iter().find(|p| p.id == line.target.page_id));
+            let first = page.and_then(|page| line.refresh(page));
+            if first.is_none() {
+                self.stop_line(Some("The first point of the line does not exist any more."));
             }
         } else if let Some(target) = target {
             let access = self.line_access(target);
@@ -1844,6 +1884,7 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         assert!(shared(&app));
         assert_eq!(app.tabs[0].selection, lines);
+        app_frame(&mut app, &ctx, None);
         assert_eq!(refused(&app), Vec::<&str>::new());
         app.ribbon.start_command(catalogue::SEPARATE);
         app_frame(&mut app, &ctx, None);
@@ -1857,6 +1898,116 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         assert_eq!(app.ribbon.notice.as_deref(), Access::Locked.reason());
         assert_eq!(app.tabs[0].project, before);
+    }
+
+    /// Two lines with a gap in the active layer of tab `i`, selected.
+    fn select_two_lines(app: &mut SketchApp, i: usize) -> Id {
+        let tab = &mut app.tabs[i];
+        let layer = tab.active_layer().unwrap();
+        let Project { pages, ids, .. } = &mut tab.project;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        tab.selection = [(0.0, 10.0), (13.0, 20.0)]
+            .map(|(a, b)| ElementRef {
+                layer,
+                element: sketch
+                    .add_line(ids, Point::new(a, 300.0), Point::new(b, 300.0))
+                    .unwrap(),
+            })
+            .to_vec();
+        layer
+    }
+
+    #[test]
+    fn an_action_changes_only_the_project_of_the_click() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.new_project();
+        let other = app.active;
+        select_two_lines(&mut app, 0);
+        select_two_lines(&mut app, other);
+        app.active = 0;
+        app_frame(&mut app, &ctx, None);
+        let before = app.tabs[other].project.clone();
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        // The action is complete at the end of its frame, so no later frame can redirect it.
+        assert_eq!(app.ribbon.action, None);
+        app.active = other;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[other].project, before);
+    }
+
+    #[test]
+    fn a_locked_or_projected_element_refuses_the_actions() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let layer = select_two_lines(&mut app, 0);
+        let of = |app: &SketchApp| actions(&app.tabs[0].project.pages[0], &app.tabs[0].selection);
+        let found = of(&app);
+        assert_eq!(found.menu, [catalogue::JOIN, catalogue::SEPARATE]);
+        assert_eq!(found.refused.len(), 1);
+        let one = app.tabs[0].selection[0];
+        let sketch = &mut app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .sketch;
+        sketch.element_mut(one.element).unwrap().locked = true;
+        let found = of(&app);
+        assert_eq!(found.refused.len(), 2);
+        assert!(found.refused[0].1.contains("locked"));
+        // One free line: Separate shows with its reason, Join does not show.
+        let sketch = &mut app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .sketch;
+        sketch.element_mut(one.element).unwrap().locked = false;
+        app.tabs[0].selection.truncate(1);
+        assert_eq!(of(&app).menu, [catalogue::SEPARATE]);
+        // Projected geometry has none of the commands.
+        let (view_layer, element) = app.tabs[0].project.pages[0]
+            .layers()
+            .iter()
+            .find_map(|v| {
+                let e = v.layer.sketch.elements.iter().find(|e| e.link.is_some())?;
+                Some((v.layer.id, e.id))
+            })
+            .unwrap();
+        app.tabs[0].selection = vec![ElementRef {
+            layer: view_layer,
+            element,
+        }];
+        let found = of(&app);
+        assert!(found.menu.is_empty() && found.refused.len() == 2);
+    }
+
+    #[test]
+    fn a_join_stops_a_line_that_starts_at_a_removed_point() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let layer = select_two_lines(&mut app, 0);
+        let second = app.tabs[0].selection[1].element;
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
+        let id = sketch.element(second).unwrap().shape.ends().unwrap()[0];
+        app.place_line_point(line_tool::Spot {
+            at: Point::new(13.0, 300.0),
+            end: Some(id),
+        });
+        // A move of the point moves the preview.
+        let sketch = &mut app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .sketch;
+        sketch.move_point(id, Point::new(14.0, 301.0)).unwrap();
+        app_frame(&mut app, &ctx, None);
+        let end = Point::new(30.0, 10.0);
+        let preview = app.line_tool.as_ref().unwrap().preview(end);
+        assert_eq!(preview, Some([Point::new(14.0, 301.0), end]));
+        app.ribbon.start_command(catalogue::JOIN);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.line_tool.is_none());
+        assert_eq!(app.ribbon.tool, None);
     }
 
     fn set_layer_locked(app: &mut SketchApp, layer: Id) {

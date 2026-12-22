@@ -8,7 +8,7 @@ mod validate;
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
-    ControlKey, ControlPoint, Element, Id, Ids, Rgba, Sketch, SketchError, Style,
+    ControlKey, ControlPoint, Element, Id, Ids, Rgba, SAME_MM, Sketch, SketchError, Style,
 };
 use std::collections::BTreeSet;
 
@@ -503,8 +503,22 @@ impl Page {
             .iter()
             .filter(|e| e.visible)
             .filter_map(|e| Some((e, e.shape.ends()?)))
-            .flat_map(|(e, ends)| ends.map(|id| (id, e.link.is_none())))
-            .filter_map(|(id, own)| Some((sketch.point(id)?.pos, own.then_some(id))))
+            .flat_map(|(e, ends)| {
+                // The control points are the visible ends.
+                let shown = sketch.control_points(e.id).into_iter();
+                shown.filter_map(move |c| match c.key {
+                    ControlKey::Point(id) if ends.contains(&id) => {
+                        Some((c.pos, id, e.link.is_none()))
+                    }
+                    _ => None,
+                })
+            })
+            .map(|(at, id, own)| {
+                let stored = sketch
+                    .point(id)
+                    .is_some_and(|p| p.pos.distance(at) <= SAME_MM);
+                (at, (own && stored).then_some(id))
+            })
             .map(|(at, id)| (at.distance(p), id.is_none(), at, id))
             .filter(|(d, ..)| *d <= tolerance_mm)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))

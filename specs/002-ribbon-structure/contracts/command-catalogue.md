@@ -2,7 +2,7 @@
 
 **Source of truth**: `crates/ui-egui/src/catalogue.rs` (research R-2). This table copies it. A change to one MUST change the other in the same commit (FR-033).
 
-**Status values**: `I` = Implemented (the command works). The context menu shows an implemented action only if the full selection permits it (specification 019). `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
+**Status values**: `I` = Implemented (the command works). The context menu shows an implemented action as the command table of specification 019 gives it. If the selection does not permit the action, it is disabled with the reason. `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
 
 ## Sketching › Sketch
 

@@ -582,7 +582,8 @@ pub fn show(
         .map(|(_, e)| e.shape.kind());
     let mut clip = None;
     if tool.is_none() {
-        response.context_menu(|ui| clip = context_menu(ui, ribbon, selected_kind));
+        let actions = crate::actions(page, &tab.selection).menu;
+        response.context_menu(|ui| clip = context_menu(ui, ribbon, selected_kind, &actions));
     }
     let preview = project.as_deref().and_then(|t| t.source);
     for v in page
@@ -748,7 +749,12 @@ fn command_key(ui: &egui::Ui, key: egui::Key) -> String {
 
 /// The commands for the selected element kind (FR-014), then Copy Sketch Geometry. With no
 /// selection: Paste Sketch Geometry Here (contracts/ui-changes.md, Context menus).
-fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>) -> Option<Clip> {
+fn context_menu(
+    ui: &mut egui::Ui,
+    ribbon: &mut RibbonState,
+    kind: Option<&str>,
+    actions: &[&str],
+) -> Option<Clip> {
     let Some(kind) = kind else {
         let lock = crate::lock_reason(None, ribbon.sketch_locked, crate::Guarded::SketchTool);
         let paste = ui
@@ -765,18 +771,21 @@ fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>)
         });
     };
     ui.label(egui::RichText::new(kind).small().color(T.text_dim));
-    // A real action shows only if the full selection permits it (spec 019, contract commands.md).
+    // The full selection gives the real actions (spec 019, contract commands.md).
     let real = |c: &&Command| (c.kind, c.status) == (Kind::Action, Status::Implemented);
     let placeholders = commands_for(ribbon.ws(), kind);
     let commands: Vec<_> = ribbon
         .ws()
         .commands()
         .map(|(_, _, c)| c)
-        .filter(|c| real(c) && ribbon.locked(c).is_none())
+        .filter(|c| real(c) && actions.contains(&c.label))
         .chain(placeholders.into_iter().filter(|c| !real(c)))
         .collect();
     for cmd in commands {
-        let row = ui.add(ribbon.command_row(ui, cmd));
+        let locked = ribbon.locked(cmd).filter(|_| real(&cmd));
+        let row = ui
+            .add_enabled(locked.is_none(), ribbon.command_row(ui, cmd))
+            .on_disabled_hover_text(locked.unwrap_or_default());
         if row.on_hover_text(cmd.description).clicked() {
             ribbon.start_command(cmd.label);
             ui.close();

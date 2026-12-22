@@ -276,6 +276,10 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
             format!("Projected from {name}")
         })
     });
+    let layer_locked = page
+        .layers()
+        .iter()
+        .any(|v| v.layer.id == r.layer && v.locked);
     let Some(layer) = page.layer_mut(r.layer) else {
         return Ask::Nothing;
     };
@@ -297,7 +301,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> Ask
         }
     }
     ui.scope(|ui| {
-        if e.link.is_some() {
+        if e.link.is_some() || e.locked || layer_locked {
             ui.disable();
         }
         Grid::new("item_props")
@@ -476,6 +480,50 @@ mod tests {
             .iter()
             .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == color))
             .count()
+    }
+
+    /// Goes through all fields with the Tab key and types a number into each one.
+    #[test]
+    fn a_locked_layer_or_group_keeps_its_values() {
+        use sketchanova_doc::{Group, LayerNode, Project};
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for (layer_locked, group_locked) in [(false, false), (true, false), (false, true)] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::theme::fonts(&[]));
+            let mut project = Project::sample("Props");
+            let mut layer = match project.pages[0].layers.remove(0) {
+                LayerNode::Layer(l) => l,
+                LayerNode::Group(_) => unreachable!(),
+            };
+            layer.locked = layer_locked;
+            let selected = ElementRef {
+                layer: layer.id,
+                element: layer.sketch.elements[0].id,
+            };
+            let group = Group {
+                id: project.ids.fresh(),
+                name: "G".into(),
+                visible: true,
+                locked: group_locked,
+                children: vec![LayerNode::Layer(layer)],
+            };
+            project.pages[0].layers.insert(0, LayerNode::Group(group));
+            let mut tab = Tab::new(project.clone());
+            tab.selection = vec![selected];
+            props_frame(&ctx, vec![], &mut tab, None);
+            for _ in 0..8 {
+                props_frame(&ctx, vec![key(egui::Key::Tab)], &mut tab, None);
+                props_frame(&ctx, vec![egui::Event::Text("77".into())], &mut tab, None);
+            }
+            let same = tab.project == project;
+            assert_eq!(same, layer_locked || group_locked);
+        }
     }
 
     #[test]

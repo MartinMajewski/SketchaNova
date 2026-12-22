@@ -112,6 +112,15 @@ impl LineTool {
         }
     }
 
+    /// Reads the position of a used end point again, because an edit can move it. `None`: the
+    /// point does not exist any more.
+    pub fn refresh(&mut self, page: &Page) -> Option<()> {
+        if let Some(Spot { at, end: Some(id) }) = &mut self.first {
+            *at = self.target.layer_view(page)?.layer.sketch.point(*id)?.pos;
+        }
+        Some(())
+    }
+
     pub fn preview(&self, cursor: Point) -> Option<[Point; 2]> {
         Some([self.first?.at, cursor])
     }

@@ -37,7 +37,7 @@
 - [x] T011 [US1] Show Join and Separate in the context menu in `crates/ui-egui/src/canvas.rs`, with the full selection (contract commands.md)
 - [x] T012 [US1] Show the reason for a refused coordinate in `crates/ui-egui/src/properties.rs`
 - [x] T013 [US1] Record the changed rules in `specs/005-line-tool/spec.md`, `specs/012-geometry-control-points/spec.md` and `docs/architecture.md`
-- [ ] T014 [US1] Run the workspace checks and the quickstart of stage 1. Take a screenshot. Get an independent code review
+- [x] T014 [US1] Run the workspace checks and the quickstart of stage 1. Take a screenshot. Get an independent code review
 
 **Stop point 1**: The user tests stage 1.
 

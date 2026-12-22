@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const SAME_MM: f64 = 0.001;
 /// Below this length a direction has no value.
 const EPS: f64 = 1e-9;
+/// The permitted rounding error of a centre in mm and of a sweep in degrees.
+const SAME_CENTRE: f64 = 1e-6;
+const SAME_SWEEP: f64 = 1e-6;
 
 const LOCKED: SketchError = SketchError::BadValue("A locked element uses this point.");
 const FULL_TURN: SketchError =
@@ -68,7 +71,7 @@ fn arc_centre(sweep_deg: f64, s: Point, e: Point) -> Point {
 /// Two arcs can give a position for one point. The positions must agree.
 fn place(to: &mut BTreeMap<Id, Point>, id: Id, p: Point) -> Result<(), SketchError> {
     match to.insert(id, p) {
-        Some(old) if old.distance(p) > SAME_MM => Err(TWO_CENTRES),
+        Some(old) if old.distance(p) > SAME_CENTRE => Err(TWO_CENTRES),
         _ => Ok(()),
     }
 }
@@ -138,19 +141,21 @@ impl Sketch {
     }
 
     /// Moves points. An arc with a moved end keeps its sweep and its other end; its centre
-    /// follows. An arc with a moved centre moves as a whole. If the list has the centre and an
-    /// end of an arc, the arc follows the list. If a rule fails, the sketch stays unchanged.
+    /// follows. An arc with a moved centre moves as a whole. If a rule fails, the sketch stays
+    /// unchanged.
     pub fn move_points(&mut self, moves: &[(Id, Point)]) -> Result<(), SketchError> {
-        if moves
-            .iter()
-            .any(|(_, p)| !p.x.is_finite() || !p.y.is_finite())
-        {
-            return Err(SketchError::BadValue("A position must be a number."));
-        }
+        self.move_points_except(moves, None)
+    }
+
+    /// As [`Sketch::move_points`], but the arc `free` follows the list (spec 012, FR-019).
+    pub(crate) fn move_points_except(
+        &mut self,
+        moves: &[(Id, Point)],
+        free: Option<Id>,
+    ) -> Result<(), SketchError> {
         let listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
         let ids: Vec<Id> = listed.keys().copied().collect();
-        let touched = self.touched(&ids);
-        self.check_free(&touched)?;
+        self.check_free(&self.touched(&ids))?;
 
         // All new positions come from the old state. First the arcs that move as a whole.
         let pos = |id| {
@@ -159,32 +164,35 @@ impl Sketch {
                 .ok_or(SketchError::NotFound(id))
         };
         let mut to = listed.clone();
-        for (center, ends) in self.arcs() {
+        let mut whole = BTreeSet::new();
+        for e in self.elements.iter().filter(|e| Some(e.id) != free) {
+            let Shape::Arc { center, start, end } = e.shape else {
+                continue;
+            };
             let Some(c) = listed.get(&center) else {
                 continue;
             };
-            if ends.iter().any(|p| listed.contains_key(p)) {
+            if listed.contains_key(&start) || listed.contains_key(&end) {
                 continue;
             }
             let old = pos(center)?;
-            for id in ends {
-                let p = pos(id)?;
+            // The end of an old file can be beside its circle: use the visible end.
+            for (id, p) in [(start, pos(start)?), (end, self.visible_end(e)?)] {
                 place(
                     &mut to,
                     id,
                     Point::new(p.x + c.x - old.x, p.y + c.y - old.y),
                 )?;
             }
+            whole.insert(e.id);
         }
         // Then the centres of the arcs that have a moved end.
         let moved = to.clone();
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| Some(e.id) != free) {
             let Shape::Arc { center, start, end } = e.shape else {
                 continue;
             };
-            if moved.contains_key(&center)
-                || !(moved.contains_key(&start) || moved.contains_key(&end))
-            {
+            if whole.contains(&e.id) || !(moved.contains_key(&start) || moved.contains_key(&end)) {
                 continue;
             }
             let new = |id| moved.get(&id).copied().map_or_else(|| pos(id), Ok);
@@ -200,6 +208,9 @@ impl Sketch {
             }
             place(&mut to, center, arc_centre(sweep, s, t))?;
         }
+        if to.values().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+            return Err(SketchError::BadValue("A position must be a number."));
+        }
 
         let mut next = self.clone();
         for p in &mut next.points {
@@ -211,10 +222,19 @@ impl Sketch {
             if !e.shape.points().iter().any(|p| to.contains_key(p)) {
                 continue;
             }
-            let full = self.sweep(e).is_some_and(|s| s >= 360.0);
-            next.check_geometry(e, full)?;
-            // An old file can have an end beside its circle. A move must not make it worse.
-            if next.end_error(&e.shape) > self.end_error(&e.shape) + SAME_MM {
+            let before = self.sweep(e);
+            next.check_geometry(e, before.is_some_and(|s| s >= 360.0))?;
+            // The comparison also refuses a radius that is not a number.
+            let on_circle = next.end_error(&e.shape) <= SAME_MM;
+            let same_sweep = Some(e.id) == free
+                || match (before, next.sweep(e)) {
+                    (Some(a), Some(b)) => {
+                        let d = (a - b).abs();
+                        d.min(360.0 - d) <= SAME_SWEEP
+                    }
+                    _ => true,
+                };
+            if !on_circle || !same_sweep {
                 return Err(SketchError::BadValue(
                     "A connected arc cannot follow this movement.",
                 ));
@@ -222,6 +242,14 @@ impl Sketch {
         }
         *self = next;
         Ok(())
+    }
+
+    /// The end of an arc on its circle. The stored end of an old file gives only the direction.
+    fn visible_end(&self, e: &Element) -> Result<Point, SketchError> {
+        self.control_points(e.id)
+            .last()
+            .map(|c| c.pos)
+            .ok_or(SketchError::NotFound(e.id))
     }
 
     /// The unlocked, not projected elements `ids`, in this sequence.
@@ -255,6 +283,7 @@ impl Sketch {
         let mut next = self.clone();
         let mut merged = next.join_same(&ends)?;
         if merged.is_empty()
+            && ids.len() == 2
             && let [first, second] = ends[..]
         {
             let pos = |id| {
@@ -323,7 +352,12 @@ impl Sketch {
         if at.link.is_some() {
             return Err(SketchError::ReadOnly(keep));
         }
-        self.move_points(&[(gone, at.pos)])?;
+        let (at, old) = (at.pos, self.point(gone).map(|p| p.pos));
+        self.check_free(&BTreeSet::from([gone]))?;
+        // An equal position needs no move, and an arc with a full turn would refuse it.
+        if old != Some(at) {
+            self.move_points(&[(gone, at)])?;
+        }
         for e in &mut self.elements {
             e.shape.replace(gone, keep);
         }
@@ -409,6 +443,11 @@ impl Sketch {
                 "The elements have no common end point.",
             ));
         }
+        // Each element needs two new points at most.
+        let needed = 2 * elements.len() as u64;
+        ids.next.checked_add(needed).ok_or(SketchError::BadValue(
+            "The project has no space for new IDs.",
+        ))?;
         let (mut next, mut new_ids) = (self.clone(), ids.clone());
         let points: BTreeSet<Id> = self
             .elements
@@ -705,5 +744,95 @@ mod tests {
         assert_ne!(f.ends(b)[0], o);
         assert!(!f.s.can_separate(&[a, b]));
         assert!(f.s.separate(&mut f.ids, &[a]).is_err());
+    }
+
+    #[test]
+    fn a_second_arc_keeps_its_sweep_or_the_move_is_refused() {
+        // Both arcs have one centre and one common end. The other end of the first is free.
+        let mut f = Fix::default();
+        let (c, a, b, d) = (
+            f.pt(0.0, 0.0),
+            f.pt(10.0, 0.0),
+            f.pt(0.0, 10.0),
+            f.pt(-10.0, 0.0),
+        );
+        let first = f.arc(c, a, b);
+        f.arc(c, d, a);
+        let before = f.s.clone();
+        let key = crate::ControlKey::Point(a);
+        assert!(f.s.drag_control(first, key, p(0.0, -10.0)).is_err());
+        assert_eq!(f.s, before);
+
+        // Two half circles with one centre and different ends.
+        let mut f = Fix::default();
+        let c = f.pt(0.0, 0.0);
+        let [a, b, d, e] =
+            [(10.0, 0.0), (-10.0, 0.0), (0.0, 10.0), (0.0, -10.0)].map(|(x, y)| f.pt(x, y));
+        f.arc(c, a, b);
+        f.arc(c, d, e);
+        let before = f.s.clone();
+        assert!(f.s.move_points(&[(a, p(20.0, 0.0))]).is_err());
+        assert_eq!(f.s, before);
+    }
+
+    #[test]
+    fn very_large_numbers_are_refused() {
+        let mut f = Fix::default();
+        let (c, a, b) = (f.pt(0.0, 0.0), f.pt(1e308, 0.0), f.pt(0.0, 1e308));
+        f.arc(c, a, b);
+        let before = f.s.clone();
+        assert!(f.s.move_points(&[(c, p(1e308, 1e308))]).is_err());
+        assert_eq!(f.s, before);
+    }
+
+    #[test]
+    fn separate_needs_free_ids() {
+        for next in [u64::MAX, u64::MAX - 1] {
+            let mut f = Fix::default();
+            let (o, x, y) = (f.pt(0.0, 0.0), f.pt(10.0, 0.0), f.pt(0.0, 10.0));
+            let (a, _) = (f.line(o, x), f.line(o, y));
+            let before = f.s.clone();
+            let mut ids = Ids { next };
+            assert!(f.s.separate(&mut ids, &[a]).is_err());
+            assert_eq!((f.s, ids.next), (before, next));
+        }
+    }
+
+    #[test]
+    fn a_gap_closes_only_for_exactly_two_selected_elements() {
+        let mut f = Fix::default();
+        let a = f.free((0.0, 0.0), (10.0, 0.0));
+        let b = f.free((13.0, 0.0), (20.0, 0.0));
+        let center = f.pt(50.0, 50.0);
+        let circle = Shape::Circle {
+            center,
+            radius: 5.0,
+        };
+        let c = f.s.add_element(&mut f.ids, "C", circle).unwrap();
+        let before = f.s.clone();
+        assert!(f.s.join(&[a, b, c]).is_err());
+        assert_eq!(f.s, before);
+    }
+
+    #[test]
+    fn an_arc_end_beside_its_circle_is_corrected() {
+        let mut f = Fix::default();
+        let (c, s, e) = (f.pt(0.0, 0.0), f.pt(10.0, 0.0), f.pt(0.0, 20.0));
+        f.arc(c, s, e);
+        f.s.move_points(&[(c, p(1.0, 0.0))]).unwrap();
+        assert!(near(f.at(e), p(1.0, 10.0)) && f.arcs_ok());
+    }
+
+    #[test]
+    fn a_full_turn_accepts_a_connection_without_a_move() {
+        for line_first in [true, false] {
+            let mut f = Fix::default();
+            let (c, s, e) = (f.pt(0.0, 0.0), f.pt(10.0, 0.0), f.pt(10.0, 0.0));
+            let arc = f.arc(c, s, e);
+            let line = f.free((10.0, 0.0), (20.0, 0.0));
+            let ids = if line_first { [line, arc] } else { [arc, line] };
+            f.s.join(&ids).unwrap();
+            assert!(f.ends(arc).contains(&f.ends(line)[0]));
+        }
     }
 }

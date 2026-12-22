@@ -443,6 +443,28 @@ mod tests {
     }
 
     #[test]
+    fn the_snap_uses_the_visible_end_of_an_old_arc() {
+        let mut project = crate::Project::new("t");
+        let crate::Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let layer = page.layers()[0].layer.id;
+        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
+        let [center, start, end] = [(0.0, 0.0), (10.0, 0.0), (0.0, 20.0)]
+            .map(|(x, y)| sketch.add_point(ids, Point::new(x, y)).unwrap());
+        sketch
+            .add_element(ids, "A", Shape::Arc { center, start, end })
+            .unwrap();
+        // The stored end is beside the circle, so the line gets its own point.
+        let (at, own) = page.snap_end(Point::new(0.1, 10.1), 0.5, layer).unwrap();
+        assert!(at.distance(Point::new(0.0, 10.0)) < 1e-9 && own.is_none());
+        assert_eq!(page.snap_end(Point::new(0.0, 20.0), 0.5, layer), None);
+        assert_eq!(
+            page.snap_end(Point::new(10.0, 0.0), 0.5, layer),
+            Some((Point::new(10.0, 0.0), Some(start)))
+        );
+    }
+
+    #[test]
     fn a_projection_follows_a_joined_point() {
         let mut project = crate::Project::new("t");
         let crate::Project { pages, ids, .. } = &mut project;
