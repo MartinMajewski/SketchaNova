@@ -85,7 +85,7 @@ The menu bar shows View, Window and Help. Their content comes in later specifica
 - **FR-003**: The SketchCraft menu MUST contain these commands in this sequence: About, a separator, Settings, Update, a separator, Quit.
 - **FR-004**: The Project menu MUST contain these commands in this sequence: New, Open, Open Recent, a separator, Save, Save As, a separator, Project Settings, a separator, Delete Current Page, a separator, Close Project. (Spec 004 added Save, Save As and Delete Current Page.)
 - **FR-005**: Open Recent MUST be a submenu. While no saved project exists, it MUST show one disabled entry "No recent projects".
-- **FR-006**: View, Window and Help MUST each contain one disabled entry "Coming later".
+- **FR-006**: Window and Help MUST each contain one disabled entry "Coming later". View contains the three commands for the interface size (changed by specification 017, FR-017).
 - **FR-007**: A command without a function in this feature MUST show as disabled with the text "Coming later". These commands are Settings, Update and Project Settings. (Spec 004 enabled Open.) Open Recent is a submenu (FR-005). A later specification delivers the project file with save, open and the recent list. (User decision.)
 - **FR-008**: New MUST do the same function as the "+" button in the project tab bar.
 - **FR-009**: Close Project MUST do the same function as the "×" button of the active project tab.
@@ -111,7 +111,7 @@ The menu bar shows View, Window and Help. Their content comes in later specifica
 - **SC-001**: The user can get to each menu command with a maximum of 2 clicks (3 clicks for Open Recent entries).
 - **SC-002**: 100% of the enabled menu commands also operate with their shortcut.
 - **SC-003**: At 960 × 600 points and at 1440 × 900 points, all five menu titles are fully visible, and no card touches the menu bar.
-- **SC-004**: The menu bar uses a maximum of 28 points of the window height.
+- **SC-004**: The menu bar uses a maximum of 32 points of the window height (28 before specification 017).
 - **SC-005**: A new user finds Quit, About, New and Close Project in less than 5 seconds each.
 
 ## Assumptions

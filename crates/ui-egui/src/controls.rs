@@ -1,0 +1,232 @@
+//! The controls that the egui style cannot draw (spec 017, contracts/controls.md).
+use crate::theme::{DARK as T, decorate, display};
+use egui::{Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
+
+/// The side of the checkbox square, in points.
+const BOX: f32 = 18.0;
+
+/// A checkbox. The label and the space between belong to the hit area.
+pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    let gap = if label.is_empty() { 0.0 } else { 8.0 };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, T.text);
+    let height = ui.spacing().interact_size.y;
+    let width = (BOX + gap + text.size().x).max(height);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *checked, label)
+    });
+    let square = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - BOX / 2.0),
+        vec2(BOX, BOX),
+    );
+    let (fill, edge) = match (*checked, response.hovered()) {
+        (true, false) => (T.selection_edge, T.selection_edge),
+        (true, true) => (T.reference_edge, T.reference_edge),
+        (false, false) => (T.chrome, T.border_control),
+        (false, true) => (T.chrome, T.text_dim),
+    };
+    let painter = ui.painter();
+    painter.rect(square, 4, fill, Stroke::new(1.5, edge), StrokeKind::Inside);
+    if *checked {
+        let at = |x: f32, y: f32| square.min + vec2(x, y);
+        let mark = vec![at(4.5, 9.5), at(7.5, 12.5), at(13.5, 6.0)];
+        painter.line(mark, Stroke::new(2.0, T.chrome));
+    }
+    let top = rect.center().y - text.size().y / 2.0;
+    painter.galley(egui::pos2(square.right() + gap, top), text, T.text);
+    let mut focus = response.clone();
+    focus.rect = square;
+    decorate(ui, &focus, false);
+    response
+}
+
+/// A colour with an edge, so that a dark colour is visible on the card.
+pub(crate) fn colour(ui: &mut Ui, value: &mut [u8; 4]) -> Response {
+    let response = ui.color_edit_button_srgba_unmultiplied(value);
+    let edge = Stroke::new(1.0, T.border_control);
+    ui.painter()
+        .rect_stroke(response.rect, 6, edge, StrokeKind::Inside);
+    decorate(ui, &response, false);
+    response
+}
+
+/// The one main action of a panel (FR-005).
+pub(crate) fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
+    let fills = [T.selection_edge, T.reference_edge, T.accent];
+    filled(ui, enabled, text, fills, None, T.chrome)
+}
+
+/// An action that removes content or changes.
+pub(crate) fn danger_button(ui: &mut Ui, text: &str) -> Response {
+    filled(ui, true, text, [T.card; 3], Some(T.danger), T.danger)
+}
+
+/// `fills`: at rest, under the pointer, pressed.
+fn filled(
+    ui: &mut Ui,
+    enabled: bool,
+    text: &str,
+    fills: [Color32; 3],
+    edge: Option<Color32>,
+    color: Color32,
+) -> Response {
+    let size = egui::TextStyle::Button.resolve(ui.style()).size;
+    let response = ui
+        .scope(|ui| {
+            let w = &mut ui.visuals_mut().widgets;
+            for (state, fill) in [&mut w.inactive, &mut w.hovered, &mut w.active]
+                .into_iter()
+                .zip(fills)
+            {
+                state.weak_bg_fill = fill;
+                state.bg_stroke = Stroke::new(1.0, edge.unwrap_or(fill));
+            }
+            let text = RichText::new(text).font(display(size)).color(color);
+            ui.add_enabled(enabled, egui::Button::new(text).min_size(vec2(0.0, 32.0)))
+        })
+        .inner;
+    decorate(ui, &response, false);
+    response
+}
+
+/// A number field with the look of a text field.
+pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
+    let response = ui
+        .scope(|ui| {
+            let w = &mut ui.visuals_mut().widgets;
+            w.inactive.weak_bg_fill = T.chrome;
+            w.hovered.weak_bg_fill = T.chrome;
+            ui.add(value)
+        })
+        .inner;
+    decorate(ui, &response, false);
+    response
+}
+
+/// A text field of one line.
+pub(crate) fn text(ui: &mut Ui, value: &mut String) -> Response {
+    let field = egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER);
+    let response = ui.add(field);
+    decorate(ui, &response, false);
+    response
+}
+
+/// Exclusive values in one frame, so that they look like one setting (FR-006). The tooltip
+/// shows on each value.
+pub(crate) fn value_group<V: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut V,
+    values: &[(V, &str)],
+    tip: &str,
+) {
+    egui::Frame::new()
+        .fill(T.chrome)
+        .stroke(Stroke::new(1.0, T.border_control))
+        .corner_radius(T.widget_radius)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.spacing_mut().interact_size.y -= 2.0;
+            ui.horizontal(|ui| {
+                for &(v, name) in values {
+                    let response = ui.selectable_value(value, v, name).on_hover_text(tip);
+                    decorate(ui, &response, *value == v);
+                }
+            });
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dark_colour_has_a_visible_edge() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        let mut rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            rect = colour(ui, &mut [0, 0, 0, 255]).rect;
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Rect(r) if r.rect == rect && r.stroke.color == T.border_control
+        )));
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        add: impl FnMut(&mut Ui),
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, add);
+        out.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn a_click_on_the_label_changes_the_checkbox() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let mut on = false;
+        let mut rect = egui::Rect::NOTHING;
+        let draw = |on: &mut bool, rect: &mut egui::Rect, events| {
+            frame(&ctx, events, |ui| {
+                *rect = checkbox(ui, on, "Hidden layers").rect;
+            })
+        };
+        let off = draw(&mut on, &mut rect, vec![]);
+        let filled = |out: &egui::FullOutput| {
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r) if r.fill == T.selection_edge
+                    || r.fill == T.reference_edge)
+            })
+        };
+        let edged = off.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.color == T.border_control),
+        );
+        assert!(edged && !filled(&off));
+        let pos = rect.right_center() - vec2(4.0, 0.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(&mut on, &mut rect, vec![egui::Event::PointerMoved(pos)]);
+        draw(&mut on, &mut rect, vec![button(true)]);
+        let out = draw(&mut on, &mut rect, vec![button(false)]);
+        assert!(on && filled(&out));
+    }
+
+    #[test]
+    fn only_the_main_button_has_the_main_fill() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let out = frame(&ctx, vec![], |ui| {
+            main_button(ui, true, "Export…");
+            let _ = ui.button("Cancel");
+            danger_button(ui, "Delete");
+        });
+        let rects = |test: fn(&egui::epaint::RectShape) -> bool| {
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if test(r)))
+                .count()
+        };
+        assert_eq!(rects(|r| r.fill == T.selection_edge), 1);
+        assert_eq!(rects(|r| r.stroke.color == T.border_control), 1);
+        assert_eq!(rects(|r| r.stroke.color == T.danger), 1);
+    }
+}

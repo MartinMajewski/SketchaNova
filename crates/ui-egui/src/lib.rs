@@ -4,9 +4,11 @@ mod canvas;
 mod cards;
 mod catalogue;
 mod control;
+mod controls;
 mod export;
 mod hand_cursor;
 mod insert_tool;
+mod interface_size;
 mod layers;
 mod line_tool;
 mod menu_bar;
@@ -27,6 +29,7 @@ use std::path::PathBuf;
 use theme::DARK as T;
 
 const PREFS_KEY: &str = "ribbon";
+const INTERFACE_SIZE_KEY: &str = "interface_size";
 
 /// Camera and grid settings of one project tab.
 pub struct View {
@@ -355,6 +358,10 @@ pub struct SketchApp {
     tabs: Vec<Tab>,
     active: usize,
     ribbon: ribbon::RibbonState,
+    /// The interface size that the user selected. A small window can show a smaller one.
+    interface_size: f32,
+    /// The interface size of the current minimum window size.
+    min_window_size: Option<f32>,
     untitled: u32,
     /// The ribbon card height of the last frame.
     ribbon_height: f32,
@@ -393,6 +400,11 @@ impl SketchApp {
     ) -> Self {
         ctx.set_fonts(theme::fonts(paths));
         theme::apply(ctx, &T);
+        // The View menu has these keys (spec 017, R8).
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let interface_size = interface_size::from_saved(
+            storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
+        );
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
@@ -404,6 +416,8 @@ impl SketchApp {
             ],
             active: 0,
             ribbon: ribbon::RibbonState::from_prefs(prefs),
+            interface_size,
+            min_window_size: None,
             untitled: 0,
             ribbon_height: 90.0,
             about_open: false,
@@ -430,8 +444,9 @@ impl SketchApp {
                         sw: 0,
                         se: 0,
                     })
-                    .inner_margin(Margin::symmetric(10, 5))
+                    .inner_margin(Margin::symmetric(12, 4))
                     .show(ui, |ui| {
+                        ui.set_height(scene_tree_icons::TARGET);
                         let slot = selected.then(|| ui.painter().add(egui::Shape::Noop));
                         let name = if tab.changed() {
                             format!("{} ●", tab.project.name)
@@ -441,7 +456,8 @@ impl SketchApp {
                         let text = RichText::new(name)
                             .font(theme::display(13.))
                             .color(if selected { T.text } else { T.text_dim });
-                        let label = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
+                        ui.spacing_mut().interact_size.y = scene_tree_icons::TARGET;
+                        let label = ui.add(egui::Button::new(text).frame(false));
                         let label = match &tab.path {
                             Some(p) => label.on_hover_text(p.display().to_string()),
                             None => label,
@@ -573,9 +589,48 @@ impl SketchApp {
                 }
             }
             CloseProject => self.request_close(self.active),
+            // A shortcut also comes here if the menu entry is disabled. Then nothing changes.
+            LargerInterface | SmallerInterface | StandardInterface => {
+                if let Some(Ok(size)) = self.next_interface_size(action, window_at_standard(ctx)) {
+                    self.interface_size = size;
+                    ctx.request_repaint();
+                }
+            }
             // The close request comes back in the next frame and asks for changes (research
             // D15). eframe saves the preferences when the window closes (FR-010).
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// The size after a View command, or why the command is disabled. `None`: a different command.
+    fn next_interface_size(
+        &self,
+        action: menu_bar::MenuAction,
+        window: egui::Vec2,
+    ) -> Option<Result<f32, &'static str>> {
+        use menu_bar::MenuAction::*;
+        match action {
+            LargerInterface => Some(interface_size::larger(self.interface_size, window)),
+            SmallerInterface => Some(interface_size::smaller(self.interface_size, window)),
+            StandardInterface => Some(interface_size::standard(self.interface_size)),
+            _ => None,
+        }
+    }
+
+    /// Shows the selected interface size, or the largest size that fits (spec 017, R8).
+    fn sync_interface_size(&mut self, ctx: &egui::Context) {
+        ctx.set_zoom_factor(interface_size::used(
+            self.interface_size,
+            window_at_standard(ctx),
+        ));
+        // The window library multiplies the minimum window size by the interface size. Without
+        // this correction, a large size also makes the smallest window larger after a restart.
+        let shown = ctx.zoom_factor();
+        if self.min_window_size != Some(shown) {
+            self.min_window_size = Some(shown);
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(
+                interface_size::MIN_WINDOW / shown,
+            ));
         }
     }
 
@@ -753,14 +808,21 @@ impl SketchApp {
     }
 }
 
+/// The window size in points at the standard interface size.
+fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
+    ctx.content_rect().size() * ctx.zoom_factor()
+}
+
 impl eframe::App for SketchApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.check_quit(&ctx);
+        self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
         let menu_open = egui::Popup::is_any_open(&ctx) || self.about_open || self.modal.is_some();
         if !self.about_open
@@ -811,7 +873,7 @@ impl eframe::App for SketchApp {
             .frame(
                 Frame::new()
                     .fill(T.chrome)
-                    .inner_margin(Margin::symmetric(8, 0)),
+                    .inner_margin(Margin::symmetric(12, 0)),
             )
             .exact_size(MENU_HEIGHT)
             .show(ui, |ui| {
@@ -822,7 +884,9 @@ impl eframe::App for SketchApp {
                 let tool = self.blocked();
                 let disabled = |a| match a {
                     menu_bar::MenuAction::DeletePage => delete_page_lock(pages, tool),
-                    _ => None,
+                    a => self
+                        .next_interface_size(a, window_at_standard(&ctx))
+                        .and_then(Result::err),
                 };
                 action = menu_bar::show(ui, &disabled);
             });
@@ -830,12 +894,13 @@ impl eframe::App for SketchApp {
             self.apply(action, &ctx);
         }
         Panel::top("project_tabs")
-            .frame(
-                Frame::new()
-                    .fill(T.chrome)
-                    .inner_margin(Margin::symmetric(8, 4)),
-            )
-            .exact_size(34.0)
+            .frame(Frame::new().fill(T.chrome).inner_margin(Margin {
+                left: 12,
+                right: 12,
+                top: 4,
+                bottom: 0,
+            }))
+            .exact_size(TABS_HEIGHT)
             .show(ui, |ui| self.project_tabs(ui));
 
         menu_bar::about(&ctx, &mut self.about_open);
@@ -1303,8 +1368,17 @@ impl SketchApp {
             ui.horizontal(|ui| {
                 let mut choice = None;
                 for &b in buttons {
-                    let response = ui.button(b);
-                    theme::decorate(ui, &response, false);
+                    let response = match b {
+                        "Remove" | "Delete" | "Discard" | "Discard All" => {
+                            controls::danger_button(ui, b)
+                        }
+                        "Cancel" => {
+                            let response = ui.button(b);
+                            theme::decorate(ui, &response, false);
+                            response
+                        }
+                        _ => controls::main_button(ui, true, b),
+                    };
                     if response.clicked() {
                         choice = Some(b);
                     }
@@ -1388,11 +1462,12 @@ impl SketchApp {
     }
 }
 
-/// The menu bar row. SC-004 allows a maximum of 28 points.
-const MENU_HEIGHT: f32 = 24.0;
-const STRIP_HEIGHT: f32 = 36.0;
-const WORKSPACE_WIDTH: f32 = 110.0;
-const SIDE_WIDTHS: [f32; 2] = [260.0, 280.0];
+/// The menu bar row (spec 017, size table; it replaces SC-004 of spec 003).
+const MENU_HEIGHT: f32 = 32.0;
+const TABS_HEIGHT: f32 = 40.0;
+const STRIP_HEIGHT: f32 = 48.0;
+const WORKSPACE_WIDTH: f32 = 120.0;
+const SIDE_WIDTHS: [f32; 2] = [272.0, 292.0];
 
 /// One card at the position and the width of `outer`. If `fixed_height` is false, the content
 /// sets the height, with the height of `outer` as the maximum. The result is the outer rectangle.
@@ -1422,9 +1497,9 @@ fn card(
         .rect
 }
 
-/// Small section heading used by the side panels.
+/// A section of a side panel: a separator, 16 points of space and a small heading.
 pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(4.0);
+    ui.add(egui::Separator::default().spacing(16.0));
     ui.label(
         RichText::new(text.to_uppercase())
             .font(theme::display(
@@ -1715,6 +1790,137 @@ mod tests {
         output
     }
 
+    #[derive(Default)]
+    struct MemoryStorage(BTreeMap<String, String>);
+
+    impl eframe::Storage for MemoryStorage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// The keys change the interface size, a restart keeps it, and the project stays the same
+    /// (spec 017, FR-017 and FR-018).
+    #[test]
+    fn interface_size_follows_the_keys_and_a_restart() {
+        use eframe::App;
+        let press = |app: &mut SketchApp, ctx: &egui::Context, key| {
+            let event = egui::Event::Key {
+                key,
+                pressed: true,
+                physical_key: None,
+                modifiers: egui::Modifiers::COMMAND,
+                repeat: false,
+            };
+            frame_events(app, ctx, vec![event]);
+            // egui applies a new size at the start of the subsequent frame.
+            frame_events(app, ctx, vec![]);
+            frame_events(app, ctx, vec![]);
+            // Not from the context: the test gives a fixed window in points.
+            (app.interface_size * 100.0).round()
+        };
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Plus), 110.0);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Equals), 120.0);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Minus), 110.0);
+        assert!((ctx.zoom_factor() - 1.1).abs() < 1e-4);
+        assert!(!app.tabs[0].changed());
+
+        let mut storage = MemoryStorage::default();
+        app.save(&mut storage);
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, Some(&storage));
+        frame_events(&mut app, &ctx, vec![]);
+        frame_events(&mut app, &ctx, vec![]);
+        assert!((ctx.zoom_factor() - 1.1).abs() < 1e-4);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Num0), 100.0);
+    }
+
+    /// Each hit area has 28 × 28 points, is in the window and overlaps no other control
+    /// (spec 017, SC-002 and SC-004).
+    #[test]
+    fn hit_areas_are_large_and_separate() {
+        use eframe::App;
+        for size in [[960.0, 600.0], [1440.0, 900.0]] {
+            for (workspace, tab, tool) in [
+                (0, 0, None),
+                (0, 1, None),
+                (1, 0, None),
+                (1, 0, Some("SVG")),
+            ] {
+                let ctx = egui::Context::default();
+                let mut app = SketchApp::new(&ctx, None);
+                // The text selection of a label is not a control.
+                ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
+                app.ribbon.set_workspace(workspace);
+                app.ribbon.set_tab(tab);
+                if let Some(tool) = tool {
+                    app.ribbon.start_command(tool);
+                }
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+                for _ in 0..4 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    };
+                    let mut frame = eframe::Frame::_new_kittest();
+                    ctx.run_ui(input, |ui| app.ui(ui, &mut frame))
+                        .textures_delta
+                        .clear();
+                }
+                let rects: Vec<Vec<(egui::Rect, egui::Rect)>> = ctx.viewport(|v| {
+                    v.prev_pass
+                        .widgets
+                        .layers()
+                        .map(|(_, widgets)| {
+                            widgets
+                                .iter()
+                                .filter(|w| w.sense.senses_click() && w.interact_rect.is_positive())
+                                .map(|w| (w.rect, w.interact_rect))
+                                .collect()
+                        })
+                        .collect()
+                });
+                assert!(rects.iter().flatten().count() > 20);
+                for layer in rects {
+                    for (i, (full, a)) in layer.iter().enumerate() {
+                        // The count pill and the row grip have one side of 22 points (FR-009).
+                        // The scroll bar is an exception.
+                        let side = full.width().min(full.height());
+                        if side == ctx.global_style().spacing.scroll.bar_width {
+                            continue;
+                        }
+                        assert!(
+                            side >= 27.9 || (side - 22.0).abs() < 0.1,
+                            "{full} is small at {size:?}, {workspace} {tab}"
+                        );
+                        assert!(
+                            screen.x_range().contains(full.left())
+                                && screen.x_range().contains(full.right()),
+                            "{full} is outside {size:?}"
+                        );
+                        // A scroll area cuts the part that is not visible.
+                        for (_, b) in &layer[i + 1..] {
+                            let common = a.intersect(*b);
+                            let apart = common.width() <= 0.5 || common.height() <= 0.5;
+                            let nested =
+                                a.expand(0.5).contains_rect(*b) || b.expand(0.5).contains_rect(*a);
+                            assert!(apart || nested, "{a} and {b} overlap at {size:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn click(pos: egui::Pos2, pressed: bool) -> egui::Event {
         egui::Event::PointerButton {
             pos,
@@ -1835,10 +2041,21 @@ mod tests {
         assert_eq!(badges.count(), usize::from(tool == Some(LINE)));
         if tool == Some("Project") {
             let icon = catalogue::CATALOGUE[0].find("Project").unwrap().icon;
+            let icon = scene_tree_icons::texture(ctx, icon, scene_tree_icons::SIZE)
+                .unwrap()
+                .id();
             let centre = centre.unwrap();
-            assert_eq!(output.shapes.iter().filter(|shape| {
-                matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == icon && text.pos.distance(centre) < 40.0)
-            }).count(), 1);
+            assert_eq!(
+                output
+                    .shapes
+                    .iter()
+                    .filter(|shape| {
+                        matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == icon
+                    && mesh.calc_bounds().center().distance(centre) < 40.0)
+                    })
+                    .count(),
+                1
+            );
         }
     }
 
@@ -1940,7 +2157,7 @@ mod tests {
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
         app.tabs[0].view.snap_grid = false;
         let gap = egui::pos2(60.0, 700.0);
-        let card = egui::pos2(70.0, 255.0);
+        let card = egui::pos2(70.0, 270.0);
         assert_cursor(
             &frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(gap)]),
             Some(LINE),
@@ -2026,11 +2243,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
         app_frame(&mut app, &ctx, None);
-        let card = egui::pos2(70.0, 255.0);
-        let gap = egui::pos2(272.0, 255.0);
+        let card = egui::pos2(70.0, 270.0);
+        let gap = egui::pos2(290.0, 270.0);
         app.tabs[0].view.snap_grid = false;
         app.ribbon.start_command(LINE);
-        let pos = egui::pos2(280.0, 255.0);
+        let pos = egui::pos2(300.0, 270.0);
         let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
         assert_cursor(&output, Some(LINE), &ctx);
         let view = &mut app.tabs[0].view;

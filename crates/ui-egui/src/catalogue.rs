@@ -25,8 +25,15 @@ pub enum Context {
     TextEdit,
 }
 
+/// The SVG of an icon (spec 017, contracts/icons.md). The compiler makes sure that the file exists.
+macro_rules! icon {
+    ($path:literal) => {
+        include_str!(concat!("../../../assets/icons/", $path, ".svg"))
+    };
+}
 pub struct Command {
     pub label: &'static str,
+    /// The SVG of the icon.
     pub icon: &'static str,
     pub description: &'static str,
     pub kind: Kind,
@@ -106,26 +113,47 @@ const DRAW: Category = Category {
     commands: &[
         c(
             "Line",
-            "╱",
+            icon!("phosphor/line-segment"),
             T,
             I,
             "Draw a straight line between two points.",
         )
         .syn(&["segment"]),
-        c("Rectangle", "▭", T, P, "Draw a rectangle from two corners.").syn(&["box", "square"]),
+        c(
+            "Rectangle",
+            icon!("phosphor/rectangle"),
+            T,
+            P,
+            "Draw a rectangle from two corners.",
+        )
+        .syn(&["box", "square"]),
         c(
             "Circle",
-            "○",
+            icon!("phosphor/circle"),
             T,
             P,
             "Draw a circle from its centre and radius.",
         )
         .syn(&["round"]),
-        c("Arc", "◠", T, P, "Draw a part of a circle.").syn(&["curve"]),
-        c("Polyline", "⌇", T, L, "Draw a chain of connected lines.").syn(&["path"]),
+        c(
+            "Arc",
+            icon!("scene-tree/arc"),
+            T,
+            P,
+            "Draw a part of a circle.",
+        )
+        .syn(&["curve"]),
+        c(
+            "Polyline",
+            icon!("phosphor/line-segments"),
+            T,
+            L,
+            "Draw a chain of connected lines.",
+        )
+        .syn(&["path"]),
         c(
             "Polygon",
-            "⬡",
+            icon!("phosphor/hexagon"),
             T,
             P,
             "Draw a regular polygon with a number of sides.",
@@ -133,41 +161,87 @@ const DRAW: Category = Category {
         .syn(&["hexagon"]),
         c(
             "Ellipse",
-            "⬭",
+            icon!("commands/ellipse"),
             T,
             L,
             "Draw an ellipse from its centre and two radii.",
         )
         .syn(&["oval"]),
-        c("Slot", "⊂⊃", T, L, "Draw a slot with two round ends."),
-        c("Spline", "∿", T, P, "Draw a smooth curve through points.").syn(&["bezier", "curve"]),
-        c("Point", "•", T, P, "Put a point on the sketch."),
-        c("Text", "T", T, P, "Put text on the sketch.").syn(&["label", "font"]),
+        c(
+            "Slot",
+            icon!("commands/slot"),
+            T,
+            L,
+            "Draw a slot with two round ends.",
+        ),
+        c(
+            "Spline",
+            icon!("phosphor/bezier-curve"),
+            T,
+            P,
+            "Draw a smooth curve through points.",
+        )
+        .syn(&["bezier", "curve"]),
+        c(
+            "Point",
+            icon!("phosphor/dot-outline"),
+            T,
+            P,
+            "Put a point on the sketch.",
+        ),
+        c(
+            "Text",
+            icon!("phosphor/text-t"),
+            T,
+            P,
+            "Put text on the sketch.",
+        )
+        .syn(&["label", "font"]),
         c(
             "Helper Geometry",
-            "⊹",
+            icon!("commands/helper-geometry"),
             T,
             P,
             "Draw a guide that helps the construction and is not exported.",
         )
         .syn(&["construction", "guide"]),
-        c("Centre Line", "⊺", T, L, "Draw a centre line for symmetry.").syn(&["axis"]),
-        c("Voronoi", "⬢", T, P, "Make Voronoi cells from points.")
-            .syn(&["cells"])
-            .head("Generators"),
+        c(
+            "Centre Line",
+            icon!("commands/centre-line"),
+            T,
+            L,
+            "Draw a centre line for symmetry.",
+        )
+        .syn(&["axis"]),
+        c(
+            "Voronoi",
+            icon!("commands/voronoi"),
+            T,
+            P,
+            "Make Voronoi cells from points.",
+        )
+        .syn(&["cells"])
+        .head("Generators"),
         c(
             "Gear",
-            "⚙",
+            icon!("phosphor/gear"),
             T,
             P,
             "Make a gear outline from its parameters.",
         )
         .syn(&["cog"])
         .head("Generators"),
-        c("Spiral", "@", T, P, "Make a spiral from its parameters.").head("Generators"),
+        c(
+            "Spiral",
+            icon!("phosphor/spiral"),
+            T,
+            P,
+            "Make a spiral from its parameters.",
+        )
+        .head("Generators"),
         c(
             "Lattice",
-            "#",
+            icon!("phosphor/grid-nine"),
             T,
             P,
             "Make a lattice pattern from its parameters.",
@@ -176,31 +250,13 @@ const DRAW: Category = Category {
         .head("Generators"),
         c(
             "Function Curve",
-            "ƒ",
+            icon!("phosphor/function"),
             T,
             L,
             "Make a curve from a mathematical function.",
         )
         .syn(&["equation", "plot"])
         .head("Generators"),
-        c(
-            "Reference Image",
-            "▣",
-            T,
-            L,
-            "Put an image on the sketch to trace it.",
-        )
-        .syn(&["picture", "trace"])
-        .head("Insert"),
-        c(
-            "Import Drawing",
-            "⇩",
-            A,
-            L,
-            "Put the content of a drawing file into the sketch.",
-        )
-        .syn(&["svg", "dxf"])
-        .head("Insert"),
     ],
 };
 
@@ -210,7 +266,7 @@ const MODIFY: Category = Category {
     commands: &[
         c(
             "Trim",
-            "✂",
+            icon!("phosphor/scissors"),
             T,
             P,
             "Remove the part of an element between two intersections.",
@@ -219,7 +275,7 @@ const MODIFY: Category = Category {
         .on(ARCS),
         c(
             "Extend",
-            "⇥",
+            icon!("phosphor/arrow-line-right"),
             T,
             P,
             "Make an element longer to the next element.",
@@ -228,7 +284,7 @@ const MODIFY: Category = Category {
         .on(&["line", "arc"]),
         c(
             "Offset",
-            "⧉",
+            icon!("commands/offset"),
             T,
             P,
             "Make a copy of an element at a constant distance.",
@@ -237,7 +293,7 @@ const MODIFY: Category = Category {
         .on(&["line", "arc", "circle", "polygon"]),
         c(
             "Fillet",
-            "◜",
+            icon!("commands/fillet"),
             T,
             P,
             "Make a round corner between two elements.",
@@ -245,25 +301,43 @@ const MODIFY: Category = Category {
         .syn(&["round"]),
         c(
             "Chamfer",
-            "◸",
+            icon!("commands/chamfer"),
             T,
             P,
             "Make a straight corner between two elements.",
         )
         .syn(&["bevel"]),
-        c("Split", "⌿", T, L, "Divide an element at a point.")
-            .syn(&["break"])
-            .on(ARCS),
-        c("Join", "⊷", A, L, "Connect elements into one path.")
-            .syn(&["merge", "weld"])
-            .on(&["line", "arc"]),
-        c("Union", "∪", A, P, "Combine closed shapes into one shape.")
-            .syn(&["add", "combine"])
-            .head("Boolean")
-            .on(SHAPES),
+        c(
+            "Split",
+            icon!("commands/split"),
+            T,
+            L,
+            "Divide an element at a point.",
+        )
+        .syn(&["break"])
+        .on(ARCS),
+        c(
+            "Join",
+            icon!("commands/join"),
+            A,
+            L,
+            "Connect elements into one path.",
+        )
+        .syn(&["merge", "weld"])
+        .on(&["line", "arc"]),
+        c(
+            "Union",
+            icon!("commands/union"),
+            A,
+            P,
+            "Combine closed shapes into one shape.",
+        )
+        .syn(&["add", "combine"])
+        .head("Boolean")
+        .on(SHAPES),
         c(
             "Subtract",
-            "∖",
+            icon!("phosphor/subtract"),
             A,
             P,
             "Remove one closed shape from a different closed shape.",
@@ -273,7 +347,7 @@ const MODIFY: Category = Category {
         .on(SHAPES),
         c(
             "Intersect",
-            "∩",
+            icon!("phosphor/intersect"),
             A,
             P,
             "Keep only the common area of closed shapes.",
@@ -283,7 +357,7 @@ const MODIFY: Category = Category {
         .on(SHAPES),
         c(
             "Exclude",
-            "⊻",
+            icon!("phosphor/exclude"),
             A,
             L,
             "Keep only the areas that are not common to closed shapes.",
@@ -291,28 +365,6 @@ const MODIFY: Category = Category {
         .syn(&["xor"])
         .head("Boolean")
         .on(SHAPES),
-        c("Move", "⇆", T, P, "Move elements to a different position.")
-            .syn(&["translate"])
-            .head("Transform")
-            .on(ALL),
-        c("Rotate", "↻", T, P, "Turn elements around a point.")
-            .syn(&["turn"])
-            .head("Transform")
-            .on(ALL),
-        c("Scale", "⤢", T, P, "Make elements larger or smaller.")
-            .syn(&["resize"])
-            .head("Transform")
-            .on(ALL),
-        c(
-            "Copy",
-            "⎘",
-            T,
-            L,
-            "Make a copy of elements at a different position.",
-        )
-        .syn(&["duplicate"])
-        .head("Transform")
-        .on(ALL),
     ],
 };
 
@@ -327,7 +379,7 @@ const CONSTRAIN: Category = Category {
     commands: &[
         c(
             "Dimension",
-            "↔",
+            icon!("commands/dimension"),
             T,
             L,
             "Add the applicable dimension to the selected element.",
@@ -335,7 +387,7 @@ const CONSTRAIN: Category = Category {
         .syn(&["measure"]),
         c(
             "Horizontal / Vertical",
-            "—",
+            icon!("commands/horizontal-vertical"),
             T,
             P,
             "Keep a line horizontal or vertical.",
@@ -344,7 +396,7 @@ const CONSTRAIN: Category = Category {
         .on(&["line"]),
         c(
             "Coincident",
-            "⊙",
+            icon!("commands/coincident"),
             T,
             P,
             "Keep two points at the same position.",
@@ -352,34 +404,48 @@ const CONSTRAIN: Category = Category {
         .syn(&["connect"]),
         c(
             "Perpendicular",
-            "⊥",
+            icon!("commands/perpendicular"),
             T,
             P,
             "Keep two lines at a right angle.",
         )
         .syn(&["square", "normal"])
         .on(&["line"]),
-        c("Parallel", "∥", T, P, "Keep two lines parallel.").on(&["line"]),
+        c(
+            "Parallel",
+            icon!("commands/parallel"),
+            T,
+            P,
+            "Keep two lines parallel.",
+        )
+        .on(&["line"]),
         c(
             "Tangent",
-            "◡",
+            icon!("commands/tangent"),
             T,
             P,
             "Keep a curve tangent to a different element.",
         )
         .syn(&["touch"])
         .on(&["arc", "circle"]),
-        c("Equal", "=", T, P, "Keep two lengths or two radii equal.").syn(&["same"]),
+        c(
+            "Equal",
+            icon!("phosphor/equals"),
+            T,
+            P,
+            "Keep two lengths or two radii equal.",
+        )
+        .syn(&["same"]),
         c(
             "Symmetric",
-            "⋈",
+            icon!("commands/symmetric"),
             T,
             P,
             "Keep two elements symmetric about a line.",
         ),
         c(
             "Concentric",
-            "◎",
+            icon!("commands/concentric"),
             T,
             L,
             "Keep two curves on the same centre.",
@@ -387,7 +453,7 @@ const CONSTRAIN: Category = Category {
         .on(&["arc", "circle"]),
         c(
             "Midpoint",
-            "⊸",
+            icon!("commands/midpoint"),
             T,
             L,
             "Keep a point at the middle of a line.",
@@ -395,7 +461,7 @@ const CONSTRAIN: Category = Category {
         .syn(&["centre"]),
         c(
             "Fix",
-            "⚓",
+            icon!("phosphor/anchor"),
             T,
             P,
             "Keep an element at its current position.",
@@ -403,7 +469,7 @@ const CONSTRAIN: Category = Category {
         .syn(&["lock", "anchor"]),
         c(
             "Distance",
-            "↦",
+            icon!("commands/distance"),
             T,
             P,
             "Set the distance between two elements.",
@@ -412,17 +478,24 @@ const CONSTRAIN: Category = Category {
         .head("Dimensions"),
         c(
             "Radius / Diameter",
-            "R",
+            icon!("commands/radius-diameter"),
             T,
             P,
             "Set the radius or the diameter of a curve.",
         )
         .head("Dimensions")
         .on(&["arc", "circle"]),
-        c("Angle", "∠", T, P, "Set the angle between two lines.").head("Dimensions"),
+        c(
+            "Angle",
+            icon!("phosphor/angle"),
+            T,
+            P,
+            "Set the angle between two lines.",
+        )
+        .head("Dimensions"),
         c(
             "Reference Dimension",
-            "⟷",
+            icon!("commands/reference-dimension"),
             T,
             L,
             "Show a dimension that does not control the geometry.",
@@ -431,7 +504,7 @@ const CONSTRAIN: Category = Category {
         .head("Dimensions"),
         c(
             "Auto Constrain",
-            "⊕",
+            icon!("phosphor/magic-wand"),
             A,
             L,
             "Add the constraints that the geometry already obeys.",
@@ -440,7 +513,7 @@ const CONSTRAIN: Category = Category {
         .head("Automatic"),
         c(
             "Remove Constraints",
-            "⌫",
+            icon!("phosphor/link-break"),
             A,
             L,
             "Remove all constraints from the selected elements.",
@@ -451,43 +524,79 @@ const CONSTRAIN: Category = Category {
     ],
 };
 
-const ALIGN: Category = Category {
-    name: "Align",
-    promoted: &["Mirror", "Linear Pattern", "Circular Pattern", "Align"],
+/// Changes the position of elements or repeats them (spec 017, FR-024).
+const ARRANGE: Category = Category {
+    name: "Arrange",
+    promoted: &["Move", "Mirror", "Linear Pattern", "Circular Pattern"],
     commands: &[
         c(
+            "Move",
+            icon!("phosphor/arrows-out-cardinal"),
+            T,
+            P,
+            "Move elements to a different position.",
+        )
+        .syn(&["translate"])
+        .on(ALL),
+        c(
+            "Rotate",
+            icon!("phosphor/arrow-clockwise"),
+            T,
+            P,
+            "Turn elements around a point.",
+        )
+        .syn(&["turn"])
+        .on(ALL),
+        c(
+            "Scale",
+            icon!("phosphor/resize"),
+            T,
+            P,
+            "Make elements larger or smaller.",
+        )
+        .syn(&["resize"])
+        .on(ALL),
+        c(
+            "Copy",
+            icon!("phosphor/copy"),
+            T,
+            L,
+            "Make a copy of elements at a different position.",
+        )
+        .syn(&["duplicate"])
+        .on(ALL),
+        c(
             "Mirror",
-            "⇋",
+            icon!("phosphor/flip-horizontal"),
             T,
             P,
             "Make a mirror copy of elements about a line.",
         )
         .syn(&["flip", "reflect"])
         .on(ALL),
-        c("Linear Pattern", "⋯", T, P, "Repeat elements along a line.")
-            .syn(&["array", "repeat"])
-            .on(ALL),
+        c(
+            "Linear Pattern",
+            icon!("commands/linear-pattern"),
+            T,
+            P,
+            "Repeat elements along a line.",
+        )
+        .syn(&["array", "repeat"])
+        .head("Patterns")
+        .on(ALL),
         c(
             "Circular Pattern",
-            "⊛",
+            icon!("commands/circular-pattern"),
             T,
             P,
             "Repeat elements around a centre.",
         )
         .syn(&["polar array"])
-        .on(ALL),
-        c(
-            "Align",
-            "⇤",
-            T,
-            P,
-            "Put elements on a common edge or centre.",
-        )
-        .syn(&["left", "right", "centre"])
+        .head("Patterns")
         .on(ALL),
         c(
             "Grid Pattern",
-            "⊞",
+            icon!("phosphor/grid-four"),
             T,
             L,
             "Repeat elements in rows and columns.",
@@ -497,7 +606,7 @@ const ALIGN: Category = Category {
         .on(ALL),
         c(
             "Pattern Along Path",
-            "⤳",
+            icon!("commands/pattern-along-path"),
             T,
             P,
             "Repeat elements along a path.",
@@ -507,7 +616,7 @@ const ALIGN: Category = Category {
         .on(ALL),
         c(
             "Spiral Pattern",
-            "꩜",
+            icon!("commands/spiral-pattern"),
             T,
             L,
             "Repeat elements along a spiral.",
@@ -515,48 +624,76 @@ const ALIGN: Category = Category {
         .head("Patterns")
         .on(ALL),
         c(
+            "Align",
+            icon!("phosphor/align-left"),
+            T,
+            P,
+            "Put elements on a common edge or centre.",
+        )
+        .syn(&["left", "right", "centre"])
+        .head("Position")
+        .on(ALL),
+        c(
             "Distribute",
-            "⇅",
+            icon!("commands/distribute"),
             T,
             P,
             "Put equal spaces between elements.",
         )
         .syn(&["spacing"])
-        .head("Arrange")
+        .head("Position")
         .on(ALL),
         c(
             "Place Next To",
-            "⇉",
+            icon!("commands/place-next-to"),
             T,
             L,
             "Put an element against a different element with a gap.",
         )
         .syn(&["neighbour", "snap to"])
-        .head("Arrange")
+        .head("Position")
         .on(ALL),
     ],
 };
 
-/// Brings geometry from a different sketch into the active sketch, as a copy or as a linked
-/// projection (spec 004, FR-033).
+/// Brings content into the active sketch: geometry from a different sketch, as a copy or as a
+/// linked projection (spec 004, FR-033), an image or a drawing file.
 const INSERT: Category = Category {
     name: "Insert",
     promoted: &["Insert from Sketch", "Project"],
     commands: &[
         c(
             "Insert from Sketch",
-            "📥",
+            icon!("phosphor/download-simple"),
             T,
             I,
             "Insert from Other Page and Sketch",
         )
         .syn(&["copy", "import", "other page"]),
-        c("Project", "⤓", T, I, "Project Geometry from Other Sketch").syn(&[
-            "projection",
-            "reference",
-            "link",
-            "include",
-        ]),
+        c(
+            "Project",
+            icon!("commands/project"),
+            T,
+            I,
+            "Project Geometry from Other Sketch",
+        )
+        .syn(&["projection", "reference", "link", "include"]),
+        c(
+            "Reference Image",
+            icon!("phosphor/image"),
+            T,
+            L,
+            "Put an image on the sketch to trace it.",
+        )
+        .syn(&["picture", "trace"]),
+        c(
+            "Import Drawing",
+            icon!("phosphor/file-arrow-down"),
+            A,
+            L,
+            "Put the content of a drawing file into the sketch.",
+        )
+        .syn(&["svg", "dxf"]),
     ],
 };
 
@@ -566,7 +703,7 @@ const MEASURE: Category = Category {
     commands: &[
         c(
             "Measure",
-            "📏",
+            icon!("phosphor/ruler"),
             T,
             L,
             "Measure the distance between two points or elements.",
@@ -574,21 +711,34 @@ const MEASURE: Category = Category {
         .syn(&["distance", "ruler"]),
         c(
             "Measure Angle",
-            "∡",
+            icon!("commands/measure-angle"),
             T,
             L,
             "Measure the angle between two lines.",
         ),
-        c("Area", "▨", T, L, "Measure the area of a closed shape.").syn(&["surface"]),
+        c(
+            "Area",
+            icon!("phosphor/selection"),
+            T,
+            L,
+            "Measure the area of a closed shape.",
+        )
+        .syn(&["surface"]),
         c(
             "Perimeter",
-            "⬠",
+            icon!("commands/perimeter"),
             T,
             L,
             "Measure the length of the outline of a shape.",
         )
         .syn(&["length"]),
-        c("Ruler", "📐", T, L, "Put a temporary ruler on the canvas."),
+        c(
+            "Ruler",
+            icon!("phosphor/pencil-ruler"),
+            T,
+            L,
+            "Put a temporary ruler on the canvas.",
+        ),
     ],
 };
 
@@ -598,16 +748,23 @@ const CHECK: Category = Category {
     commands: &[
         c(
             "Constraint Status",
-            "✓",
+            icon!("phosphor/check-circle"),
             T,
             L,
             "Show which elements are not fully constrained.",
         )
         .syn(&["dof", "solved"]),
-        c("Open Paths", "⊃", T, L, "Find paths that are not closed.").syn(&["gap", "closed"]),
+        c(
+            "Open Paths",
+            icon!("commands/open-paths"),
+            T,
+            L,
+            "Find paths that are not closed.",
+        )
+        .syn(&["gap", "closed"]),
         c(
             "Duplicates",
-            "⧉",
+            icon!("phosphor/copy-simple"),
             T,
             L,
             "Find elements that are on top of other elements.",
@@ -615,14 +772,14 @@ const CHECK: Category = Category {
         .syn(&["double lines"]),
         c(
             "Overlaps",
-            "◫",
+            icon!("commands/overlaps"),
             T,
             L,
             "Find elements that partly cover other elements.",
         ),
         c(
             "Self-Intersections",
-            "⨯",
+            icon!("commands/self-intersections"),
             T,
             L,
             "Find paths that cross themselves.",
@@ -630,7 +787,7 @@ const CHECK: Category = Category {
         .syn(&["crossing"]),
         c(
             "Minimum Feature Size",
-            "⇹",
+            icon!("commands/minimum-feature-size"),
             T,
             L,
             "Find features that are too small to cut.",
@@ -643,9 +800,27 @@ const TEXT: Category = Category {
     name: "Text",
     promoted: &["Convert to Paths", "Text on Path", "Finish Text"],
     commands: &[
-        c("Convert to Paths", "⤬", A, L, "Change the text into paths."),
-        c("Text on Path", "⤻", T, L, "Put the text along a path."),
-        c("Finish Text", "✔", A, L, "Stop the text edit."),
+        c(
+            "Convert to Paths",
+            icon!("commands/convert-to-paths"),
+            A,
+            L,
+            "Change the text into paths.",
+        ),
+        c(
+            "Text on Path",
+            icon!("commands/text-on-path"),
+            T,
+            L,
+            "Put the text along a path.",
+        ),
+        c(
+            "Finish Text",
+            icon!("phosphor/check"),
+            A,
+            L,
+            "Stop the text edit.",
+        ),
     ],
 };
 
@@ -653,10 +828,34 @@ const FORMAT: Category = Category {
     name: "Format",
     promoted: &["SVG", "DXF", "DWG", "PDF"],
     commands: &[
-        c("SVG", "S", T, I, "Export the drawing as an SVG file."),
-        c("DXF", "D", A, L, "Export the drawing as a DXF file."),
-        c("DWG", "W", A, L, "Export the drawing as a DWG file."),
-        c("PDF", "P", A, L, "Export the drawing as a PDF file."),
+        c(
+            "SVG",
+            icon!("phosphor/file-svg"),
+            T,
+            I,
+            "Export the drawing as an SVG file.",
+        ),
+        c(
+            "DXF",
+            icon!("commands/dxf"),
+            A,
+            L,
+            "Export the drawing as a DXF file.",
+        ),
+        c(
+            "DWG",
+            icon!("commands/dwg"),
+            A,
+            L,
+            "Export the drawing as a DWG file.",
+        ),
+        c(
+            "PDF",
+            icon!("phosphor/file-pdf"),
+            A,
+            L,
+            "Export the drawing as a PDF file.",
+        ),
     ],
 };
 
@@ -666,14 +865,14 @@ const LASER: Category = Category {
     commands: &[
         c(
             "Kerf Compensation",
-            "≋",
+            icon!("commands/kerf-compensation"),
             T,
             L,
             "Move the cut paths by half the kerf width.",
         ),
         c(
             "Cut Sequence",
-            "↯",
+            icon!("phosphor/path"),
             T,
             L,
             "Set the sequence in which the laser cuts the paths.",
@@ -684,13 +883,13 @@ const LASER: Category = Category {
 pub static CATALOGUE: &[Workspace] = &[
     Workspace {
         name: "Sketching",
-        icon: "△",
+        icon: icon!("phosphor/compass-tool"),
         description: "Make and analyse the drawing.",
         tabs: &[
             RibbonTab {
                 name: "Sketch",
                 context: None,
-                categories: &[DRAW, MODIFY, CONSTRAIN, ALIGN, INSERT],
+                categories: &[DRAW, MODIFY, CONSTRAIN, ARRANGE, INSERT],
             },
             RibbonTab {
                 name: "Analyse",
@@ -706,7 +905,7 @@ pub static CATALOGUE: &[Workspace] = &[
     },
     Workspace {
         name: "Exporting",
-        icon: "⇪",
+        icon: icon!("phosphor/export"),
         description: "Change the completed drawing into files for production.",
         tabs: &[RibbonTab {
             name: "Export",
@@ -852,9 +1051,46 @@ mod tests {
         let names = |t: &RibbonTab| t.categories.iter().map(|c| c.name).collect::<Vec<_>>();
         assert_eq!(
             names(&ws.tabs[0]),
-            ["Draw", "Modify", "Constrain", "Align", "Insert"]
+            ["Draw", "Modify", "Constrain", "Arrange", "Insert"]
         );
         assert_eq!(names(&ws.tabs[1]), ["Measure", "Check"]);
+    }
+
+    /// The icons agree with contracts/icons.md of spec 017, and no icon occurs two times.
+    #[test]
+    fn icons_agree_with_the_contract() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let contract =
+            std::fs::read_to_string(root.join("specs/017-modern-interface/contracts/icons.md"))
+                .unwrap();
+        let mut count = 0;
+        for ws in CATALOGUE {
+            let mut seen = HashSet::new();
+            for (_, _, cmd) in ws.commands() {
+                let icon = contract
+                    .lines()
+                    .find_map(|l| l.split_once(&format!(" | {} | ", cmd.label)))
+                    .unwrap_or_else(|| panic!("{} is not in the contract", cmd.label))
+                    .1;
+                let path = if icon.starts_with("Phosphor") {
+                    format!("phosphor/{}", icon.split('`').nth(1).unwrap())
+                } else if icon.starts_with("Current") {
+                    "scene-tree/arc".to_owned()
+                } else {
+                    let words: Vec<_> = cmd
+                        .label
+                        .split(|c: char| !c.is_ascii_alphabetic())
+                        .filter(|w| !w.is_empty())
+                        .collect();
+                    format!("commands/{}", words.join("-").to_lowercase())
+                };
+                let file = root.join(format!("assets/icons/{path}.svg"));
+                assert_eq!(cmd.icon, std::fs::read_to_string(file).unwrap(), "{path}");
+                assert!(seen.insert(cmd.icon), "{} repeats an icon", cmd.label);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 83);
     }
 
     #[test]

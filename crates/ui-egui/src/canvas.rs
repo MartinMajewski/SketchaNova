@@ -1,6 +1,6 @@
 //! Centre: the sketch plane. Model space is millimetres with y up; the camera is `View`.
 //! Scroll pans, pinch or Cmd/Ctrl+scroll zooms, middle or right drag pans, click selects.
-use crate::catalogue::{Command, Status, commands_for};
+use crate::catalogue::{Command, commands_for};
 use crate::control;
 use crate::line_tool::LineTool;
 use crate::project_tool::{ProjectTool, State};
@@ -337,23 +337,14 @@ impl CursorDisplay {
             self.painter
                 .line_segment([centre - arm, centre + arm], stroke);
         }
-        let texture = icons::command_texture(self.painter.ctx(), command);
-        let galley = texture.is_none().then(|| {
-            self.painter
-                .layout_no_wrap(command.icon.to_owned(), FontId::proportional(14.0), T.text)
-        });
-        let size = galley
-            .as_ref()
-            .map_or(vec2(icons::SIZE, icons::SIZE), |g| g.size());
+        let size = egui::Vec2::splat(icons::SIZE);
         let padding = vec2(3.0, 2.0);
-        if let Some(badge) = icon_rect(self.bounds, centre, size + 2.0 * padding, cards) {
+        if let Some(texture) = icons::texture(self.painter.ctx(), command.icon, icons::SIZE)
+            && let Some(badge) = icon_rect(self.bounds, centre, size + 2.0 * padding, cards)
+        {
             self.painter.rect_filled(badge, 3, T.panel);
-            if let Some(texture) = texture {
-                let image = Rect::from_min_size(badge.min + padding, size);
-                icons::paint(&self.painter, image, &texture, T.text);
-            } else if let Some(galley) = galley {
-                self.painter.galley(badge.min + padding, galley, T.text);
-            }
+            let image = Rect::from_min_size(badge.min + padding, size);
+            icons::paint(&self.painter, image, &texture, T.text);
         }
         self.painter.ctx().set_cursor_icon(egui::CursorIcon::None);
     }
@@ -760,11 +751,8 @@ fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: Option<&str>)
     };
     ui.label(egui::RichText::new(kind).small().color(T.text_dim));
     for cmd in commands_for(ribbon.ws(), kind) {
-        let mut text = egui::RichText::new(format!("{}  {}", cmd.icon, cmd.label));
-        if cmd.status == Status::ComingLater {
-            text = text.color(T.text_dim.gamma_multiply(0.6));
-        }
-        if ui.button(text).on_hover_text(cmd.description).clicked() {
+        let row = ui.add(ribbon.command_row(ui, cmd));
+        if row.on_hover_text(cmd.description).clicked() {
             ribbon.start_command(cmd.label);
             ui.close();
         }

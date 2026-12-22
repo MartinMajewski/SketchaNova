@@ -13,6 +13,9 @@ pub enum MenuAction {
     SaveAs,
     DeletePage,
     CloseProject,
+    LargerInterface,
+    SmallerInterface,
+    StandardInterface,
     Quit,
 }
 
@@ -98,7 +101,19 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "View",
-        entries: &[cmd(LATER, None, None)],
+        entries: &[
+            cmd("Larger Interface", Some(LargerInterface), Some(Key::Plus)),
+            cmd(
+                "Smaller Interface",
+                Some(SmallerInterface),
+                Some(Key::Minus),
+            ),
+            cmd(
+                "Standard Interface Size",
+                Some(StandardInterface),
+                Some(Key::Num0),
+            ),
+        ],
     },
     Menu {
         title: "Window",
@@ -216,6 +231,11 @@ pub fn shortcuts(ctx: &egui::Context) -> Option<MenuAction> {
                 (Some(a), Some(s)) if i.consume_shortcut(s) => Some(*a),
                 _ => None,
             })
+            // On a US keyboard, `+` is Shift and `=`. Users press the key with no Shift.
+            .or_else(|| {
+                i.consume_key(Modifiers::COMMAND, Key::Equals)
+                    .then_some(LargerInterface)
+            })
     })
 }
 
@@ -290,7 +310,7 @@ mod tests {
             [
                 "◆ SketchCraft: About | - | Settings | Update | - | Quit",
                 "Project: New | Open… | Open Recent > No recent projects | - | Save | Save As… | - | Project Settings | - | Delete Current Page | - | Close Project",
-                "View: Coming later",
+                "View: Larger Interface | Smaller Interface | Standard Interface Size",
                 "Window: Coming later",
                 "Help: Coming later",
             ]
@@ -313,7 +333,10 @@ mod tests {
                 ("Save", Save),
                 ("Save As…", SaveAs),
                 ("Delete Current Page", DeletePage),
-                ("Close Project", CloseProject)
+                ("Close Project", CloseProject),
+                ("Larger Interface", LargerInterface),
+                ("Smaller Interface", SmallerInterface),
+                ("Standard Interface Size", StandardInterface)
             ]
         );
     }
@@ -328,7 +351,7 @@ mod tests {
             assert_ne!(k.logical_key, Key::K);
             assert_ne!(k.logical_key, Key::Escape);
         }
-        assert_eq!(keys.len(), 7);
+        assert_eq!(keys.len(), 10);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The SVG export in the properties panel (`specs/016-svg-export/contracts/export-panel.md`).
 //! A worker thread writes a copy of the page, so the application continues to react.
-use crate::properties::{Ask, checkbox, length};
+use crate::controls::{checkbox, main_button, value_group};
+use crate::properties::{Ask, length};
 use crate::{heading, theme, theme::DARK as T, with_extension};
 use egui::{Grid, RichText};
 use sketchcraft_doc::{Page, Project};
@@ -35,12 +36,7 @@ fn choice<V: PartialEq + Copy>(
     tip: &str,
 ) {
     ui.label(label).on_hover_text(tip);
-    ui.horizontal(|ui| {
-        for (v, name) in values {
-            let response = ui.selectable_value(value, v, name).on_hover_text(tip);
-            theme::decorate(ui, &response, *value == v);
-        }
-    });
+    value_group(ui, value, &values, tip);
     ui.end_row();
 }
 
@@ -57,7 +53,7 @@ fn options(ui: &mut egui::Ui, o: &mut SvgOptions, unit: Unit) {
     heading(ui, "Output");
     Grid::new("svg_output")
         .num_columns(2)
-        .spacing([8.0, 6.0])
+        .spacing([12.0, 8.0])
         .show(ui, |ui| {
             let areas = [(Area::Page, "Page"), (Area::Drawing, "Drawing")];
             choice(ui, "Area", &mut o.area, areas, AREA);
@@ -170,15 +166,13 @@ impl SvgExport {
         heading(ui, "SVG export");
         ui.label(RichText::new("Export the current page as an SVG file.").color(T.text_dim));
         options(ui, &mut self.options, unit);
-        ui.add_space(8.0);
+        ui.add_space(16.0);
         let why = self.blocked(page);
         let mut ask = Ask::Nothing;
         ui.horizontal(|ui| {
-            let export = ui
-                .add_enabled(why.is_none(), egui::Button::new("Export…"))
+            let export = main_button(ui, why.is_none(), "Export…")
                 .on_hover_text("Select the file name and the folder")
                 .on_disabled_hover_text(why.unwrap_or_default());
-            theme::decorate(ui, &export, false);
             if export.clicked() {
                 ask = Ask::ExportSvg;
             }

@@ -76,6 +76,22 @@ mod tests {
     }
 
     #[test]
+    fn moved_commands_show_their_new_category() {
+        for (label, category) in [
+            ("Move", "Arrange"),
+            ("Rotate", "Arrange"),
+            ("Scale", "Arrange"),
+            ("Copy", "Arrange"),
+            ("Reference Image", "Insert"),
+            ("Import Drawing", "Insert"),
+        ] {
+            let hits = search(label, &CATALOGUE[0]);
+            let hit = hits.iter().find(|h| h.command.label == label);
+            assert!(hit.is_some_and(|h| h.category == category), "{label}");
+        }
+    }
+
+    #[test]
     fn synonym_round_finds_fillet_and_circle() {
         let l = labels("round");
         assert!(l.contains(&"Fillet") && l.contains(&"Circle"));

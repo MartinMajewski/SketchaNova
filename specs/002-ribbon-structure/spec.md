@@ -207,14 +207,14 @@ During text edit, a **Text** tab shows after the fixed tabs. It has a contextual
 - **FR-001**: The ribbon MUST start at the far left with a workspace button. The button shows the icon and the name of the current workspace and opens the workspace list.
 - **FR-002**: The workspaces MUST be **Sketching** (default) and **Exporting**. All workspaces MUST use the same open projects, pages, layers, selection and view. Only the ribbon tabs change.
 - **FR-003**: The Sketching workspace MUST have two fixed tabs in this sequence: **Sketch**, **Analyse**.
-- **FR-004**: The Sketch tab MUST have the categories **Draw, Modify, Constrain, Align, Insert** in this sequence (Insert added by spec 004). The Analyse tab MUST have the categories **Measure, Check**.
+- **FR-004**: The Sketch tab MUST have the categories **Draw, Modify, Constrain, Arrange, Insert** in this sequence (Insert added by spec 004; Arrange was Align before spec 017). The Analyse tab MUST have the categories **Measure, Check**.
 - **FR-005**: The Exporting workspace MUST exist. Its tabs and commands come from a separate Exporting specification. Until then, it MUST show a minimum of one tab with "Coming later" commands.
 - **FR-006**: A category MUST show a maximum of 4 promoted commands. The category label MUST open a menu with all commands of the category. If a category has more than 8 commands, the menu MUST divide them under subheadings. The user MUST be able to pin and unpin promoted commands and to reset a category. The application MUST keep these settings after a restart.
 - **FR-007**: Each command MUST have a label of 1 to 3 words in title case, an icon, a description of one sentence, and a keyboard shortcut if its specification gives one. The label MUST be unique in its workspace. The tooltip MUST show the description and the shortcut.
 - **FR-008**: Each command MUST have one of these states: enabled, disabled with a reason, or "Coming later". Disabled and "Coming later" commands MUST look different and MUST NOT start.
 - **FR-009**: A maximum of one tool MUST be active at a time. The ribbon MUST mark the active tool. Escape MUST stop the active tool.
 - **FR-010**: A contextual tab MUST show at the right of the fixed tabs with a contextual mark. It MUST open when its context starts. It MUST close when its context stops, and the last tab MUST open again.
-- **FR-011**: When the ribbon does not have sufficient space, it MUST first hide the labels and show icons only. Then it MUST change the rightmost categories into single buttons. All commands MUST stay available.
+- **FR-011**: When the ribbon does not have sufficient space, it MUST first hide the labels from the right, one category at a time (spec 017, FR-011). Then it MUST change the rightmost categories into single buttons. All commands MUST stay available.
 - **FR-012**: Command search MUST open with a keyboard shortcut and from a search field at the right end of the tab row. It MUST find names and synonyms in the current workspace. Each result MUST show its tab and category.
 
 ### Functional Requirements: selection
@@ -262,10 +262,10 @@ During text edit, a **Text** tab shows after the fixed tabs. It has a contextual
   - *Engraving* (future): control a machine directly.
 - **FR-029 (R4, category by function in the Sketch tab)**:
   - *Draw*: makes new geometry or text. This includes generators (macros) that make primitives from parameters: Voronoi, Gear, Spiral, Lattice, Function Curve.
-  - *Modify*: changes the shape or position of existing geometry: trim, extend, split, join, boolean operations, offset, fillet, chamfer, move, rotate, scale.
+  - *Modify*: changes the shape of existing geometry: trim, extend, split, join, boolean operations, offset, fillet, chamfer.
   - *Constrain*: makes relations and dimensions that control geometry.
-  - *Align*: puts existing elements in position relative to other elements, or by a rule: mirror, align, distribute, place next to, and patterns of the user's own elements (linear, circular, grid, along a path, spiral).
-  - *Insert* (spec 004): brings geometry from a different sketch into the active sketch, as a copy or as a linked projection.
+  - *Arrange* (spec 017): changes the position of existing elements or repeats them: move, rotate, scale, copy, mirror, align, distribute, place next to, and patterns of the user's own elements (linear, circular, grid, along a path, spiral).
+  - *Insert* (spec 004): brings content into the active sketch: geometry from a different sketch, as a copy or as a linked projection, a reference image or a drawing file (spec 017).
 - **FR-030 (R5, Analyse location)**: A command that measures or checks the sketch MUST go into the Analyse tab. FR-018 controls its effect on the document.
 - **FR-031 (R6, one location)**: Each command MUST have one location: one category in one workspace. A contextual tab can show a command again when its context needs it. Search, shortcuts and context menus connect to commands in other locations.
 - **FR-032 (R7, limits)**: A fixed tab MUST have 2 to 5 categories. A category MUST have 1 to 24 commands. A specification MUST NOT add a fixed tab unless the tab has a minimum of 2 categories and 6 commands that do not agree with a different tab. A specification MUST NOT add a workspace unless the workspace is for a work stage that no workspace has.
@@ -279,11 +279,11 @@ During text edit, a **Text** tab shows after the fixed tabs. It has a contextual
 
 | Tab | Category | Commands |
 |---|---|---|
-| Sketch | Draw | **Line**, **Rectangle**, **Circle**, **Arc**. Menu: Polyline, Polygon, Ellipse, Slot, Spline, Point, Text, Helper Geometry, Centre Line · *Generators*: Voronoi, Gear, Spiral, Lattice, Function Curve · *Insert*: Reference Image, Import Drawing |
-| Sketch | Modify | **Trim**, **Extend**, **Offset**, **Fillet**. Menu: Chamfer, Split, Join · *Boolean*: Union, Subtract, Intersect, Exclude · *Transform*: Move, Rotate, Scale, Copy |
+| Sketch | Draw | **Line**, **Rectangle**, **Circle**, **Arc**. Menu: Polyline, Polygon, Ellipse, Slot, Spline, Point, Text, Helper Geometry, Centre Line · *Generators*: Voronoi, Gear, Spiral, Lattice, Function Curve |
+| Sketch | Modify | **Trim**, **Extend**, **Offset**, **Fillet**. Menu: Chamfer, Split, Join · *Boolean*: Union, Subtract, Intersect, Exclude |
 | Sketch | Constrain | **Dimension**, **Horizontal / Vertical**, **Coincident**, **Perpendicular**. Menu: Parallel, Tangent, Equal, Symmetric, Concentric, Midpoint, Fix · Distance, Radius / Diameter, Angle, Reference Dimension · Auto Constrain, Remove Constraints |
-| Sketch | Align | **Mirror**, **Linear Pattern**, **Circular Pattern**, **Align**. Menu: Grid Pattern, Pattern Along Path, Spiral Pattern, Distribute, Place Next To |
-| Sketch | Insert (spec 004) | **Insert from Sketch**, **Project** |
+| Sketch | Arrange | **Move**, **Mirror**, **Linear Pattern**, **Circular Pattern**. Menu: Rotate, Scale, Copy · *Patterns*: Grid Pattern, Pattern Along Path, Spiral Pattern · *Position*: Align, Distribute, Place Next To |
+| Sketch | Insert (spec 004) | **Insert from Sketch**, **Project**. Menu: Reference Image, Import Drawing |
 | Analyse | Measure | **Measure**, **Measure Angle**, **Area**. Menu: Perimeter, Ruler |
 | Analyse | Check | **Constraint Status**, **Open Paths**, **Duplicates**. Menu: Overlaps, Self-Intersections, Minimum Feature Size |
 | *Text (contextual)* | Text | **Convert to Paths**, **Text on Path**, **Finish Text** |

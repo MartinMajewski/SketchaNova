@@ -34,7 +34,17 @@ The title of the SketchCraft menu is the logo "◆ SketchCraft" (FR-001a). The s
 | *separator* | | |
 | Close Project | enabled | `Cmd/Ctrl+W` |
 
-## View, Window, Help
+## View
+
+The interface size comes from specification 017 (FR-017).
+
+| Entry | State | Shortcut |
+|---|---|---|
+| Larger Interface | enabled; disabled at 200 % or if the next size does not fit into the window | `Cmd/Ctrl++` (also `Cmd/Ctrl+=`) |
+| Smaller Interface | enabled; disabled at 80 % | `Cmd/Ctrl+-` |
+| Standard Interface Size | enabled; disabled at 100 % | `Cmd/Ctrl+0` |
+
+## Window, Help
 
 Each menu has one entry: "Coming later" (disabled).
 

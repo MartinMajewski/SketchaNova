@@ -50,11 +50,13 @@ pub fn card_frame() -> Frame {
     Frame::new()
         .fill(T.card)
         .corner_radius(T.card_radius)
+        .stroke(egui::Stroke::new(1.0, T.border))
         .shadow(shadow(&T))
-        .inner_margin(Margin::same(CARD_MARGIN))
+        .inner_margin(Margin::same(CARD_MARGIN - 1))
 }
 
-pub const CARD_MARGIN: i8 = 8;
+/// The distance between the card edge and the content. It includes the border of one point.
+pub const CARD_MARGIN: i8 = 12;
 
 pub fn shadow(t: &Tokens) -> egui::Shadow {
     egui::Shadow {
@@ -68,7 +70,6 @@ pub fn shadow(t: &Tokens) -> egui::Shadow {
 /// The title of a side card and a grip mark. In this feature, the grip mark has no function (FR-023).
 pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.add_space(4.);
         ui.label(
             egui::RichText::new(title.to_uppercase())
                 .font(crate::theme::display(12.))
@@ -79,14 +80,15 @@ pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::U
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(handle) = Role::Grip.texture(ui.ctx()) {
                 let (rect, response) =
-                    ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+                let icon = egui::Vec2::splat(crate::scene_tree_icons::SIZE);
+                let rect = Rect::from_center_size(rect.center(), icon);
                 crate::scene_tree_icons::paint(ui.painter(), rect, &handle, T.text_dim);
                 response.on_hover_text("Move, collapse and detach come in a later version.");
             }
             add(ui);
         });
     });
-    ui.separator();
 }
 
 #[cfg(test)]

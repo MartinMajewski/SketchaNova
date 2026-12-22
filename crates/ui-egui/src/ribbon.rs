@@ -84,7 +84,7 @@ impl RibbonState {
                     .unwrap_or_else(|| first_fixed(w))
             })
             .collect();
-        Self {
+        let mut state = Self {
             workspace,
             tab,
             context: None,
@@ -96,7 +96,43 @@ impl RibbonState {
             query: String::new(),
             focus_search: false,
             menu_top: 0.0,
+        };
+        state.move_pins();
+        state
+    }
+
+    /// Puts each saved pin into the category that has its command now (spec 017, FR-027). A
+    /// second run changes nothing.
+    fn move_pins(&mut self) {
+        let old = "Sketching/Sketch/Align";
+        if let Some(pins) = self.prefs.pins.remove(old) {
+            let new = "Sketching/Sketch/Arrange".to_owned();
+            self.prefs.pins.entry(new).or_insert(pins);
         }
+        let mut moved = Vec::new();
+        for ws in CATALOGUE {
+            for (tab, cat) in ws
+                .tabs
+                .iter()
+                .flat_map(|t| t.categories.iter().map(move |c| (t, c)))
+            {
+                let Some(pins) = self.prefs.pins.get_mut(&key(ws, tab, cat)) else {
+                    continue;
+                };
+                pins.retain(|label| {
+                    let home = ws.commands().find(|(_, _, c)| c.label == label);
+                    let stays = home.is_none_or(|(_, c, _)| std::ptr::eq(c, cat));
+                    if let (false, Some((t, c, cmd))) = (stays, home) {
+                        moved.push((key(ws, t, c), c, cmd.label));
+                    }
+                    stays
+                });
+            }
+        }
+        for (key, cat, label) in moved {
+            self.pin(&key, cat, label);
+        }
+        self.notice = None;
     }
 
     /// The value to save. It has the current workspace and the last tab of each workspace.
@@ -175,6 +211,35 @@ impl RibbonState {
     fn locked(&self, cmd: &Command) -> Option<&'static str> {
         crate::lock_reason(None, self.sketch_locked, crate::Guarded::SketchTool)
             .filter(|_| self.changes_sketch(cmd))
+    }
+
+    /// The colours of the icon and of the label (spec 017, FR-021 to FR-023). A command that
+    /// comes later keeps its class colour with less strength, and its label is grey. The button
+    /// fades all colours of a disabled command.
+    fn tints(&self, cmd: &Command) -> Tints {
+        let class = self
+            .ws()
+            .commands()
+            .find(|(_, _, c)| std::ptr::eq(*c, cmd))
+            .and_then(|(_, cat, _)| category_mark(cat.name));
+        if cmd.status == Status::ComingLater {
+            let icon = class.map_or(T.border_control, crate::theme::later);
+            (Some(icon), Some(T.border_control))
+        } else if self.tool == Some(cmd.label) && self.locked(cmd).is_none() {
+            (Some(T.reference_edge), Some(T.reference_edge))
+        } else {
+            (class, None)
+        }
+    }
+
+    /// A command in a menu or in the search results.
+    pub fn command_row(&self, ui: &egui::Ui, cmd: &Command) -> egui::Button<'static> {
+        let (icon, text) = self.tints(cmd);
+        let mut label = RichText::new(cmd.label);
+        if let Some(color) = text {
+            label = label.color(color);
+        }
+        egui::Button::new((icons::atom(ui, cmd.icon, icons::SIZE, icon), label))
     }
 
     pub fn stop_tool(&mut self) {
@@ -264,19 +329,22 @@ pub enum Mode {
     Collapsed,
 }
 
-/// First hide the labels of all categories. Then collapse categories from the right.
+/// First hide the labels from the right, one category at a time. Then collapse categories from
+/// the right (spec 017, FR-011).
 pub fn fit_categories(full: &[f32], icons: &[f32], collapsed: &[f32], available: f32) -> Vec<Mode> {
-    if full.iter().sum::<f32>() <= available {
-        return vec![Mode::Full; full.len()];
-    }
-    let mut modes = vec![Mode::IconsOnly; icons.len()];
-    let mut total: f32 = icons.iter().sum();
-    for i in (0..icons.len()).rev() {
-        if total <= available {
-            break;
+    let mut modes = vec![Mode::Full; full.len()];
+    let mut total: f32 = full.iter().sum();
+    for (mode, from, to) in [
+        (Mode::IconsOnly, full, icons),
+        (Mode::Collapsed, icons, collapsed),
+    ] {
+        for i in (0..modes.len()).rev() {
+            if total <= available {
+                return modes;
+            }
+            total += to[i] - from[i];
+            modes[i] = mode;
         }
-        total += collapsed[i] - icons[i];
-        modes[i] = Mode::Collapsed;
     }
     modes
 }
@@ -284,29 +352,35 @@ pub fn fit_categories(full: &[f32], icons: &[f32], collapsed: &[f32], available:
 /// The width of a category with buttons of the minimum width `min`. A text wider than `min`
 /// makes its button wider.
 fn category_width(texts: &[f32], min: f32) -> f32 {
-    texts.iter().map(|&t| min.max(t)).sum::<f32>() + texts.len().saturating_sub(1) as f32 * 6.
+    texts.iter().map(|&t| min.max(t)).sum::<f32>()
+        + texts.len().saturating_sub(1) as f32 * BUTTON_GAP
 }
 
-const BUTTON_FULL: Vec2 = Vec2::new(58.0, 44.0);
-const BUTTON_ICON: Vec2 = Vec2::new(34.0, 44.0);
+const BUTTON_FULL: Vec2 = Vec2::new(60.0, 60.0);
+/// The icon with the horizontal button padding.
+const BUTTON_ICON: Vec2 = Vec2::new(icons::RIBBON_SIZE + 20.0, 60.0);
+/// The horizontal item spacing of the theme.
+const BUTTON_GAP: f32 = 8.0;
 const MARK: Vec2 = Vec2::new(19., 4.);
 const GAP: f32 = 7.;
 
 fn category_mark(name: &str) -> Option<egui::Color32> {
     match name {
         "Draw" => Some(T.geometry_icon),
+        "Modify" => Some(T.modify_icon),
         "Constrain" => Some(T.constraint_icon),
+        "Arrange" => Some(T.arrange_icon),
+        "Insert" => Some(T.insert_icon),
         "Measure" | "Check" => Some(T.utility_icon),
         _ => None,
     }
 }
 
-fn caption(name: &str) -> String {
-    format!("{name} ▾")
-}
-
-fn category_button(name: &str) -> egui::containers::menu::MenuButton<'static> {
-    let mut atoms = egui::Atoms::new(RichText::new(caption(name)).size(13.).color(T.text_dim));
+fn category_button(ui: &egui::Ui, name: &str) -> egui::containers::menu::MenuButton<'static> {
+    let mut atoms = egui::Atoms::new((
+        RichText::new(name).size(13.).color(T.text_dim),
+        icons::caret(ui),
+    ));
     if let Some(color) = category_mark(name) {
         atoms.push_left(egui::Atom::paint(MARK, move |ui, args| {
             ui.painter().rect_filled(args.rect, 2, color);
@@ -315,6 +389,7 @@ fn category_button(name: &str) -> egui::containers::menu::MenuButton<'static> {
     egui::containers::menu::MenuButton::from_button(
         egui::Button::new(atoms)
             .gap(GAP)
+            .frame_when_inactive(false)
             .wrap_mode(egui::TextWrapMode::Extend),
     )
 }
@@ -328,25 +403,26 @@ impl RibbonState {
     /// The icon and the name of the current workspace. A click opens the workspace list.
     pub fn workspace_button(&mut self, ui: &mut egui::Ui) {
         let ws = self.ws();
-        let label = format!("{} ▾", ws.name);
-        let atom = match workspace_texture(ui, ws) {
-            Some(texture) => egui::Atoms::new(stacked(ui, texture, &label, None)),
-            None => egui::Atoms::new(RichText::new(format!("{}\n{label}", ws.icon)).size(13.0)),
-        };
-        let menu = ui.menu_button(atom, |ui| {
+        let atom = (
+            stacked(ui, ws.icon, icons::WORKSPACE_SIZE, ws.name, (None, None)),
+            icons::caret(ui),
+        );
+        // The card is already the frame of this button.
+        let button = egui::Button::new(atom).frame_when_inactive(false);
+        let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             for (i, w) in CATALOGUE.iter().enumerate() {
                 let current = i == self.workspace;
-                let mark = if current { "•" } else { "  " };
-                let text = |text: String| RichText::new(text).font(crate::theme::display(size));
-                let atoms = match workspace_texture(ui, w) {
-                    Some(texture) => egui::Atoms::new((
-                        text(mark.to_owned()),
-                        icons::atom(ui, texture, None),
-                        text(w.name.to_owned()),
-                    )),
-                    None => egui::Atoms::new(text(format!("{mark} {}  {}", w.icon, w.name))),
+                let mark = if current {
+                    icons::Role::Current.atom(ui, None)
+                } else {
+                    egui::Atom::paint(Vec2::splat(icons::SIZE), |_: &egui::Ui, _| {})
                 };
+                let atoms = (
+                    mark,
+                    icons::atom(ui, w.icon, icons::SIZE, None),
+                    RichText::new(w.name).font(crate::theme::display(size)),
+                );
                 let response = ui.add(egui::Button::selectable(current, atoms));
                 crate::theme::decorate(ui, &response, current);
                 if response.clicked() {
@@ -357,10 +433,10 @@ impl RibbonState {
             }
         });
         // The painted text is not in the accessibility data.
-        menu.response.widget_info(|| {
+        menu.0.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), ws.name)
         });
-        crate::theme::decorate(ui, &menu.response, false);
+        crate::theme::decorate(ui, &menu.0, false);
     }
 
     fn search_disabled(&self, command: &Command) -> Option<&'static str> {
@@ -381,8 +457,11 @@ impl RibbonState {
 
     /// The search field and its result card. A lock blocks Enter for the highest ranked tool.
     fn search_field(&mut self, ui: &mut egui::Ui) {
+        let glass = icons::Role::Search.atom(ui, Some(T.text_dim));
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.query)
+                .prefix(glass)
+                .align(egui::Align2::LEFT_CENTER)
                 .hint_text(format!(
                     "Search  {}",
                     ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
@@ -390,7 +469,7 @@ impl RibbonState {
                         egui::Key::K
                     ))
                 ))
-                .desired_width(180.0),
+                .desired_width(220.0),
         );
         if std::mem::take(&mut self.focus_search) {
             field.request_focus();
@@ -419,7 +498,7 @@ impl RibbonState {
                 .fixed_pos(field.rect.right_bottom() + egui::vec2(0.0, 6.0))
                 .show(ui.ctx(), |ui| {
                     crate::cards::card_frame().show(ui, |ui| {
-                        ui.set_width(260.0);
+                        ui.set_width(340.0);
                         if hits.is_empty() {
                             ui.label(RichText::new("No command found").color(T.text_dim));
                         }
@@ -430,8 +509,7 @@ impl RibbonState {
                                 let r = ui
                                     .add_enabled(
                                         disabled.is_none(),
-                                        command_row(ui, h.command, later.then_some(T.text_dim))
-                                            .frame(false),
+                                        self.command_row(ui, h.command).frame(false),
                                     )
                                     .on_disabled_hover_text(disabled.unwrap_or_default());
                                 let active = self.tool == Some(h.command.label)
@@ -522,7 +600,7 @@ impl RibbonState {
                 } else {
                     0.
                 };
-                label(&caption(cat.name)) + mark
+                label(cat.name) + GAP + icons::CARET_SIZE + mark
             })
             .collect();
         let width = |labels: bool| -> Vec<f32> {
@@ -558,7 +636,7 @@ impl RibbonState {
                 let k = key(ws, tab, cat);
                 if mode == Mode::Collapsed {
                     let (response, _) =
-                        category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
+                        category_button(ui, cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
                     crate::theme::decorate(ui, &response, false);
                     continue;
                 }
@@ -569,7 +647,7 @@ impl RibbonState {
                         }
                     });
                     let (response, _) =
-                        category_button(cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
+                        category_button(ui, cat.name).ui(ui, |ui| self.category_menu(ui, &k, cat));
                     crate::theme::decorate(ui, &response, false);
                 });
             }
@@ -585,37 +663,14 @@ impl RibbonState {
         let locked = self.locked(cmd);
         let selected =
             self.tool == Some(cmd.label) && locked.is_none() && cmd.status != Status::ComingLater;
-        let tint = if cmd.status == Status::ComingLater {
-            Some(T.text_dim.gamma_multiply(0.6))
-        } else {
-            selected.then_some(T.reference_edge)
-        };
         let size = if labels { BUTTON_FULL } else { BUTTON_ICON };
-        let texture = icons::command_texture(ui.ctx(), cmd);
-        let mapped = texture.is_some();
-        let button = if let Some(texture) = texture {
-            let atom = if labels {
-                stacked(ui, texture, cmd.label, tint)
-            } else {
-                icons::atom(ui, texture, tint)
-            };
-            egui::Button::selectable(selected, atom)
+        let tints = self.tints(cmd);
+        let atom = if labels {
+            stacked(ui, cmd.icon, icons::RIBBON_SIZE, cmd.label, tints)
         } else {
-            let text = if labels {
-                format!("{}\n{}", cmd.icon, cmd.label)
-            } else {
-                cmd.icon.to_owned()
-            };
-            let text = RichText::new(text).size(13.0);
-            egui::Button::selectable(
-                selected,
-                if let Some(color) = tint {
-                    text.color(color)
-                } else {
-                    text
-                },
-            )
+            icons::atom(ui, cmd.icon, icons::RIBBON_SIZE, tints.0)
         };
+        let button = egui::Button::selectable(selected, atom);
         let button = if selected {
             button.fill(T.row_hover_fill)
         } else {
@@ -625,16 +680,10 @@ impl RibbonState {
             .add_enabled(locked.is_none(), button.min_size(size))
             .on_hover_text(tooltip(cmd))
             .on_disabled_hover_text(format!("{}\n{}", tooltip(cmd), locked.unwrap_or_default()));
-        if mapped {
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::Role::Button,
-                    response.enabled(),
-                    selected,
-                    cmd.label,
-                )
-            });
-        }
+        // The painted text is not in the accessibility data.
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, cmd.label)
+        });
         if response.clicked() {
             self.start_command(cmd.label);
         }
@@ -668,20 +717,17 @@ impl RibbonState {
             }
             ui.horizontal(|ui| {
                 let is_pinned = pinned.contains(&cmd.label);
-                let pin = if is_pinned {
-                    RichText::new("★").color(T.accent)
+                let (role, color) = if is_pinned {
+                    (icons::Role::Pinned, T.selection_edge)
                 } else {
-                    RichText::new("☆").color(T.text_dim)
+                    (icons::Role::Pin, T.text_dim)
                 };
                 let tip = if is_pinned {
                     "Unpin from the ribbon"
                 } else {
                     "Pin to the ribbon"
                 };
-                let pin_btn = ui
-                    .add(egui::Button::new(pin).frame(false))
-                    .on_hover_text(tip);
-                crate::theme::decorate(ui, &pin_btn, false);
+                let pin_btn = icons::icon_button(ui, role, color, tip).on_hover_text(tip);
                 if pin_btn.clicked() {
                     if is_pinned {
                         self.unpin(key, cat, cmd.label);
@@ -689,14 +735,12 @@ impl RibbonState {
                         self.pin(key, cat, cmd.label);
                     }
                 }
-                let tint =
-                    (cmd.status == Status::ComingLater).then_some(T.text_dim.gamma_multiply(0.6));
                 let locked = self.locked(cmd);
                 let active = self.tool == Some(cmd.label)
                     && locked.is_none()
                     && cmd.status != Status::ComingLater;
                 let row = ui
-                    .add_enabled(locked.is_none(), command_row(ui, cmd, tint))
+                    .add_enabled(locked.is_none(), self.command_row(ui, cmd))
                     .on_hover_text(tooltip(cmd))
                     .on_disabled_hover_text(locked.unwrap_or_default());
                 crate::theme::decorate(ui, &row, active);
@@ -718,54 +762,40 @@ impl RibbonState {
     }
 }
 
-fn workspace_texture(ui: &egui::Ui, ws: &Workspace) -> Option<egui::TextureHandle> {
-    icons::Role::for_workspace(ws.name)?.texture(ui.ctx())
-}
+/// The colour of an icon and of its label. `None` = the text colour of the button.
+type Tints = (Option<egui::Color32>, Option<egui::Color32>);
 
 /// An icon with its text below, as wide as the text.
 fn stacked(
     ui: &egui::Ui,
-    texture: egui::TextureHandle,
+    svg: &'static str,
+    icon: f32,
     text: &str,
-    tint: Option<egui::Color32>,
+    (icon_tint, text_tint): Tints,
 ) -> egui::Atom<'static> {
+    let texture = icons::texture(ui.ctx(), svg, icon);
     let name = ui.painter().layout_no_wrap(
         text.to_owned(),
         egui::FontId::proportional(13.0),
         egui::Color32::PLACEHOLDER,
     );
-    let size = egui::vec2(name.size().x.max(icons::SIZE), icons::SIZE + name.size().y);
-    let tint = tint.or(ui.visuals().override_text_color);
+    let below = icon + 6.0;
+    let size = egui::vec2(name.size().x.max(icon), below + name.size().y);
+    let normal = ui.visuals().override_text_color;
     egui::Atom::paint(size, move |ui, args| {
-        let color = tint.unwrap_or(args.fallback_text_color);
+        let color = |tint: Option<_>| tint.or(normal).unwrap_or(args.fallback_text_color);
         let top = args.rect.center_top();
-        let image = egui::Rect::from_min_size(
-            top - egui::vec2(icons::SIZE / 2.0, 0.0),
-            egui::Vec2::splat(icons::SIZE),
-        );
-        icons::paint(ui.painter(), image, &texture, color);
+        let image =
+            egui::Rect::from_min_size(top - egui::vec2(icon / 2.0, 0.0), egui::Vec2::splat(icon));
+        if let Some(texture) = &texture {
+            icons::paint(ui.painter(), image, texture, color(icon_tint));
+        }
         ui.painter().galley(
-            top + egui::vec2(-name.size().x / 2.0, icons::SIZE),
+            top + egui::vec2(-name.size().x / 2.0, below),
             name.clone(),
-            color,
+            color(text_tint),
         );
     })
-}
-
-fn command_row(ui: &egui::Ui, cmd: &Command, tint: Option<egui::Color32>) -> egui::Button<'static> {
-    let label = |text| {
-        let text = RichText::new(text);
-        if let Some(color) = tint {
-            text.color(color)
-        } else {
-            text
-        }
-    };
-    if let Some(texture) = icons::command_texture(ui.ctx(), cmd) {
-        egui::Button::new((icons::atom(ui, texture, tint), label(cmd.label.to_owned())))
-    } else {
-        egui::Button::new(label(format!("{}  {}", cmd.icon, cmd.label)))
-    }
 }
 
 fn tooltip(cmd: &Command) -> String {
@@ -840,29 +870,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_exporting_workspace_has_a_drawn_icon() {
+    fn each_workspace_button_has_its_icon() {
         for (i, ws) in CATALOGUE.iter().enumerate() {
             let ctx = egui::Context::default();
-            ctx.set_fonts(crate::theme::fonts(&[]));
             let mut ribbon = RibbonState::default();
             ribbon.set_workspace(i);
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| ribbon.workspace_button(ui));
-            out.textures_delta.clear();
-            let glyph = out.shapes.iter().any(
-                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(ws.icon)),
-            );
-            let image = icons::Role::for_workspace(ws.name)
-                .and_then(|role| role.texture(&ctx))
-                .is_some_and(|t| {
-                    out.shapes
-                        .iter()
-                        .any(|s| matches!(&s.shape, egui::Shape::Mesh(m) if m.texture_id == t.id()))
-                });
+            let out = ribbon_frame(&ctx, 1.0, vec![], |ui| ribbon.workspace_button(ui));
+            let icon = icons::texture(&ctx, ws.icon, icons::WORKSPACE_SIZE).unwrap();
             assert_eq!(
-                (glyph, image),
-                (ws.name != "Exporting", ws.name == "Exporting")
+                texture_rect(&out, icon.id()).size(),
+                Vec2::splat(icons::WORKSPACE_SIZE)
             );
         }
+    }
+
+    #[test]
+    fn a_state_colour_has_priority_over_the_class_colour() {
+        let mut ribbon = RibbonState::default();
+        let tints = |ribbon: &RibbonState, label| ribbon.tints(ribbon.ws().find(label).unwrap());
+        for (label, class) in [
+            ("Line", T.geometry_icon),
+            ("Trim", T.modify_icon),
+            ("Coincident", T.constraint_icon),
+            ("Move", T.arrange_icon),
+            ("Project", T.insert_icon),
+        ] {
+            assert_eq!(tints(&ribbon, label), (Some(class), None), "{label}");
+        }
+        let later = (
+            Some(crate::theme::later(T.geometry_icon)),
+            Some(T.border_control),
+        );
+        assert_eq!(tints(&ribbon, "Ellipse"), later);
+        ribbon.tool = Some("Line");
+        let active = (Some(T.reference_edge), Some(T.reference_edge));
+        assert_eq!(tints(&ribbon, "Line"), active);
+        ribbon.sketch_locked = true;
+        assert_eq!(tints(&ribbon, "Line"), (Some(T.geometry_icon), None));
+        assert_eq!(tints(&ribbon, "Ellipse"), later);
+        // The Exporting categories have no class (FR-028).
+        ribbon.set_workspace(1);
+        assert_eq!(tints(&ribbon, "SVG"), (None, None));
+        let grey = Some(T.border_control);
+        assert_eq!(tints(&ribbon, "DXF"), (grey, grey));
     }
 
     fn texture_rect(output: &egui::FullOutput, id: egui::TextureId) -> egui::Rect {
@@ -944,7 +994,7 @@ mod tests {
                 crate::theme::apply(&ctx, &T);
                 let mut target = egui::Rect::NOTHING;
                 let mut show = |ui: &mut egui::Ui| {
-                    target = category_button(name)
+                    target = category_button(ui, name)
                         .ui(ui, |ui| {
                             ui.label("Menu");
                         })
@@ -980,41 +1030,26 @@ mod tests {
     }
 
     #[test]
-    fn active_tool_fill_for_both_icon_paths() {
+    fn active_tool_fill() {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx, &T);
-        for mapped in [true, false] {
-            let cmd = CATALOGUE[0]
-                .commands()
-                .map(|(_, _, c)| c)
-                .find(|c| {
-                    c.status != Status::ComingLater
-                        && icons::command_texture(&ctx, c).is_some() == mapped
-                })
-                .unwrap();
-            let mut ribbon = RibbonState::default();
-            for density in [1., 2.] {
-                for labels in [false, true] {
-                    let mut pos = egui::Pos2::ZERO;
-                    ribbon_frame(&ctx, density, vec![], |ui| {
-                        pos = ribbon.command_button(ui, cmd, labels).rect.center();
-                    });
-                    for (tool, fill) in
-                        [(None, T.panel_raised), (Some(cmd.label), T.row_hover_fill)]
-                    {
-                        ribbon.tool = tool;
-                        let out = ribbon_frame(
-                            &ctx,
-                            density,
-                            vec![egui::Event::PointerMoved(pos)],
-                            |ui| {
-                                ribbon.command_button(ui, cmd, labels);
-                            },
-                        );
-                        assert!(out.shapes.iter().any(
+        let cmd = CATALOGUE[0].find("Line").unwrap();
+        let mut ribbon = RibbonState::default();
+        for density in [1., 2.] {
+            for labels in [false, true] {
+                let mut pos = egui::Pos2::ZERO;
+                ribbon_frame(&ctx, density, vec![], |ui| {
+                    pos = ribbon.command_button(ui, cmd, labels).rect.center();
+                });
+                for (tool, fill) in [(None, T.panel_raised), (Some(cmd.label), T.row_hover_fill)] {
+                    ribbon.tool = tool;
+                    let out =
+                        ribbon_frame(&ctx, density, vec![egui::Event::PointerMoved(pos)], |ui| {
+                            ribbon.command_button(ui, cmd, labels);
+                        });
+                    assert!(out.shapes.iter().any(
                             |entry| matches!(&entry.shape,egui::Shape::Rect(r) if r.fill==fill && r.rect.contains(pos))
                         ));
-                    }
                 }
             }
         }
@@ -1040,9 +1075,12 @@ mod tests {
                     let output = ribbon_frame(&ctx, density, vec![], |ui| {
                         button = ribbon.command_button(ui, command, labels).rect;
                     });
-                    let icon = texture_rect(&output, role.texture(&ctx).unwrap().id());
+                    let icon = texture_rect(
+                        &output,
+                        role.texture_at(&ctx, icons::RIBBON_SIZE).unwrap().id(),
+                    );
                     assert!(button.contains_rect(icon));
-                    assert_eq!(icon.size(), egui::vec2(16.0, 16.0));
+                    assert_eq!(icon.size(), egui::Vec2::splat(icons::RIBBON_SIZE));
                     let minimum = if labels { BUTTON_FULL } else { BUTTON_ICON };
                     assert!(button.width() >= minimum.x && button.height() >= minimum.y);
                     let mut targets = vec![icon.center()];
@@ -1117,8 +1155,13 @@ mod tests {
                         };
                         ribbon_frame(&ctx, density, vec![], &mut show);
                         let output = ribbon_frame(&ctx, density, vec![], &mut show);
-                        let icon =
-                            texture_rect(&output, icons::Role::Line.texture(&ctx).unwrap().id());
+                        let icon = texture_rect(
+                            &output,
+                            icons::Role::Line
+                                .texture_at(&ctx, icons::SIZE)
+                                .unwrap()
+                                .id(),
+                        );
                         let point = if click_image {
                             icon.center()
                         } else {
@@ -1178,7 +1221,7 @@ mod tests {
                 ("Arc", icons::Role::Arc),
                 ("Polygon", icons::Role::Polygon),
             ] {
-                let id = role.texture(&ctx).unwrap().id();
+                let id = role.texture_at(&ctx, icons::SIZE).unwrap().id();
                 let icon = texture_rect(&menu, id);
                 if label == "Point" {
                     point_icon = Some(icon);
@@ -1192,12 +1235,13 @@ mod tests {
                 assert_eq!(texture_rect(&results, id).size(), icon.size());
             }
             let point_icon = point_icon.unwrap();
+            let pin_id = icons::Role::Pin.texture(&ctx).unwrap().id();
             let pin = menu
                 .shapes
                 .iter()
                 .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == "☆" => {
-                        Some(text.visual_bounding_rect().center())
+                    egui::Shape::Mesh(mesh) if mesh.texture_id == pin_id => {
+                        Some(mesh.calc_bounds().center())
                     }
                     _ => None,
                 })
@@ -1354,7 +1398,7 @@ mod tests {
         ] {
             assert_eq!(category_mark(name), Some(expected));
         }
-        assert_eq!(category_mark("Modify"), None);
+        assert_eq!(category_mark("Modify"), Some(T.modify_icon));
         let fit = |w| fit_categories(&[140.; 2], &[100.; 2], &[45., 82.], w);
         assert_eq!(fit(182.), [Mode::IconsOnly, Mode::Collapsed]);
         assert_eq!(fit(181.), [Mode::Collapsed; 2]);
@@ -1363,7 +1407,7 @@ mod tests {
     #[test]
     fn long_labels_make_a_category_wider() {
         let short = category_width(&[30.0, 40.0], BUTTON_FULL.x);
-        assert_eq!(short, 2.0 * BUTTON_FULL.x + 6.0);
+        assert_eq!(short, 2.0 * BUTTON_FULL.x + BUTTON_GAP);
         // "Horizontal / Vertical" is wider than the minimum button.
         assert_eq!(
             category_width(&[30.0, 140.0], BUTTON_FULL.x),
@@ -1379,6 +1423,11 @@ mod tests {
             fit_categories(&full, &icons, &[30.; 3], 300.0),
             [Mode::Full; 3]
         );
+        // The labels go away from the right (spec 017, FR-011).
+        assert_eq!(
+            fit_categories(&full, &icons, &[30.; 3], 260.0),
+            [Mode::Full, Mode::Full, Mode::IconsOnly]
+        );
         assert_eq!(
             fit_categories(&full, &icons, &[30.; 3], 200.0),
             [Mode::IconsOnly; 3]
@@ -1391,6 +1440,44 @@ mod tests {
             fit_categories(&full, &icons, &[30.; 3], 10.0),
             [Mode::Collapsed; 3]
         );
+    }
+
+    #[test]
+    fn saved_pins_go_with_their_commands() {
+        let pins = |entries: &[(&str, &[&str])]| -> BTreeMap<String, Vec<String>> {
+            entries
+                .iter()
+                .map(|(k, v)| {
+                    let labels = v.iter().map(|l| (*l).to_owned()).collect();
+                    (format!("Sketching/Sketch/{k}"), labels)
+                })
+                .collect()
+        };
+        let load = |pins| {
+            RibbonState::from_prefs(RibbonPrefs {
+                pins,
+                ..Default::default()
+            })
+            .to_prefs()
+            .pins
+        };
+        let new = load(pins(&[
+            ("Align", &["Mirror", "Align"]),
+            ("Modify", &["Trim", "Rotate", "Gone"]),
+            ("Draw", &["Line", "Reference Image"]),
+        ]));
+        let expected = pins(&[
+            ("Arrange", &["Mirror", "Align", "Rotate"]),
+            ("Modify", &["Trim", "Gone"]),
+            ("Draw", &["Line"]),
+            (
+                "Insert",
+                &["Insert from Sketch", "Project", "Reference Image"],
+            ),
+        ]);
+        assert_eq!(new, expected);
+        assert_eq!(load(new), expected);
+        assert!(load(BTreeMap::new()).is_empty());
     }
 
     #[test]
@@ -1434,8 +1521,14 @@ mod tests {
                     })
                     .unwrap()
             };
-            let line_pos =
-                texture_rect(&out, icons::Role::Line.texture(&ctx).unwrap().id()).center();
+            let line_pos = texture_rect(
+                &out,
+                icons::Role::Line
+                    .texture_at(&ctx, icons::RIBBON_SIZE)
+                    .unwrap()
+                    .id(),
+            )
+            .center();
             assert!(
                 edges
                     .iter()
@@ -1444,8 +1537,14 @@ mod tests {
             assert!(edges.iter().any(|r| r.contains(line_pos)));
 
             // Hovering an inactive tool adds no glow; cancelling Line removes its glow.
-            let circle_pos =
-                texture_rect(&out, icons::Role::Circle.texture(&ctx).unwrap().id()).center();
+            let circle_pos = texture_rect(
+                &out,
+                icons::Role::Circle
+                    .texture_at(&ctx, icons::RIBBON_SIZE)
+                    .unwrap()
+                    .id(),
+            )
+            .center();
             let hovered = ribbon_frame(
                 &ctx,
                 density,

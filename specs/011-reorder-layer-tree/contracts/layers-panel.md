@@ -1,5 +1,7 @@
 # Layers Panel Interface Contract: Box Containers and Drag Reorder
 
+> Specification 017, FR-012, changes the row contents: upright group names, and the pill at the right end of the row.
+
 This contract extends the Layers panel rules in [Spec 004](../../004-datamodel-and-file-operations/contracts/ui-changes.md), [Spec 007](../../007-layer-tree-contents/spec.md), [Spec 008](../../008-scene-tree-icons/spec.md) and [Spec 010](../../010-group-layers/contracts/layers-panel.md). No ribbon command or main-menu command changes.
 
 [Specification 015](../../015-interface-wide-oxanium/contracts/interface.md) replaces the grey border strips with physical indentation and gives the full row a selection response.

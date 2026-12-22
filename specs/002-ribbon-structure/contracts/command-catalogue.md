@@ -26,8 +26,6 @@
 | Draw | Generators | Spiral | Tool | P | — | — |
 | Draw | Generators | Lattice | Tool | P | grid, mesh | — |
 | Draw | Generators | Function Curve | Tool | L | equation, plot | — |
-| Draw | Insert | Reference Image | Tool | L | picture, trace | — |
-| Draw | Insert | Import Drawing | Action | L | svg, dxf | — |
 | Modify | — | **Trim** | Tool | P | cut | line, arc, circle |
 | Modify | — | **Extend** | Tool | P | lengthen | line, arc |
 | Modify | — | **Offset** | Tool | P | parallel copy | line, arc, circle, polygon |
@@ -39,10 +37,6 @@
 | Modify | Boolean | Subtract | Action | P | difference, minus | polygon, circle |
 | Modify | Boolean | Intersect | Action | P | common | polygon, circle |
 | Modify | Boolean | Exclude | Action | L | xor | polygon, circle |
-| Modify | Transform | Move | Tool | P | translate | all |
-| Modify | Transform | Rotate | Tool | P | turn | all |
-| Modify | Transform | Scale | Tool | P | resize | all |
-| Modify | Transform | Copy | Tool | L | duplicate | all |
 | Constrain | — | **Dimension** | Tool | L | measure | — |
 | Constrain | — | **Horizontal / Vertical** | Tool | P | level, plumb | line |
 | Constrain | — | **Coincident** | Tool | P | connect | — |
@@ -60,17 +54,23 @@
 | Constrain | Dimensions | Reference Dimension | Tool | L | driven | — |
 | Constrain | Automatic | Auto Constrain | Action | L | infer | — |
 | Constrain | Automatic | Remove Constraints | Action | L | clear | all |
-| Align | — | **Mirror** | Tool | P | flip, reflect | all |
-| Align | — | **Linear Pattern** | Tool | P | array, repeat | all |
-| Align | — | **Circular Pattern** | Tool | P | polar array | all |
-| Align | — | **Align** | Tool | P | left, right, centre | all |
-| Align | Patterns | Grid Pattern | Tool | L | rectangular array | all |
-| Align | Patterns | Pattern Along Path | Tool | P | path array | all |
-| Align | Patterns | Spiral Pattern | Tool | L | — | all |
-| Align | Arrange | Distribute | Tool | P | spacing | all |
-| Align | Arrange | Place Next To | Tool | L | neighbour, snap to | all |
+| Arrange | — | **Move** | Tool | P | translate | all |
+| Arrange | — | Rotate | Tool | P | turn | all |
+| Arrange | — | Scale | Tool | P | resize | all |
+| Arrange | — | Copy | Tool | L | duplicate | all |
+| Arrange | — | **Mirror** | Tool | P | flip, reflect | all |
+| Arrange | Patterns | **Linear Pattern** | Tool | P | array, repeat | all |
+| Arrange | Patterns | **Circular Pattern** | Tool | P | polar array | all |
+| Arrange | Patterns | Grid Pattern | Tool | L | rectangular array | all |
+| Arrange | Patterns | Pattern Along Path | Tool | P | path array | all |
+| Arrange | Patterns | Spiral Pattern | Tool | L | — | all |
+| Arrange | Position | Align | Tool | P | left, right, centre | all |
+| Arrange | Position | Distribute | Tool | P | spacing | all |
+| Arrange | Position | Place Next To | Tool | L | neighbour, snap to | all |
 | Insert | — | **Insert from Sketch** | Tool | I | copy, import, other page | — |
 | Insert | — | **Project** | Tool | I | projection, reference, link, include | — |
+| Insert | — | Reference Image | Tool | L | picture, trace | — |
+| Insert | — | Import Drawing | Action | L | svg, dxf | — |
 
 ## Sketching › Analyse
 
@@ -112,6 +112,7 @@ No command has a shortcut in this feature. The spec of each command gives its sh
 
 ## Changes from spec.md
 
+- Spec 017 (FR-024, FR-025) gives Align the name Arrange. Move, Rotate, Scale and Copy go from Modify to Arrange. Reference Image and Import Drawing go from Draw to Insert.
 - Spec 004 (FR-032, FR-033, FR-060) adds the category Insert to the Sketch tab, with Insert from Sketch and Project.
 - "Circle" uses the synonym "round", and "Fillet" also uses it. The search rank puts a label match before a synonym match. Thus "round" finds Fillet and Circle.
 - The spec catalogue counts Measure and Check commands without kinds. This table gives all of them the kind `Tool`, because each one shows content in the properties panel (FR-016).

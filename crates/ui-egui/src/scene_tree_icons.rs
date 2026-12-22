@@ -1,4 +1,3 @@
-use crate::catalogue::Command;
 use crate::theme::DARK as T;
 use egui::emath::GuiRounding as _;
 
@@ -6,7 +5,13 @@ use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui
 use resvg::{tiny_skia, usvg};
 use std::collections::BTreeMap;
 
-pub(super) const SIZE: f32 = 16.0;
+/// The side of an icon in a panel, a menu and the page strip, in points (spec 017).
+pub(super) const SIZE: f32 = 18.0;
+pub(super) const RIBBON_SIZE: f32 = 24.0;
+pub(super) const WORKSPACE_SIZE: f32 = 32.0;
+/// The side of the hit area of an icon button.
+pub(super) const TARGET: f32 = 28.0;
+pub(super) const CARET_SIZE: f32 = 12.0;
 const CACHE_ID: &str = "scene tree icons";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,39 +32,22 @@ pub(super) enum Role {
     Add,
     Close,
     Grip,
-    /// The ribbon commands that had a colour emoji (spec 013).
-    InsertFromSketch,
-    Measure,
-    Ruler,
-    Gear,
-    Trim,
-    Fix,
-    /// The Exporting workspace and its SVG command (spec 016).
-    Export,
-    FileSvg,
+    /// The page strip, the menus and the search (spec 017).
+    Remove,
+    Fit,
+    Grid,
+    SnapGrid,
+    SnapPoints,
+    Caret,
+    Current,
+    Pin,
+    Pinned,
+    Search,
 }
 
 impl Role {
     pub(super) fn for_kind(kind: &str) -> Self {
         Self::geometry(kind).unwrap_or(Self::Geometry)
-    }
-
-    fn for_command(command: &Command) -> Option<Self> {
-        Self::geometry(command.label).or(match command.label {
-            "Insert from Sketch" => Some(Self::InsertFromSketch),
-            "Measure" => Some(Self::Measure),
-            "Ruler" => Some(Self::Ruler),
-            "Gear" => Some(Self::Gear),
-            "Trim" => Some(Self::Trim),
-            "Fix" => Some(Self::Fix),
-            crate::export::SVG => Some(Self::FileSvg),
-            _ => None,
-        })
-    }
-
-    /// The workspaces with a drawn icon. The others show their text character.
-    pub(super) fn for_workspace(name: &str) -> Option<Self> {
-        (name == "Exporting").then_some(Self::Export)
     }
 
     fn geometry(kind: &str) -> Option<Self> {
@@ -95,38 +83,42 @@ impl Role {
             Self::Add => phosphor!("plus"),
             Self::Close => phosphor!("x"),
             Self::Grip => phosphor!("dots-six-vertical"),
-            Self::InsertFromSketch => phosphor!("download-simple"),
-            Self::Measure => phosphor!("ruler"),
-            Self::Ruler => phosphor!("pencil-ruler"),
-            Self::Gear => phosphor!("gear"),
-            Self::Trim => phosphor!("scissors"),
-            Self::Fix => phosphor!("anchor"),
-            Self::Export => phosphor!("export"),
-            Self::FileSvg => phosphor!("file-svg"),
+            Self::Remove => phosphor!("minus"),
+            Self::Fit => phosphor!("frame-corners"),
+            Self::Grid => phosphor!("grid-four"),
+            Self::SnapGrid => phosphor!("magnet-straight"),
+            Self::SnapPoints => phosphor!("magnet"),
+            Self::Caret => phosphor!("caret-down"),
+            Self::Current => phosphor!("check"),
+            Self::Pin => phosphor!("push-pin"),
+            Self::Pinned => phosphor!("push-pin-fill"),
+            Self::Search => phosphor!("magnifying-glass"),
         }
     }
 
     pub(super) fn texture(self, ctx: &Context) -> Option<TextureHandle> {
-        texture(ctx, self.svg()).or_else(|| {
+        self.texture_at(ctx, SIZE)
+    }
+
+    pub(super) fn texture_at(self, ctx: &Context, size: f32) -> Option<TextureHandle> {
+        texture(ctx, self.svg(), size).or_else(|| {
             if self == Self::Geometry {
                 None
             } else {
-                texture(ctx, Self::Geometry.svg())
+                texture(ctx, Self::Geometry.svg(), size)
             }
         })
     }
 
-    pub(super) fn atom(self, ui: &Ui, tint: Option<Color32>) -> Option<egui::Atom<'static>> {
-        let handle = self.texture(ui.ctx())?;
-        Some(atom(ui, handle, tint))
+    pub(super) fn atom(self, ui: &Ui, tint: Option<Color32>) -> egui::Atom<'static> {
+        atom(ui, self.svg(), SIZE, tint)
     }
 }
 
 /// A frameless icon button. `name` is the accessible name. The caller adds the tooltip. A
 /// disabled `ui` gives a disabled button.
 pub(super) fn icon_button(ui: &mut Ui, role: Role, tint: Color32, name: &str) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(SIZE + 6.0, SIZE + 4.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(TARGET, TARGET), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     crate::theme::decorate(ui, &response, false);
     if let Some(handle) = role.texture(ui.ctx()) {
@@ -141,26 +133,34 @@ pub(super) fn icon_button(ui: &mut Ui, role: Role, tint: Color32, name: &str) ->
     response
 }
 
-pub(super) fn command_texture(ctx: &Context, command: &Command) -> Option<TextureHandle> {
-    texture(ctx, Role::for_command(command)?.svg())
+/// The icon `svg` as a part of a button. With no tint, it has the text colour of the button.
+pub(super) fn atom(
+    ui: &Ui,
+    svg: &'static str,
+    size: f32,
+    tint: Option<Color32>,
+) -> egui::Atom<'static> {
+    let handle = texture(ui.ctx(), svg, size);
+    let tint = tint.or(ui.visuals().override_text_color);
+    egui::Atom::paint(vec2(size, size), move |ui, args| {
+        if let Some(handle) = &handle {
+            let tint = tint.unwrap_or(args.fallback_text_color);
+            paint(ui.painter(), args.rect, handle, tint);
+        }
+    })
 }
 
-pub(super) fn atom(ui: &Ui, handle: TextureHandle, tint: Option<Color32>) -> egui::Atom<'static> {
-    let tint = tint.or(ui.visuals().override_text_color);
-    egui::Atom::paint(vec2(SIZE, SIZE), move |ui, args| {
-        paint(
-            ui.painter(),
-            args.rect,
-            &handle,
-            tint.unwrap_or(args.fallback_text_color),
-        );
-    })
+/// The small arrow of a button that opens a menu (spec 017, FR-015).
+pub(super) fn caret(ui: &Ui) -> egui::Atom<'static> {
+    atom(ui, Role::Caret.svg(), CARET_SIZE, Some(T.text_dim))
 }
 
 #[derive(Clone, Default)]
 struct IconCache {
-    pixel_size: u32,
-    handles: BTreeMap<&'static str, Option<TextureHandle>>,
+    /// The bits of the density of the textures.
+    density: u32,
+    /// The key is the SVG and its side in pixels.
+    handles: BTreeMap<(&'static str, u32), Option<TextureHandle>>,
 }
 
 pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
@@ -177,16 +177,18 @@ pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
     ))
 }
 
-fn texture(ctx: &Context, svg: &'static str) -> Option<TextureHandle> {
-    let pixels = (SIZE * ctx.pixels_per_point()).round().max(1.0) as u32;
+/// The white image of `svg`. The paint operation gives it a colour.
+pub(super) fn texture(ctx: &Context, svg: &'static str, size: f32) -> Option<TextureHandle> {
+    let density = ctx.pixels_per_point().to_bits();
+    let pixels = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
     let id = egui::Id::unique(CACHE_ID);
     let entry = ctx.data_mut(|data| {
         let cache = data.get_temp_mut_or_default::<IconCache>(id);
-        if cache.pixel_size != pixels {
-            cache.pixel_size = pixels;
+        if cache.density != density {
+            cache.density = density;
             cache.handles.clear();
         }
-        cache.handles.get(svg).cloned()
+        cache.handles.get(&(svg, pixels)).cloned()
     });
     if let Some(handle) = entry {
         return handle;
@@ -197,7 +199,7 @@ fn texture(ctx: &Context, svg: &'static str) -> Option<TextureHandle> {
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<IconCache>(id)
             .handles
-            .insert(svg, handle.clone());
+            .insert((svg, pixels), handle.clone());
     });
     handle
 }
@@ -205,7 +207,7 @@ fn texture(ctx: &Context, svg: &'static str) -> Option<TextureHandle> {
 pub(super) fn paint(painter: &egui::Painter, rect: Rect, handle: &TextureHandle, tint: Color32) {
     let rect = Rect::from_min_size(
         rect.min.round_to_pixels(painter.ctx().pixels_per_point()),
-        vec2(SIZE, SIZE),
+        rect.size(),
     );
     painter.image(
         handle.id(),
@@ -221,55 +223,6 @@ mod tests {
     use crate::theme::DARK as T;
 
     const SAMPLE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path fill="white" d="M3 3H13V13H3Z"/></svg>"#;
-
-    #[test]
-    fn only_listed_commands_use_their_exact_icons() {
-        let cases = [
-            ("Point", Role::Point),
-            ("Line", Role::Line),
-            ("Circle", Role::Circle),
-            ("Arc", Role::Arc),
-            ("Polygon", Role::Polygon),
-            ("Insert from Sketch", Role::InsertFromSketch),
-            ("Measure", Role::Measure),
-            ("Ruler", Role::Ruler),
-            ("Gear", Role::Gear),
-            ("Trim", Role::Trim),
-            ("Fix", Role::Fix),
-            ("SVG", Role::FileSvg),
-        ];
-        let mut matched = 0;
-        for workspace in crate::catalogue::CATALOGUE {
-            for (_, category, command) in workspace.commands() {
-                let expected = cases.iter().find(|(label, _)| *label == command.label);
-                assert_eq!(Role::for_command(command), expected.map(|(_, role)| *role));
-                if let Some((label, _)) = expected {
-                    if ["Point", "Line", "Circle", "Arc", "Polygon"].contains(label) {
-                        assert_eq!(category.name, "Draw");
-                    }
-                    matched += 1;
-                }
-            }
-        }
-        assert_eq!(matched, cases.len());
-    }
-
-    #[test]
-    fn ribbon_commands_have_no_colour_emoji() {
-        // The pictographs of the emoji planes and three symbols that fonts show as colour emoji.
-        let is_colour_emoji = |c: char| c as u32 >= 0x1F000 || matches!(c, '⚙' | '✂' | '⚓');
-        for workspace in crate::catalogue::CATALOGUE {
-            for (_, _, command) in workspace.commands() {
-                if command.icon.chars().any(is_colour_emoji) {
-                    assert!(
-                        command_texture(&Context::default(), command).is_some(),
-                        "{} has a colour emoji and no icon",
-                        command.label
-                    );
-                }
-            }
-        }
-    }
 
     #[test]
     fn geometry_kinds_use_their_images_or_the_generic_image() {
@@ -354,11 +307,11 @@ mod tests {
     }
 
     #[test]
-    fn phosphor_files_rasterize_white() {
-        let dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/phosphor");
+    fn icon_files_rasterize_white() {
+        let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons");
         let mut svgs = vec![("arc.svg".to_owned(), Role::Arc.svg().to_owned())];
-        for entry in std::fs::read_dir(dir).unwrap() {
+        let files = ["phosphor", "commands"].map(|dir| std::fs::read_dir(icons.join(dir)).unwrap());
+        for entry in files.into_iter().flatten() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "svg") {
                 svgs.push((
@@ -367,7 +320,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 29);
+        assert_eq!(svgs.len(), 1 + 67 + 41);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();
@@ -407,7 +360,7 @@ mod tests {
                 .native_pixels_per_point = Some(density);
             let mut output = ctx.run_ui(input, |ui| {
                 let command = crate::catalogue::CATALOGUE[0].find("Line").unwrap();
-                let handle = command_texture(&ctx, command).unwrap();
+                let handle = texture(&ctx, command.icon, SIZE).unwrap();
                 assert_eq!(handle.id(), Role::Line.texture(&ctx).unwrap().id());
                 assert_eq!(handle.size(), [(SIZE * density) as usize; 2]);
                 ids.push(handle.id());
@@ -439,5 +392,12 @@ mod tests {
                 .unwrap();
             assert_eq!(cache.handles.len(), 1);
         });
+        // Two sizes in one frame stay in the cache together (spec 017, R3).
+        let ribbon = Role::Line.texture_at(&ctx, RIBBON_SIZE).unwrap();
+        assert_ne!(ribbon.id(), Role::Line.texture(&ctx).unwrap().id());
+        assert_eq!(
+            Role::Line.texture_at(&ctx, RIBBON_SIZE).unwrap().id(),
+            ribbon.id()
+        );
     }
 }
