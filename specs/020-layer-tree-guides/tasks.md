@@ -6,12 +6,12 @@ All code tasks are sequential, because they change `crates/ui-egui/src/layers.rs
 
 ## Phase 1: Story 2 - Open and close a parent with its row (P1)
 
-- [ ] T001 [US2] Add the click rule of FR-013 and use it for groups, layers and profiles. Remove the double-click branches (FR-013 to FR-016).
-- [ ] T002 [US2] Apply the rules for active tools (FR-017).
-- [ ] T003 [US2] Replace the count button with plain text in the row body. Remove `disclosure_pill` and `PILL_HEIGHT` (FR-011, FR-012).
-- [ ] T004 [US2] Add the tooltips and the open state for screen readers (FR-018).
-- [ ] T005 [US2] Test the four cases for each parent type, the modifiers, the tools, the keyboard and the unsaved mark. Change the tests that use the count button or the double-click.
-- [ ] T006 [US2] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T001 [US2] Add the click rule of FR-013 and use it for groups, layers and profiles. Remove the double-click branches (FR-013 to FR-016).
+- [x] T002 [US2] Apply the rules for active tools (FR-017).
+- [x] T003 [US2] Replace the count button with plain text in the row body. Remove `disclosure_pill` and `PILL_HEIGHT` (FR-011, FR-012).
+- [x] T004 [US2] Add the tooltips and the open state for screen readers (FR-018).
+- [x] T005 [US2] Test the four cases for each parent type, the modifiers, the tools, the keyboard and the unsaved mark. Change the tests that use the count button or the double-click.
+- [x] T006 [US2] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Phase 2: Story 3 - Grip and eye (P2)
 
