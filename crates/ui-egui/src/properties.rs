@@ -1,6 +1,6 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
-use crate::controls::{checkbox, main_button, number, text};
+use crate::controls::{checkbox, colour, main_button, number, text};
 use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
@@ -390,8 +390,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
                     row(ui, "Stroke", |ui| {
-                        let color = ui.color_edit_button_srgba_unmultiplied(&mut style.stroke);
-                        crate::theme::decorate(ui, &color, false);
+                        colour(ui, &mut style.stroke);
                         let stroke_width = DragValue::new(&mut style.stroke_mm)
                             .speed(0.01)
                             .range(0.0..=20.0)
@@ -404,8 +403,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, r: ElementRef, unit: Unit) -> boo
                             style.fill = on.then_some([50, 139, 211, 64]);
                         }
                         if let Some(fill) = &mut style.fill {
-                            let color = ui.color_edit_button_srgba_unmultiplied(fill);
-                            crate::theme::decorate(ui, &color, false);
+                            colour(ui, fill);
                         }
                     });
                     row(ui, "Construction", |ui| {

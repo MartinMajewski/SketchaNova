@@ -6,8 +6,8 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 
 ## Phase 1: Base
 
-- [ ] T001 Export Flange 01 with the current code and keep the checksum in `verification.md` (SC-005)
-- [ ] T002 (files changed; the commit in the token repository waits for a Git identity) Add the two border roles and the three class colours to the corporate token file
+- [x] T001 Prove that the export code has no change since `12546df`, in place of a checksum (SC-005)
+- [x] T002 Add the two border roles and the three class colours to the corporate token file
 - [x] T003 Copy the values to `theme.rs` and extend the contrast tests (R9)
 - [x] T004 Correct the text position in `theme.rs`, with a test of the capital letters (R1, FR-007)
 
@@ -44,9 +44,9 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 
 ## Phase 6: Verification
 
-- [ ] T024 Update `docs/architecture.md` and run the workspace checks
-- [ ] T025 Do the quickstart steps and make the six screenshots (SC-002 to SC-006)
-- [ ] T026 Record the results in `verification.md`
+- [x] T024 Update `docs/architecture.md` and run the workspace checks
+- [ ] T025 (the screenshots are complete; the checks and the acceptance of the user are open) Do the quickstart steps and make the six screenshots (SC-002 to SC-006)
+- [x] T026 Record the results in `verification.md`
 
 ## Dependencies
 

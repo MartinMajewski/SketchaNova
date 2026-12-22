@@ -212,7 +212,7 @@ A maker with a large or dense screen makes the complete interface larger or smal
 | Workspace icon | 16 | 32 |
 | Panel, menu and strip icon | 16 | 18 |
 | Ribbon button with label | 58 × 44 | 60 × 60 or wider |
-| Ribbon button without label | 34 × 44 | 40 × 60 |
+| Ribbon button without label | 34 × 44 | 44 × 60 |
 | Icon button | 22 × 20 | 28 × 28 |
 | Checkbox | 14 | 18, row height 30 |
 | Field and secondary button | 20 high | 30 to 32 high |

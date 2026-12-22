@@ -10,7 +10,7 @@ The colours are the roles in the [specification](../spec.md). All sizes are in p
 | Checkbox | 18, row 30 | Dark fill, control edge | Lighter edge | Ice fill, dark check mark | Dim edge or fill |
 | Value group | 30 high | One frame with the control edge | Lighter text | Selection fill for one value | Dim text |
 | Icon button | 28 × 28 | Icon of 18 | Text colour | Selection glow | Dim icon |
-| Ribbon button | 60 × 60, or 40 × 60 without a label | Icon of 24 in the class colour | Hover fill | State colour and glow | Dim icon and label |
+| Ribbon button | 60 × 60, or 44 × 60 without a label | Icon of 24 in the class colour | Hover fill | State colour and glow | Dim icon and label |
 | Menu row, search row | 30 high | Icon of 18 in the class colour | Hover fill | Selection glow | Dim icon and label |
 | Layer row | 32 high | Icon of 18 | Hover fill and edge | Selection fill and glow | Not applicable |
 | Count pill | 22 high | Raised fill, control edge | Lighter text | Not applicable | Not applicable |

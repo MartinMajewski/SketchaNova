@@ -45,6 +45,16 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
     response
 }
 
+/// A colour with an edge, so that a dark colour is visible on the card.
+pub(crate) fn colour(ui: &mut Ui, value: &mut [u8; 4]) -> Response {
+    let response = ui.color_edit_button_srgba_unmultiplied(value);
+    let edge = Stroke::new(1.0, T.border_control);
+    ui.painter()
+        .rect_stroke(response.rect, 6, edge, StrokeKind::Inside);
+    decorate(ui, &response, false);
+    response
+}
+
 /// The one main action of a panel (FR-005).
 pub(crate) fn main_button(ui: &mut Ui, enabled: bool, text: &str) -> Response {
     let fills = [T.selection_edge, T.reference_edge, T.accent];
@@ -133,6 +143,21 @@ pub(crate) fn value_group<V: PartialEq + Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dark_colour_has_a_visible_edge() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        let mut rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            rect = colour(ui, &mut [0, 0, 0, 255]).rect;
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|s| matches!(
+            &s.shape,
+            egui::Shape::Rect(r) if r.rect == rect && r.stroke.color == T.border_control
+        )));
+    }
 
     fn frame(
         ctx: &egui::Context,

@@ -40,9 +40,9 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 │ [Project A ×] [Project B ×] [+]                         lib.rs   │ project tab bar
 ├──────────────────────────────────────────────────────────────────┤
 │ ╭──────────╮ ╭─────────────────────────────────────────────────╮ │
-│ │△Sketching│ │ Sketch  Analyse  [Text]            [Search ⌘K]  │ │ workspace card + ribbon card
+│ │ Sketching│ │ Sketch  Analyse  [Text]            [Search ⌘K]  │ │ workspace card + ribbon card
 │ │    ▾     │ │ [Line][Rect][Circle][Arc] │ [Trim]… │ …         │ │ ribbon.rs, search.rs
-│ ╰──────────╯ │   Draw ▾      Modify ▾     Constrain ▾  Align ▾  │ │
+│ ╰──────────╯ │   Draw ▾      Modify ▾     Constrain ▾  Arrange ▾│ │
 │              ╰─────────────────────────────────────────────────╯ │
 │ ╭ Layers  ⠿ ╮                                 ╭ Properties ⠿ ╮   │ side cards
 │ │ layers.rs │    sheet + grid + entities      │ properties.rs│   │
@@ -58,10 +58,12 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
-- `theme.rs`: The dark theme uses corporate tokens v1.3.0. State tints have priority over class colours. The [015 interface contract](../specs/015-interface-wide-oxanium/contracts/interface.md) defines the inner glow for selection and focus.
+- `theme.rs`: The dark theme uses corporate tokens v1.4.0. State tints have priority over class colours. The [015 interface contract](../specs/015-interface-wide-oxanium/contracts/interface.md) defines the inner glow for selection and focus.
 - The embedded Oxanium Regular face supplies UI text and numeric values. Oxanium SemiBold supplies titles and emphasis. Local Arial and bundled fonts supply missing glyphs.
 - `ribbon.rs` includes each class mark in the category button width. See the [interface contract](../specs/014-element-class-colours/contracts/interface.md).
-- `scene_tree_icons.rs`: SVG icons rasterized to textures. The sources are the Phosphor files in `assets/icons/phosphor/` and the own file `assets/icons/scene-tree/arc.svg`.
+- `controls.rs`: the controls that the egui style cannot draw: checkbox, main button, danger button, value group, number field, text field and colour (spec 017).
+- `interface_size.rs`: the size of the full interface, 80 % to 200 %. A small window limits the used size. The selected size is an application preference (spec 017).
+- `scene_tree_icons.rs`: SVG icons rasterized to textures, one for each size and density. The sources are the Phosphor files in `assets/icons/phosphor/`, the own drawings in `assets/icons/commands/` and `assets/icons/scene-tree/arc.svg`. The macro `icon!` in `catalogue.rs` puts the SVG of each command into the catalogue. `ribbon.rs` gives the icons their class colour.
 - `export.rs`: the SVG export panel, its options and the worker thread that writes the file (spec 016). `SketchApp.export` holds its state. The panel shows while SVG is the active ribbon tool.
 - `hand_cursor.rs`: the hand cursors (`Grab`, `Grabbing`, `PointingHand`) are painted from Phosphor icons in the pointer colours of the system. On macOS, the pointer colours come from the `defaults` tool.
 - State: `SketchApp { tabs: Vec<Tab>, active, ribbon, ribbon_height, about_open, modal, quit_confirmed, layer_tool }`.
