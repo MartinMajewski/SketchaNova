@@ -1,0 +1,670 @@
+//! The SVG export of one page (`specs/016-svg-export/contracts/svg-file.md`). One SVG unit is
+//! 1 mm. Layers and groups become `<g>` elements with the layer mark of Inkscape.
+use crate::{FileError, write_atomic};
+use sketchcraft_doc::{Element, Id, Layer, LayerNode, Page, Rgba, Sketch};
+use sketchcraft_geom::{Point, Rect};
+use sketchcraft_sketch::{Entity, Shape};
+use std::path::Path;
+
+/// The line width of "Hairline", and the minimum width of all lines.
+pub const HAIRLINE_MM: f64 = 0.01;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    /// The full page. Positions on the page stay the same.
+    Page,
+    /// The bounds of the exported geometry with the margin.
+    Drawing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SvgOptions {
+    pub construction: bool,
+    /// Hidden layers, groups and elements. They stay hidden in the file.
+    pub hidden: bool,
+    pub projected: bool,
+    pub fills: bool,
+    pub area: Area,
+    /// Only for [`Area::Drawing`].
+    pub margin_mm: f64,
+    pub hairline: bool,
+}
+
+impl Default for SvgOptions {
+    fn default() -> Self {
+        Self {
+            construction: false,
+            hidden: false,
+            projected: false,
+            fills: true,
+            area: Area::Page,
+            margin_mm: 0.0,
+            hairline: false,
+        }
+    }
+}
+
+impl SvgOptions {
+    /// The visible state is a different check, because it also depends on the layer tree.
+    fn takes(&self, e: &Element) -> bool {
+        !matches!(e.shape, Shape::Point { .. })
+            && (self.hidden || e.visible)
+            && (self.construction || !e.style.construction)
+            && (self.projected || e.link.is_none())
+    }
+
+    fn width(&self, e: &Element) -> f64 {
+        let width = f64::from(e.style.stroke_mm);
+        if self.hairline || !width.is_finite() {
+            HAIRLINE_MM
+        } else {
+            width.max(HAIRLINE_MM)
+        }
+    }
+}
+
+fn exported<'a>(
+    page: &'a Page,
+    options: &'a SvgOptions,
+) -> impl Iterator<Item = (&'a Sketch, &'a Element)> {
+    page.layers()
+        .into_iter()
+        .filter(|v| options.hidden || v.visible)
+        .flat_map(|v| v.layer.sketch.elements.iter().map(|e| (&v.layer.sketch, e)))
+        .filter(|(_, e)| options.takes(e))
+}
+
+/// True if an export with `options` has one or more elements (FR-021).
+pub fn has_geometry(page: &Page, options: &SvgOptions) -> bool {
+    exported(page, options).next().is_some()
+}
+
+/// A number with a maximum of 6 decimals.
+fn num(v: f64) -> String {
+    let text = format!("{v:.6}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0" } else { text }.to_owned()
+}
+
+/// `text` for an attribute value. XML 1.0 does not permit all characters.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' | '\n' | '\r' => out.push(' '),
+            '\0'..='\x1f' | '\u{fffe}' | '\u{ffff}' => out.push('\u{fffd}'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The name with only safe characters and the id number, so equal names stay unique.
+fn xml_id(name: &str, id: Id) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| match c {
+            c if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') => c,
+            _ => '_',
+        })
+        .collect();
+    if !out.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        out.insert(0, '_');
+    }
+    format!("{out}-{}", id.0)
+}
+
+fn paint(attribute: &str, [r, g, b, a]: Rgba) -> String {
+    let mut out = format!(" {attribute}=\"#{r:02x}{g:02x}{b:02x}\"");
+    if a < 255 {
+        out.push_str(&format!(
+            " {attribute}-opacity=\"{}\"",
+            num(f64::from(a) / 255.0)
+        ));
+    }
+    out
+}
+
+struct Writer<'a, P> {
+    options: &'a SvgOptions,
+    /// The model position of the top left corner of the file.
+    left: f64,
+    top: f64,
+    out: String,
+    done: usize,
+    total: usize,
+    progress: P,
+}
+
+impl<P: FnMut(f32)> Writer<'_, P> {
+    /// Model position → file position: y goes down in SVG.
+    fn xy(&self, p: Point) -> (String, String) {
+        (num(p.x - self.left), num(self.top - p.y))
+    }
+
+    fn nodes(&mut self, nodes: &[LayerNode]) {
+        for node in nodes {
+            let (id, name, visible) = match node {
+                LayerNode::Layer(l) => (l.id, &l.name, l.visible),
+                LayerNode::Group(g) => (g.id, &g.name, g.visible),
+            };
+            if !visible && !self.options.hidden {
+                continue;
+            }
+            self.out.push_str(&format!(
+                "<g id=\"{}\" inkscape:groupmode=\"layer\" inkscape:label=\"{}\"{}>\n",
+                xml_id(name, id),
+                escape(name),
+                hide(visible)
+            ));
+            match node {
+                LayerNode::Layer(l) => self.layer(l),
+                LayerNode::Group(g) => self.nodes(&g.children),
+            }
+            self.out.push_str("</g>\n");
+        }
+    }
+
+    fn layer(&mut self, layer: &Layer) {
+        for e in &layer.sketch.elements {
+            if !self.options.takes(e) {
+                continue;
+            }
+            if let Some(entity) = layer.sketch.resolve(e) {
+                self.element(e, &entity);
+            }
+            self.done += 1;
+            (self.progress)(self.done as f32 / self.total as f32);
+        }
+    }
+
+    fn element(&mut self, e: &Element, entity: &Entity) {
+        let circle = |w: &Self, center, radius| {
+            let (x, y) = w.xy(center);
+            format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{}\"", num(radius))
+        };
+        let (shape, closed) = match *entity {
+            Entity::Point(_) => return,
+            Entity::Line { a, b } => {
+                let ((x1, y1), (x2, y2)) = (self.xy(a), self.xy(b));
+                let line = format!("<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\"");
+                (line, false)
+            }
+            Entity::Circle { center, radius } => (circle(self, center, radius), true),
+            // SVG draws no arc that ends at its start.
+            Entity::Arc {
+                center,
+                radius,
+                sweep_deg,
+                ..
+            } if sweep_deg >= 360.0 => (circle(self, center, radius), false),
+            Entity::Arc {
+                center,
+                radius,
+                start_deg,
+                sweep_deg,
+            } => {
+                let at = |turn: f64| {
+                    let t = (start_deg + turn).to_radians();
+                    let p = Point::new(center.x + radius * t.cos(), center.y + radius * t.sin());
+                    self.xy(p)
+                };
+                let (x, y) = at(0.0);
+                let mut d = format!("M {x} {y}");
+                // Two halves keep the direction clear for a sweep near 360 degrees.
+                let ends: &[f64] = if sweep_deg > 180.0 {
+                    &[0.5, 1.0]
+                } else {
+                    &[1.0]
+                };
+                let r = num(radius);
+                for end in ends {
+                    let (x, y) = at(sweep_deg * end);
+                    d.push_str(&format!(" A {r} {r} 0 0 0 {x} {y}"));
+                }
+                (format!("<path d=\"{d}\""), false)
+            }
+            Entity::Polygon { .. } => {
+                let corners = entity.polyline(0);
+                // The last point repeats the first one.
+                let corners: Vec<_> = corners
+                    .iter()
+                    .skip(1)
+                    .map(|&p| {
+                        let (x, y) = self.xy(p);
+                        format!("{x},{y}")
+                    })
+                    .collect();
+                (format!("<polygon points=\"{}\"", corners.join(" ")), true)
+            }
+        };
+        let fill = match e.style.fill.filter(|_| closed && self.options.fills) {
+            Some(color) => paint("fill", color),
+            None => " fill=\"none\"".to_owned(),
+        };
+        let dash = if e.style.construction {
+            " stroke-dasharray=\"2 1\""
+        } else {
+            ""
+        };
+        self.out.push_str(&format!(
+            "{shape}{fill}{} stroke-width=\"{}\"{dash}{}/>\n",
+            paint("stroke", e.style.stroke),
+            num(self.options.width(e)),
+            hide(e.visible)
+        ));
+    }
+}
+
+const fn hide(visible: bool) -> &'static str {
+    if visible { "" } else { " display=\"none\"" }
+}
+
+/// The bounds of the exported geometry with its line widths and the margin.
+fn drawing_area(page: &Page, options: &SvgOptions) -> Option<Rect> {
+    let margin = if options.margin_mm.is_finite() {
+        options.margin_mm.max(0.0)
+    } else {
+        0.0
+    };
+    exported(page, options)
+        .filter_map(|(sketch, e)| {
+            let b = sketch.resolve(e)?.bounds()?;
+            let d = options.width(e) / 2.0 + margin;
+            Some(Rect {
+                min: Point::new(b.min.x - d, b.min.y - d),
+                max: Point::new(b.max.x + d, b.max.y + d),
+            })
+        })
+        .reduce(Rect::union)
+}
+
+/// The SVG text of `page`. `progress` gets the completed part, 0.0 to 1.0.
+pub fn to_svg(page: &Page, options: &SvgOptions, progress: impl FnMut(f32)) -> String {
+    let area = match options.area {
+        Area::Page => None,
+        Area::Drawing => drawing_area(page, options),
+    }
+    .unwrap_or(Rect {
+        min: Point::new(0.0, 0.0),
+        max: Point::new(page.width_mm, page.height_mm),
+    });
+    let (w, h) = (num(area.max.x - area.min.x), num(area.max.y - area.min.y));
+    let mut writer = Writer {
+        options,
+        left: area.min.x,
+        top: area.max.y,
+        out: format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <svg xmlns=\"http://www.w3.org/2000/svg\" \
+             xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" \
+             width=\"{w}mm\" height=\"{h}mm\" viewBox=\"0 0 {w} {h}\" \
+             stroke-linejoin=\"round\">\n"
+        ),
+        done: 0,
+        total: exported(page, options).count(),
+        progress,
+    };
+    writer.nodes(&page.layers);
+    writer.out.push_str("</svg>\n");
+    writer.out
+}
+
+/// Writes the SVG file. If a step fails, a file at `path` stays as it was.
+pub fn export_svg(
+    path: &Path,
+    page: &Page,
+    options: &SvgOptions,
+    progress: impl FnMut(f32),
+) -> Result<(), FileError> {
+    write_atomic(path, &to_svg(page, options, progress))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use resvg::usvg;
+    use sketchcraft_doc::{Group, Project};
+    use sketchcraft_sketch::Ref;
+
+    const PX_PER_MM: f32 = 96.0 / 25.4;
+
+    fn svg(page: &Page, options: &SvgOptions) -> String {
+        to_svg(page, options, |_| {})
+    }
+
+    fn parse(text: &str) -> usvg::Tree {
+        usvg::Tree::from_str(text, &usvg::Options::default()).unwrap()
+    }
+
+    /// A project with one empty layer and its id.
+    fn empty() -> (Project, Id) {
+        let p = Project::new("Test");
+        let id = p.pages[0].layers()[0].layer.id;
+        (p, id)
+    }
+
+    fn add(
+        p: &mut Project,
+        layer: Id,
+        points: &[(f64, f64)],
+        shape: impl Fn(&[Id]) -> Shape,
+    ) -> Id {
+        let Project { ids, pages, .. } = p;
+        let s = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let points: Vec<_> = points
+            .iter()
+            .map(|&(x, y)| s.add_point(ids, Point::new(x, y)).unwrap())
+            .collect();
+        s.add_element(ids, "E", shape(&points)).unwrap()
+    }
+
+    fn line(p: &mut Project, layer: Id, a: (f64, f64), b: (f64, f64)) -> Id {
+        add(p, layer, &[a, b], |i| Shape::Line { a: i[0], b: i[1] })
+    }
+
+    fn element(p: &mut Project, layer: Id, id: Id) -> &mut Element {
+        let s = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
+        s.element_mut(id).unwrap()
+    }
+
+    /// The bounds of the drawn shapes in the file, in mm: left, top, right, bottom.
+    fn bounds(text: &str) -> [f32; 4] {
+        let b = parse(text).root().abs_bounding_box().unwrap();
+        [b.left(), b.top(), b.right(), b.bottom()].map(|v| v / PX_PER_MM)
+    }
+
+    fn close(got: [f32; 4], want: [f32; 4]) {
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 0.001, "{got:?} {want:?}");
+        }
+    }
+
+    #[test]
+    fn samples_parse_with_the_page_size_and_all_layers() {
+        let flange = include_str!("../../../assets/samples/Flange 01.sketchcraft");
+        for p in [
+            Project::sample("Mounting plate"),
+            Project::showcase("Structure sample"),
+            crate::from_json(flange).unwrap().project,
+        ] {
+            for page in &p.pages {
+                let options = SvgOptions {
+                    hidden: true,
+                    ..SvgOptions::default()
+                };
+                let text = svg(page, &options);
+                let size = parse(&text).size();
+                assert!((size.width() / PX_PER_MM - page.width_mm as f32).abs() < 0.001);
+                assert!((size.height() / PX_PER_MM - page.height_mm as f32).abs() < 0.001);
+                // Each layer has its label, in the drawing order.
+                let mut rest = text.as_str();
+                for v in page.layers() {
+                    let label = format!("inkscape:label=\"{}\"", escape(&v.layer.name));
+                    rest = &rest[rest.find(&label).unwrap()..];
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn y_goes_up_in_the_model_and_down_in_the_file() {
+        let (mut p, l) = empty();
+        line(&mut p, l, (10.0, 20.0), (50.0, 30.0));
+        let text = svg(&p.pages[0], &SvgOptions::default());
+        assert!(
+            text.contains("<line x1=\"10\" y1=\"190\" x2=\"50\" y2=\"180\" fill=\"none\""),
+            "{text}"
+        );
+        close(bounds(&text), [10.0, 180.0, 50.0, 190.0]);
+    }
+
+    #[test]
+    fn arcs_keep_their_direction() {
+        // Start at 0 degrees, radius 10, centre (100, 100). The file centre is (100, 110).
+        for (end, want, commands) in [
+            ((100.0, 110.0), [100.0, 100.0, 110.0, 110.0], 1),
+            ((90.0, 100.0), [90.0, 100.0, 110.0, 110.0], 1),
+            ((100.0, 90.0), [90.0, 100.0, 110.0, 120.0], 2),
+            ((110.0, 90.0), [90.0, 100.0, 110.0, 120.0], 2),
+        ] {
+            let (mut p, l) = empty();
+            add(&mut p, l, &[(100.0, 100.0), (110.0, 100.0), end], |i| {
+                Shape::Arc {
+                    center: i[0],
+                    start: i[1],
+                    end: i[2],
+                }
+            });
+            let text = svg(&p.pages[0], &SvgOptions::default());
+            assert_eq!(text.matches(" A ").count(), commands, "{text}");
+            // usvg changes arcs to curves, which are not exact.
+            for (g, w) in bounds(&text).iter().zip(want) {
+                assert!((g - w).abs() < 0.01, "{end:?} {:?}", bounds(&text));
+            }
+        }
+    }
+
+    #[test]
+    fn an_arc_of_360_degrees_is_a_circle() {
+        let (mut p, l) = empty();
+        add(
+            &mut p,
+            l,
+            &[(50.0, 50.0), (60.0, 50.0), (70.0, 50.0)],
+            |i| Shape::Arc {
+                center: i[0],
+                start: i[1],
+                end: i[2],
+            },
+        );
+        let text = svg(&p.pages[0], &SvgOptions::default());
+        assert!(text.contains("<circle cx=\"50\" cy=\"160\" r=\"10\""));
+    }
+
+    #[test]
+    fn names_from_a_file_give_valid_xml_and_unique_ids() {
+        let (mut p, l) = empty();
+        let name = "<a & \"b\">\u{0}\u{1b}\n\u{ffff}🙂";
+        p.pages[0].layer_mut(l).unwrap().name = name.into();
+        line(&mut p, l, (0.0, 0.0), (1.0, 1.0));
+        let second = Layer {
+            name: name.into(),
+            ..Layer::new(&mut p.ids, "")
+        };
+        p.pages[0].layers.push(LayerNode::Layer(second));
+        let text = svg(&p.pages[0], &SvgOptions::default());
+        parse(&text);
+        assert!(text.contains("&lt;a &amp; &quot;b&quot;&gt;\u{fffd}\u{fffd} \u{fffd}🙂"));
+        let ids: Vec<_> = text
+            .split(" id=\"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids.iter().all(|i| i.starts_with('_') && i.is_ascii()));
+    }
+
+    #[test]
+    fn hostile_line_widths_become_hairlines() {
+        for width in [f32::NAN, f32::INFINITY, -1.0, 0.0] {
+            let (mut p, l) = empty();
+            let id = line(&mut p, l, (0.0, 0.0), (10.0, 0.0));
+            element(&mut p, l, id).style.stroke_mm = width;
+            let options = SvgOptions {
+                area: Area::Drawing,
+                ..SvgOptions::default()
+            };
+            let text = svg(&p.pages[0], &options);
+            assert!(text.contains("stroke-width=\"0.01\""));
+            parse(&text);
+        }
+    }
+
+    /// A page with one line of each kind: normal (x 10), construction (x 20), hidden element
+    /// (x 30), hidden layer (x 40), a projection of the normal line, a point, a filled circle.
+    fn mixed() -> Project {
+        let (mut p, l) = empty();
+        let normal = line(&mut p, l, (10.0, 0.0), (10.0, 9.0));
+        let id = line(&mut p, l, (20.0, 0.0), (20.0, 9.0));
+        element(&mut p, l, id).style.construction = true;
+        let id = line(&mut p, l, (30.0, 0.0), (30.0, 9.0));
+        element(&mut p, l, id).visible = false;
+        add(&mut p, l, &[(5.0, 5.0)], |i| Shape::Point { p: i[0] });
+        let id = add(&mut p, l, &[(60.0, 50.0)], |i| Shape::Circle {
+            center: i[0],
+            radius: 5.0,
+        });
+        element(&mut p, l, id).style.fill = Some([255, 0, 0, 51]);
+        let hidden = Layer::new(&mut p.ids, "Hidden");
+        let hidden_id = hidden.id;
+        let copies = Layer::new(&mut p.ids, "Copies");
+        let copies_id = copies.id;
+        let group = Group {
+            id: p.ids.fresh(),
+            name: "Group".into(),
+            visible: false,
+            locked: false,
+            children: vec![LayerNode::Layer(hidden)],
+        };
+        p.pages[0]
+            .layers
+            .extend([LayerNode::Group(group), LayerNode::Layer(copies)]);
+        line(&mut p, hidden_id, (40.0, 0.0), (40.0, 9.0));
+        let Project { ids, pages, .. } = &mut p;
+        pages[0]
+            .project(ids, copies_id, l, Ref::Element(normal))
+            .unwrap();
+        p
+    }
+
+    #[test]
+    fn each_option_changes_only_its_elements() {
+        let p = mixed();
+        let page = &p.pages[0];
+        let default = SvgOptions::default();
+        // The x positions of the lines, sorted.
+        let lines = |options: &SvgOptions| {
+            let text = svg(page, options);
+            parse(&text);
+            let mut x: Vec<i32> = text
+                .split("<line x1=\"")
+                .skip(1)
+                .map(|s| s.split('"').next().unwrap().parse().unwrap())
+                .collect();
+            x.sort_unstable();
+            (x, text)
+        };
+        let (x, text) = lines(&default);
+        assert_eq!(x, [10]);
+        assert!(!text.contains("Hidden") && !text.contains("Group"));
+        assert!(text.contains("inkscape:label=\"Copies\""), "empty layer");
+        assert!(text.contains("fill=\"#ff0000\" fill-opacity=\"0.2\""));
+        assert!(!text.contains("dasharray") && !text.contains("display"));
+
+        let (x, text) = lines(&SvgOptions {
+            construction: true,
+            ..default
+        });
+        assert_eq!(x, [10, 20]);
+        assert_eq!(text.matches("stroke-dasharray").count(), 1);
+
+        let (x, text) = lines(&SvgOptions {
+            hidden: true,
+            ..default
+        });
+        assert_eq!(x, [10, 30, 40]);
+        // The hidden element and the hidden group.
+        assert_eq!(text.matches("display=\"none\"").count(), 2);
+
+        let (x, _) = lines(&SvgOptions {
+            projected: true,
+            ..default
+        });
+        assert_eq!(x, [10, 10]);
+
+        let (_, text) = lines(&SvgOptions {
+            fills: false,
+            ..default
+        });
+        assert!(!text.contains("fill=\"#") && text.contains("<circle"));
+
+        let (_, text) = lines(&SvgOptions {
+            hairline: true,
+            ..default
+        });
+        assert_eq!(text.matches("stroke-width=\"0.01\"").count(), 2);
+        assert!(text.contains("stroke=\"#1e2228\""), "keeps the colour");
+    }
+
+    #[test]
+    fn the_drawing_area_fits_the_lines_and_the_margin() {
+        let (mut p, l) = empty();
+        let corners = [(-10.0, 5.0), (30.0, 5.0), (30.0, 25.0), (-10.0, 25.0)];
+        for i in 0..4 {
+            line(&mut p, l, corners[i], corners[(i + 1) % 4]);
+        }
+        let options = SvgOptions {
+            area: Area::Drawing,
+            margin_mm: 5.0,
+            ..SvgOptions::default()
+        };
+        let text = svg(&p.pages[0], &options);
+        assert!(
+            text.contains("width=\"50.35mm\" height=\"30.35mm\" viewBox=\"0 0 50.35 30.35\""),
+            "{text}"
+        );
+        close(bounds(&text), [5.175, 5.175, 45.175, 25.175]);
+        for margin_mm in [-5.0, f64::NAN] {
+            let options = SvgOptions {
+                margin_mm,
+                ..options
+            };
+            assert!(svg(&p.pages[0], &options).contains("width=\"40.35mm\""));
+        }
+    }
+
+    #[test]
+    fn points_and_unselected_geometry_do_not_count() {
+        let (mut p, l) = empty();
+        let default = SvgOptions::default();
+        add(&mut p, l, &[(5.0, 5.0)], |i| Shape::Point { p: i[0] });
+        assert!(!has_geometry(&p.pages[0], &default));
+        let id = line(&mut p, l, (0.0, 0.0), (1.0, 1.0));
+        element(&mut p, l, id).style.construction = true;
+        assert!(!has_geometry(&p.pages[0], &default));
+        assert!(has_geometry(
+            &p.pages[0],
+            &SvgOptions {
+                construction: true,
+                ..default
+            }
+        ));
+    }
+
+    #[test]
+    fn export_reports_progress_and_a_failure_keeps_the_old_file() {
+        let d = std::env::temp_dir().join(format!("sketchcraft-svg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let page = &mixed().pages[0];
+        let options = SvgOptions::default();
+        let path = d.join("a.svg");
+        let mut parts = Vec::new();
+        export_svg(&path, page, &options, |p| parts.push(p)).unwrap();
+        assert_eq!(parts, [0.5, 1.0]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), svg(page, &options));
+
+        std::fs::write(&path, "old").unwrap();
+        // A folder in place of the temporary file makes the write fail.
+        std::fs::create_dir(d.join("a.svg.tmp")).unwrap();
+        assert!(export_svg(&path, page, &options, |_| {}).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

@@ -1,5 +1,6 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
+use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
 use crate::project_tool::ProjectTool;
 use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
@@ -61,6 +62,8 @@ pub enum Ask {
     Project,
     /// Insert the chosen sketch, then stop the Insert tool (FR-036).
     Insert,
+    /// Ask for the file, then export the current page (spec 016).
+    ExportSvg,
     /// Stop the active tool with no change.
     StopTool,
 }
@@ -172,6 +175,15 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
         }
     });
     ask
+}
+
+/// The SVG export in place of the selection settings (spec 016, FR-005).
+pub fn export(ui: &mut egui::Ui, tab: &Tab, export: &mut SvgExport) -> Ask {
+    side_header(ui, "Properties", |_| {});
+    match tab.project.pages.get(tab.page) {
+        Some(page) => export.show(ui, page, tab.project.unit),
+        None => Ask::StopTool,
+    }
 }
 
 /// An active Analyse tool shows its content in place of the selection settings (FR-016).

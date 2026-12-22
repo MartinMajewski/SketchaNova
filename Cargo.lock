@@ -3049,6 +3049,7 @@ dependencies = [
 name = "sketchcraft-io"
 version = "0.1.0"
 dependencies = [
+ "resvg",
  "serde",
  "serde_json",
  "sketchcraft-doc",

@@ -96,14 +96,15 @@
 | Text | **Text on Path** | Tool | L |
 | Text | **Finish Text** | Action | L |
 
-## Exporting › Export (until the Exporting spec exists, FR-005)
+## Exporting › Export
 
 | Category | Command | Kind | Status |
 |---|---|---|---|
-| Format | **SVG**, **DXF**, **DWG**, **PDF** | Action | L |
+| Format | **SVG** (spec 016) | Tool | I |
+| Format | **DXF**, **DWG**, **PDF** | Action | L |
 | Laser | **Kerf Compensation**, **Cut Sequence** | Tool | L |
 
-Note: This tab has one fixed tab with two categories and six commands. It obeys FR-032. The Exporting spec replaces it.
+Note: This tab has one fixed tab with two categories and six commands. It obeys FR-032. The spec of each other command replaces its row.
 
 ## Shortcuts
 

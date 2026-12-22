@@ -696,6 +696,9 @@ pub fn show(
              Esc cancels."
                 .to_owned()
         }
+        (Some(crate::export::SVG), None, None) => {
+            "Set the export options in the properties panel.".to_owned()
+        }
         (None, None, None) => "Click an element to select it.".to_owned(),
         (Some(t), None, None) => format!("{t}: placeholder tool"),
     };

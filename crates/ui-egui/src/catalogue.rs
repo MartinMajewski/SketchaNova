@@ -653,7 +653,7 @@ const FORMAT: Category = Category {
     name: "Format",
     promoted: &["SVG", "DXF", "DWG", "PDF"],
     commands: &[
-        c("SVG", "S", A, L, "Export the drawing as an SVG file."),
+        c("SVG", "S", T, I, "Export the drawing as an SVG file."),
         c("DXF", "D", A, L, "Export the drawing as a DXF file."),
         c("DWG", "W", A, L, "Export the drawing as a DWG file."),
         c("PDF", "P", A, L, "Export the drawing as a PDF file."),
