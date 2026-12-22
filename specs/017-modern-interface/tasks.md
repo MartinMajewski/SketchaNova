@@ -1,0 +1,55 @@
+# Tasks: Modern interface
+
+**Input**: [plan.md](plan.md), [spec.md](spec.md), [contracts](contracts/), [data-model.md](data-model.md)
+
+Each task includes its unit tests. `[P]` = parallel. All code paths are in `crates/ui-egui/src/`.
+
+## Phase 1: Base
+
+- [ ] T001 Export Flange 01 with the current code and keep the checksum in `verification.md` (SC-005)
+- [ ] T002 Add the two border roles and the three class colours to the corporate token file
+- [ ] T003 Copy the values to `theme.rs` and extend the contrast tests (R9)
+- [ ] T004 Correct the text position in `theme.rs`, with a test of the capital letters (R1, FR-007)
+
+## Phase 2: Story 1, see each control (P1)
+
+- [ ] T005 Set the control edges, fills and separators in `theme.rs` (FR-001, FR-002)
+- [ ] T006 Make `controls.rs` with the checkbox, the main button and the value group (FR-004 to FR-006)
+- [ ] T007 Use the controls in `properties.rs`, `export.rs`, `page_strip.rs` and the question windows
+- [ ] T008 Add the card edge in `cards.rs` and the viewport background in `canvas.rs` (FR-003)
+
+## Phase 3: Story 2, hit each control easily (P1)
+
+- [ ] T009 Set the text sizes, the spacing and the control heights in `theme.rs` (FR-009, FR-010)
+- [ ] T010 Change the card padding, the gaps, the bar heights and the card widths in `cards.rs` and `lib.rs`
+- [ ] T011 Give the icon functions a size parameter in `scene_tree_icons.rs` (R3)
+- [ ] T012 Change the rows and the hit areas in `layers.rs`, with the current indentation (FR-012)
+- [ ] T013 Add the section separators and the space in `properties.rs` and `export.rs`
+- [ ] T014 Change the ribbon sizes and the label rule in `ribbon.rs` (FR-011, R4)
+
+## Phase 4: Story 3, identify commands from their icons (P2)
+
+- [ ] T015 Change the categories in `catalogue.rs`, its contract and the notes in specifications 002 and 014 (FR-024 to FR-026)
+- [ ] T016 Move the saved pins in `ribbon.rs` (FR-027, R5)
+- [ ] T017 [P] Add the Phosphor files and the drawings, `LICENSE-BRAND`, `NOTICE` and `ATTRIBUTION.md` (FR-014, FR-016)
+- [ ] T018 Show the contact sheet to the user
+- [ ] T019 Put the icon names into `catalogue.rs` and the icon table into `scene_tree_icons.rs` (FR-013, R7)
+- [ ] T020 Use the class colours in the ribbon, the menus and the search (FR-021 to FR-023, FR-028)
+- [ ] T021 Use the drawn arrows, pins and strip icons (FR-015)
+
+## Phase 5: Story 4, change the interface size (P3)
+
+- [ ] T022 Add the three commands to `menu_bar.rs` and to the contract of specification 003 (FR-017)
+- [ ] T023 Apply, limit and save the size in `lib.rs` (FR-018, R8)
+
+## Phase 6: Verification
+
+- [ ] T024 Update `docs/architecture.md` and run the workspace checks
+- [ ] T025 Do the quickstart steps and make the six screenshots (SC-002 to SC-006)
+- [ ] T026 Record the results in `verification.md`
+
+## Dependencies
+
+- T003 comes before all other code tasks. T011 comes before T019.
+- T017 can start at any time. T018 comes before T019.
+- Story 4 does not depend on Story 3.
