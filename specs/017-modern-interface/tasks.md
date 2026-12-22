@@ -39,8 +39,8 @@ Each task includes its unit tests. `[P]` = parallel. All code paths are in `crat
 
 ## Phase 5: Story 4, change the interface size (P3)
 
-- [ ] T022 Add the three commands to `menu_bar.rs` and to the contract of specification 003 (FR-017)
-- [ ] T023 Apply, limit and save the size in `lib.rs` (FR-018, R8)
+- [x] T022 Add the three commands to `menu_bar.rs` and to the contract of specification 003 (FR-017)
+- [x] T023 Apply, limit and save the size in `lib.rs` (FR-018, R8)
 
 ## Phase 6: Verification
 

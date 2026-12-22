@@ -8,6 +8,7 @@ mod controls;
 mod export;
 mod hand_cursor;
 mod insert_tool;
+mod interface_size;
 mod layers;
 mod line_tool;
 mod menu_bar;
@@ -28,6 +29,7 @@ use std::path::PathBuf;
 use theme::DARK as T;
 
 const PREFS_KEY: &str = "ribbon";
+const INTERFACE_SIZE_KEY: &str = "interface_size";
 
 /// Camera and grid settings of one project tab.
 pub struct View {
@@ -356,6 +358,10 @@ pub struct SketchApp {
     tabs: Vec<Tab>,
     active: usize,
     ribbon: ribbon::RibbonState,
+    /// The interface size that the user selected. A small window can show a smaller one.
+    interface_size: f32,
+    /// The interface size of the current minimum window size.
+    min_window_size: Option<f32>,
     untitled: u32,
     /// The ribbon card height of the last frame.
     ribbon_height: f32,
@@ -394,6 +400,11 @@ impl SketchApp {
     ) -> Self {
         ctx.set_fonts(theme::fonts(paths));
         theme::apply(ctx, &T);
+        // The View menu has these keys (spec 017, R8).
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let interface_size = interface_size::from_saved(
+            storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
+        );
         let prefs = storage
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
@@ -405,6 +416,8 @@ impl SketchApp {
             ],
             active: 0,
             ribbon: ribbon::RibbonState::from_prefs(prefs),
+            interface_size,
+            min_window_size: None,
             untitled: 0,
             ribbon_height: 90.0,
             about_open: false,
@@ -576,9 +589,48 @@ impl SketchApp {
                 }
             }
             CloseProject => self.request_close(self.active),
+            // A shortcut also comes here if the menu entry is disabled. Then nothing changes.
+            LargerInterface | SmallerInterface | StandardInterface => {
+                if let Some(Ok(size)) = self.next_interface_size(action, window_at_standard(ctx)) {
+                    self.interface_size = size;
+                    ctx.request_repaint();
+                }
+            }
             // The close request comes back in the next frame and asks for changes (research
             // D15). eframe saves the preferences when the window closes (FR-010).
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// The size after a View command, or why the command is disabled. `None`: a different command.
+    fn next_interface_size(
+        &self,
+        action: menu_bar::MenuAction,
+        window: egui::Vec2,
+    ) -> Option<Result<f32, &'static str>> {
+        use menu_bar::MenuAction::*;
+        match action {
+            LargerInterface => Some(interface_size::larger(self.interface_size, window)),
+            SmallerInterface => Some(interface_size::smaller(self.interface_size, window)),
+            StandardInterface => Some(interface_size::standard(self.interface_size)),
+            _ => None,
+        }
+    }
+
+    /// Shows the selected interface size, or the largest size that fits (spec 017, R8).
+    fn sync_interface_size(&mut self, ctx: &egui::Context) {
+        ctx.set_zoom_factor(interface_size::used(
+            self.interface_size,
+            window_at_standard(ctx),
+        ));
+        // The window library multiplies the minimum window size by the interface size. Without
+        // this correction, a large size also makes the smallest window larger after a restart.
+        let shown = ctx.zoom_factor();
+        if self.min_window_size != Some(shown) {
+            self.min_window_size = Some(shown);
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(
+                interface_size::MIN_WINDOW / shown,
+            ));
         }
     }
 
@@ -756,14 +808,21 @@ impl SketchApp {
     }
 }
 
+/// The window size in points at the standard interface size.
+fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
+    ctx.content_rect().size() * ctx.zoom_factor()
+}
+
 impl eframe::App for SketchApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.check_quit(&ctx);
+        self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
         let menu_open = egui::Popup::is_any_open(&ctx) || self.about_open || self.modal.is_some();
         if !self.about_open
@@ -825,7 +884,9 @@ impl eframe::App for SketchApp {
                 let tool = self.blocked();
                 let disabled = |a| match a {
                     menu_bar::MenuAction::DeletePage => delete_page_lock(pages, tool),
-                    _ => None,
+                    a => self
+                        .next_interface_size(a, window_at_standard(&ctx))
+                        .and_then(Result::err),
                 };
                 action = menu_bar::show(ui, &disabled);
             });
@@ -1727,6 +1788,60 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
         output.textures_delta.clear();
         output
+    }
+
+    #[derive(Default)]
+    struct MemoryStorage(BTreeMap<String, String>);
+
+    impl eframe::Storage for MemoryStorage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// The keys change the interface size, a restart keeps it, and the project stays the same
+    /// (spec 017, FR-017 and FR-018).
+    #[test]
+    fn interface_size_follows_the_keys_and_a_restart() {
+        use eframe::App;
+        let press = |app: &mut SketchApp, ctx: &egui::Context, key| {
+            let event = egui::Event::Key {
+                key,
+                pressed: true,
+                physical_key: None,
+                modifiers: egui::Modifiers::COMMAND,
+                repeat: false,
+            };
+            frame_events(app, ctx, vec![event]);
+            // egui applies a new size at the start of the subsequent frame.
+            frame_events(app, ctx, vec![]);
+            frame_events(app, ctx, vec![]);
+            // Not from the context: the test gives a fixed window in points.
+            (app.interface_size * 100.0).round()
+        };
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Plus), 110.0);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Equals), 120.0);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Minus), 110.0);
+        assert!((ctx.zoom_factor() - 1.1).abs() < 1e-4);
+        assert!(!app.tabs[0].changed());
+
+        let mut storage = MemoryStorage::default();
+        app.save(&mut storage);
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, Some(&storage));
+        frame_events(&mut app, &ctx, vec![]);
+        frame_events(&mut app, &ctx, vec![]);
+        assert!((ctx.zoom_factor() - 1.1).abs() < 1e-4);
+        assert_eq!(press(&mut app, &ctx, egui::Key::Num0), 100.0);
     }
 
     /// Each hit area has 28 × 28 points, is in the window and overlaps no other control
