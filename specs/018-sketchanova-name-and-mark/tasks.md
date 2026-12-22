@@ -53,8 +53,8 @@ Each phase is one work package and one commit. The phases run one after the othe
 ## Phase 6: Merge and repository
 
 - [x] T032 Merge locally with `--no-ff`
-- [ ] T033 [US4] Ask the user, then rename the GitHub repository, change the remote address and push (FR-017, R9)
-- [ ] T034 [US4] Check the two addresses (SC-006)
+- [x] T033 [US4] Ask the user, then rename the GitHub repository, change the remote address and push (FR-017, R9)
+- [x] T034 [US4] Check the two addresses (SC-006)
 
 ## Dependencies
 

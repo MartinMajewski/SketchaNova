@@ -45,5 +45,5 @@ The reviewer did not see the corrections. The new tests examine them.
 - The user requested the merge after the delivery for the test. The user gave no separate comment about the mark (SC-004).
 - The file dialogs of macOS: Open, Save and Save As.
 - Windows and Linux.
-- The GitHub repository (Story 4, SC-006).
+- None for the GitHub repository. On 2026-12-22, the old address redirected with status 301, and `git ls-remote` gave identical lists for the two addresses (SC-006).
 - The trademark search before the first public release (FR-018).
