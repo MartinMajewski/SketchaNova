@@ -8,6 +8,8 @@
 
 **Changed by [specification 022](../022-undo-redo/spec.md)**, FR-011 to FR-013: the menu bar also has the Edit menu with Undo and Redo, between Project and View.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-010: Help contains Glossary and not "Coming later". This changes FR-006.
+
 **Input**: User description: "Menu: At the top-most position introducing a menu containing "SolidCraft" (About, Settings, Update, Quit), "Project" (New, Open, Open Recent, Project Settings, Close Project), View (TBA), Window (TBA), Help (TBA)."
 
 ## Context

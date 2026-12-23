@@ -20,6 +20,7 @@ pub enum MenuAction {
     LargerInterface,
     SmallerInterface,
     StandardInterface,
+    Glossary,
     Quit,
 }
 
@@ -135,7 +136,7 @@ pub const MENUS: &[Menu] = &[
     },
     Menu {
         title: "Help",
-        entries: &[cmd(LATER, None, None)],
+        entries: &[cmd("Glossary", Some(Glossary), None)],
     },
 ];
 
@@ -356,7 +357,7 @@ mod tests {
                 "Edit: Undo | Redo",
                 "View: Larger Interface | Smaller Interface | Standard Interface Size",
                 "Window: Coming later",
-                "Help: Coming later",
+                "Help: Glossary",
             ]
         );
     }
@@ -383,7 +384,8 @@ mod tests {
                 ("Redo", Redo),
                 ("Larger Interface", LargerInterface),
                 ("Smaller Interface", SmallerInterface),
-                ("Standard Interface Size", StandardInterface)
+                ("Standard Interface Size", StandardInterface),
+                ("Glossary", Glossary)
             ]
         );
     }

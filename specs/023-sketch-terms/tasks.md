@@ -21,9 +21,9 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 3: Story 3 - Glossary (P2)
 
-- [ ] T010 [US3] Put the 12 terms into `docs/glossary.md`, and add `crates/ui-egui/src/glossary.rs` with the window (FR-011 to FR-014).
-- [ ] T011 [US3] Add the Help entry and change the contract of specification 003 (FR-010). Add the test that compares the file and the window.
-- [ ] T012 [US3] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T010 [US3] Put the 12 terms into `docs/glossary.md`, and add `crates/ui-egui/src/glossary.rs` with the window (FR-011 to FR-014).
+- [x] T011 [US3] Add the Help entry and change the contract of specification 003 (FR-010). Add the test that compares the file and the window.
+- [x] T012 [US3] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 4: Completion
 

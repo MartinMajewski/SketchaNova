@@ -7,6 +7,7 @@ mod control;
 mod controls;
 mod export;
 mod fill;
+mod glossary;
 mod hand_cursor;
 mod input;
 mod insert_tool;
@@ -734,6 +735,7 @@ pub struct SketchApp {
     ribbon_height: f32,
     about_open: bool,
     settings_open: bool,
+    glossary_open: bool,
     settings: settings::Settings,
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
@@ -805,6 +807,7 @@ impl SketchApp {
             ribbon_height: 90.0,
             about_open: false,
             settings_open: false,
+            glossary_open: false,
             settings,
             modal: None,
             pointer_colours: hand_cursor::PointerColours::default(),
@@ -961,6 +964,10 @@ impl SketchApp {
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
+            Glossary => {
+                self.glossary_open = true;
+                ctx.memory_mut(egui::Memory::stop_text_input);
+            }
             Settings => {
                 self.settings_open = true;
                 // A text field behind the window must not get more text.
@@ -1469,6 +1476,7 @@ impl eframe::App for SketchApp {
 
         menu_bar::about(&ctx, &mut self.about_open);
         settings::window(&ctx, &mut self.settings_open, &mut self.settings);
+        glossary::window(&ctx, &mut self.glossary_open);
         self.show_modal(&ctx);
         self.sync_line_tool();
         self.update_sketch_access();
@@ -1793,7 +1801,7 @@ impl SketchApp {
 
     /// True if a modal window is open. It blocks the canvas and the shortcuts.
     const fn window_open(&self) -> bool {
-        self.about_open || self.settings_open || self.modal.is_some()
+        self.about_open || self.settings_open || self.glossary_open || self.modal.is_some()
     }
 
     /// Deletes the selected items as one change (spec 021, FR-012 to FR-017). One selected
@@ -2762,6 +2770,28 @@ mod tests {
         eframe::Storage::set_string(&mut storage, SETTINGS_KEY, "(((".to_owned());
         let again = SketchApp::new(&ctx, Some(&storage));
         assert!(!again.settings.auto_profile);
+    }
+
+    /// Spec 023, Story 3.
+    #[test]
+    fn the_glossary_opens_from_the_help_menu_and_changes_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Help").unwrap());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Glossary").unwrap());
+        assert!(app.glossary_open && app.window_open());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(text_count(&output, "Sketch element"), 1);
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.glossary_open);
+        // The tool stays active, because Esc was for the window.
+        assert_eq!(app.ribbon.tool, Some(LINE));
+        assert!(!app.tabs[0].changed());
     }
 
     #[test]
@@ -4220,11 +4250,18 @@ mod tests {
                     if matches!(text.as_str(), "layers" | "layers_width" | "layers_edge") {
                         continue;
                     }
+                    // The notes of the glossary about the names.
+                    if text.starts_with("Other names: layers panel")
+                        || text == "Earlier name: layer."
+                    {
+                        continue;
+                    }
                     let mut rest = text.clone();
                     for permitted in [
                         "Layers",
                         "layers panel",
                         "layer tree",
+                        "Layer tree",
                         "groupmode=\\\"layer",
                     ] {
                         rest = rest.replace(permitted, "");
