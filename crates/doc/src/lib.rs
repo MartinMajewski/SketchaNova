@@ -15,7 +15,7 @@ pub use sketchanova_sketch::{
 use std::collections::BTreeSet;
 
 /// One element on a page: its layer and its id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ElementRef {
     pub layer: Id,
     pub element: Id,

@@ -38,46 +38,58 @@ fn locked_part(node: &LayerNode) -> Option<&str> {
     }
 }
 
-/// Removes the nodes `ids` from the tree and from the set. A locked node, a locked parent or a
-/// locked part of a node refuses it.
-fn remove_nodes(nodes: &mut Vec<LayerNode>, ids: &mut BTreeSet<Id>) -> Result<(), SketchError> {
-    let mut kept = Vec::with_capacity(nodes.len());
-    for mut node in std::mem::take(nodes) {
-        let id = match &node {
-            LayerNode::Group(g) => g.id,
-            LayerNode::Layer(l) => l.id,
-        };
-        if ids.remove(&id) {
-            if let Some(name) = locked_part(&node) {
-                return Err(locked(name));
-            }
-            forget(&node, ids);
-            continue;
-        }
-        if let LayerNode::Group(g) = &mut node {
-            let before = ids.len();
-            remove_nodes(&mut g.children, ids)?;
-            if g.locked && ids.len() != before {
-                return Err(locked(&g.name));
-            }
-        }
-        kept.push(node);
+/// The id of a node and the children of a group.
+fn parts(node: &LayerNode) -> (Id, &[LayerNode]) {
+    match node {
+        LayerNode::Group(g) => (g.id, &g.children),
+        LayerNode::Layer(l) => (l.id, &[]),
     }
-    *nodes = kept;
-    Ok(())
 }
 
-/// Removes the children of a removed node from the set. They are gone with their parent.
-fn forget(node: &LayerNode, ids: &mut BTreeSet<Id>) {
-    if let LayerNode::Group(g) = node {
-        for child in &g.children {
-            let id = match child {
-                LayerNode::Group(g) => g.id,
-                LayerNode::Layer(l) => l.id,
-            };
-            ids.remove(&id);
-            forget(child, ids);
+/// Removes the nodes `ids` from the tree. [`check_nodes`] comes first.
+fn remove_nodes(nodes: &mut Vec<LayerNode>, ids: &BTreeSet<Id>) {
+    nodes.retain(|node| !ids.contains(&parts(node).0));
+    for node in nodes {
+        if let LayerNode::Group(g) = node {
+            remove_nodes(&mut g.children, ids);
         }
+    }
+}
+
+/// Removes the nodes that the deletion of `ids` finds from `ids`, and gives the number of the
+/// layers that stay. A locked node, a locked parent (`lock` is its name) or a locked part of a
+/// node refuses the deletion.
+fn check_nodes(
+    nodes: &[LayerNode],
+    ids: &mut BTreeSet<Id>,
+    lock: Option<&str>,
+) -> Result<usize, SketchError> {
+    let mut left = 0;
+    for node in nodes {
+        let (id, children) = parts(node);
+        if ids.remove(&id) {
+            if let Some(name) = lock.or_else(|| locked_part(node)) {
+                return Err(locked(name));
+            }
+            forget(children, ids);
+            continue;
+        }
+        left += match node {
+            LayerNode::Layer(_) => 1,
+            LayerNode::Group(g) => {
+                check_nodes(children, ids, lock.or(g.locked.then_some(&g.name)))?
+            }
+        };
+    }
+    Ok(left)
+}
+
+/// Removes the nodes inside a deleted group from the set. They go away with the group.
+fn forget(nodes: &[LayerNode], ids: &mut BTreeSet<Id>) {
+    for node in nodes {
+        let (id, children) = parts(node);
+        ids.remove(&id);
+        forget(children, ids);
     }
 }
 
@@ -128,31 +140,32 @@ impl Page {
         find(&mut self.layers, id)
     }
 
-    /// A copy of the page without the groups and layers `nodes` and without `elements`. A group
-    /// goes away with its contents. A profile goes away with its elements, but an element that a
-    /// different profile uses stays. The error tells why the deletion is not possible.
-    pub fn without(
+    /// The elements to delete in each layer, or the reason why the deletion is not possible.
+    fn deletion(
         &self,
         nodes: &BTreeSet<Id>,
         elements: &[ElementRef],
-    ) -> Result<Page, SketchError> {
-        let mut page = self.clone();
+    ) -> Result<BTreeMap<Id, BTreeSet<Id>>, SketchError> {
         let mut by_layer: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
         for r in elements {
             by_layer.entry(r.layer).or_default().insert(r.element);
         }
-        for (layer, mut ids) in by_layer {
-            let path = self.layers().into_iter().find(|v| v.layer.id == layer);
-            let view = path.ok_or(SketchError::NotFound(layer))?;
-            let sketch = &view.layer.sketch;
+        for (&layer, ids) in &mut by_layer {
             self.check_node(layer)?;
-            for &id in &ids {
-                let e = sketch.element(id).ok_or(SketchError::NotFound(id))?;
-                if e.link.is_some() {
+            let sketch = &self
+                .layer(layer)
+                .ok_or(SketchError::NotFound(layer))?
+                .sketch;
+            let mut missing = ids.clone();
+            for e in &sketch.elements {
+                if missing.remove(&e.id) && e.link.is_some() {
                     return Err(SketchError::BadValue(
                         "Use Remove Projection for projected geometry.",
                     ));
                 }
+            }
+            if let Some(&id) = missing.first() {
+                return Err(SketchError::NotFound(id));
             }
             // The members of the deleted profiles that no other profile uses.
             let (gone, stay): (Vec<_>, Vec<_>) = sketch
@@ -174,23 +187,65 @@ impl Page {
                     return Err(locked(&e.name));
                 }
             }
+        }
+        let mut missing = nodes.clone();
+        let left = check_nodes(&self.layers, &mut missing, None)?;
+        if let Some(&id) = missing.first() {
+            return Err(SketchError::NotFound(id));
+        }
+        if left == 0 {
+            return Err(SketchError::BadValue(
+                "A page must have one or more layers.",
+            ));
+        }
+        Ok(by_layer)
+    }
+
+    /// Tells why [`Page::without`] is not possible. It does not copy the page.
+    pub fn check_delete(
+        &self,
+        nodes: &BTreeSet<Id>,
+        elements: &[ElementRef],
+    ) -> Result<(), SketchError> {
+        self.deletion(nodes, elements).map(|_| ())
+    }
+
+    /// A copy of the page without the groups and layers `nodes` and without `elements`. A group
+    /// goes away with its contents. A profile goes away with its elements, but an element that a
+    /// different profile uses stays. The error tells why the deletion is not possible.
+    pub fn without(
+        &self,
+        nodes: &BTreeSet<Id>,
+        elements: &[ElementRef],
+    ) -> Result<Page, SketchError> {
+        let by_layer = self.deletion(nodes, elements)?;
+        let mut page = self.clone();
+        for (layer, ids) in by_layer {
             page.layer_mut(layer)
                 .ok_or(SketchError::NotFound(layer))?
                 .sketch
                 .delete_elements(&ids)?;
         }
-        let mut ids = nodes.clone();
-        remove_nodes(&mut page.layers, &mut ids)?;
-        if let Some(&id) = ids.first() {
-            return Err(SketchError::NotFound(id));
-        }
-        if page.layers().is_empty() {
-            return Err(SketchError::BadValue(
-                "A page must have one or more layers.",
-            ));
-        }
+        remove_nodes(&mut page.layers, nodes);
         page.refresh_projections();
         Ok(page)
+    }
+
+    /// The `nodes` without those inside a different node of the set.
+    pub fn outermost(&self, nodes: &BTreeSet<Id>) -> BTreeSet<Id> {
+        fn collect(tree: &[LayerNode], nodes: &BTreeSet<Id>, out: &mut BTreeSet<Id>) {
+            for node in tree {
+                let (id, children) = parts(node);
+                if nodes.contains(&id) {
+                    out.insert(id);
+                } else {
+                    collect(children, nodes, out);
+                }
+            }
+        }
+        let mut out = BTreeSet::new();
+        collect(&self.layers, nodes, &mut out);
+        out
     }
 
     /// The number of the elements on the page without the profiles, and the lost projections.
@@ -306,6 +361,8 @@ mod tests {
         let after = check(&project, page.without(&BTreeSet::from([a]), &[]).unwrap());
         assert_eq!(counts(&after), (1, 1));
         // A group and its child count one time, and the layer in the group goes away.
+        assert_eq!(page.outermost(&[group, b].into()), [group].into());
+        assert_eq!(page.outermost(&[a, b].into()), [a, b].into());
         let after = check(&project, page.without(&[group, b].into(), &[]).unwrap());
         assert_eq!(after.layers.len(), 1);
         assert_eq!(counts(&after), (6, 0));
@@ -317,7 +374,9 @@ mod tests {
         let page = &mut project.pages[0];
         let why = |page: &Page, nodes: &[Id], elements: &[ElementRef]| {
             let nodes = nodes.iter().copied().collect();
-            page.without(&nodes, elements).unwrap_err().to_string()
+            let why = page.without(&nodes, elements).unwrap_err();
+            assert_eq!(page.check_delete(&nodes, elements), Err(why.clone()));
+            why.to_string()
         };
         let last = "A page must have one or more layers.";
         assert_eq!(why(page, &[a, group], &[]), last);
@@ -374,6 +433,11 @@ mod tests {
             "\"G\" is locked. Unlock it first."
         );
         assert_eq!(page.check_node(a), Ok(()));
+        // The lock also protects a projection.
+        let projection = page.layer(b).unwrap().sketch.projections[0].id;
+        let before = page.clone();
+        assert!(page.remove_projection(b, projection).is_err());
+        assert_eq!(*page, before);
         let LayerNode::Group(g) = &mut page.layers[1] else {
             panic!("The second node is the group")
         };

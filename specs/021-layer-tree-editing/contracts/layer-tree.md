@@ -30,7 +30,8 @@ The canvas context menu gets Delete after Copy Sketch Geometry. The menu shows t
 |---|---|
 | One group or layer | Delete "<name>"? Its N elements go away. |
 | One profile | Delete the profile "<name>" with its N elements? |
-| Two or more items | Delete N items? M elements go away. |
+| One profile, other profiles use all its elements | Delete the profile "<name>"? Its elements stay in other profiles. |
+| Two or more items | Delete N items? M elements go away. An item in a selected group counts with its group. |
 | Lost projections | + "K projections in other layers lose their source." |
 | Always the last sentence | You cannot undo this. |
 

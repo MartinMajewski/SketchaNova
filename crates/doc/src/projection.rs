@@ -116,7 +116,9 @@ impl Page {
 
     /// Removes a projection, its parts and the constraints that bind them. The source does not
     /// change.
+    /// A locked target layer or a locked group above it refuses this.
     pub fn remove_projection(&mut self, target: Id, id: Id) -> Result<(), SketchError> {
+        self.check_node(target)?;
         self.layer_mut(target)
             .ok_or(SketchError::NotFound(target))?
             .sketch

@@ -559,12 +559,13 @@ fn pick(
             && let Some(from) = a.start(order, to)
         {
             (*selection, *nodes) = a.base.clone();
+            let mut known: BTreeSet<ElementRef> = selection.iter().copied().collect();
             for row in &order[from.min(to)..=from.max(to)] {
                 match *row {
                     Item::Node(id) if row.fits(item) => {
                         nodes.insert(id);
                     }
-                    Item::Element { r, .. } if row.fits(item) && !selection.contains(&r) => {
+                    Item::Element { r, .. } if row.fits(item) && known.insert(r) => {
                         selection.push(r);
                     }
                     _ => {}
@@ -611,7 +612,8 @@ fn pick(
 /// The state that each row needs.
 struct Rows<'a> {
     active: Option<Id>,
-    selection: &'a [ElementRef],
+    /// The selected elements, as a set for a fast test of each row.
+    selection: BTreeSet<ElementRef>,
     /// The selected groups and layers.
     selected_nodes: &'a BTreeSet<Id>,
     menu_target: Option<Item>,
@@ -1017,7 +1019,7 @@ fn geometry_row(
             if rows.tool_active {
                 set_member(expanded, e.id, !p.expanded);
             } else if pick == Pick::Only {
-                let open = open_after_click(rows.selection == [elem_ref], p.expanded);
+                let open = open_after_click(rows.selection.iter().eq([&elem_ref]), p.expanded);
                 set_member(expanded, e.id, open);
             }
         }
@@ -1604,7 +1606,7 @@ pub fn show(
     });
     let rows = Rows {
         active,
-        selection,
+        selection: selection.iter().copied().collect(),
         selected_nodes,
         menu_target: layer_menu.as_ref().map(|menu| menu.target),
         reference: hover_layer

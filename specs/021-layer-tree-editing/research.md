@@ -37,6 +37,8 @@
 - **Current state**: Delete and Backspace remove a selected projection. The code already excludes text fields, menus and an active drag.
 - **Decision**: The same condition starts the new deletion. One selected projected element keeps its own window. Projected elements together with other items refuse Delete with "Use Remove Projection for projected geometry."
 
+- **After the independent review**: The key also waits during a drag of a row, while a name edit is active, and while the search or a window is open. The warning keeps the list of its items and does not read the selection again.
+
 ## R7. Width of the card
 
 - **Decision**: The edge handle is a separate egui area above the canvas, 12 points wide: 2 points inside the card and 10 points in the gap. The saved width stays the same if the window is too small, as for the interface size.

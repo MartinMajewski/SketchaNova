@@ -535,8 +535,9 @@ fn element(
     if let Some(state) = state {
         ui.label(RichText::new(state).color(T.text_dim));
         let button = ui
-            .button("Remove Projection")
-            .on_hover_text("Remove the projected geometry and its constraints (Delete)");
+            .add_enabled(!layer_locked, egui::Button::new("Remove Projection"))
+            .on_hover_text("Remove the projected geometry and its constraints (Delete)")
+            .on_disabled_hover_text("The layer is locked. Unlock it first.");
         crate::theme::decorate(ui, &button, false);
         if button.clicked() {
             ask = Ask::RemoveProjection;

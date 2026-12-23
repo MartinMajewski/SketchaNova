@@ -423,15 +423,19 @@ impl Sketch {
     /// As [`Sketch::delete_element`] for many elements. On an error, the sketch stays the same.
     pub fn delete_elements(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
         let mut candidates = BTreeSet::new();
-        for &id in ids {
-            let e = self.element(id).ok_or(SketchError::NotFound(id))?;
+        let mut missing = ids.clone();
+        for e in self.elements.iter().filter(|e| ids.contains(&e.id)) {
+            missing.remove(&e.id);
             if e.link.is_some() {
-                return Err(SketchError::ReadOnly(id));
+                return Err(SketchError::ReadOnly(e.id));
             }
             if e.is_profile() && e.locked {
                 return Err(SketchError::BadValue("The profile is locked."));
             }
             candidates.extend(e.shape.points());
+        }
+        if let Some(&id) = missing.first() {
+            return Err(SketchError::NotFound(id));
         }
         self.elements.retain(|e| !ids.contains(&e.id));
         self.drop_members(ids);

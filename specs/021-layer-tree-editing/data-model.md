@@ -32,4 +32,4 @@ Rules:
 |---|---|
 | Last layer | "A page must have one or more layers." |
 | Locked item, parent or content | "\"<name>\" is locked. Unlock it first." |
-| Projected element | "Use Remove Projection for projected geometry." |
+| Projected element | "Use Remove Projection for projected geometry." Remove Projection obeys the locks of its layer and its groups |
