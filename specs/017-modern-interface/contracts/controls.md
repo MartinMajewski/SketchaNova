@@ -1,5 +1,7 @@
 # Contract: controls
 
+For the layer tree, the [contract of specification 020](../../020-layer-tree-guides/contracts/layers-panel.md) replaces the conflicting rows.
+
 The colours are the roles in the [specification](../spec.md). All sizes are in points.
 
 | Control | Size | Rest | Pointer over it | Selected or active | Disabled |

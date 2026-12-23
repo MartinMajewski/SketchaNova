@@ -1,5 +1,7 @@
 # Interface contract for revision 01.4
 
+For the layer tree, the [contract of specification 020](../../020-layer-tree-guides/contracts/layers-panel.md) replaces the conflicting rows.
+
 ## Typography · FR-001 to FR-003, FR-008 and FR-009
 
 Register the two static faces once per context in `theme.rs`. Register the same faces in tests without system fonts.
