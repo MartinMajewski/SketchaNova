@@ -3928,6 +3928,59 @@ mod tests {
         assert_eq!(app.ribbon.notice, None);
     }
 
+    /// The user makes a projection in Flange 01 with clicks only, then deletes its source.
+    #[test]
+    fn a_projection_from_the_ribbon_can_lose_its_source_and_come_back() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let press = |app: &mut SketchApp, label: &str| {
+            let output = frame_events(app, &ctx, vec![]);
+            let mut texts = output.shapes.iter().filter_map(|entry| match &entry.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            });
+            // The button in the properties panel is the last text with this label.
+            let pos = texts.next_back().expect(label);
+            click_at(app, &ctx, pos);
+            app_frame(app, &ctx, None);
+        };
+        let page = |app: &SketchApp| app.tabs[0].project.pages[0].clone();
+        let (target, source) = (
+            layer_id(&app.tabs[0], 0, "Holes"),
+            layer_id(&app.tabs[0], 0, "Profile"),
+        );
+        press(&mut app, "Holes");
+        assert_eq!(app.tabs[0].active_layer(), Some(target));
+        // The category is closed at this window width.
+        press(&mut app, "Insert");
+        press(&mut app, "Project");
+        assert_eq!(app.blocked(), Some(ToolKind::Project));
+        press(&mut app, "Choose Sketch");
+        press(&mut app, "Profile");
+        press(&mut app, "Select All");
+        press(&mut app, "Project");
+        assert_eq!(app.blocked(), None);
+        let made = page(&app).layer(target).unwrap().sketch.projections.len();
+        assert!(made > 0);
+        assert_eq!(name_of_step(&app), Some("Project"));
+
+        let before = page(&app);
+        delete(&mut app, &BTreeSet::from([source]), &[]);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(page(&app).lost_projections().len(), made);
+        let notice = app.ribbon.notice.clone().unwrap();
+        assert!(notice.starts_with(&made.to_string()), "{notice}");
+        undo_key(&mut app, &ctx);
+        assert_eq!(page(&app), before);
+        undo_key(&mut app, &ctx);
+        assert!(!app.tabs[0].changed());
+    }
+
     /// Spec 022, Story 4, scenario 3.
     #[test]
     fn a_page_goes_away_without_a_question_and_comes_back() {
