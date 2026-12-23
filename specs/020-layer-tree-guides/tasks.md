@@ -22,10 +22,10 @@ All code tasks are sequential, because they change `crates/ui-egui/src/layers.rs
 
 ## Phase 3: Story 1 - Guide lines (P1)
 
-- [ ] T011 [US1] Divide `DEPTH_STEP` into the root inset and the level step of 12 points (FR-005).
-- [ ] T012 [US1] Add the vertical glow to `crates/ui-egui/src/theme.rs` and paint one line for each open parent (FR-001 to FR-004, FR-006).
-- [ ] T013 [US1] Test the number, position, colour and contrast of the lines for four levels.
-- [ ] T014 [US1] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T011 [US1] Divide `DEPTH_STEP` into the root inset and the level step of 12 points (FR-005).
+- [x] T012 [US1] Add the vertical glow to `crates/ui-egui/src/theme.rs` and paint one line for each open parent (FR-001 to FR-004, FR-006).
+- [x] T013 [US1] Test the number, position, colour and contrast of the lines for four levels.
+- [x] T014 [US1] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Phase 4: Completion
 

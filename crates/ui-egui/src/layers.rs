@@ -8,9 +8,11 @@ use sketchanova_doc::{ElementRef, Id, Layer, LayerNode};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THIN_BORDER: f32 = 1.0;
-const DEPTH_STEP: f32 = 4.0;
-/// The horizontal movement that changes the drop depth by one level (spec 020, FR-010).
-const DEPTH_X_STEP: f32 = 12.0;
+/// The indentation of a root row.
+const ROOT_INSET: f32 = 4.0;
+/// The indentation of each level, and the horizontal movement that changes the drop depth by one
+/// level (spec 020, FR-005 and FR-010).
+const DEPTH_STEP: f32 = 12.0;
 const GRAB_WIDTH: f32 = 22.0;
 const DRAG_START_DISTANCE: f32 = 6.0;
 const BOX_PAD_X: f32 = 6.0;
@@ -87,9 +89,19 @@ struct RowHit {
     bottom_exits: Vec<ExitSlot>,
 }
 
-/// The indentation of a row box: 4 points for the root and 4 points more for each depth (FR-013).
+/// The indentation of a row box.
 fn left_inset(depth: usize) -> f32 {
-    (depth + 1) as f32 * DEPTH_STEP
+    ROOT_INSET + depth as f32 * DEPTH_STEP
+}
+
+/// Paints the guide line of an open parent, from its row to the lower edge `bottom` of its last
+/// visible descendant. The line is in the middle of the indentation of the children (spec 020).
+fn guide_line(ui: &egui::Ui, row: egui::Rect, depth: usize, bottom: f32, colour: egui::Color32) {
+    let line = egui::Rect::from_x_y_ranges(
+        egui::Rangef::point(row.left() + left_inset(depth) + DEPTH_STEP / 2.0).expand(1.0),
+        egui::Rangef::new(row.bottom(), bottom),
+    );
+    ui.painter().extend(crate::theme::line_glow(line, colour));
 }
 
 /// The number of direct children of a parent. It is a part of the row body (spec 020, FR-011).
@@ -670,6 +682,7 @@ fn layer_ui(
                     // A drop goes beside the full profile, not between its elements.
                     rect = rect.union(child_box.rect);
                 }
+                guide_line(ui, elem_box.rect, depth + 1, rect.bottom(), T.modify_icon);
             }
             hits.push(RowHit {
                 rect,
@@ -684,6 +697,9 @@ fn layer_ui(
                     Vec::new()
                 },
             });
+        }
+        if let Some(last) = hits.last() {
+            guide_line(ui, layer_rect, depth, last.rect.bottom(), T.layer_icon);
         }
     }
 }
@@ -949,6 +965,9 @@ fn nodes_ui(
                         &combined_exits,
                         hits,
                     );
+                    if let Some(last) = hits.last() {
+                        guide_line(ui, group_rect, depth, last.rect.bottom(), T.group_icon);
+                    }
                 }
             }
         }
@@ -975,7 +994,7 @@ fn tree_target(
 /// The depth that a drag asks for. Each full step to the right or to the left changes it by one
 /// level, so a vertical drag keeps the depth (spec 020, FR-010).
 fn drop_depth(start: usize, moved: f32) -> usize {
-    start.saturating_add_signed((moved / DEPTH_X_STEP).trunc() as isize)
+    start.saturating_add_signed((moved / DEPTH_STEP).trunc() as isize)
 }
 
 fn pick_exit_target(
@@ -1260,7 +1279,7 @@ fn paint_preview_bar(
             depth, preview_y, ..
         } => (depth, preview_y),
     };
-    let left = (panel_left + (depth + 1) as f32 * DEPTH_STEP).min(panel_right - 8.0);
+    let left = (panel_left + left_inset(depth)).min(panel_right - 8.0);
     let bar = egui::Rect::from_min_max(
         egui::pos2(left, preview_y - PREVIEW_BAR_HALF),
         egui::pos2(panel_right, preview_y + PREVIEW_BAR_HALF),
@@ -1722,7 +1741,7 @@ mod tests {
                     _ => None,
                 })
                 .fold(f32::MAX, f32::min)
-                - DEPTH_STEP
+                - ROOT_INSET
         }
 
         fn grab_pos(&self, label: &str) -> egui::Pos2 {
@@ -2527,7 +2546,7 @@ mod tests {
             panel.control(second, "👁").x,
             panel.control("Outline", "👁").x
         );
-        assert_eq!(panel.row_inset(second), 8.0);
+        assert_eq!(panel.row_inset(second), 16.0);
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
 
         let previous_count = panel.tab.project.pages[0].layers().len();
@@ -2675,12 +2694,12 @@ mod tests {
 
         let rows = [
             ("Group D0", 4.0_f32),
-            ("Group D1", 8.0),
-            ("Group D2", 12.0),
-            ("Depth 3 Layer", 16.0),
-            ("Depth 4 Geom", 20.0),
+            ("Group D1", 16.0),
+            ("Group D2", 28.0),
+            ("Depth 3 Layer", 40.0),
+            ("Depth 4 Geom", 52.0),
             ("Root Layer", 4.0),
-            ("Root Geom", 8.0),
+            ("Root Geom", 16.0),
         ];
         let first_box = panel.row_box_rect("Group D0");
         assert!(first_box.width() > 340.0);
@@ -2925,7 +2944,7 @@ mod tests {
         );
         panel.drag_move(root_top);
         let bar = panel.preview_bar().unwrap();
-        assert!((bar.left() - (panel.panel_left() + DEPTH_STEP)).abs() < 0.01);
+        assert!((bar.left() - (panel.panel_left() + ROOT_INSET)).abs() < 0.01);
         panel.drag_end(root_top);
         assert_eq!(panel.row_inset("Inner"), 4.0);
         assert!(panel.pos("Inner").y < panel.pos("Group A").y);
@@ -2934,18 +2953,18 @@ mod tests {
         // Expand Inner to confirm its Leaf child moved with it.
         panel.toggle(panel.pos("Inner"));
         assert_eq!(panel.labels("Leaf").count(), 1);
-        assert_eq!(panel.row_inset("Leaf"), 8.0);
+        assert_eq!(panel.row_inset("Leaf"), 16.0);
 
         // Drag Inner into empty Group B (middle zone).
         let group_b_center = panel.row_box_rect("Group B").center();
         panel.drag_start(panel.grab_pos("Inner"));
         panel.drag_move(group_b_center);
         let bar = panel.preview_bar().unwrap();
-        let expected_left = panel.panel_left() + 2.0 * DEPTH_STEP;
+        let expected_left = panel.panel_left() + left_inset(1);
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.drag_end(group_b_center);
-        assert_eq!(panel.row_inset("Inner"), 8.0);
-        assert_eq!(panel.row_inset("Leaf"), 12.0);
+        assert_eq!(panel.row_inset("Inner"), 16.0);
+        assert_eq!(panel.row_inset("Leaf"), 28.0);
 
         // Descendant cycle refusal: dragging Group B over its descendant Inner shows no preview.
         let inner_mid = panel.row_box_rect("Inner").center();
@@ -2964,15 +2983,15 @@ mod tests {
         let grip = panel.grab_pos("Group A");
         panel.drag_start(grip);
         // A vertical drag keeps the root depth, also with a small horizontal movement.
-        panel.drag_move(egui::pos2(grip.x + DEPTH_X_STEP - 1.0, leaf_bottom));
+        panel.drag_move(egui::pos2(grip.x + DEPTH_STEP - 1.0, leaf_bottom));
         let root_bar = panel.preview_bar().unwrap();
-        assert!((root_bar.left() - (panel_left + DEPTH_STEP)).abs() < 0.01);
-        let deep = egui::pos2(grip.x + 2.0 * DEPTH_X_STEP + 1.0, leaf_bottom);
+        assert!((root_bar.left() - (panel_left + ROOT_INSET)).abs() < 0.01);
+        let deep = egui::pos2(grip.x + 2.0 * DEPTH_STEP + 1.0, leaf_bottom);
         panel.drag_move(deep);
         let deep_bar = panel.preview_bar().unwrap();
-        assert!((deep_bar.left() - (panel_left + 3.0 * DEPTH_STEP)).abs() < 0.01);
+        assert!((deep_bar.left() - (panel_left + left_inset(2))).abs() < 0.01);
         panel.drag_end(deep);
-        assert_eq!(panel.row_inset("Group A"), 12.0);
+        assert_eq!(panel.row_inset("Group A"), 28.0);
 
         // Active layer tool disables grab areas and refuses drag start.
         panel.blocked = Some(ToolKind::Project);
@@ -3056,7 +3075,7 @@ mod tests {
 
         // Open Closed Group and extract Source to the very top of the page root.
         panel.toggle(panel.pos("Closed Group"));
-        assert_eq!(panel.row_inset("Source"), 8.0);
+        assert_eq!(panel.row_inset("Source"), 16.0);
         let top_y = panel.row_box_rect("Closed Group").top() + 1.0;
         let drop_top = egui::pos2(panel.panel_left() + 6.0, top_y);
         panel.drag_start(panel.grab_pos("Source"));
@@ -3168,7 +3187,7 @@ mod tests {
         panel.drag_start(panel.grab_pos("Back"));
         panel.drag_move(top_of_front);
         let bar = panel.preview_bar().unwrap();
-        let expected_left = panel.panel_left() + 2.0 * DEPTH_STEP;
+        let expected_left = panel.panel_left() + left_inset(1);
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.press_escape();
         assert!(panel.tab.layer_drag.is_none());
@@ -3280,6 +3299,116 @@ mod tests {
         }
     }
 
+    /// The guide lines of a tree with four levels: a group, a layer, a profile and its elements
+    /// (spec 020, FR-001 to FR-005 and SC-001).
+    #[test]
+    fn each_open_parent_has_one_guide_line_in_its_class_colour() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        // Put the layers of the sample into one group.
+        let mut children = std::mem::take(&mut project.pages[0].layers);
+        let mut names = None;
+        for node in &mut children {
+            if let LayerNode::Layer(layer) = node
+                && names.is_none()
+            {
+                let layer_name = layer.name.clone();
+                names = layer
+                    .sketch
+                    .elements
+                    .iter_mut()
+                    .find(|e| e.is_profile())
+                    .map(|e| {
+                        e.name = "One profile".into();
+                        layer_name
+                    });
+            }
+        }
+        let layer = names.expect("The sample has a layer with a profile");
+        let top = group(&mut project.ids, "Top", children);
+        project.pages[0].layers.push(top);
+
+        let mut panel = Panel::new(project);
+        panel.press(panel.pos(&layer));
+        panel.press(panel.pos("One profile"));
+        panel.hover(AWAY);
+        let lines = |panel: &Panel, colour: egui::Color32| -> Vec<egui::Rect> {
+            let shapes = panel.output.shapes.iter();
+            shapes
+                .filter_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == colour && (r.rect.width() - 2.0).abs() < 0.01 =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let boxes: Vec<egui::Rect> = panel
+            .output
+            .shapes
+            .iter()
+            .filter_map(|entry| match &entry.shape {
+                egui::Shape::Rect(r) if BOX_FILLS.contains(&r.fill) => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let last = boxes.iter().map(|r| r.bottom()).fold(0.0, f32::max);
+
+        fn open_groups(nodes: &[LayerNode]) -> usize {
+            nodes
+                .iter()
+                .map(|node| match node {
+                    LayerNode::Group(g) if !g.children.is_empty() => 1 + open_groups(&g.children),
+                    _ => 0,
+                })
+                .sum()
+        }
+        let groups = lines(&panel, T.group_icon);
+        assert_eq!(
+            groups.len(),
+            open_groups(&panel.tab.project.pages[0].layers)
+        );
+        let top = groups
+            .iter()
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .unwrap();
+        assert_eq!(top.top(), panel.row_box_rect("Top").bottom());
+        assert_eq!(top.bottom(), last);
+        let layers = lines(&panel, T.layer_icon);
+        let profiles = lines(&panel, T.modify_icon);
+        assert_eq!((layers.len(), profiles.len()), (1, 1));
+        assert_eq!(layers[0].top(), panel.row_box_rect(&layer).bottom());
+        assert_eq!(
+            profiles[0].top(),
+            panel.row_box_rect("One profile").bottom()
+        );
+        assert_eq!(layers[0].center().x - top.center().x, DEPTH_STEP);
+        assert_eq!(profiles[0].center().x - layers[0].center().x, DEPTH_STEP);
+        assert!(top.bottom() >= layers[0].bottom() && layers[0].bottom() >= profiles[0].bottom());
+        // The line and its glow of 4 points touch no row and no other line.
+        for line in groups.iter().chain(&layers).chain(&profiles) {
+            let glow = line.expand2(egui::vec2(4.0, 0.0));
+            assert!(glow.width() < DEPTH_STEP);
+            for row in &boxes {
+                let gap = row.left() >= glow.right()
+                    || row.bottom() <= glow.top()
+                    || row.top() >= glow.bottom();
+                assert!(gap, "{glow} touches {row}");
+            }
+        }
+
+        // A closed parent has no line, and it hides the lines of its children.
+        panel.press(panel.pos("One profile"));
+        panel.hover(AWAY);
+        assert_eq!(lines(&panel, T.modify_icon).len(), 0);
+        assert_eq!(lines(&panel, T.layer_icon).len(), 1);
+        panel.toggle(panel.pos("Top"));
+        panel.hover(AWAY);
+        assert_eq!(lines(&panel, T.group_icon).len(), 0);
+        assert_eq!(lines(&panel, T.layer_icon).len(), 0);
+    }
+
     #[test]
     fn each_full_step_changes_the_drop_depth_by_one_level() {
         for (start, moved, depth) in [
@@ -3304,7 +3433,7 @@ mod tests {
             .into();
         let node = group(&mut project.ids, "Holder", children);
         project.pages[0].layers.push(node);
-        for (left, inset) in [(0.0, 8.0), (DEPTH_X_STEP + 1.0, 4.0)] {
+        for (left, inset) in [(0.0, 16.0), (DEPTH_STEP + 1.0, 4.0)] {
             let mut panel = Panel::new(project.clone());
             let grip = panel.grab_pos("High");
             let end = egui::pos2(grip.x - left, panel.row_box_rect("Low").bottom() - 1.0);
@@ -3503,7 +3632,7 @@ mod tests {
         for label in ["Layer 1", "Root Group"] {
             assert_eq!(panel.row_inset(label), 4.0, "{label}");
         }
-        assert_eq!(panel.row_inset("Inner Layer"), 8.0);
+        assert_eq!(panel.row_inset("Inner Layer"), 16.0);
     }
 
     #[test]
@@ -3517,7 +3646,7 @@ mod tests {
         let mut panel = Panel::new(project);
         panel.width = 240.0;
         panel.refresh();
-        assert_eq!(panel.row_inset("Deep Layer"), 36.0);
+        assert_eq!(panel.row_inset("Deep Layer"), 100.0);
         let rect = panel.row_box_rect("Deep Layer");
         for glyph in ["👁", "·"] {
             let at = panel.control("Deep Layer", glyph);
@@ -3543,7 +3672,7 @@ mod tests {
         let middle = panel.row_box_rect("Target").center();
         panel.drag_move(middle);
         let bar = panel.preview_bar().unwrap();
-        assert!((bar.left() - (panel_left + 8.0)).abs() < 0.01);
+        assert!((bar.left() - (panel_left + left_inset(1))).abs() < 0.01);
         panel.press_escape();
     }
 
