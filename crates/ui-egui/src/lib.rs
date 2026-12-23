@@ -541,8 +541,8 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
         .filter(|e| e.shape.ends().is_some());
     let ends = ends.count();
     let count = selected.elements.len();
-    let geometry = selected.geometry;
-    let locked = |e: &&sketchanova_doc::Element| geometry.is_some_and(|s| s.is_locked(e));
+    let index = selected.index.as_ref();
+    let locked = |e: &&sketchanova_doc::Element| index.is_some_and(|s| s.is_locked(e));
     let all = || selected.elements.iter().chain(&selected.profiles);
     let common = if all().any(|e| e.link.is_some()) {
         Some("Projected geometry cannot change. Change its source.")
@@ -554,26 +554,26 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
     let one_profile = selected.profiles.len() == 1;
     let target = selected.profile_of_all();
     let shared = selected.profiles.is_empty()
-        && geometry.is_some_and(|s| {
+        && index.is_some_and(|s| {
             let mut elements = selected.elements.iter();
             elements.any(|e| s.profiles_of(e.id).count() > 1)
         });
-    let in_a_profile = geometry.is_some_and(|s| {
+    let in_a_profile = index.is_some_and(|s| {
         let mut elements = selected.elements.iter();
         elements.any(|e| s.profiles_of(e.id).next().is_some())
     });
     let can_add = one_profile
         && count > 0
-        && selected.profiles.iter().all(|p| {
-            let mut elements = selected.elements.iter();
-            elements.all(|e| !p.members().contains(&e.id))
-        });
+        && !selected
+            .elements
+            .iter()
+            .any(|e| selected.is_in(e, selected.profiles[0].id));
     let only_elements = selected.profiles.is_empty();
     // A point has no line, so it cannot be a part of an outline.
     let mut points = selected.elements.iter();
     let points = points.any(|e| e.shape.kind() == "Point");
     let can_create = only_elements && count > 0 && !points;
-    let separate = geometry.is_some_and(|s| s.can_separate(&selected.ids()));
+    let separate = index.is_some_and(|s| s.can_separate(&selected.ids()));
     let mut out = Actions::default();
     // The label, if the selection permits it, if the context menu shows it, and the reason.
     for (label, permitted, shown, why) in [
@@ -633,7 +633,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
 #[derive(Default)]
 struct Selected<'a> {
     sketch: Option<Id>,
-    geometry: Option<&'a sketchanova_doc::Geometry>,
+    index: Option<sketchanova_doc::Index<'a>>,
     elements: Vec<&'a sketchanova_doc::Element>,
     profiles: Vec<&'a sketchanova_doc::Element>,
 }
@@ -643,15 +643,20 @@ impl<'a> Selected<'a> {
         let Some((sketch, ids)) = selected_elements(selection) else {
             return Self::default();
         };
-        let geometry = page.sketch(sketch).map(|l| &l.geometry);
-        let all = ids.iter().filter_map(|&id| geometry?.element(id));
+        let index = page.sketch(sketch).map(|l| l.geometry.index());
+        let all = ids.iter().filter_map(|&id| index.as_ref()?.element(id));
         let (profiles, elements) = all.partition(|e| e.is_profile());
         Self {
             sketch: Some(sketch),
-            geometry,
+            index,
             elements,
             profiles,
         }
+    }
+
+    fn is_in(&self, e: &sketchanova_doc::Element, profile: Id) -> bool {
+        let index = self.index.as_ref();
+        index.is_some_and(|s| s.profiles_of(e.id).any(|p| p.id == profile))
     }
 
     fn ids(&self) -> Vec<Id> {
@@ -665,16 +670,16 @@ impl<'a> Selected<'a> {
         let profile = match self.profiles[..] {
             [p] => p,
             [] => {
-                let geometry = self.geometry?;
+                let index = self.index.as_ref()?;
                 let mut elements = self.elements.iter();
-                let one = elements.all(|e| geometry.profiles_of(e.id).count() == 1);
-                geometry.profiles_of(first.id).next().filter(|_| one)?
+                let one = elements.all(|e| index.profiles_of(e.id).count() == 1);
+                index.profiles_of(first.id).next().filter(|_| one)?
             }
             _ => return None,
         };
         let mut elements = self.elements.iter();
         elements
-            .all(|e| profile.members().contains(&e.id))
+            .all(|e| self.is_in(e, profile.id))
             .then_some(profile.id)
     }
 }
@@ -2955,9 +2960,7 @@ mod tests {
                 "{count} selected, drag step: median {:.1} ms, largest {:.1} ms",
                 times[30], times[59]
             );
-            // shortcut: a selection of all elements takes about 22 ms, add an index of the points
-            // when a user selects more than 1 000 elements.
-            assert!(count > 1 || times[30] < 16.0);
+            assert!(times[30] < 16.0);
         }
     }
 
@@ -4999,6 +5002,62 @@ mod tests {
         });
         time("without", &mut || drop(page.without(&none, &all).unwrap()));
         time("actions", &mut || drop(actions(page, &all)));
+
+        // One profile with all edges of a large outline.
+        let mut project = Project::new("Time");
+        let Project { pages, ids, .. } = &mut project;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        let points: Vec<Id> = (0..10_000)
+            .map(|i| {
+                let t = f64::from(i) / 10_000.0 * std::f64::consts::TAU;
+                let at = Point::new(100.0 + 90.0 * t.cos(), 100.0 + 90.0 * t.sin());
+                geometry.add_point(ids, at).unwrap()
+            })
+            .collect();
+        let edges: Vec<Id> = (0..points.len())
+            .map(|i| {
+                let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                let shape = sketchanova_sketch::Shape::Line { a, b };
+                geometry.add_element(ids, "Edge", shape).unwrap()
+            })
+            .collect();
+        let element = pages[0].create_profile(ids, sketch, &edges).unwrap();
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selection = vec![ElementRef { sketch, element }];
+        app_frame(&mut app, &ctx, None);
+        time("frame, profile with 10 000 edges", &mut || {
+            app_frame(&mut app, &ctx, None)
+        });
+    }
+
+    /// Defect large-selection. One frame took more than 5 s in a release build. The limit is wide,
+    /// so that a debug build on a busy computer passes.
+    #[test]
+    fn a_large_selection_does_not_stop_the_window() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Large");
+        let Project { pages, ids, .. } = &mut project;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        for i in 0..10_000 {
+            let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
+            geometry
+                .add_line(ids, Point::new(x, y), Point::new(x + 1.0, y + 1.0))
+                .unwrap();
+        }
+        let elements = geometry.elements.iter().map(|e| e.id);
+        let all = elements.map(|element| ElementRef { sketch, element });
+        let all: Vec<ElementRef> = all.collect();
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selection = all;
+        app.tabs[0].expanded_sketches.insert(sketch);
+        app_frame(&mut app, &ctx, None);
+        let start = std::time::Instant::now();
+        app_frame(&mut app, &ctx, None);
+        let time = start.elapsed();
+        assert!(time.as_secs_f64() < 3.0, "one frame: {time:?}");
     }
 
     #[test]

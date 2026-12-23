@@ -245,13 +245,21 @@ impl Geometry {
         Ok(())
     }
 
+    /// These elements, found in one pass. A search for each one is slow in a large profile.
+    fn found(&self, members: &[Id]) -> BTreeMap<Id, &Element> {
+        let ids: BTreeSet<Id> = members.iter().copied().collect();
+        let all = self.elements.iter().filter(|e| ids.contains(&e.id));
+        all.map(|e| (e.id, e)).collect()
+    }
+
     /// The chains of these elements. The result has no meaning if `check_members` refuses them.
     pub fn loops(&self, members: &[Id]) -> Loops {
         let mut at: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         let mut ends: BTreeMap<Id, [Id; 2]> = BTreeMap::new();
         let mut out = Loops::default();
+        let found = self.found(members);
         for &id in members {
-            let Some(e) = self.element(id) else { continue };
+            let Some(e) = found.get(&id) else { continue };
             match e.shape.ends() {
                 Some(pair) => {
                     ends.insert(id, pair);
@@ -298,7 +306,7 @@ impl Geometry {
             }
             let outline: Vec<Entity> = chain
                 .iter()
-                .filter_map(|e| self.resolve(self.element(e.element)?))
+                .filter_map(|e| self.resolve(found.get(&e.element)?))
                 .collect();
             let closed = tip == start && has_area(&outline);
             if closed {
@@ -311,7 +319,7 @@ impl Geometry {
             let size = |chain: &Vec<Edge>| {
                 let bounds = chain
                     .iter()
-                    .filter_map(|e| self.resolve(self.element(e.element)?)?.bounds())
+                    .filter_map(|e| self.resolve(found.get(&e.element)?)?.bounds())
                     .reduce(sketchanova_geom::Rect::union);
                 bounds.map_or(0.0, |b| (b.max.x - b.min.x) * (b.max.y - b.min.y))
             };
@@ -323,9 +331,11 @@ impl Geometry {
     /// The outline of a loop as points, `segments` per full turn. The last point does not repeat
     /// the first one.
     fn ring(&self, chain: &[Edge], segments: u32) -> Vec<Point> {
+        let ids: Vec<Id> = chain.iter().map(|e| e.element).collect();
+        let found = self.found(&ids);
         let mut out = Vec::new();
         for edge in chain {
-            let Some(entity) = self.element(edge.element).and_then(|e| self.resolve(e)) else {
+            let Some(entity) = found.get(&edge.element).and_then(|e| self.resolve(e)) else {
                 continue;
             };
             let mut points = match entity {

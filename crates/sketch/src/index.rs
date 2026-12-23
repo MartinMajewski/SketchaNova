@@ -1,0 +1,242 @@
+//! A temporary index of one sketch, for the questions that a large selection asks for each
+//! element (`docs/defects/large-selection.md`).
+use crate::connect::LOCKED;
+use crate::{ControlKey, Element, Geometry, Id, Shape, SketchError};
+use std::collections::BTreeSet;
+
+/// Finds the elements, the users of a point and the profiles of an element without a search in
+/// the complete lists. It borrows the sketch, so it can never be out of date.
+pub struct Index<'a> {
+    pub(crate) geometry: &'a Geometry,
+    /// Each list has the sequence of its ids, and then the drawing order.
+    elements: Vec<(Id, &'a Element)>,
+    users: Vec<(Id, &'a Element)>,
+    profiles: Vec<(Id, &'a Element)>,
+    /// The elements of the locked profiles.
+    locked_members: BTreeSet<Id>,
+    /// The points that a locked element uses.
+    locked_points: BTreeSet<Id>,
+    /// No point is locked or projected, so no drag can touch one.
+    all_free: bool,
+}
+
+/// The entries of `list` with this id.
+fn find<'l, 'a>(list: &'l [(Id, &'a Element)], id: Id) -> impl Iterator<Item = &'a Element> + 'l {
+    let start = list.partition_point(|x| x.0 < id);
+    let rest = list.iter().skip(start);
+    rest.take_while(move |x| x.0 == id).map(|x| x.1)
+}
+
+impl Geometry {
+    pub fn index(&self) -> Index<'_> {
+        let mut elements = Vec::with_capacity(self.elements.len());
+        let mut users = Vec::with_capacity(2 * self.elements.len());
+        let mut profiles = Vec::new();
+        let mut locked_members = BTreeSet::new();
+        for e in &self.elements {
+            elements.push((e.id, e));
+            users.extend(e.shape.points().into_iter().map(|p| (p, e)));
+            profiles.extend(e.members().iter().map(|&m| (m, e)));
+            if e.locked {
+                locked_members.extend(e.members());
+            }
+        }
+        for list in [&mut elements, &mut users, &mut profiles] {
+            list.sort_by_key(|x| x.0);
+        }
+        let mut index = Index {
+            geometry: self,
+            elements,
+            users,
+            profiles,
+            locked_members,
+            locked_points: BTreeSet::new(),
+            all_free: false,
+        };
+        let locked = self.elements.iter().filter(|e| index.is_locked(e));
+        index.locked_points = locked.flat_map(|e| e.shape.points()).collect();
+        index.all_free =
+            index.locked_points.is_empty() && self.points.iter().all(|p| p.link.is_none());
+        index
+    }
+}
+
+impl<'a> Index<'a> {
+    pub fn element(&self, id: Id) -> Option<&'a Element> {
+        find(&self.elements, id).next()
+    }
+
+    /// As [`Geometry::profiles_of`].
+    pub fn profiles_of(&self, element: Id) -> impl Iterator<Item = &'a Element> {
+        find(&self.profiles, element)
+    }
+
+    /// The elements that use the point `p`, back to front.
+    pub(crate) fn users(&self, p: Id) -> impl Iterator<Item = &'a Element> {
+        find(&self.users, p)
+    }
+
+    /// As [`Geometry::is_locked`].
+    pub fn is_locked(&self, e: &Element) -> bool {
+        e.locked || self.locked_members.contains(&e.id)
+    }
+
+    /// True if [`Geometry::separate`] has an effect on `ids`.
+    pub fn can_separate(&self, ids: &[Id]) -> bool {
+        ids.iter()
+            .filter_map(|&id| self.element(id)?.shape.ends())
+            .flatten()
+            .any(|p| self.users(p).nth(1).is_some())
+    }
+
+    /// True if [`Geometry::drag_control`] passes all refusals that need no new position.
+    pub fn can_drag(&self, element: Id, key: ControlKey) -> bool {
+        self.element(element)
+            .is_some_and(|e| self.geometry.can_drag(self, e, key))
+    }
+
+    /// All points that a move of the points `listed` changes: both ends of an arc whose centre
+    /// moves, and the centre of an arc with a moved end.
+    pub(crate) fn touched(&self, listed: &[Id]) -> BTreeSet<Id> {
+        let arcs = |p: Id| {
+            self.users(p).filter_map(|e| match e.shape {
+                Shape::Arc { center, start, end } => Some((center, [start, end])),
+                _ => None,
+            })
+        };
+        let mut out: BTreeSet<Id> = listed.iter().copied().collect();
+        for &p in listed {
+            for (center, ends) in arcs(p) {
+                if center == p && !ends.iter().any(|p| listed.contains(p)) {
+                    out.extend(ends);
+                }
+            }
+        }
+        for p in out.clone() {
+            for (center, ends) in arcs(p) {
+                if ends.contains(&p) {
+                    out.insert(center);
+                }
+            }
+        }
+        out
+    }
+
+    /// Refuses the move of the points `listed` of one element, as [`Index::check_free`] of
+    /// [`Index::touched`].
+    /// shortcut: with a locked or projected point in the sketch, all arcs on one shared centre look
+    /// at each other. Keep them together when a sketch has more than 1 000 arcs on one centre.
+    pub(crate) fn check_move(&self, listed: &[Id]) -> Result<(), SketchError> {
+        if self.all_free {
+            return Ok(());
+        }
+        self.check_free(&self.touched(listed))
+    }
+
+    /// Refuses a change of projected points and of points that a locked element uses.
+    pub(crate) fn check_free(&self, points: &BTreeSet<Id>) -> Result<(), SketchError> {
+        for &id in points {
+            let p = self.geometry.point(id).ok_or(SketchError::NotFound(id))?;
+            if p.link.is_some() {
+                return Err(SketchError::ReadOnly(id));
+            }
+        }
+        if points.iter().any(|p| self.locked_points.contains(p)) {
+            return Err(LOCKED);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Ids;
+    use sketchanova_geom::Point;
+
+    /// The rule of `touched` and `check_free` with a search in all elements.
+    fn free(s: &Geometry, listed: &[Id]) -> bool {
+        let arcs = || {
+            s.elements.iter().filter_map(|e| match e.shape {
+                Shape::Arc { center, start, end } => Some((center, [start, end])),
+                _ => None,
+            })
+        };
+        let mut out: BTreeSet<Id> = listed.iter().copied().collect();
+        for (center, ends) in arcs() {
+            if listed.contains(&center) && !ends.iter().any(|p| listed.contains(p)) {
+                out.extend(ends);
+            }
+        }
+        let moved = out.clone();
+        for (center, ends) in arcs() {
+            if ends.iter().any(|p| moved.contains(p)) {
+                out.insert(center);
+            }
+        }
+        !s.elements
+            .iter()
+            .any(|e| s.is_locked(e) && e.shape.points().iter().any(|p| out.contains(p)))
+    }
+
+    /// Two arcs on one centre, lines at their ends, and a profile of a triangle on one line.
+    fn sample() -> Geometry {
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
+        let at = [
+            (0.0, 0.0),
+            (5.0, 0.0),
+            (0.0, 5.0),
+            (8.0, 0.0),
+            (0.0, 8.0),
+            (9.0, 9.0),
+            (20.0, 0.0),
+        ];
+        let p = at.map(|(x, y)| s.add_point(&mut ids, Point::new(x, y)).unwrap());
+        let arc = |start, end| Shape::Arc {
+            center: p[0],
+            start,
+            end,
+        };
+        let line = |a, b| Shape::Line { a, b };
+        let shapes = [
+            arc(p[1], p[2]),
+            arc(p[3], p[4]),
+            line(p[1], p[5]),
+            line(p[5], p[6]),
+            line(p[6], p[1]),
+            line(p[4], p[5]),
+        ];
+        let e = shapes.map(|shape| s.add_element(&mut ids, "E", shape).unwrap());
+        s.create_profile(&mut ids, &e[2..5]).unwrap();
+        s
+    }
+
+    #[test]
+    fn the_index_gives_the_same_answers_as_a_search() {
+        let base = sample();
+        // One element or profile is locked in each round, and in the first round none.
+        for locked in std::iter::once(None).chain(base.elements.iter().map(|e| Some(e.id))) {
+            let mut s = base.clone();
+            if let Some(e) = locked.and_then(|id| s.element_mut(id)) {
+                e.locked = true;
+            }
+            let index = s.index();
+            for e in &s.elements {
+                assert_eq!(index.element(e.id), Some(e));
+                assert_eq!(index.is_locked(e), s.is_locked(e));
+                assert!(index.profiles_of(e.id).eq(s.profiles_of(e.id)));
+            }
+            for a in &s.points {
+                let uses = |e: &&Element| e.shape.points().contains(&a.id);
+                assert!(index.users(a.id).eq(s.elements.iter().filter(uses)));
+                for b in &s.points {
+                    let listed = [a.id, b.id];
+                    let same = free(&s, &listed);
+                    assert_eq!(index.check_move(&listed).is_ok(), same, "{locked:?}");
+                    assert_eq!(index.check_free(&index.touched(&listed)).is_ok(), same);
+                }
+            }
+            assert_eq!(index.element(Id(9999)), None);
+        }
+    }
+}

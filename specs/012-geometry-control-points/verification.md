@@ -93,7 +93,7 @@ Known limits, not fixed:
 
 - L2: `drag_step` uses the camera of the last frame. A pan or zoom during a drag shows one frame late. The code has a `shortcut:` comment.
 - L3: a drag of a polygon corner or an arc vertex back to the start can differ in the last bit, so the tab can show a change. The code has a `shortcut:` comment.
-- L4: the canvas calls `collect` two times for each frame, and `Page::control_editable` scans for each control point. Select all of 1 000 elements can be slow. SC-004 has no test.
+- L4: the canvas calls `collect` two times for each frame, and `Page::control_editable` scans for each control point. Select all of 1 000 elements can be slow. SC-004 has no test. Corrected on 2026-12-23: `docs/defects/large-selection.md`.
 - L5: test gaps: FR-007 (draw order), FR-009 (hollow look drawn), FR-011 for a card and a modal window, FR-015 curve priority at a line vertex, FR-017 dimension label during a drag, SC-004 (1 000 elements).
 
 ## Lock symbol amendment (T021 to T025)

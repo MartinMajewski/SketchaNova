@@ -11,8 +11,8 @@ pub use validate::MAX_GROUP_DEPTH;
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
-    ControlKey, ControlPoint, Drawn, Element, Geometry, Id, Ids, Rgba, SAME_MM, Shape, SketchError,
-    Style,
+    ControlKey, ControlPoint, Drawn, Element, Geometry, Id, Ids, Index, Rgba, SAME_MM, Shape,
+    SketchError, Style,
 };
 use std::collections::BTreeSet;
 
@@ -70,6 +70,14 @@ pub struct SketchView<'a> {
     pub sketch: &'a Sketch,
     pub visible: bool,
     pub locked: bool,
+}
+
+impl SketchView<'_> {
+    /// True if the user can drag the control point `key` of `element`: the sketch is visible and
+    /// not locked, and the sketch accepts the drag. `index` is the index of this sketch.
+    pub fn control_editable(&self, index: &Index, element: Id, key: ControlKey) -> bool {
+        self.visible && !self.locked && index.can_drag(element, key)
+    }
 }
 
 fn collect<'a>(nodes: &'a [TreeNode], visible: bool, locked: bool, out: &mut Vec<SketchView<'a>>) {
@@ -433,15 +441,6 @@ impl Page {
         remove_sketch(&mut self.layers, id);
         self.refresh_projections();
         Ok(())
-    }
-
-    /// True if the user can drag the control point `key` of `r`: the sketch is visible and not
-    /// locked, and the sketch accepts the drag (`Geometry::can_drag`).
-    pub fn control_editable(&self, r: ElementRef, key: ControlKey) -> bool {
-        self.sketches()
-            .iter()
-            .find(|v| v.sketch.id == r.sketch)
-            .is_some_and(|v| v.visible && !v.locked && v.sketch.geometry.can_drag(r.element, key))
     }
 
     /// Drags the control point `key` of `r` to `to`. A locked sketch or group refuses it. On an
@@ -1671,6 +1670,12 @@ mod tests {
         (r, v.sketch.geometry.control_points(e.id)[0].key)
     }
 
+    fn editable(page: &Page, r: ElementRef, key: ControlKey) -> bool {
+        let views = page.sketches();
+        let view = views.iter().find(|v| v.sketch.id == r.sketch);
+        view.is_some_and(|v| v.control_editable(&v.sketch.geometry.index(), r.element, key))
+    }
+
     #[test]
     fn page_drag_control_refuses_locked_sketch_and_group() {
         let project = Project::sample("Test");
@@ -1678,10 +1683,10 @@ mod tests {
         let to = Point::new(1.0, 1.0);
 
         let mut page = project.pages[0].clone();
-        assert!(page.control_editable(r, key));
+        assert!(editable(&page, r, key));
         page.sketch_mut(r.sketch).unwrap().locked = true;
         let before = page.clone();
-        assert!(!page.control_editable(r, key));
+        assert!(!editable(&page, r, key));
         assert_eq!(
             page.drag_control(r, key, to),
             Err(SketchError::LockedSketch)
@@ -1699,7 +1704,7 @@ mod tests {
             children: nodes,
         })];
         let before = page.clone();
-        assert!(!page.control_editable(r, key));
+        assert!(!editable(&page, r, key));
         assert_eq!(
             page.drag_control(r, key, to),
             Err(SketchError::LockedSketch)
@@ -1710,7 +1715,7 @@ mod tests {
             sketch: Id(9001),
             element: r.element,
         };
-        assert!(!page.control_editable(unknown, key));
+        assert!(!editable(&page, unknown, key));
         assert_eq!(
             page.drag_control(unknown, key, to),
             Err(SketchError::NotFound(Id(9001)))

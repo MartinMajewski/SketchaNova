@@ -731,15 +731,21 @@ pub fn show(
         dimension_label(&painter, &cam, &entity, tab.project.unit);
     }
     // The open ends of a selected profile: a ring with a gap (spec 019, contract commands.md).
-    let sketches = page.sketches();
-    let shown = |r: &&ElementRef| {
-        sketches
-            .iter()
-            .any(|v| v.sketch.id == r.sketch && v.visible)
-    };
-    let marked = tab.selection.iter().filter(shown);
-    for (sketch, e) in marked.filter_map(|&r| page.element(r)) {
-        if !e.visible {
+    let chosen: BTreeSet<ElementRef> = tab.selection.iter().copied().collect();
+    let sketches = page.sketches().into_iter().filter(|v| v.visible);
+    let marked = sketches.flat_map(|v| {
+        let sketch = v.sketch;
+        let profiles = sketch.geometry.elements.iter();
+        profiles
+            .filter(|e| e.visible && e.is_profile())
+            .map(move |e| (sketch, e))
+    });
+    for (sketch, e) in marked {
+        let r = ElementRef {
+            sketch: sketch.id,
+            element: e.id,
+        };
+        if !chosen.contains(&r) {
             continue;
         }
         for p in sketch.geometry.open_ends(e) {

@@ -373,11 +373,9 @@ fn appearance(
     geometry: &mut sketchanova_doc::Geometry,
     profile: &sketchanova_doc::Element,
 ) {
-    let members: Vec<_> = profile
-        .members()
-        .iter()
-        .filter_map(|&id| geometry.element(id))
-        .collect();
+    let index = geometry.index();
+    let members = profile.members().iter();
+    let members: Vec<_> = members.filter_map(|&id| index.element(id)).collect();
     let Some(first) = members.first().map(|e| e.style.clone()) else {
         return;
     };
@@ -391,7 +389,7 @@ fn appearance(
     let mut styles = members.iter().map(|e| &e.style);
     let width = styles.clone().any(|s| s.stroke_mm != first.stroke_mm);
     let construction = styles.any(|s| s.construction != first.construction);
-    let locked = members.iter().any(|e| geometry.is_locked(e));
+    let locked = members.iter().any(|e| index.is_locked(e));
     let mut new = first;
     let mut changed = [false; 3];
     let mut fill = match profile.shape {
