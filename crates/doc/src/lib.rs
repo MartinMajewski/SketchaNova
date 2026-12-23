@@ -1,5 +1,6 @@
 //! L2: the document. A project holds pages. A page holds a layer tree. Each layer holds one
 //! sketch (`specs/004-datamodel-and-file-operations/data-model.md`, L2).
+mod delete;
 mod projection;
 mod sample;
 mod showcase;

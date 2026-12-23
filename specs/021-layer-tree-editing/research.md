@@ -22,7 +22,7 @@
 
 ## R4. Numbers in the warning
 
-- **Decision**: The warning compares the page and the copy: the difference of the element numbers, and the projections that are lost only in the copy. Profiles are not in the number of elements.
+- **Decision**: The warning compares the page and the copy: the difference of the element numbers, and the ids of the projections that are lost only in the copy. Profiles are not in the number of elements.
 - **Reason**: The numbers come from the real result. A separate calculation could be different from it.
 
 ## R5. Name edit

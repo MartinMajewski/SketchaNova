@@ -586,7 +586,7 @@ struct Rows<'a> {
     selection: &'a [ElementRef],
     /// The selected groups and layers.
     selected_nodes: &'a BTreeSet<Id>,
-    menu_target: Option<Id>,
+    menu_target: Option<Item>,
     /// The layer with the reference highlight: the reference layer under the pointer, or the
     /// source of a selected projected element. It is visible and on this page.
     reference: Option<Id>,
@@ -613,27 +613,39 @@ struct Clicks {
     activate: Option<Id>,
     /// All visible rows from the top to the bottom.
     order: Vec<Item>,
-    menu_row: Option<(Id, egui::Response)>,
+    menu_row: Option<(Item, egui::Response)>,
     /// The layer chosen for the layer tool.
     choose: Option<Id>,
     /// The item and its depth.
     drag_start: Option<(DragItem, usize)>,
 }
 
+impl Clicks {
+    /// Keeps the row for the context menu: a new right-click, or the row of the open menu.
+    fn menu(&mut self, rows: &Rows, item: Item, row: &BoxOutcome) {
+        let other = self.menu_row.as_ref();
+        if row.secondary_clicked()
+            || (rows.menu_target == Some(item)
+                && !other.is_some_and(|(_, row)| row.secondary_clicked()))
+        {
+            self.menu_row = Some((item, row.body.clone()));
+        }
+    }
+}
+
+/// The open context menu. It closes if the page, the selection or the lock changes.
 pub(super) struct LayerMenu {
     page: Id,
-    target: Id,
-    selected: Vec<Id>,
+    target: Item,
+    selected: Selected,
     lock: Option<&'static str>,
 }
 
-impl LayerMenu {
-    fn allows(&self, page: &sketchanova_doc::Page, selected: &BTreeSet<Id>) -> bool {
-        self.page == page.id
-            && selected.contains(&self.target)
-            && selected.iter().copied().eq(self.selected.iter().copied())
-            && page.can_group_layers(&self.selected)
-    }
+/// A command of the context menu.
+#[derive(Clone, Copy, PartialEq)]
+enum MenuCommand {
+    Group,
+    Delete,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -738,15 +750,7 @@ fn layer_ui(
         },
     );
     layer_box.body.clone().on_hover_text(tip);
-    if layer_box.secondary_clicked()
-        || (rows.menu_target == Some(layer.id)
-            && !clicks
-                .menu_row
-                .as_ref()
-                .is_some_and(|(_, row)| row.secondary_clicked()))
-    {
-        clicks.menu_row = Some((layer.id, layer_box.body.clone()));
-    }
+    clicks.menu(rows, Item::Node(layer.id), &layer_box);
     clicks.order.push(Item::Node(layer.id));
     if layer_box.clicked() {
         match (&rows.choose, refused, rows.tool_active) {
@@ -964,6 +968,7 @@ fn geometry_row(
         profile: row.parent,
     };
     clicks.order.push(item);
+    clicks.menu(rows, item, &elem_box);
     if elem_box.clicked() {
         let pick = Pick::from(ui.input(|input| input.modifiers));
         if !rows.tool_active {
@@ -1086,6 +1091,7 @@ fn nodes_ui(
                     });
                 }
                 clicks.order.push(Item::Node(g.id));
+                clicks.menu(rows, Item::Node(g.id), &group_box);
                 if group_box.clicked() {
                     // A tool keeps the selection. The click then only opens or closes the group,
                     // so that the user can reach a source layer in it (spec 020, FR-017).
@@ -1460,13 +1466,13 @@ fn paint_preview_bar(
 }
 
 /// `tool` is the layer tool of this tab, if it is active. `blocked` is the kind of the active
-/// layer tool (FR-035, FR-062, FR-070).
+/// layer tool (FR-035, FR-062, FR-070). The result is true if the user selects Delete.
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
     tool: Option<&mut LayerTool>,
     blocked: Option<ToolKind>,
-) {
+) -> bool {
     let active = tab.active_layer();
     let Tab {
         project,
@@ -1484,7 +1490,7 @@ pub fn show(
     } = tab;
     let Some(page) = project.pages.get_mut(*page) else {
         *layer_drag = None;
-        return;
+        return false;
     };
     // A selection has only nodes or only elements (spec 021, FR-004). The canvas and the commands
     // can select elements. A command can remove a node.
@@ -1694,37 +1700,70 @@ pub fn show(
     let Some((target, response)) = clicks.menu_row else {
         *layer_menu = None;
         egui::Popup::close_id(ui.ctx(), popup_id);
-        return;
+        return false;
     };
     if response.secondary_clicked() {
-        if !selected_nodes.contains(&target) {
-            let item = Item::Node(target);
-            pick(item, Pick::Only, &[], selection, selected_nodes, anchor);
+        let selected = match target {
+            Item::Node(id) => selected_nodes.contains(&id),
+            Item::Element { r, .. } => selection.contains(&r),
+        };
+        // A tool keeps the selection. The menu then shows why its commands are disabled.
+        if !selected && blocked.is_none() {
+            pick(
+                target,
+                Pick::Only,
+                &clicks.order,
+                selection,
+                selected_nodes,
+                anchor,
+            );
+            if let Item::Element { r, .. } = target {
+                active_layers.insert(page.id, r.layer);
+            }
         }
         *layer_menu = Some(LayerMenu {
             page: page.id,
             target,
-            selected: selected_nodes.iter().copied().collect(),
+            selected: (selection.clone(), selected_nodes.clone()),
             lock,
         });
     }
+    let mut command = None;
     if let Some(menu) = layer_menu.as_ref()
+        && menu.page == page.id
         && menu.target == target
         && menu.lock == lock
-        && menu.allows(page, selected_nodes)
+        && (&menu.selected.0, &menu.selected.1) == (&*selection, &*selected_nodes)
     {
-        let run = egui::Popup::context_menu(&response)
+        let layers: Vec<Id> = selected_nodes.iter().copied().collect();
+        let only_layers = layers.iter().all(|&id| page.layer(id).is_some());
+        command = egui::Popup::context_menu(&response)
             .id(popup_id)
             .show(|ui| {
-                ui.add_enabled(lock.is_none(), egui::Button::new("Group Layers"))
-                    .on_disabled_hover_text(lock.unwrap_or_default())
-                    .clicked()
+                let mut command = None;
+                if layers.len() > 1 && only_layers {
+                    let why = lock.or_else(|| {
+                        let refused = !page.can_group_layers(&layers);
+                        refused.then_some("Select layers with the same parent.")
+                    });
+                    let group = ui
+                        .add_enabled(why.is_none(), egui::Button::new("Group Layers"))
+                        .on_disabled_hover_text(why.unwrap_or_default());
+                    if group.clicked() {
+                        command = Some(MenuCommand::Group);
+                    }
+                }
+                if crate::delete_button(ui, page, selected_nodes, selection, lock) {
+                    command = Some(MenuCommand::Delete);
+                }
+                if command.is_some() {
+                    ui.close();
+                }
+                command
             })
-            .is_some_and(|output| output.inner);
-        if run
-            && lock_reason(blocked, false, Guarded::LayerChange).is_none()
-            && menu.allows(page, selected_nodes)
-            && let Ok(group) = page.group_layers(&menu.selected, &mut project.ids)
+            .and_then(|output| output.inner);
+        if command == Some(MenuCommand::Group)
+            && let Ok(group) = page.group_layers(&layers, &mut project.ids)
         {
             if let Some(layer) = active {
                 active_layers.insert(page.id, layer);
@@ -1738,6 +1777,7 @@ pub fn show(
     if !egui::Popup::is_id_open(ui.ctx(), popup_id) {
         *layer_menu = None;
     }
+    command == Some(MenuCommand::Delete)
 }
 
 #[cfg(test)]
@@ -1755,6 +1795,8 @@ mod tests {
         tool: Option<LayerTool>,
         blocked: Option<ToolKind>,
         output: egui::FullOutput,
+        /// The user selected Delete in the context menu.
+        delete: bool,
         /// The width of the screen in points.
         width: f32,
     }
@@ -1767,6 +1809,7 @@ mod tests {
                 tool: None,
                 blocked: None,
                 output: egui::FullOutput::default(),
+                delete: false,
                 width: 400.0,
             };
             panel.ctx.set_fonts(crate::theme::fonts(&[]));
@@ -1785,7 +1828,7 @@ mod tests {
                 ..Default::default()
             };
             self.output = self.ctx.run_ui(input, |ui| {
-                show(ui, &mut self.tab, self.tool.as_mut(), self.blocked);
+                self.delete |= show(ui, &mut self.tab, self.tool.as_mut(), self.blocked);
             });
             self.output.textures_delta.clear();
         }
@@ -2168,9 +2211,12 @@ mod tests {
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline, holes]));
         panel.press(egui::pos2(360.0, 480.0));
         assert_eq!(panel.labels("Group Layers").count(), 0);
+        // An element has its own menu (spec 021, FR-009).
         panel.secondary(panel.pos("Left edge"));
         assert_eq!(panel.labels("Group Layers").count(), 0);
-        assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline, holes]));
+        assert_eq!(panel.elements(), ["Left edge"]);
+        assert!(panel.tab.selected_nodes.is_empty());
+        panel.press(egui::pos2(360.0, 480.0));
         panel.secondary(panel.pos("Construction"));
         assert_eq!(panel.labels("Group Layers").count(), 0);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([construction]));
@@ -2181,7 +2227,7 @@ mod tests {
 
         let mut groups = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         groups.secondary(groups.icon_pos("Reference"));
-        assert!(groups.tab.selected_nodes.is_empty());
+        assert!(groups.group_selected());
         assert_eq!(groups.labels("Group Layers").count(), 0);
     }
 
@@ -2264,7 +2310,15 @@ mod tests {
         panel.click(panel.pos("Construction"), egui::Modifiers::COMMAND);
         let before = panel.tab.project.clone();
         panel.secondary(panel.pos("Outline"));
-        assert_eq!(panel.labels("Group Layers").count(), 0);
+        // The layers have different parents: the command shows the reason (spec 021, FR-011).
+        panel.hover(panel.pos("Group Layers"));
+        assert_eq!(
+            panel.labels("Select layers with the same parent.").count(),
+            1
+        );
+        panel.press(panel.pos("Group Layers"));
+        assert_eq!(panel.tab.project, before);
+        panel.press(egui::pos2(360.0, 480.0));
         assert_eq!(
             panel.tab.selected_nodes,
             BTreeSet::from([outline, construction])
@@ -3593,6 +3647,48 @@ mod tests {
         assert_eq!(panel.elements(), names[0..=1]);
     }
 
+    #[test]
+    fn the_menu_deletes_the_selection_of_the_row() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        let holes = panel.layer("Holes");
+        panel.press(panel.pos("Holes"));
+        panel.press(panel.pos("Hole A"));
+        panel.click(panel.pos("Hole C"), egui::Modifiers::COMMAND);
+        // A selected row keeps the selection.
+        panel.secondary(panel.pos("Hole C"));
+        assert_eq!(panel.elements(), ["Hole A", "Hole C"]);
+        panel.press(panel.pos("Delete 2 Items"));
+        assert!(std::mem::take(&mut panel.delete));
+        assert_eq!(panel.labels("Delete 2 Items").count(), 0);
+        // A different row becomes the only selected item.
+        panel.secondary(panel.pos("Hole B"));
+        assert_eq!(panel.elements(), ["Hole B"]);
+        panel.press(panel.pos("Delete"));
+        assert!(std::mem::take(&mut panel.delete));
+        // The panel only asks for the deletion.
+        assert!(!panel.tab.changed());
+
+        // A locked item shows the reason, and a click does nothing.
+        panel.press(panel.control("Holes", "·"));
+        panel.secondary(panel.pos("Holes"));
+        assert_eq!(panel.tab.selected_nodes, BTreeSet::from([holes]));
+        panel.hover(panel.pos("Delete"));
+        let why = "\"Holes\" is locked. Unlock it first.";
+        assert_eq!(panel.labels(why).count(), 1);
+        panel.press(panel.pos("Delete"));
+        assert!(!panel.delete);
+        panel.press(egui::pos2(360.0, 480.0));
+
+        // An active tool keeps the selection and gives its reason.
+        panel.blocked = Some(ToolKind::Project);
+        panel.secondary(panel.pos("Outline"));
+        assert_eq!(panel.tab.selected_nodes, BTreeSet::from([holes]));
+        panel.hover(panel.pos("Delete"));
+        assert_eq!(panel.labels("Stop the active tool first.").count(), 1);
+        panel.press(panel.pos("Delete"));
+        assert!(!panel.delete);
+    }
+
     /// The sequence of each row type and the column of the eyes (spec 020, FR-007 and FR-008).
     #[test]
     fn the_grip_is_first_and_the_eye_is_last() {
@@ -4271,9 +4367,11 @@ mod tests {
         assert_eq!(panel.tab.active_layer(), active);
         assert_eq!(panel.box_fill("Reference"), T.accent_soft);
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
-        // The group offers no layer menu.
+        // The menu keeps the selection and does not close the group (spec 021, FR-009).
         panel.secondary(panel.pos("Reference"));
-        assert!(panel.tab.layer_menu.is_none());
+        assert!(panel.tab.layer_menu.is_some());
+        assert!(!panel.tab.closed_groups.contains(&group));
+        panel.press(egui::pos2(360.0, 480.0));
         // A layer click replaces the group selection.
         panel.press(panel.pos("Centre lines"));
         assert!(!panel.group_selected());

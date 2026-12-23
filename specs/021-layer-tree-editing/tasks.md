@@ -14,12 +14,12 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 2: Story 2 - Deletion (P1)
 
-- [ ] T006 [US2] Add `Page::without` in `crates/doc/src/delete.rs` with the refusals and their tests (FR-012 to FR-014).
-- [ ] T007 [US2] Add the random deletion test with a validation and a save (SC-003).
-- [ ] T008 [US2] Add the context menu for all items in `layers.rs` with Group Layers and Delete (FR-009 to FR-011).
-- [ ] T009 [US2] Add the warning window, the Delete key and the canvas menu entry (FR-015 to FR-017).
-- [ ] T010 [US2] Test the menu, the warning, the keys, the tools and the text fields.
-- [ ] T011 [US2] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T006 [US2] Add `Page::without` in `crates/doc/src/delete.rs` with the refusals and their tests (FR-012 to FR-014).
+- [x] T007 [US2] Add the random deletion test with a validation and the file text in `crates/io/src/lib.rs` (SC-003).
+- [x] T008 [US2] Add the context menu for all items in `layers.rs` with Group Layers and Delete (FR-009 to FR-011).
+- [x] T009 [US2] Add the warning window, the Delete key and the canvas menu entry (FR-015 to FR-017).
+- [x] T010 [US2] Test the menu, the warning, the keys, the tools and the text fields.
+- [x] T011 [US2] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 3: Story 3 - Names (P1)
 
