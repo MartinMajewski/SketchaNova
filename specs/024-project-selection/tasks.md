@@ -6,11 +6,11 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 1: Stories 1 and 2 - The choice in the tree and on the canvas (P1)
 
-- [ ] T001 [US1] Replace the source and the picked list in `project_tool.rs` with the choice of many sources. Add the click rules and the projection as one change (FR-002, FR-003, FR-005 to FR-009).
-- [ ] T002 [US1] Give the clicks of the tree to the tool while it is active (FR-001, FR-010, FR-011). Use the range rule of `layers.rs` again.
-- [ ] T003 [US2] Show and select the candidates of all sources on the canvas (FR-012 to FR-014).
-- [ ] T004 [US1] Remove Choose Sketch and Select All from the panel. Show the choice in the rows (FR-015).
-- [ ] T005 [US1] Test the click rules, the canvas, the full sequence with Undo, and that the normal selection stays. Do the workspace checks, commit and build. Stop for the user test.
+- [x] T001 [US1] Replace the source and the picked list in `project_tool.rs` with the choice of many sources. Add the click rules and the projection as one change (FR-002, FR-003, FR-005 to FR-009).
+- [x] T002 [US1] Give the clicks of the tree to the tool while it is active (FR-001, FR-010, FR-011). Use the range rule of `layers.rs` again.
+- [x] T003 [US2] Show and select the candidates of all sources on the canvas (FR-012 to FR-014).
+- [x] T004 [US1] Remove Choose Sketch and Select All from the panel. Show the choice in the rows (FR-015).
+- [x] T005 [US1] Test the click rules, the canvas, the full sequence with Undo, and that the normal selection stays. Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 2: Story 3 - Display (P2)
 

@@ -46,6 +46,8 @@ pub struct Tokens {
     pub lost: Color32,
     /// Project tool candidates (research D20).
     pub candidate: Color32,
+    /// The row of a chosen candidate (spec 024).
+    pub candidate_fill: Color32,
     /// Destructive actions and warning marks only (spec 013, FR-023).
     #[allow(dead_code)]
     // No control uses `danger` yet (spec 013, FR-023).
@@ -97,6 +99,7 @@ pub const DARK: Tokens = Tokens {
     projected: Color32::from_rgb(142, 98, 214),
     lost: Color32::from_rgb(255, 51, 51),
     candidate: Color32::from_rgb(79, 213, 138),
+    candidate_fill: Color32::from_rgb(18, 58, 39),
     danger: Color32::from_rgb(255, 51, 51),
     reference_fill: Color32::from_rgb(11, 51, 70),
     reference_edge: Color32::from_rgb(199, 238, 255),

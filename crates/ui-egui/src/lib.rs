@@ -1744,8 +1744,7 @@ impl SketchApp {
                 };
                 let tab = self.tabs.get(self.active)?;
                 let page = tab.project.pages.get(tab.page)?;
-                (*index == self.active && tool.target_page == page.id && tool.source.is_some())
-                    .then_some("Project")
+                (*index == self.active && tool.target_page == page.id).then_some("Project")
             }
             _ => None,
         }
@@ -4948,9 +4947,8 @@ mod tests {
         press(&mut app, "Insert");
         press(&mut app, "Project");
         assert_eq!(app.blocked(), Some(ToolKind::Project));
-        press(&mut app, "Choose Sketch");
+        // The last text is the row in the tree.
         press(&mut app, "Profile");
-        press(&mut app, "Select All");
         press(&mut app, "Project");
         assert_eq!(app.blocked(), None);
         let made = page(&app)
@@ -4972,6 +4970,68 @@ mod tests {
         assert_eq!(page(&app), before);
         undo_key(&mut app, &ctx);
         assert!(!app.tabs[0].changed());
+    }
+
+    /// Spec 024, Stories 1 and 2: the tree and the canvas change one choice, and one Undo removes
+    /// the projections of two sketches.
+    #[test]
+    fn the_project_tool_takes_geometry_from_the_tree_and_the_canvas() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
+        let page = app.tabs[0].project.pages[0].id;
+        app.tabs[0].active_sketches.insert(page, holes);
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let start = app.tabs[0].project.clone();
+        app.ribbon.start_command("Project");
+        app_frame(&mut app, &ctx, None);
+        let picked = |app: &SketchApp| match &app.tree_tool {
+            Some((_, TreeTool::Project(tool))) => tool.picked.clone(),
+            _ => panic!("no tool"),
+        };
+        // The click in the tree is the first click after the start.
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Construction").unwrap());
+        assert_eq!(picked(&app).len(), 2);
+
+        // A click on the canvas adds an edge, and a second click removes it.
+        let zoom = app.tabs[0].view.zoom;
+        let origin = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Rect(r) if r.fill == T.sheet => Some(r.rect.left_bottom()),
+            _ => None,
+        });
+        let at = |x: f32, y: f32| origin.unwrap() + egui::vec2(x, -y) * zoom;
+        for left in [3, 2, 3] {
+            click_at(&mut app, &ctx, at(100.0, 45.0));
+            assert_eq!(picked(&app).len(), left);
+        }
+        // A click on an empty place changes nothing.
+        click_at(&mut app, &ctx, at(100.0, 80.0));
+        assert_eq!(picked(&app).len(), 3);
+        assert_eq!(app.tabs[0].project, start);
+
+        app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(app.tree_tool.is_none());
+        let page = &app.tabs[0].project.pages[0];
+        let made = page.sketch(holes).unwrap().geometry.projections.len();
+        assert_eq!(made, 1 + 3);
+        assert_eq!(name_of_step(&app), Some("Project"));
+        assert_eq!(app.tabs[0].active_sketch(), Some(holes));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+
+        // Esc drops the choice.
+        app.ribbon.start_command("Project");
+        app_frame(&mut app, &ctx, None);
+        click_at(&mut app, &ctx, at(100.0, 45.0));
+        assert_eq!(picked(&app).len(), 1);
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(app.tree_tool.is_none());
+        assert_eq!(app.tabs[0].project.pages, start.pages);
     }
 
     /// Spec 022, Story 4, scenario 3.
@@ -5413,17 +5473,9 @@ mod tests {
             &ctx,
         );
         assert_eq!(app.ribbon.tool, Some("Project"));
-        assert_cursor(
-            &frame_events(&mut app, &ctx, vec![key_event(egui::Key::Enter, false)]),
-            None,
-            &ctx,
-        );
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Enter, false)]);
+        // The canvas accepts the choice at once (spec 024, FR-001).
         let sketch = sketch_id(&app.tabs[0], 0, "Construction");
-        let Some((_, TreeTool::Project(tool))) = &mut app.tree_tool else {
-            panic!("The Project tool must be active.");
-        };
-        tool.choose(&app.tabs[0].project.pages[0], sketch).unwrap();
-        tool.choosing = true;
         let output = frame_events(&mut app, &ctx, vec![]);
         assert_cursor(&output, Some("Project"), &ctx);
         assert_eq!(canvas::tests::cross_centres(&output).next(), Some(end));
@@ -5439,8 +5491,7 @@ mod tests {
             panic!("The Project tool must be active.");
         };
         let page = &app.tabs[0].project.pages[0];
-        tool.choose(page, sketch).unwrap();
-        tool.select_all(page);
+        tool.click(page, layers::Item::Node(sketch), layers::Pick::Only, &[]);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some("Project"), &ctx);
         assert_cursor(
             &frame_events(&mut app, &ctx, vec![key_event(egui::Key::Enter, true)]),

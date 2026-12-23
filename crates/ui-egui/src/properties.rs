@@ -110,50 +110,46 @@ fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
     ask
 }
 
-/// The content of the Project tool (contracts/ui-changes.md, Project tool; FR-061).
+/// The content of the Project tool (spec 024, contracts/project-tool.md).
 fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
     heading(ui, "Project");
-    ui.label(RichText::new("Project Geometry from Other Sketch").color(T.text_dim));
+    ui.label(RichText::new("Click geometry in the layer tree or on the canvas.").color(T.text_dim));
     ui.add_space(6.0);
     let Some(page) = tab.project.pages.get(tab.page) else {
         return Ask::StopTool;
     };
-    let mut ask = Ask::Nothing;
-    if tool.choosing {
-        ui.label("Click a sketch in the layers panel.");
-    } else if let Some(source) = tool.source.and_then(|id| page.sketch(id)) {
-        let size = egui::TextStyle::Body.resolve(ui.style()).size;
-        ui.label(
-            RichText::new(&source.name)
-                .font(crate::theme::display(size))
-                .color(T.candidate),
-        );
-        ui.label(format!("{} selected", tool.picked.len()));
-        ui.horizontal(|ui| {
-            let all = ui.button("Select All");
-            crate::theme::decorate(ui, &all, false);
-            if all.clicked() {
-                tool.select_all(page);
+    let line = |ui: &mut egui::Ui, name: RichText, value: RichText| {
+        ui.label(name);
+        ui.label(value);
+        ui.end_row();
+    };
+    Grid::new("project_choice")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            let target = page.sketch(tool.target_sketch);
+            let target = target.map_or("", |s| s.name.as_str());
+            let body = egui::TextStyle::Body.resolve(ui.style()).size;
+            let strong = |text: &str| RichText::new(text).font(crate::theme::display(body));
+            line(ui, RichText::new("Into"), strong(target));
+            for (name, count) in tool.counts(page) {
+                let name = strong(name).color(T.candidate);
+                line(ui, name, RichText::new(count.to_string()));
             }
-            let clear = ui.button("Clear");
-            crate::theme::decorate(ui, &clear, false);
-            if clear.clicked() {
-                tool.clear();
-            }
+            line(ui, strong("Total"), strong(&tool.picked.len().to_string()));
         });
-    }
     ui.add_space(6.0);
+    let mut ask = Ask::Nothing;
     ui.horizontal(|ui| {
-        let choose = ui
-            .button("Choose Sketch")
-            .on_hover_text("Then click a sketch in the layers panel");
-        crate::theme::decorate(ui, &choose, false);
-        if choose.clicked() {
-            tool.choosing = true;
+        let some = !tool.picked.is_empty();
+        let clear = ui.add_enabled(some, egui::Button::new("Clear"));
+        crate::theme::decorate(ui, &clear, false);
+        if clear.clicked() {
+            tool.clear();
         }
-        let project = main_button(ui, !tool.picked.is_empty(), "Project")
+        let project = main_button(ui, some, "Project")
             .on_hover_text("Project the selected geometry (Enter)")
-            .on_disabled_hover_text("Select geometry of the chosen sketch first");
+            .on_disabled_hover_text("Select geometry first");
         if project.clicked() {
             ask = Ask::Project;
         }
@@ -891,7 +887,8 @@ mod tests {
             .id;
         let source_name = tab.project.pages[0].sketch(source).unwrap().name.clone();
         let mut pt = ProjectTool::start(&tab.project.pages[0], active).unwrap();
-        pt.choose(&tab.project.pages[0], source).unwrap();
+        let row = Item::Node(source);
+        pt.click(&tab.project.pages[0], row, crate::layers::Pick::Only, &[]);
         let mut tree_tool = TreeTool::Project(pt);
         let tool_out = props_frame(&ctx, vec![], &mut tab, Some(&mut tree_tool));
         let display_family = crate::theme::display(13.).family;

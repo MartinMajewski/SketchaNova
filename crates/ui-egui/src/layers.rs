@@ -1,7 +1,7 @@
 //! Left panel: the layer tree of the page and the elements of each sketch, with visibility and
 //! lock toggles. A click on the name of a sketch makes it the active sketch.
 use crate::controls::NameEdit;
-use crate::project_tool::reason;
+use crate::project_tool::RowState;
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, TreeTool, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
@@ -150,6 +150,8 @@ struct BoxSpec {
     highlight: Highlight,
     /// The row is selected: the whole box gets the selection fill and glow (FR-010).
     selected: bool,
+    /// The row is in the choice of the Project tool: a check mark and the candidate colour.
+    chosen: bool,
     /// The open state of a parent with children, for assistive technology (spec 020, FR-018).
     open: Option<bool>,
     depth: usize,
@@ -231,7 +233,7 @@ fn row_box(
         egui::WidgetInfo::selected(
             egui::Role::Button,
             ui.is_enabled(),
-            spec.selected,
+            spec.selected || spec.chosen,
             spec.name.clone(),
         )
     });
@@ -260,7 +262,9 @@ fn row_box(
         spec.highlight
     };
     let colours = highlight.colours();
-    let fill = if spec.selected {
+    let fill = if spec.chosen {
+        T.candidate_fill
+    } else if spec.selected {
         T.accent_soft
     } else {
         colours.map_or(T.panel, |c| c.0)
@@ -283,7 +287,12 @@ fn row_box(
             egui::StrokeKind::Inside,
         );
     }
-    if let Some((_, edge)) = colours {
+    let edge = if spec.chosen {
+        Some(T.candidate)
+    } else {
+        colours.map(|c| c.1)
+    };
+    if let Some(edge) = edge {
         ui.painter().rect_stroke(
             box_rect,
             ROW_RADIUS,
@@ -319,7 +328,13 @@ fn row_box(
     } else {
         T.text_dim
     };
-    if let Some(handle) = Role::Grip.texture(ui.ctx()) {
+    // The grip has no function while the tool is active, so its place shows the check mark.
+    let (role, grip_color) = if spec.chosen {
+        (Role::Current, T.candidate)
+    } else {
+        (Role::Grip, grip_color)
+    };
+    if let Some(handle) = role.texture(ui.ctx()) {
         let rect = egui::Rect::from_center_size(
             grab_rect.center(),
             egui::Vec2::splat(crate::scene_tree_icons::SIZE),
@@ -473,7 +488,7 @@ impl Item {
 
 /// How a click changes the selection.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Pick {
+pub(crate) enum Pick {
     Only,
     Toggle,
     Range,
@@ -506,24 +521,25 @@ pub(crate) struct Anchor {
     result: Selected,
 }
 
-impl Anchor {
-    /// The index in `order` where the range to `to` starts. After a gap, this is the selected row
-    /// nearest to the click, so that all gaps stay, or the row beside the gap.
-    fn start(&self, order: &[Item], to: usize) -> Option<usize> {
-        let at = order.iter().position(|&row| row == self.row)?;
-        if !self.gap || at == to {
-            return Some(at);
-        }
-        let selected = |&i: &usize| match order[i] {
-            Item::Node(id) => self.base.1.contains(&id),
-            Item::Element { r, .. } => self.base.0.contains(&r),
-        };
-        Some(if to > at {
-            (at + 1..=to).rev().find(selected).unwrap_or(at + 1)
-        } else {
-            (to..at).find(selected).unwrap_or(at - 1)
-        })
+/// The index in `order` where the range from `row` to `to` starts. After a `gap`, this is the
+/// selected row nearest to the click, so that all gaps stay, or the row beside the gap.
+pub(crate) fn range_start(
+    row: Item,
+    gap: bool,
+    order: &[Item],
+    to: usize,
+    selected: impl Fn(Item) -> bool,
+) -> Option<usize> {
+    let at = order.iter().position(|&other| other == row)?;
+    if !gap || at == to {
+        return Some(at);
     }
+    let selected = |&i: &usize| selected(order[i]);
+    Some(if to > at {
+        (at + 1..=to).rev().find(selected).unwrap_or(at + 1)
+    } else {
+        (to..at).find(selected).unwrap_or(at - 1)
+    })
 }
 
 /// Applies a click to the selection of the tree (spec 021, FR-001 to FR-005). `order` has the
@@ -556,7 +572,10 @@ fn pick(
             .filter(|a| a.row.fits(item));
         if let Some(mut a) = known
             && let Some(to) = order.iter().position(|&row| row == item)
-            && let Some(from) = a.start(order, to)
+            && let Some(from) = range_start(a.row, a.gap, order, to, |row| match row {
+                Item::Node(id) => a.base.1.contains(&id),
+                Item::Element { r, .. } => a.base.0.contains(&r),
+            })
         {
             (*selection, *nodes) = a.base.clone();
             let mut known: BTreeSet<ElementRef> = selection.iter().copied().collect();
@@ -623,8 +642,8 @@ struct Rows<'a> {
     /// While a tree tool waits for a sketch: each sketch, with the reason if it cannot be
     /// chosen (FR-035, FR-062).
     choose: Option<BTreeMap<Id, Option<String>>>,
-    /// The tooltip of a sketch that can be chosen.
-    choose_tip: &'static str,
+    /// The state of each row while the Project tool is active (spec 024).
+    states: Option<BTreeMap<Id, RowState>>,
     /// The chosen sketch of the tree tool, shown in the candidate colour.
     source: Option<Id>,
     /// The reason why sketch changes are disabled (FR-070).
@@ -650,6 +669,20 @@ struct Clicks {
     drag_start: Option<(DragItem, usize)>,
     /// The active edit of a name.
     edit: Option<NameEdit>,
+}
+
+impl Rows<'_> {
+    /// The Project tool has the row in its choice.
+    fn chosen(&self, id: Id) -> bool {
+        let state = self.states.as_ref().and_then(|s| s.get(&id));
+        state.is_some_and(|s| s.is_all())
+    }
+
+    /// True if the Project tool accepts a click on the row.
+    fn accepts(&self, id: Id) -> bool {
+        let state = self.states.as_ref().and_then(|s| s.get(&id));
+        matches!(state, Some(RowState::Part { .. }))
+    }
 }
 
 impl Clicks {
@@ -707,7 +740,7 @@ fn sketch_ui(
         .and_then(|m| m.get(&sketch.id).cloned().flatten());
     let tip = match (&rows.choose, &refused) {
         (Some(_), Some(why)) => why.as_str(),
-        (Some(_), None) => rows.choose_tip,
+        (Some(_), None) => "Insert from this sketch",
         (None, _) if rows.tool_active => "Stop the active tool first.",
         (None, _) if count > 0 && is_open => {
             "Make this the active sketch. Click it again to hide the contents."
@@ -724,6 +757,7 @@ fn sketch_ui(
                 Highlight::None
             },
             selected: rows.selected_nodes.contains(&sketch.id),
+            chosen: rows.chosen(sketch.id),
             open: (count > 0).then_some(is_open),
             depth,
             body_id: ui.make_persistent_id(("sketch_body", sketch.id)),
@@ -791,6 +825,14 @@ fn sketch_ui(
     clicks.order.push(Item::Node(sketch.id));
     if sketch_box.clicked() {
         match (&rows.choose, refused, rows.tool_active) {
+            _ if rows.accepts(sketch.id) => {
+                let pick = Pick::from(ui.input(|input| input.modifiers));
+                clicks.pick = Some((Item::Node(sketch.id), pick));
+                if pick == Pick::Only && count > 0 {
+                    let open = open_after_click(rows.chosen(sketch.id), is_open);
+                    set_member(expanded_sketches, sketch.id, open);
+                }
+            }
             (Some(_), None, _) => clicks.choose = Some(sketch.id),
             (None, _, false) => {
                 let pick = Pick::from(ui.input(|input| input.modifiers));
@@ -951,6 +993,7 @@ fn geometry_row(
         BoxSpec {
             highlight: Highlight::None,
             selected: rows.selection.contains(&elem_ref),
+            chosen: rows.chosen(e.id),
             open: row.profile.map(|p| p.expanded),
             depth: row.depth,
             body_id: ui.make_persistent_id(("element_body", key)),
@@ -1011,12 +1054,20 @@ fn geometry_row(
     clicks.menu(rows, item, &elem_box);
     if elem_box.clicked() {
         let pick = Pick::from(ui.input(|input| input.modifiers));
-        if !rows.tool_active {
+        let accepts = rows.accepts(e.id);
+        if !rows.tool_active || accepts {
             clicks.pick = Some((item, pick));
+        }
+        if !rows.tool_active {
             clicks.activate = Some(row.sketch);
         }
         if let Some(p) = row.profile {
-            if rows.tool_active {
+            if accepts {
+                if pick == Pick::Only {
+                    let open = open_after_click(rows.chosen(e.id), p.expanded);
+                    set_member(expanded, e.id, open);
+                }
+            } else if rows.tool_active {
                 set_member(expanded, e.id, !p.expanded);
             } else if pick == Pick::Only {
                 let open = open_after_click(rows.selection.iter().eq([&elem_ref]), p.expanded);
@@ -1083,6 +1134,7 @@ fn nodes_ui(
                             Highlight::None
                         },
                         selected: rows.selected_nodes.contains(&g.id),
+                        chosen: rows.chosen(g.id),
                         open: (count > 0).then_some(is_open),
                         depth,
                         body_id: ui.make_persistent_id(("group_body", g.id)),
@@ -1140,13 +1192,18 @@ fn nodes_ui(
                 if group_box.clicked() {
                     // A tool keeps the selection. The click then only opens or closes the group,
                     // so that the user can reach a source sketch in it (spec 020, FR-017).
-                    let blocked = rows.tool_active || rows.choose.is_some();
+                    let accepts = rows.accepts(g.id);
+                    let blocked = !accepts && (rows.tool_active || rows.choose.is_some());
                     let pick = Pick::from(ui.input(|input| input.modifiers));
                     if !blocked {
                         clicks.pick = Some((Item::Node(g.id), pick));
                     }
                     if count > 0 && (blocked || pick == Pick::Only) {
-                        let selected = blocked || rows.selected_nodes.iter().eq([&g.id]);
+                        let selected = if accepts {
+                            rows.chosen(g.id)
+                        } else {
+                            blocked || rows.selected_nodes.iter().eq([&g.id])
+                        };
                         let open = open_after_click(selected, is_open);
                         set_member(closed_groups, g.id, !open);
                     }
@@ -1589,26 +1646,24 @@ pub fn show(
         }),
         _ => None,
     };
-    let why = |id: Id| match tool.as_deref() {
-        Some(TreeTool::Project(t)) => t.choosable(page, id).err().map(|e| reason(&e)),
-        Some(TreeTool::Insert(t)) => t.refused(page.id, id).map(str::to_owned),
-        None => None,
+    let insert = match tool.as_deref() {
+        Some(TreeTool::Insert(t)) => Some(t),
+        _ => None,
     };
-    let (choosing, choose_tip, chosen) = match tool.as_deref() {
-        Some(TreeTool::Project(t)) => (t.choosing, "Project from this sketch", t.source),
-        Some(TreeTool::Insert(t)) => (
-            t.choosing,
-            "Insert from this sketch",
-            t.chosen.filter(|c| c.0 == page.id).map(|c| c.1),
-        ),
-        None => (false, "", None),
-    };
-    let choose = choosing.then(|| {
-        page.sketches()
-            .iter()
-            .map(|v| (v.sketch.id, why(v.sketch.id)))
+    let chosen = insert
+        .and_then(|t| t.chosen)
+        .filter(|c| c.0 == page.id)
+        .map(|c| c.1);
+    let choose = insert.filter(|t| t.choosing).map(|t| {
+        let sketches = page.sketches().into_iter().map(|v| v.sketch.id);
+        sketches
+            .map(|id| (id, t.refused(page.id, id).map(str::to_owned)))
             .collect()
     });
+    let states = match tool.as_deref() {
+        Some(TreeTool::Project(t)) => Some(t.rows(page)),
+        _ => None,
+    };
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
@@ -1620,7 +1675,7 @@ pub fn show(
                 .any(|v| v.sketch.id == *id && v.visible)
         }),
         choose,
-        choose_tip,
+        states,
         source: chosen,
         lock,
         tool_active: blocked.is_some(),
@@ -1737,15 +1792,20 @@ pub fn show(
             }
         }
     }
-    // The rows offer only sketches that the tool accepts.
-    match (clicks.choose, tool) {
-        (Some(sketch), Some(TreeTool::Project(t))) => {
-            let _ = t.choose(page, sketch);
+    match tool {
+        Some(TreeTool::Project(t)) => {
+            if let Some((item, how)) = clicks.pick.take() {
+                t.click(page, item, how, &clicks.order);
+                ui.ctx().request_repaint();
+            }
         }
-        (Some(sketch), Some(TreeTool::Insert(t))) => {
-            let _ = t.choose(page.id, sketch);
+        // The rows offer only sketches that the tool accepts.
+        Some(TreeTool::Insert(t)) => {
+            if let Some(sketch) = clicks.choose {
+                let _ = t.choose(page.id, sketch);
+            }
         }
-        _ => {}
+        None => {}
     }
     if let Some((item, how)) = clicks.pick {
         pick(item, how, &clicks.order, selection, selected_nodes, anchor);
@@ -1879,8 +1939,13 @@ mod tests {
     use sketchanova_doc::{Group, Ids};
 
     /// The fills of a box: normal, reference highlight, row hover and selection.
-    const BOX_FILLS: [egui::Color32; 4] =
-        [T.panel, T.reference_fill, T.row_hover_fill, T.accent_soft];
+    const BOX_FILLS: [egui::Color32; 5] = [
+        T.panel,
+        T.reference_fill,
+        T.row_hover_fill,
+        T.accent_soft,
+        T.candidate_fill,
+    ];
 
     struct Panel {
         ctx: egui::Context,
@@ -2481,8 +2546,7 @@ mod tests {
             let page = &pages[0];
             panel.tool = Some(match kind {
                 ToolKind::Project => {
-                    let mut tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
-                    tool.choosing = true;
+                    let tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
                     TreeTool::Project(tool)
                 }
                 ToolKind::Insert => {
@@ -2506,7 +2570,10 @@ mod tests {
             panel.press(egui::pos2(360.0, 480.0));
             panel.click(panel.icon_pos("Outline"), egui::Modifiers::COMMAND);
             match panel.tool.as_ref().unwrap() {
-                TreeTool::Project(tool) => assert_eq!(tool.source, Some(source)),
+                TreeTool::Project(tool) => {
+                    assert!(tool.picked.len() > 1);
+                    assert!(tool.picked.iter().all(|p| p.0 == source));
+                }
                 TreeTool::Insert(tool) => {
                     assert_eq!(tool.chosen, Some((before.pages[0].id, source)))
                 }
@@ -2719,70 +2786,102 @@ mod tests {
     }
 
     #[test]
-    fn only_a_sketch_name_can_choose_a_source_during_a_tree_tool() {
-        for (kind, use_icon) in [(ToolKind::Project, true), (ToolKind::Insert, false)] {
-            let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-            panel.toggle(panel.pos("Outline"));
-            panel.press(panel.pos("Holes"));
-            let target = panel.sketch("Holes");
-            let source = panel.sketch("Outline");
-            let page = &panel.tab.project.pages[0];
-            let page_id = page.id;
-            panel.tool = Some(match kind {
-                ToolKind::Project => {
-                    let mut tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
-                    tool.choosing = true;
-                    TreeTool::Project(tool)
-                }
-                ToolKind::Insert => {
-                    let mut tool = crate::insert_tool::InsertTool::start(page, target).unwrap();
-                    tool.choosing = true;
-                    TreeTool::Insert(tool)
-                }
-            });
-            let refusal = match panel.tool.as_ref().unwrap() {
-                TreeTool::Project(tool) => reason(&tool.choosable(page, target).unwrap_err()),
-                TreeTool::Insert(tool) => tool.refused(page_id, target).unwrap().to_owned(),
-            };
-            panel.blocked = Some(kind);
-            panel.refresh();
-            assert_eq!(panel.icon_tint("Holes"), T.text_dim.gamma_multiply(0.6));
-            let tip = if kind == ToolKind::Project {
-                "Project from this sketch"
-            } else {
-                "Insert from this sketch"
-            };
-            panel.hover(panel.icon_pos("Holes"));
-            assert_eq!(panel.labels(&refusal).count(), 1);
-            panel.hover(panel.icon_pos("Outline"));
-            assert_eq!(panel.labels(tip).count(), 1);
-            panel.press(panel.add_pos());
-            panel.press(panel.control("Outline", "·"));
-            panel.press(panel.icon_pos("Left edge"));
-            panel.press(panel.icon_pos("Holes"));
-            panel.press(panel.pos("Holes"));
-            assert!(!panel.tab.changed());
-            assert!(panel.tab.selection.is_empty());
-            assert!(panel.tab.expanded_sketches.contains(&source));
-            match panel.tool.as_ref().unwrap() {
-                TreeTool::Project(tool) => assert!(tool.choosing && tool.source.is_none()),
-                TreeTool::Insert(tool) => assert!(tool.choosing && tool.chosen.is_none()),
-            }
-            let eligible = if use_icon {
-                panel.icon_pos("Outline")
-            } else {
-                panel.pos("Outline")
-            };
-            panel.press(eligible);
-            match panel.tool.as_ref().unwrap() {
-                TreeTool::Project(tool) => assert_eq!(tool.source, Some(source)),
-                TreeTool::Insert(tool) => assert_eq!(tool.chosen, Some((page_id, source))),
-            }
-            assert_eq!(panel.icon_tint("Outline"), T.candidate);
-            assert!(panel.is_open("Outline"));
-            panel.press(panel.pos("Construction"));
-            assert_eq!(panel.tab.active_sketch(), Some(target));
-        }
+    fn only_a_sketch_name_can_choose_a_source_during_the_insert_tool() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        panel.toggle(panel.pos("Outline"));
+        panel.press(panel.pos("Holes"));
+        let target = panel.sketch("Holes");
+        let source = panel.sketch("Outline");
+        let page = &panel.tab.project.pages[0];
+        let page_id = page.id;
+        let mut tool = crate::insert_tool::InsertTool::start(page, target).unwrap();
+        tool.choosing = true;
+        let refusal = tool.refused(page_id, target).unwrap().to_owned();
+        panel.tool = Some(TreeTool::Insert(tool));
+        panel.blocked = Some(ToolKind::Insert);
+        panel.refresh();
+        assert_eq!(panel.icon_tint("Holes"), T.text_dim.gamma_multiply(0.6));
+        panel.hover(panel.icon_pos("Holes"));
+        assert_eq!(panel.labels(&refusal).count(), 1);
+        panel.hover(panel.icon_pos("Outline"));
+        assert_eq!(panel.labels("Insert from this sketch").count(), 1);
+        panel.press(panel.add_pos());
+        panel.press(panel.control("Outline", "·"));
+        panel.press(panel.icon_pos("Left edge"));
+        panel.press(panel.icon_pos("Holes"));
+        panel.press(panel.pos("Holes"));
+        assert!(!panel.tab.changed());
+        assert!(panel.tab.selection.is_empty());
+        assert!(panel.tab.expanded_sketches.contains(&source));
+        let chosen = |panel: &Panel| match panel.tool.as_ref().unwrap() {
+            TreeTool::Insert(tool) => tool.chosen,
+            TreeTool::Project(_) => unreachable!(),
+        };
+        assert_eq!(chosen(&panel), None);
+        panel.press(panel.pos("Outline"));
+        assert_eq!(chosen(&panel), Some((page_id, source)));
+        assert_eq!(panel.icon_tint("Outline"), T.candidate);
+        assert!(panel.is_open("Outline"));
+        panel.press(panel.pos("Construction"));
+        assert_eq!(panel.tab.active_sketch(), Some(target));
+    }
+
+    /// Spec 024, Story 1: the clicks change only the choice of the tool.
+    #[test]
+    fn clicks_choose_geometry_for_the_project_tool() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        panel.toggle(panel.pos("Outline"));
+        panel.press(panel.pos("Holes"));
+        let target = panel.sketch("Holes");
+        let page = &panel.tab.project.pages[0];
+        let tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
+        panel.tool = Some(TreeTool::Project(tool));
+        panel.blocked = Some(ToolKind::Project);
+        panel.refresh();
+        let before = (
+            panel.tab.selection.clone(),
+            panel.tab.selected_nodes.clone(),
+        );
+        let count = |panel: &Panel| match panel.tool.as_ref().unwrap() {
+            TreeTool::Project(tool) => tool.picked.len(),
+            TreeTool::Insert(_) => unreachable!(),
+        };
+        panel.press(panel.pos("Top edge"));
+        panel.refresh();
+        assert_eq!(count(&panel), 1);
+        assert_eq!(panel.box_fill("Top edge"), T.candidate_fill);
+        // The check mark is in the place of the grip.
+        assert!(panel.role_pos(Role::Current, None).is_some());
+        panel.click(panel.pos("Bottom edge"), egui::Modifiers::COMMAND);
+        assert_eq!(count(&panel), 2);
+        panel.click(panel.pos("Bottom edge"), egui::Modifiers::COMMAND);
+        assert_eq!(count(&panel), 1);
+        // The projected Left edge and the target are not candidates.
+        panel.press(panel.pos("Left edge"));
+        panel.press(panel.pos("Holes"));
+        assert_eq!(count(&panel), 1);
+        // A range goes across the closed Holes to a different sketch.
+        panel.click(panel.pos("Construction"), egui::Modifiers::SHIFT);
+        panel.refresh();
+        assert!(count(&panel) >= 3, "{}", count(&panel));
+        assert_eq!(panel.box_fill("Construction"), T.candidate_fill);
+        // A click on a sketch chooses all candidates and opens it. The second click closes it.
+        panel.press(panel.pos("Construction"));
+        assert_eq!(count(&panel), 2);
+        assert!(panel.is_open("Construction"));
+        panel.press(panel.pos("Construction"));
+        assert_eq!(count(&panel), 2);
+        assert!(!panel.is_open("Construction"));
+
+        assert_eq!(panel.tab.active_sketch(), Some(target));
+        assert_eq!(
+            (
+                panel.tab.selection.clone(),
+                panel.tab.selected_nodes.clone()
+            ),
+            before
+        );
+        assert!(!panel.tab.changed());
     }
 
     #[test]
