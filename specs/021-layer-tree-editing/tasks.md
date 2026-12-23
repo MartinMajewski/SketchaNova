@@ -6,11 +6,11 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 1: Story 1 - Selection (P1)
 
-- [ ] T001 [US1] Replace `selected_layers` and `selected_group` with `selected_nodes` in `crates/ui-egui/src/lib.rs` and `layers.rs`. Keep the two kinds separate (FR-004, FR-005).
-- [ ] T002 [US1] Add the anchor, the list of visible rows and one function for a plain click, a command click and a Shift-click (FR-001 to FR-003, FR-006).
-- [ ] T003 [US1] Let the command key add elements on the canvas, and clear the full selection with a click on an empty place (FR-007). Correct the tooltips that name Shift.
-- [ ] T004 [US1] Test ranges, both kinds, closed parents, shared elements, a missing anchor and Group Layers (FR-008).
-- [ ] T005 [US1] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T001 [US1] Replace `selected_layers` and `selected_group` with `selected_nodes` in `crates/ui-egui/src/lib.rs` and `layers.rs`. Keep the two kinds separate (FR-004, FR-005).
+- [x] T002 [US1] Add the anchor, the list of visible rows and one function for a plain click, a command click and a Shift-click (FR-001 to FR-003, FR-006).
+- [x] T003 [US1] Let the command key add elements on the canvas, and clear the full selection with a click on an empty place (FR-007). Correct the tooltips that name Shift.
+- [x] T004 [US1] Test ranges, both kinds, closed parents, shared elements, a missing anchor and Group Layers (FR-008).
+- [x] T005 [US1] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 2: Story 2 - Deletion (P1)
 

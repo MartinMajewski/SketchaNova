@@ -88,9 +88,11 @@ pub struct Tab {
     pub active_layers: BTreeMap<Id, Id>,
     /// The layers with an open child list in this tab.
     expanded_layers: BTreeSet<Id>,
-    selected_layers: BTreeSet<Id>,
-    /// The selected group of the current page. It excludes selected layers and elements.
-    selected_group: Option<Id>,
+    /// The selected groups and layers of the current page. If `selection` has an element, this
+    /// set is empty (spec 021, FR-004).
+    selected_nodes: BTreeSet<Id>,
+    /// The row from which Shift selects a range.
+    anchor: Option<layers::Item>,
     closed_groups: BTreeSet<Id>,
     layer_menu: Option<layers::LayerMenu>,
     pub(crate) layer_drag: Option<layers::LayerDrag>,
@@ -116,8 +118,8 @@ impl Tab {
             selection: Vec::new(),
             active_layers: BTreeMap::new(),
             expanded_layers: BTreeSet::new(),
-            selected_layers: BTreeSet::new(),
-            selected_group: None,
+            selected_nodes: BTreeSet::new(),
+            anchor: None,
             closed_groups: BTreeSet::new(),
             layer_menu: None,
             layer_drag: None,
@@ -158,8 +160,8 @@ impl Tab {
     pub fn show_page(&mut self, index: usize) {
         self.page = index;
         self.selection.clear();
-        self.selected_layers.clear();
-        self.selected_group = None;
+        self.selected_nodes.clear();
+        self.anchor = None;
         self.layer_menu = None;
         self.layer_drag = None;
         self.cancel_control_drag();
@@ -167,7 +169,7 @@ impl Tab {
     }
 }
 
-/// A click on `r` replaces the selection. With `add` (Shift), it adds or removes `r`.
+/// A click on `r` replaces the selection. With `add`, it adds or removes `r`.
 pub(crate) fn select(selection: &mut Vec<ElementRef>, r: Option<ElementRef>, add: bool) {
     match (r, add) {
         (Some(r), true) => {
@@ -414,7 +416,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
             catalogue::ADD_TO_PROFILE,
             can_add && !points,
             one_profile && count > 0 && !points,
-            "Select one profile and the elements to add. Hold Shift to select more.",
+            "Select one profile and the elements to add. Hold Command or Ctrl to select more.",
         ),
         (
             catalogue::REMOVE_FROM_PROFILE,
@@ -1900,19 +1902,19 @@ mod tests {
         let mut app = plate_app(&ctx, None);
         let outline = layer_id(&app.tabs[0], 0, "Outline");
         assert_eq!(outline, layer_id(&app.tabs[1], 0, "Outline"));
-        app.tabs[0].selected_layers.insert(outline);
+        app.tabs[0].selected_nodes.insert(outline);
         app.activate_project(1);
-        assert!(app.tabs[1].selected_layers.is_empty());
+        assert!(app.tabs[1].selected_nodes.is_empty());
         app.activate_project(0);
-        assert_eq!(app.tabs[0].selected_layers, BTreeSet::from([outline]));
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([outline]));
         assert!(
             Tab::new(app.tabs[0].project.clone())
-                .selected_layers
+                .selected_nodes
                 .is_empty()
         );
         app.tabs[0].show_page(1);
         app.tabs[0].show_page(0);
-        assert!(app.tabs[0].selected_layers.is_empty());
+        assert!(app.tabs[0].selected_nodes.is_empty());
         assert!(!app.tabs[0].changed());
     }
 

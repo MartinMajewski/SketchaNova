@@ -568,10 +568,13 @@ pub fn show(
     // A right-click on a selected element keeps the selection for its context menu.
     // A control point press and its release do not select, also after a cancel (FR-015, FR-022).
     if tool.is_none() && !menu_open && !was_press && !tab.control_press {
-        let shift = ui.input(|i| i.modifiers.shift);
+        // The canvas has no sequence for a range, so both keys add (spec 021, FR-007).
+        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         if response.clicked() {
-            crate::select(&mut tab.selection, hovered, shift);
-            tab.selected_group = None;
+            crate::select(&mut tab.selection, hovered, add);
+            if hovered.is_some() || !add {
+                tab.selected_nodes.clear();
+            }
         } else if response.secondary_clicked()
             && !hovered.is_some_and(|h| {
                 page.layer(h.layer).is_some_and(|l| {
@@ -580,7 +583,7 @@ pub fn show(
             })
         {
             crate::select(&mut tab.selection, hovered, false);
-            tab.selected_group = None;
+            tab.selected_nodes.clear();
         }
     }
     let selected_kind = tab
@@ -1377,6 +1380,45 @@ pub(crate) mod tests {
             fixture.frame(vec![button(away, PointerButton::Primary, false)], false);
             assert!(fixture.tab.selection.is_empty());
         }
+    }
+
+    /// Both keys keep the elements at an empty place and add an element (spec 021, FR-007). A
+    /// click with no key clears the full selection, also the groups and layers.
+    #[test]
+    fn both_keys_add_on_the_canvas_and_an_empty_click_clears_all() {
+        let (mut fixture, vertex) = CanvasTest::with_selected_line();
+        let layer = fixture.tab.selection[0].layer;
+        let line = fixture.tab.selection.clone();
+        let away = vertex + vec2(120.0, 130.0);
+        let [a, b] = fixture.line_points()[..] else {
+            panic!("The line has two points")
+        };
+        let part = |a: f64, b: f64| a + (b - a) * 0.3;
+        let middle = fixture.screen(part(a.x, b.x), part(a.y, b.y));
+        for modifiers in [Modifiers::SHIFT, Modifiers::COMMAND] {
+            fixture.tab.selection.clear();
+            fixture.tab.selected_nodes.insert(layer);
+            for pos in [middle, away] {
+                for pressed in [true, false] {
+                    let click = Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    };
+                    let keys = Event::ModifiersChanged(modifiers);
+                    fixture.frame(vec![keys, Event::PointerMoved(pos), click], false);
+                }
+                assert_eq!(fixture.tab.selection, line, "{modifiers:?}");
+                assert!(fixture.tab.selected_nodes.is_empty());
+            }
+            fixture.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], false);
+        }
+        fixture.tab.selection.clear();
+        fixture.tab.selected_nodes.insert(layer);
+        fixture.press(away, PointerButton::Primary, false);
+        fixture.frame(vec![button(away, PointerButton::Primary, false)], false);
+        assert!(fixture.tab.selected_nodes.is_empty());
     }
 
     fn near(a: Point, b: Point) -> bool {
