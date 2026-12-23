@@ -88,7 +88,7 @@ All modal windows use the card look of spec 002 (FR-025). Esc does the same as C
 
 | Window | Text | Buttons |
 |---|---|---|
-| Delete page | "Delete the page "<name>"? The page, all its layers and all its sketches go away. You cannot undo this." | Cancel, Delete |
+| Delete page (removed by specification 022) | "Delete the page "<name>"? The page, all its layers and all its sketches go away. You cannot undo this." | Cancel, Delete |
 | Close project with changes | "Save the changes to "<name>"?" | Save, Discard, Cancel |
 | Quit with changes | "These projects have changes that are not saved:" + list | Save All, Discard All, Cancel |
 | Save over an older format | "This file has format version N. After the save, SketchCraft versions that only open version N cannot open it." | Cancel, Save |

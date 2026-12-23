@@ -3407,6 +3407,40 @@ mod tests {
         assert_eq!(app.line_tool.as_ref().unwrap().target.layer_id, layer);
     }
 
+    /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints times"]
+    fn undo_time() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Time");
+        let Project { pages, ids, .. } = &mut project;
+        let layer = pages[0].layers()[0].layer.id;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        for i in 0..10_000 {
+            let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
+            sketch
+                .add_line(ids, Point::new(x, y), Point::new(x + 1.0, y + 1.0))
+                .unwrap();
+        }
+        app.tabs = vec![Tab::new(project)];
+        for i in 0..100 {
+            app.tabs[0].project.pages[0].width_mm += f64::from(i);
+            app_frame(&mut app, &ctx, None);
+        }
+        let mut time = |name: &str, key: Option<bool>| {
+            let start = std::time::Instant::now();
+            for _ in 0..50 {
+                let events = key.map(|shift| command_key(egui::Key::Z, shift));
+                frame_events(&mut app, &ctx, events.into_iter().collect());
+            }
+            println!("{name}: {:.1} ms", start.elapsed().as_secs_f64() * 20.0);
+        };
+        time("frame", None);
+        time("undo", Some(false));
+        time("redo", Some(true));
+    }
+
     /// Spec 022, FR-010, FR-013 and FR-015.
     #[test]
     fn undo_waits_for_drags_windows_and_tools() {

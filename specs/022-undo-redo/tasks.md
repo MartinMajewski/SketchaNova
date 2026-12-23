@@ -32,6 +32,6 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 ## Step 5: Completion
 
 - [ ] T014 Get the independent review from an Orca worker. Correct the findings.
-- [ ] T015 [P] Add the notes to specifications 003, 004, 012, 019 and 021. Update `docs/architecture.md`.
+- [x] T015 [P] Add the notes to specifications 003, 004, 012, 019 and 021. Update `docs/architecture.md`.
 - [ ] T016 Measure SC-003 and SC-004. Do the quickstart. Record the results and the screenshots in `verification.md`.
 - [ ] T017 Set the specification status and ask the user for the merge approval.

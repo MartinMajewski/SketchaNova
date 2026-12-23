@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification on 2026-12-23 and approved the merge on 2026-12-23.
 
+**Changed by [specification 022](../022-undo-redo/spec.md)**, FR-019 and FR-020: a deletion opens no question. This replaces FR-015. A notice gives the number of lost projections.
+
 **Input**: User description (2026-12-23):
 
 > 1. Make the Layers tree view resizable in width.

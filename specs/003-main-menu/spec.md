@@ -6,6 +6,8 @@
 
 **Status**: Implemented (revision 5)
 
+**Changed by [specification 022](../022-undo-redo/spec.md)**, FR-011 to FR-013: the menu bar also has the Edit menu with Undo and Redo, between Project and View.
+
 **Input**: User description: "Menu: At the top-most position introducing a menu containing "SolidCraft" (About, Settings, Update, Quit), "Project" (New, Open, Open Recent, Project Settings, Close Project), View (TBA), Window (TBA), Help (TBA)."
 
 ## Context
