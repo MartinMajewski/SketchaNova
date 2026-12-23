@@ -1,5 +1,7 @@
 # Layers panel interface contract
 
+The [contract of specification 021](../../021-layer-tree-editing/contracts/layer-tree.md) replaces the conflicting rows for the selection and the context menu.
+
 | Input or state | Required behavior |
 |---|---|
 | Primary click on the layer icon or name | Select that layer alone. Activate its sketch and retain only geometry selected in that sketch. |

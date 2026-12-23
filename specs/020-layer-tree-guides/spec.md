@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification on 2026-12-23, tested the stories and approved the merge on 2026-12-23.
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-004: a click on an element clears the selection of its layer. The open and close rules stay the same.
+
 **Input**: User description (2026-12-23):
 
 > 1. Make layer tree indents clearer by introducing a glowing vertical line left to the children outgoing from their parent. lines can run in parallel if needed.

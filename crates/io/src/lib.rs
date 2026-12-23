@@ -739,4 +739,72 @@ mod tests {
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
     }
+
+    /// Spec 021, SC-003: each accepted deletion gives a valid project that opens again.
+    #[test]
+    fn random_deletions_give_valid_files() {
+        use sketchanova_doc::ElementRef;
+        use std::collections::BTreeSet;
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut rnd = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        fn node_ids(nodes: &[sketchanova_doc::LayerNode], out: &mut Vec<sketchanova_doc::Id>) {
+            for node in nodes {
+                match node {
+                    sketchanova_doc::LayerNode::Layer(l) => out.push(l.id),
+                    sketchanova_doc::LayerNode::Group(g) => {
+                        out.push(g.id);
+                        node_ids(&g.children, out);
+                    }
+                }
+            }
+        }
+        let start = [Project::sample("a"), Project::showcase("b")];
+        let mut project = start[0].clone();
+        let (mut accepted, mut refused) = (0, 0);
+        for round in 0.. {
+            if accepted == 1000 {
+                break;
+            }
+            // A page with few parts refuses most deletions, so start again.
+            if round % 6 == 0 {
+                project = start[rnd(2)].clone();
+            }
+            let at = rnd(project.pages.len());
+            let page = &project.pages[at];
+            let (mut nodes, mut elements) = (BTreeSet::new(), Vec::new());
+            if rnd(3) == 0 {
+                let mut ids = Vec::new();
+                node_ids(&page.layers, &mut ids);
+                nodes.extend((0..=rnd(2)).map(|_| ids[rnd(ids.len())]));
+            } else {
+                let layers = page.layers();
+                let layer = layers[rnd(layers.len())].layer;
+                let count = layer.sketch.elements.len();
+                if count == 0 {
+                    continue;
+                }
+                elements.extend((0..=rnd(3)).map(|_| ElementRef {
+                    layer: layer.id,
+                    element: layer.sketch.elements[rnd(count)].id,
+                }));
+            }
+            match page.without(&nodes, &elements) {
+                Ok(after) => {
+                    assert_ne!(&after, page);
+                    project.pages[at] = after;
+                    accepted += 1;
+                    project.validate().unwrap();
+                    let text = to_json(&project).unwrap();
+                    assert_eq!(from_json(&text).unwrap().project, project);
+                }
+                Err(_) => refused += 1,
+            }
+        }
+        assert!(refused > 50, "{refused}");
+    }
 }

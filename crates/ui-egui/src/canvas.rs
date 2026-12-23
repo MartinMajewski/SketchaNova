@@ -271,11 +271,13 @@ fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &Pr
     }
 }
 
-/// A clipboard command of the context menu (FR-026, FR-027).
+/// A command of the context menu for the application: the clipboard (FR-026, FR-027) and the
+/// deletion of the selection (spec 021, FR-016).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clip {
     Copy,
     Paste,
+    Delete,
 }
 
 /// What the canvas asks the application to do.
@@ -568,10 +570,13 @@ pub fn show(
     // A right-click on a selected element keeps the selection for its context menu.
     // A control point press and its release do not select, also after a cancel (FR-015, FR-022).
     if tool.is_none() && !menu_open && !was_press && !tab.control_press {
-        let shift = ui.input(|i| i.modifiers.shift);
+        // The canvas has no sequence for a range, so both keys add (spec 021, FR-007).
+        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         if response.clicked() {
-            crate::select(&mut tab.selection, hovered, shift);
-            tab.selected_group = None;
+            crate::select(&mut tab.selection, hovered, add);
+            if hovered.is_some() || !add {
+                tab.selected_nodes.clear();
+            }
         } else if response.secondary_clicked()
             && !hovered.is_some_and(|h| {
                 page.layer(h.layer).is_some_and(|l| {
@@ -580,7 +585,7 @@ pub fn show(
             })
         {
             crate::select(&mut tab.selection, hovered, false);
-            tab.selected_group = None;
+            tab.selected_nodes.clear();
         }
     }
     let selected_kind = tab
@@ -600,7 +605,13 @@ pub fn show(
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
-                    clip = context_menu(ui, ribbon, selected_kind, &menu)
+                    clip = context_menu(ui, ribbon, selected_kind, &menu);
+                    if !tab.selection.is_empty()
+                        && crate::delete_button(ui, page, &tab.selected_nodes, &tab.selection, None)
+                    {
+                        ui.close();
+                        clip = Some(Clip::Delete);
+                    }
                 });
         });
     }
@@ -1379,6 +1390,88 @@ pub(crate) mod tests {
         }
     }
 
+    /// The canvas menu has Delete for a selection only (spec 021, FR-016).
+    #[test]
+    fn the_context_menu_asks_for_the_deletion_of_the_selection() {
+        for on_line in [false, true] {
+            let (mut fixture, vertex) = CanvasTest::with_selected_line();
+            let [a, b] = fixture.line_points()[..] else {
+                panic!("The line has two points")
+            };
+            let part = |a: f64, b: f64| a + (b - a) * 0.3;
+            let pos = if on_line {
+                fixture.screen(part(a.x, b.x), part(a.y, b.y))
+            } else {
+                vertex + vec2(120.0, 130.0)
+            };
+            fixture.press(pos, PointerButton::Secondary, false);
+            fixture.frame(vec![button(pos, PointerButton::Secondary, false)], false);
+            fixture.frame(Vec::new(), false);
+            // The menu is longer than the test window: scroll to its last rows.
+            let over = pos + vec2(20.0, 0.0);
+            let wheel = Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -2000.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Modifiers::NONE,
+            };
+            fixture.frame(vec![Event::PointerMoved(over), wheel], true);
+            for _ in 0..30 {
+                fixture.frame(Vec::new(), true);
+            }
+            assert_eq!(fixture.tab.selection.is_empty(), !on_line);
+            assert_eq!(fixture.delete.is_some(), on_line);
+            let Some(row) = fixture.delete else {
+                continue;
+            };
+            let before = fixture.tab.project.clone();
+            fixture.press(row, PointerButton::Primary, true);
+            let out = fixture.frame(vec![button(row, PointerButton::Primary, false)], true);
+            assert_eq!(out.clip, Some(Clip::Delete));
+            assert_eq!(fixture.tab.project, before);
+        }
+    }
+
+    /// Both keys keep the elements at an empty place and add an element (spec 021, FR-007). A
+    /// click with no key clears the full selection, also the groups and layers.
+    #[test]
+    fn both_keys_add_on_the_canvas_and_an_empty_click_clears_all() {
+        let (mut fixture, vertex) = CanvasTest::with_selected_line();
+        let layer = fixture.tab.selection[0].layer;
+        let line = fixture.tab.selection.clone();
+        let away = vertex + vec2(120.0, 130.0);
+        let [a, b] = fixture.line_points()[..] else {
+            panic!("The line has two points")
+        };
+        let part = |a: f64, b: f64| a + (b - a) * 0.3;
+        let middle = fixture.screen(part(a.x, b.x), part(a.y, b.y));
+        for modifiers in [Modifiers::SHIFT, Modifiers::COMMAND] {
+            fixture.tab.selection.clear();
+            fixture.tab.selected_nodes.insert(layer);
+            for pos in [middle, away] {
+                for pressed in [true, false] {
+                    let click = Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    };
+                    let keys = Event::ModifiersChanged(modifiers);
+                    fixture.frame(vec![keys, Event::PointerMoved(pos), click], false);
+                }
+                assert_eq!(fixture.tab.selection, line, "{modifiers:?}");
+                assert!(fixture.tab.selected_nodes.is_empty());
+            }
+            fixture.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], false);
+        }
+        fixture.tab.selection.clear();
+        fixture.tab.selected_nodes.insert(layer);
+        fixture.press(away, PointerButton::Primary, false);
+        fixture.frame(vec![button(away, PointerButton::Primary, false)], false);
+        assert!(fixture.tab.selected_nodes.is_empty());
+    }
+
     fn near(a: Point, b: Point) -> bool {
         a.distance(b) < 1e-3
     }
@@ -1683,6 +1776,8 @@ pub(crate) mod tests {
         hot_dots: usize,
         /// The lock badge rectangles of the last frame.
         badges: Vec<Rect>,
+        /// The Delete row of the context menu in the last frame.
+        delete: Option<Pos2>,
     }
 
     impl CanvasTest {
@@ -1708,6 +1803,7 @@ pub(crate) mod tests {
                 dots: Vec::new(),
                 hot_dots: 0,
                 badges: Vec::new(),
+                delete: None,
             };
             fixture.frame(Vec::new(), false);
             fixture.frame(Vec::new(), false);
@@ -1761,6 +1857,12 @@ pub(crate) mod tests {
             self.preview = output.shapes.iter().find_map(|shape| match &shape.shape {
                 Shape::LineSegment { points, stroke } if *stroke == Stroke::new(1.5, T.accent) => {
                     Some(*points)
+                }
+                _ => None,
+            });
+            self.delete = output.shapes.iter().find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == "Delete" => {
+                    Some(t.pos + t.galley.size() / 2.0)
                 }
                 _ => None,
             });

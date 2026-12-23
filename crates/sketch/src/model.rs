@@ -417,25 +417,39 @@ impl Sketch {
     /// constraints that refer to it, then those of its points that
     /// nothing else uses, with their constraints (spec FR-009, FR-016).
     pub fn delete_element(&mut self, id: Id) -> Result<(), SketchError> {
-        let e = self.element(id).ok_or(SketchError::NotFound(id))?;
-        if e.link.is_some() {
-            return Err(SketchError::ReadOnly(id));
+        self.delete_elements(&BTreeSet::from([id]))
+    }
+
+    /// As [`Sketch::delete_element`] for many elements. On an error, the sketch stays the same.
+    pub fn delete_elements(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
+        let mut candidates = BTreeSet::new();
+        let mut missing = ids.clone();
+        for e in self.elements.iter().filter(|e| ids.contains(&e.id)) {
+            missing.remove(&e.id);
+            if e.link.is_some() {
+                return Err(SketchError::ReadOnly(e.id));
+            }
+            if e.is_profile() && e.locked {
+                return Err(SketchError::BadValue("The profile is locked."));
+            }
+            candidates.extend(e.shape.points());
         }
-        if e.is_profile() && e.locked {
-            return Err(SketchError::BadValue("The profile is locked."));
+        if let Some(&id) = missing.first() {
+            return Err(SketchError::NotFound(id));
         }
-        let candidates = e.shape.points();
-        self.elements.retain(|e| e.id != id);
-        self.drop_member(id);
-        self.constraints
-            .retain(|c| !c.refs.contains(&Ref::Element(id)));
-        let used = |s: &Sketch, p: Id| s.elements.iter().any(|e| e.shape.points().contains(&p));
-        let gone: Vec<Id> = candidates.into_iter().filter(|&p| !used(self, p)).collect();
-        self.points.retain(|p| !gone.contains(&p.id));
+        self.elements.retain(|e| !ids.contains(&e.id));
+        self.drop_members(ids);
+        for e in &self.elements {
+            for p in e.shape.points() {
+                candidates.remove(&p);
+            }
+        }
+        self.points.retain(|p| !candidates.contains(&p.id));
         self.constraints.retain(|c| {
-            !c.refs
-                .iter()
-                .any(|r| matches!(r, Ref::Point(p) if gone.contains(p)))
+            !c.refs.iter().any(|r| match r {
+                Ref::Element(e) => ids.contains(e),
+                Ref::Point(p) => candidates.contains(p),
+            })
         });
         Ok(())
     }

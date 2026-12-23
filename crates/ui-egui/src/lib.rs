@@ -26,7 +26,7 @@ pub use scene_tree_icons::app_icon;
 
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
-use sketchanova_doc::{ElementRef, Id, Project, Sketch, SketchError};
+use sketchanova_doc::{ElementRef, Id, LayerNode, Page, Project, Sketch, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -35,6 +35,7 @@ use theme::DARK as T;
 const PREFS_KEY: &str = "ribbon";
 const INTERFACE_SIZE_KEY: &str = "interface_size";
 const SETTINGS_KEY: &str = "settings";
+const LAYERS_WIDTH_KEY: &str = "layers_width";
 /// The two embedded samples. Their files are the only source (spec 018, FR-021).
 const FLANGE_SAMPLE: &str = include_str!("../../../assets/samples/Flange 01.sketchanova");
 const MARK_SAMPLE: &str = include_str!("../../../assets/samples/Application mark.sketchanova");
@@ -88,9 +89,13 @@ pub struct Tab {
     pub active_layers: BTreeMap<Id, Id>,
     /// The layers with an open child list in this tab.
     expanded_layers: BTreeSet<Id>,
-    selected_layers: BTreeSet<Id>,
-    /// The selected group of the current page. It excludes selected layers and elements.
-    selected_group: Option<Id>,
+    /// The selected groups and layers of the current page. If `selection` has an element, this
+    /// set is empty (spec 021, FR-004).
+    selected_nodes: BTreeSet<Id>,
+    /// The start of a Shift range.
+    anchor: Option<layers::Anchor>,
+    /// The active edit of the name of an item.
+    name_edit: Option<controls::NameEdit>,
     closed_groups: BTreeSet<Id>,
     layer_menu: Option<layers::LayerMenu>,
     pub(crate) layer_drag: Option<layers::LayerDrag>,
@@ -116,8 +121,9 @@ impl Tab {
             selection: Vec::new(),
             active_layers: BTreeMap::new(),
             expanded_layers: BTreeSet::new(),
-            selected_layers: BTreeSet::new(),
-            selected_group: None,
+            selected_nodes: BTreeSet::new(),
+            anchor: None,
+            name_edit: None,
             closed_groups: BTreeSet::new(),
             layer_menu: None,
             layer_drag: None,
@@ -154,12 +160,31 @@ impl Tab {
             .or_else(|| page.layers().first().map(|v| v.layer.id))
     }
 
+    /// Ends the edit of a name, for example if its field is not visible any more. An empty name
+    /// thus cannot stay (spec 021, FR-021).
+    fn end_name_edit(&mut self) {
+        let Some(edit) = self.name_edit.take() else {
+            return;
+        };
+        let page = self.project.pages.iter_mut().find(|p| p.id == edit.page);
+        let name = page.and_then(|page| match edit.item {
+            layers::Item::Node(id) => page.node_name_mut(id),
+            layers::Item::Element { r, .. } => page
+                .layer_mut(r.layer)
+                .and_then(|l| l.sketch.element_mut(r.element))
+                .map(|e| &mut e.name),
+        });
+        if let Some(name) = name {
+            edit.end(name);
+        }
+    }
+
     /// Shows a different page, with no selection.
     pub fn show_page(&mut self, index: usize) {
         self.page = index;
         self.selection.clear();
-        self.selected_layers.clear();
-        self.selected_group = None;
+        self.selected_nodes.clear();
+        self.anchor = None;
         self.layer_menu = None;
         self.layer_drag = None;
         self.cancel_control_drag();
@@ -167,7 +192,7 @@ impl Tab {
     }
 }
 
-/// A click on `r` replaces the selection. With `add` (Shift), it adds or removes `r`.
+/// A click on `r` replaces the selection. With `add`, it adds or removes `r`.
 pub(crate) fn select(selection: &mut Vec<ElementRef>, r: Option<ElementRef>, add: bool) {
     match (r, add) {
         (Some(r), true) => {
@@ -271,6 +296,15 @@ pub(crate) enum Modal {
     },
     /// Quit with projects that have changes that are not saved (research D15).
     ConfirmQuit,
+    /// Delete these items of the page `page` of tab `tab` (spec 021, FR-015). The window deletes
+    /// the items that its text names, not the current selection.
+    ConfirmDelete {
+        tab: usize,
+        page: Id,
+        nodes: BTreeSet<Id>,
+        elements: Vec<ElementRef>,
+        text: String,
+    },
     /// Delete page `page` of tab `tab` (FR-040).
     ConfirmDeletePage {
         tab: usize,
@@ -345,6 +379,94 @@ fn remove_request(tab: &Tab, index: usize) -> Option<Modal> {
     })
 }
 
+/// The Delete row of a context menu, with the number of items and the reason if it is disabled
+/// (spec 021, FR-010 and FR-011). True after a click.
+pub(crate) fn delete_button(
+    ui: &mut egui::Ui,
+    page: &Page,
+    nodes: &BTreeSet<Id>,
+    elements: &[ElementRef],
+    lock: Option<&str>,
+) -> bool {
+    let why = lock.map(str::to_owned).or_else(|| {
+        page.check_delete(nodes, elements)
+            .err()
+            .map(|e| e.to_string())
+    });
+    let label = match page.outermost(nodes).len() + elements.len() {
+        0 | 1 => "Delete".to_owned(),
+        n => format!("Delete {n} Items"),
+    };
+    ui.add_enabled(why.is_none(), egui::Button::new(label).shortcut_text("Del"))
+        .on_disabled_hover_text(why.unwrap_or_default())
+        .clicked()
+}
+
+/// The text of the warning before a deletion, or `None` if the deletion needs no warning
+/// (spec 021, FR-015). `after` is the page without the items.
+fn delete_warning(
+    page: &Page,
+    after: &Page,
+    nodes: &BTreeSet<Id>,
+    elements: &[ElementRef],
+) -> Option<String> {
+    fn find(nodes: &[LayerNode], id: Id) -> Option<&LayerNode> {
+        nodes.iter().find_map(|node| match node {
+            LayerNode::Group(g) if g.id != id => find(&g.children, id),
+            LayerNode::Layer(l) if l.id != id => None,
+            node => Some(node),
+        })
+    }
+    // A child of a selected group counts with its group.
+    let nodes = &page.outermost(nodes);
+    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let ((count, before), (left, now)) = (page.elements_and_lost(), after.elements_and_lost());
+    let (gone, lost) = (count.saturating_sub(left), now.difference(&before).count());
+    let mut text = match (nodes.first(), elements) {
+        (Some(&id), []) if nodes.len() == 1 => {
+            let (name, empty) = match find(&page.layers, id)? {
+                LayerNode::Group(g) => (&g.name, g.children.is_empty()),
+                LayerNode::Layer(l) => (&l.name, l.sketch == Default::default()),
+            };
+            if empty {
+                return None;
+            }
+            match gone {
+                0 => format!("Delete \"{name}\" and its contents?"),
+                1 => format!("Delete \"{name}\"? Its 1 element goes away."),
+                n => format!("Delete \"{name}\"? Its {n} elements go away."),
+            }
+        }
+        (None, [r]) => {
+            let (_, e) = page.element(*r)?;
+            if !e.is_profile() {
+                return None;
+            }
+            let name = &e.name;
+            match gone {
+                0 => format!("Delete the profile \"{name}\"? Its elements stay in other profiles."),
+                n => {
+                    let count = plural(n, "element");
+                    format!("Delete the profile \"{name}\" with its {count}?")
+                }
+            }
+        }
+        _ => format!(
+            "Delete {} items? {} go{} away.",
+            nodes.len() + elements.len(),
+            plural(gone, "element"),
+            if gone == 1 { "es" } else { "" },
+        ),
+    };
+    if lost > 0 {
+        let count = plural(lost, "projection");
+        let verb = if lost == 1 { "loses its" } else { "lose their" };
+        text.push_str(&format!(" {count} in other layers {verb} source."));
+    }
+    text.push_str(" You cannot undo this.");
+    Some(text)
+}
+
 /// The selected elements in the sequence of the selection, with their layer.
 fn selected_elements(selection: &[ElementRef]) -> Option<(Id, Vec<Id>)> {
     let layer = selection.first()?.layer;
@@ -414,7 +536,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
             catalogue::ADD_TO_PROFILE,
             can_add && !points,
             one_profile && count > 0 && !points,
-            "Select one profile and the elements to add. Hold Shift to select more.",
+            "Select one profile and the elements to add. Hold Command or Ctrl to select more.",
         ),
         (
             catalogue::REMOVE_FROM_PROFILE,
@@ -543,6 +665,7 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Sketch) -> Result<(), Sk
         .into_iter()
         .map(|element| ElementRef { layer, element })
         .collect();
+    tab.selected_nodes.clear();
     Ok(())
 }
 
@@ -552,6 +675,8 @@ pub struct SketchApp {
     ribbon: ribbon::RibbonState,
     /// The interface size that the user selected. A small window can show a smaller one.
     interface_size: f32,
+    /// The width of the Layers card that the user selected. A small window can show a smaller one.
+    layers_width: f32,
     /// The interface size of the current minimum window size.
     min_window_size: Option<f32>,
     untitled: u32,
@@ -599,6 +724,8 @@ impl SketchApp {
         let interface_size = interface_size::from_saved(
             storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
         );
+        let layers_width =
+            cards::saved_layers_width(storage.and_then(|s| eframe::get_value(s, LAYERS_WIDTH_KEY)));
         let settings = storage
             .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
             .unwrap_or_default();
@@ -610,6 +737,7 @@ impl SketchApp {
             active: 0,
             ribbon: ribbon::RibbonState::from_prefs(prefs),
             interface_size,
+            layers_width,
             min_window_size: None,
             untitled: 0,
             ribbon_height: 90.0,
@@ -977,6 +1105,10 @@ impl SketchApp {
     }
 
     fn write_or_report(&mut self, i: usize, ask: bool) -> bool {
+        // The file never contains an empty name from an edit that is not complete.
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.end_name_edit();
+        }
         match self.save_tab(i, ask) {
             Ok(saved) => saved,
             Err(e) => {
@@ -1020,11 +1152,19 @@ impl eframe::App for SketchApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+        eframe::set_value(storage, LAYERS_WIDTH_KEY, &self.layers_width);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // An edit whose field was not visible in the last frame is complete.
+        for tab in &mut self.tabs {
+            match &mut tab.name_edit {
+                Some(edit) if edit.seen => edit.seen = false,
+                _ => tab.end_name_edit(),
+            }
+        }
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
@@ -1134,8 +1274,19 @@ impl eframe::App for SketchApp {
         {
             tab.cancel_control_drag();
         }
-        let delete = !menu_open
-            && !typing
+        // A drag of a row cannot continue behind a window.
+        let window = self.window_open();
+        if window && let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.layer_drag = None;
+        }
+        // A row or a button with the keyboard focus does not take the key, but a text field does.
+        // The field of a new name edit gets the focus only after its first frame.
+        let delete = !canvas_blocked
+            && !ctx.text_edit_focused()
+            && self
+                .tabs
+                .get(self.active)
+                .is_none_or(|t| t.layer_drag.is_none() && t.name_edit.is_none())
             && self
                 .tabs
                 .get(self.active)
@@ -1147,12 +1298,14 @@ impl eframe::App for SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
+        let screen = ui.available_rect_before_wrap();
+        let layers_width = cards::used_layers_width(self.layers_width, screen.width());
         let c = cards::card_layout(
-            ui.available_rect_before_wrap(),
+            screen,
             self.ribbon_height,
             STRIP_HEIGHT,
             WORKSPACE_WIDTH,
-            SIDE_WIDTHS,
+            [layers_width, cards::PROPERTIES_WIDTH],
             T.card_gap,
         );
         let line_was_active = self.line_tool.is_some();
@@ -1198,9 +1351,14 @@ impl eframe::App for SketchApp {
             Some((i, t)) if *i == index => Some(t),
             _ => None,
         };
+        let mut delete_items = delete || out.clip == Some(canvas::Clip::Delete);
         let layers = card(&ctx, "layers", c.layers, false, |ui| {
-            layers::show(ui, tab, tool, blocked)
+            delete_items |= layers::show(ui, tab, tool, blocked);
         });
+        if let Some(width) = cards::layers_edge(&ctx, layers) {
+            self.layers_width = cards::used_layers_width(width, screen.width());
+            ctx.request_repaint();
+        }
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.layer_tool {
@@ -1214,7 +1372,7 @@ impl eframe::App for SketchApp {
                 properties::show(ui, tab, analyse, tool)
             };
         });
-        if ask == properties::Ask::RemoveProjection || (delete && self.layer_tool.is_none()) {
+        if ask == properties::Ask::RemoveProjection {
             self.modal = remove_request(tab, index).or(self.modal.take());
         }
         if let properties::Ask::Refused(why) = &ask {
@@ -1267,7 +1425,7 @@ impl eframe::App for SketchApp {
         match out.clip {
             Some(canvas::Clip::Copy) => self.copy(&ctx),
             Some(canvas::Clip::Paste) => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
-            None => {}
+            Some(canvas::Clip::Delete) | None => {}
         }
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
@@ -1278,6 +1436,10 @@ impl eframe::App for SketchApp {
         });
         if let Some(page) = delete_page {
             self.modal = Some(Modal::ConfirmDeletePage { tab: index, page });
+        }
+        if delete_items {
+            self.request_delete();
+            ctx.request_repaint();
         }
         if self.ribbon.action.is_some() {
             self.run_action();
@@ -1409,6 +1571,80 @@ impl SketchApp {
     /// True if a modal window is open. It blocks the canvas and the shortcuts.
     const fn window_open(&self) -> bool {
         self.about_open || self.settings_open || self.modal.is_some()
+    }
+
+    /// Deletes the selected items, or asks first (spec 021, FR-012 to FR-017). One selected
+    /// projected element gets the window that removes its projection.
+    fn request_delete(&mut self) {
+        let (index, blocked) = (self.active, self.blocked());
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        if tab.selection.is_empty() && tab.selected_nodes.is_empty() {
+            return;
+        }
+        if let Some(why) = lock_reason(blocked, false, Guarded::LayerChange) {
+            self.ribbon.notice = Some(why.to_owned());
+            return;
+        }
+        if let Some(modal) = remove_request(tab, index) {
+            let page = tab.project.pages.get(tab.page);
+            let refused = tab.selection.first().zip(page);
+            match refused.and_then(|(r, page)| page.check_node(r.layer).err()) {
+                Some(why) => self.ribbon.notice = Some(why.to_string()),
+                None => self.modal = Some(modal),
+            }
+            return;
+        }
+        tab.cancel_control_drag();
+        let Some(page) = tab.project.pages.get(tab.page) else {
+            return;
+        };
+        match page.without(&tab.selected_nodes, &tab.selection) {
+            Ok(after) => {
+                let text = delete_warning(page, &after, &tab.selected_nodes, &tab.selection);
+                let page = page.id;
+                let (nodes, elements) = (tab.selected_nodes.clone(), tab.selection.clone());
+                match text {
+                    Some(text) => {
+                        self.modal = Some(Modal::ConfirmDelete {
+                            tab: index,
+                            page,
+                            nodes,
+                            elements,
+                            text,
+                        });
+                    }
+                    None => self.delete_items(index, page, &nodes, &elements),
+                }
+            }
+            Err(why) => self.ribbon.notice = Some(why.to_string()),
+        }
+    }
+
+    /// Deletes the items of the page `page` of tab `index` as one change.
+    fn delete_items(
+        &mut self,
+        index: usize,
+        page: Id,
+        nodes: &BTreeSet<Id>,
+        elements: &[ElementRef],
+    ) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        let Some(page) = tab.project.pages.iter_mut().find(|p| p.id == page) else {
+            return;
+        };
+        match page.without(nodes, elements) {
+            Ok(after) => {
+                *page = after;
+                tab.selection.clear();
+                tab.selected_nodes.clear();
+                tab.anchor = None;
+            }
+            Err(e) => self.modal = Some(Modal::Error(e.to_string())),
+        }
     }
 
     /// Does the action that the user started in this frame, as one project change (spec 019,
@@ -1661,6 +1897,7 @@ impl SketchApp {
                 ),
                 &["Cancel", "Save"],
             ),
+            Modal::ConfirmDelete { text, .. } => (text.clone(), &["Cancel", "Delete"]),
             Modal::ConfirmDeletePage { tab, page } => (
                 format!(
                     "Delete the page \"{}\"? The page, all its layers and all its sketches go \
@@ -1750,6 +1987,16 @@ impl SketchApp {
                 }
             }
             (Modal::ConfirmQuit, "Discard All") => self.quit(ctx),
+            (
+                Modal::ConfirmDelete {
+                    tab,
+                    page,
+                    nodes,
+                    elements,
+                    ..
+                },
+                "Delete",
+            ) => self.delete_items(tab, page, &nodes, &elements),
             (Modal::ConfirmDeletePage { tab, page }, "Delete") => {
                 if let Some(t) = self.tabs.get_mut(tab) {
                     let len = t.project.pages.len();
@@ -1780,7 +2027,6 @@ const MENU_HEIGHT: f32 = 32.0;
 const TABS_HEIGHT: f32 = 40.0;
 const STRIP_HEIGHT: f32 = 48.0;
 const WORKSPACE_WIDTH: f32 = 120.0;
-const SIDE_WIDTHS: [f32; 2] = [272.0, 292.0];
 
 /// One card at the position and the width of `outer`. If `fixed_height` is false, the content
 /// sets the height, with the height of `outer` as the maximum. The result is the outer rectangle.
@@ -1900,19 +2146,19 @@ mod tests {
         let mut app = plate_app(&ctx, None);
         let outline = layer_id(&app.tabs[0], 0, "Outline");
         assert_eq!(outline, layer_id(&app.tabs[1], 0, "Outline"));
-        app.tabs[0].selected_layers.insert(outline);
+        app.tabs[0].selected_nodes.insert(outline);
         app.activate_project(1);
-        assert!(app.tabs[1].selected_layers.is_empty());
+        assert!(app.tabs[1].selected_nodes.is_empty());
         app.activate_project(0);
-        assert_eq!(app.tabs[0].selected_layers, BTreeSet::from([outline]));
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([outline]));
         assert!(
             Tab::new(app.tabs[0].project.clone())
-                .selected_layers
+                .selected_nodes
                 .is_empty()
         );
         app.tabs[0].show_page(1);
         app.tabs[0].show_page(0);
-        assert!(app.tabs[0].selected_layers.is_empty());
+        assert!(app.tabs[0].selected_nodes.is_empty());
         assert!(!app.tabs[0].changed());
     }
 
@@ -2672,6 +2918,656 @@ mod tests {
         output
     }
 
+    /// The centre of the first text `label` in the output.
+    fn text_pos(output: &egui::FullOutput, label: &str) -> Option<egui::Pos2> {
+        output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.pos + text.galley.size() / 2.0)
+            }
+            _ => None,
+        })
+    }
+
+    fn click_events(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    fn click_at(app: &mut SketchApp, ctx: &egui::Context, pos: egui::Pos2) -> egui::FullOutput {
+        frame_events(app, ctx, click_events(pos, true));
+        frame_events(app, ctx, click_events(pos, false));
+        frame_events(app, ctx, vec![])
+    }
+
+    /// The number of texts with this content. The tree and the properties panel each have one.
+    fn text_count(output: &egui::FullOutput, label: &str) -> usize {
+        let is = |entry: &&egui::epaint::ClippedShape| {
+            matches!(&entry.shape,
+            egui::Shape::Text(text) if text.galley.text() == label)
+        };
+        output.shapes.iter().filter(is).count()
+    }
+
+    /// Opens the context menu of a row and selects Rename. The field then has the focus.
+    fn start_rename(app: &mut SketchApp, ctx: &egui::Context, row: &str) {
+        // The first frame only measures the cards.
+        frame_events(app, ctx, vec![]);
+        let output = frame_events(app, ctx, vec![]);
+        // The properties panel can show the same name, so use the text at the left side.
+        let tree = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == row && t.pos.x < 280.0 => {
+                Some(t.pos + t.galley.size() / 2.0)
+            }
+            _ => None,
+        });
+        let pos = tree.unwrap();
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(app, ctx, vec![egui::Event::PointerMoved(pos), button]);
+        }
+        let output = frame_events(app, ctx, vec![]);
+        let rename = text_pos(&output, "Rename").expect("The menu has Rename");
+        click_at(app, ctx, rename);
+        frame_events(app, ctx, vec![]);
+        assert!(ctx.text_edit_focused());
+    }
+
+    fn type_text(app: &mut SketchApp, ctx: &egui::Context, text: &str) -> egui::FullOutput {
+        frame_events(app, ctx, vec![egui::Event::Text(text.to_owned())]);
+        frame_events(app, ctx, vec![])
+    }
+
+    /// Spec 021, FR-022 to FR-024.
+    #[test]
+    fn a_drag_of_the_card_edge_sets_the_width_and_leaves_the_canvas() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        for _ in 0..3 {
+            frame_events(&mut app, &ctx, vec![]);
+        }
+        let before = app.tabs[0].project.clone();
+        let center = app.tabs[0].view.center;
+        // The gap of 12 points is at the left side. The title row is in the card.
+        let edge = |app: &SketchApp| 12.0 + app.layers_width;
+        let y = 280.0;
+        // Also after a click in the card, which brings the card to the front.
+        click_at(&mut app, &ctx, egui::pos2(60.0, 262.0));
+        let start = egui::pos2(edge(&app) + 1.0, y);
+        let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(start)]);
+        let output2 = frame_events(&mut app, &ctx, vec![]);
+        let cursor = egui::CursorIcon::ResizeHorizontal;
+        assert!(
+            [output, output2]
+                .iter()
+                .any(|o| o.platform_output.cursor_icon == cursor)
+        );
+        frame_events(&mut app, &ctx, click_events(start, true));
+        for (to, width) in [
+            (100.0, 372.0),
+            (2_000.0, 560.0),
+            (-900.0, 240.0),
+            (50.0, 322.0),
+        ] {
+            let to = start + egui::vec2(to, 30.0);
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(to)]);
+            frame_events(&mut app, &ctx, vec![]);
+            assert!(
+                (app.layers_width - width).abs() < 0.5,
+                "{}",
+                app.layers_width
+            );
+        }
+        let end = start + egui::vec2(50.0, 30.0);
+        frame_events(&mut app, &ctx, click_events(end, false));
+        frame_events(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(end + egui::vec2(90.0, 0.0))],
+        );
+        assert!((app.layers_width - 322.0).abs() < 0.5);
+        assert_eq!(app.tabs[0].project, before);
+        assert_eq!(app.tabs[0].view.center, center);
+        assert!(app.tabs[0].selection.is_empty());
+        // The width returns after a restart.
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = plate_app(&egui::Context::default(), Some(&storage));
+        assert_eq!(again.layers_width, app.layers_width);
+        storage.0.insert(LAYERS_WIDTH_KEY.into(), "\"wide\"".into());
+        let broken = plate_app(&egui::Context::default(), Some(&storage));
+        assert_eq!(broken.layers_width, cards::LAYERS_WIDTH);
+    }
+
+    /// Spec 021, FR-018, FR-020 and FR-021.
+    #[test]
+    fn rename_in_the_tree_changes_both_places_and_esc_restores() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let name = |app: &SketchApp| {
+            let page = &app.tabs[0].project.pages[0];
+            page.layer(holes).unwrap().name.clone()
+        };
+        let key = |app: &mut SketchApp, key| {
+            frame_events(app, &ctx, vec![key_event(key, true)]);
+            frame_events(app, &ctx, vec![key_event(key, false)]);
+            frame_events(app, &ctx, vec![])
+        };
+        // The full name is selected, so the first text replaces it.
+        start_rename(&mut app, &ctx, "Holes");
+        let output = type_text(&mut app, &ctx, " Bores");
+        assert_eq!(name(&app), " Bores");
+        assert_eq!(text_count(&output, " Bores"), 2);
+        // The frame of the field does not cover the count and the eye of its row.
+        let y = text_pos(&output, " Bores").unwrap().y;
+        let count = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == "4" && (t.pos.y - y).abs() < 20.0 => {
+                Some(t.pos.x)
+            }
+            _ => None,
+        });
+        let field = output.shapes.iter().filter_map(|entry| match &entry.shape {
+            egui::Shape::Rect(r)
+                if r.fill == T.chrome
+                    && r.rect.width() < 240.0
+                    && r.rect.contains(egui::pos2(150.0, y)) =>
+            {
+                Some(r.rect.right())
+            }
+            _ => None,
+        });
+        let right = field.fold(f32::MIN, f32::max);
+        let gap = count.unwrap() - right;
+        assert!((4.0..20.0).contains(&gap), "{gap}");
+        // Delete and Backspace change the text and not the selection.
+        key(&mut app, egui::Key::Backspace);
+        assert_eq!(name(&app), " Bore");
+        assert!(app.modal.is_none());
+        let output = key(&mut app, egui::Key::Enter);
+        assert_eq!(name(&app), "Bore");
+        assert_eq!(text_count(&output, "Bore"), 2);
+        assert!(app.tabs[0].name_edit.is_none());
+        assert!(!ctx.text_edit_focused());
+
+        // Esc restores the name. An empty name does the same with Enter.
+        let before = app.tabs[0].project.clone();
+        for (text, end) in [("Wrong", egui::Key::Escape), ("  ", egui::Key::Enter)] {
+            start_rename(&mut app, &ctx, "Bore");
+            type_text(&mut app, &ctx, text);
+            assert_eq!(name(&app), text);
+            key(&mut app, end);
+            assert_eq!(app.tabs[0].project, before, "{text:?}");
+        }
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([holes]));
+    }
+
+    #[test]
+    fn an_edit_ends_if_its_field_goes_away() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let before = app.tabs[0].project.clone();
+        // A page change, a tab change, a lost item and a click on a different row.
+        for case in 0..4 {
+            app.tabs[0].project = before.clone();
+            app.activate_project(0);
+            app.tabs[0].show_page(0);
+            start_rename(&mut app, &ctx, "Holes");
+            type_text(&mut app, &ctx, " ");
+            let mut expected = before.clone();
+            match case {
+                0 => app.tabs[0].show_page(1),
+                1 => app.activate_project(1),
+                2 => {
+                    delete_now(&mut app);
+                    let holes = layer_id(&Tab::new(before.clone()), 0, "Holes");
+                    expected.pages[0].delete_layer(holes).unwrap();
+                }
+                _ => {
+                    let output = frame_events(&mut app, &ctx, vec![]);
+                    let other = text_pos(&output, "Construction").unwrap();
+                    click_at(&mut app, &ctx, other);
+                }
+            }
+            for _ in 0..3 {
+                frame_events(&mut app, &ctx, vec![]);
+            }
+            assert!(app.tabs[0].name_edit.is_none(), "case {case}");
+            assert_eq!(app.tabs[0].project, expected, "case {case}");
+        }
+        // A save during the edit writes the old name in place of the empty one.
+        app.tabs[0].project = before.clone();
+        app.tabs[0].show_page(0);
+        start_rename(&mut app, &ctx, "Holes");
+        type_text(&mut app, &ctx, " ");
+        let path = std::env::temp_dir().join(format!(
+            "sketchanova-name-{}.sketchanova",
+            std::process::id()
+        ));
+        app.tabs[0].path = Some(path.clone());
+        assert!(app.write_or_report(0, false));
+        let saved = sketchanova_io::open(&path).unwrap().project;
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(saved.pages, before.pages);
+    }
+
+    /// Spec 021, FR-019: the panel shows a group and a layer, and its field changes the tree.
+    #[test]
+    fn the_properties_panel_renames_a_group_a_layer_and_an_element() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.activate_project(2);
+        frame_events(&mut app, &ctx, vec![]);
+        for (row, title) in [("Features", "GROUP"), ("Base", "LAYER"), ("Left", "")] {
+            let output = frame_events(&mut app, &ctx, vec![]);
+            let output = click_at(&mut app, &ctx, text_pos(&output, row).unwrap());
+            assert_eq!(text_count(&output, row), 2, "{row}");
+            let upper = |entry: &egui::epaint::ClippedShape| {
+                matches!(&entry.shape,
+                egui::Shape::Text(t) if t.galley.text().to_uppercase() == title)
+            };
+            assert!(
+                title.is_empty() || output.shapes.iter().any(upper),
+                "{title}"
+            );
+            // The field is the text at the right side of the window.
+            let field = output.shapes.iter().find_map(|entry| match &entry.shape {
+                egui::Shape::Text(t) if t.galley.text() == row && t.pos.x > 900.0 => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            });
+            click_at(&mut app, &ctx, field.unwrap());
+            frame_events(&mut app, &ctx, vec![key_event(egui::Key::End, true)]);
+            let output = type_text(&mut app, &ctx, " new");
+            let text = format!("{row} new");
+            assert_eq!(text_count(&output, &text), 2, "{text}");
+            frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            assert_eq!(text_count(&output, row), 2, "{row} after Esc");
+        }
+        assert!(!app.tabs[2].changed());
+        // Two items show their number and no name field.
+        let page = &app.tabs[2].project.pages[0];
+        let ids: BTreeSet<Id> = page.layers().iter().take(2).map(|v| v.layer.id).collect();
+        app.tabs[2].selection.clear();
+        app.tabs[2].selected_nodes = ids;
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(text_count(&output, "2 items selected"), 1);
+    }
+
+    /// Deletes the selection of the first tab without the warning.
+    fn delete_now(app: &mut SketchApp) {
+        let tab = &app.tabs[0];
+        let page = tab.project.pages[tab.page].id;
+        let (nodes, elements) = (tab.selected_nodes.clone(), tab.selection.clone());
+        app.delete_items(0, page, &nodes, &elements);
+    }
+
+    /// The findings of the review of specification 021: the key must not delete behind a new
+    /// name field, the search or a window, and not during a drag of a row.
+    #[test]
+    fn the_delete_key_waits_for_other_input() {
+        for case in ["rename", "search", "settings", "drag"] {
+            let ctx = egui::Context::default();
+            let mut app = plate_app(&ctx, None);
+            for _ in 0..2 {
+                frame_events(&mut app, &ctx, vec![]);
+            }
+            let holes = layer_id(&app.tabs[0], 0, "Holes");
+            let page = app.tabs[0].project.pages[0].id;
+            let element = app.tabs[0].project.pages[0]
+                .layer(holes)
+                .unwrap()
+                .sketch
+                .elements[0]
+                .id;
+            let r = ElementRef {
+                layer: holes,
+                element,
+            };
+            app.tabs[0].selection = vec![r];
+            let before = app.tabs[0].project.clone();
+            let mut events = vec![key_event(egui::Key::Backspace, true)];
+            match case {
+                "rename" => {
+                    app.tabs[0].name_edit = Some(controls::NameEdit {
+                        page,
+                        item: layers::Item::Element { r, profile: None },
+                        before: "Hole A".into(),
+                        in_tree: true,
+                        start: true,
+                        seen: true,
+                    });
+                }
+                "search" => app.ribbon.query = "line".into(),
+                "settings" => app.settings_open = true,
+                _ => {
+                    app.tabs[0].layer_drag = Some(layers::LayerDrag {
+                        page,
+                        item: layers::DragItem::Layer(holes),
+                        depth: 0,
+                        start_x: 0.0,
+                        target: None,
+                    });
+                    events.insert(0, egui::Event::PointerMoved(egui::pos2(24.0, 330.0)));
+                }
+            }
+            if case == "search" {
+                assert!(app.ribbon.search_open());
+            }
+            frame_events(&mut app, &ctx, events);
+            assert_eq!(app.tabs[0].project, before, "{case}");
+            assert!(app.modal.is_none(), "{case}");
+        }
+    }
+
+    /// The times with 10 000 selected elements (review of specification 021): 0.5 ms for the
+    /// check and 3 ms for the deletion.
+    // shortcut: one frame with 10 000 selected elements takes about 2.7 s, because the control
+    // points and `actions` search the lists for each element. Add an index of the points and the
+    // elements when a user selects more than 1 000 elements.
+    #[test]
+    #[ignore = "timing, only useful in a release build"]
+    fn large_selection_time() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Time");
+        let Project { pages, ids, .. } = &mut project;
+        let layer = pages[0].layers()[0].layer.id;
+        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        for i in 0..10_000 {
+            let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
+            sketch
+                .add_line(ids, Point::new(x, y), Point::new(x + 1.0, y + 1.0))
+                .unwrap();
+        }
+        let all: Vec<ElementRef> = sketch
+            .elements
+            .iter()
+            .map(|e| ElementRef {
+                layer,
+                element: e.id,
+            })
+            .collect();
+        app.tabs = vec![Tab::new(project)];
+        let time = |name: &str, run: &mut dyn FnMut()| {
+            let start = std::time::Instant::now();
+            run();
+            println!("{name}: {:.1} ms", start.elapsed().as_secs_f64() * 1e3);
+        };
+        let none = BTreeSet::new();
+        for (name, selection) in [("1 selected", vec![all[0]]), ("all selected", all.clone())] {
+            app.tabs[0].selection = selection;
+            app_frame(&mut app, &ctx, None);
+            time(&format!("frame, {name}"), &mut || {
+                app_frame(&mut app, &ctx, None)
+            });
+            app.tabs[0].expanded_layers.insert(layer);
+            app_frame(&mut app, &ctx, None);
+            time(&format!("frame, open layer, {name}"), &mut || {
+                app_frame(&mut app, &ctx, None)
+            });
+            app.tabs[0].expanded_layers.clear();
+        }
+        let page = &app.tabs[0].project.pages[0];
+        time("check_delete", &mut || {
+            page.check_delete(&none, &all).unwrap()
+        });
+        time("without", &mut || drop(page.without(&none, &all).unwrap()));
+        time("actions", &mut || drop(actions(page, &all)));
+    }
+
+    /// The warning deletes the items that it names, and a drag of a row stops behind it.
+    #[test]
+    fn the_warning_keeps_its_items() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let page = app.tabs[0].project.pages[0].id;
+        app.tabs[0].selected_nodes = BTreeSet::from([holes]);
+        // The button stays down, so the drag does not end by itself.
+        let canvas = egui::pos2(640.0, 700.0);
+        frame_events(&mut app, &ctx, click_events(canvas, true));
+        app.request_delete();
+        assert!(matches!(app.modal, Some(Modal::ConfirmDelete { .. })));
+        app.tabs[0].layer_drag = Some(layers::LayerDrag {
+            page,
+            item: layers::DragItem::Layer(holes),
+            depth: 0,
+            start_x: 0.0,
+            target: None,
+        });
+        frame_events(&mut app, &ctx, vec![]);
+        assert!(app.tabs[0].layer_drag.is_none());
+        frame_events(&mut app, &ctx, click_events(canvas, false));
+        assert!(app.modal.is_some());
+        // The current selection is not the list of the items.
+        app.tabs[0].selected_nodes.clear();
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Delete").unwrap());
+        assert!(app.modal.is_none());
+        assert!(app.tabs[0].project.pages[0].layer(holes).is_none());
+    }
+
+    #[test]
+    fn a_lock_protects_a_projection_from_the_delete_key() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let page = &mut app.tabs[0].project.pages[0];
+        let found = page.layers().iter().find_map(|v| {
+            let e = v.layer.sketch.elements.iter().find(|e| e.link.is_some())?;
+            Some(ElementRef {
+                layer: v.layer.id,
+                element: e.id,
+            })
+        });
+        let r = found.expect("The sample has a projection");
+        page.layer_mut(r.layer).unwrap().locked = true;
+        app.tabs[0].selection = vec![r];
+        app.request_delete();
+        assert!(app.modal.is_none());
+        assert!(app.ribbon.notice.as_deref().unwrap().contains("is locked"));
+        // Without the lock, the window opens as before.
+        let page = &mut app.tabs[0].project.pages[0];
+        page.layer_mut(r.layer).unwrap().locked = false;
+        app.request_delete();
+        assert!(matches!(
+            app.modal,
+            Some(Modal::ConfirmRemoveProjection { .. })
+        ));
+    }
+
+    #[test]
+    fn a_paste_clears_the_selected_nodes() {
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let holes = layer_id(&tab, 0, "Holes");
+        let sketch = tab.project.pages[0].layer(holes).unwrap().sketch.clone();
+        let element = sketch.elements[0].id;
+        tab.selected_nodes.insert(holes);
+        paste_into(&mut tab, &sketch.extract(&[element])).unwrap();
+        assert_eq!(tab.selection.len(), 1);
+        assert!(tab.selected_nodes.is_empty());
+    }
+
+    /// Spec 021, FR-015 to FR-017.
+    #[test]
+    fn the_delete_key_deletes_the_selection_and_asks_for_larger_deletions() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        frame_events(&mut app, &ctx, vec![]);
+        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let key = |app: &mut SketchApp, key| {
+            frame_events(app, &ctx, vec![key_event(key, true)]);
+            frame_events(app, &ctx, vec![key_event(key, false)])
+        };
+        let elements = |app: &SketchApp| app.tabs[0].project.pages[0].elements_and_lost().0;
+        let start = elements(&app);
+        let start_project = app.tabs[0].project.clone();
+        // No selection: nothing occurs.
+        key(&mut app, egui::Key::Delete);
+        assert!(app.modal.is_none() && !app.tabs[0].changed());
+
+        // One element goes away at once.
+        let ids: Vec<Id> = {
+            let sketch = &app.tabs[0].project.pages[0].layer(holes).unwrap().sketch;
+            sketch.elements.iter().map(|e| e.id).collect()
+        };
+        let of = |i: usize| ElementRef {
+            layer: holes,
+            element: ids[i],
+        };
+        app.tabs[0].selection = vec![of(0)];
+        key(&mut app, egui::Key::Backspace);
+        assert!(app.modal.is_none());
+        assert_eq!(elements(&app), start - 1);
+        assert!(app.tabs[0].selection.is_empty());
+
+        // Two elements need the warning. Esc and Cancel change nothing.
+        app.tabs[0].selection = vec![of(1), of(2)];
+        let before = app.tabs[0].project.clone();
+        key(&mut app, egui::Key::Delete);
+        assert!(matches!(&app.modal, Some(Modal::ConfirmDelete { text, .. })
+            if text.starts_with("Delete 2 items? 2 elements go away.")
+                && text.ends_with("You cannot undo this.")));
+        key(&mut app, egui::Key::Escape);
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].project, before);
+        assert_eq!(app.tabs[0].selection.len(), 2);
+        key(&mut app, egui::Key::Delete);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let button = text_pos(&output, "Delete").expect("The warning has a Delete button");
+        frame_events(&mut app, &ctx, click_events(button, true));
+        frame_events(&mut app, &ctx, click_events(button, false));
+        assert!(app.modal.is_none());
+        assert_eq!(elements(&app), start - 3);
+        assert!(app.tabs[0].selection.is_empty());
+
+        // A text field with the focus keeps the key.
+        app.tabs[0].project = start_project;
+        app.tabs[0].selected_nodes = BTreeSet::from([holes]);
+        app.ribbon.focus_search = true;
+        frame_events(&mut app, &ctx, vec![]);
+        frame_events(&mut app, &ctx, vec![]);
+        assert!(ctx.text_edit_focused());
+        key(&mut app, egui::Key::Backspace);
+        assert!(app.modal.is_none());
+        assert_eq!(elements(&app), start);
+    }
+
+    #[test]
+    fn a_refused_deletion_gives_the_reason_and_changes_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        frame_events(&mut app, &ctx, vec![]);
+        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        app.tabs[0].project.pages[0]
+            .layer_mut(holes)
+            .unwrap()
+            .locked = true;
+        let before = app.tabs[0].project.clone();
+        app.tabs[0].selected_nodes = BTreeSet::from([holes]);
+        app.request_delete();
+        let why = "\"Holes\" is locked. Unlock it first.";
+        assert_eq!(app.ribbon.notice.as_deref(), Some(why));
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].project, before);
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([holes]));
+    }
+
+    #[test]
+    fn the_warning_names_the_item_and_its_effects() {
+        let project = Project::showcase("Warning");
+        let page = &project.pages[0];
+        let warning = |nodes: &[Id], elements: &[ElementRef]| {
+            let nodes = nodes.iter().copied().collect();
+            let after = page.without(&nodes, elements).unwrap();
+            delete_warning(page, &after, &nodes, elements)
+        };
+        let tab = Tab::new(project.clone());
+        let base = layer_id(&tab, 0, "Base");
+        let count = page.layer(base).unwrap().sketch.elements.len();
+        let text = warning(&[base], &[]).unwrap();
+        assert!(text.starts_with(&format!("Delete \"Base\"? Its {count} elements go away.")));
+        // The showcase projects geometry of Base into other layers.
+        assert!(text.contains("in other layers lose"), "{text}");
+        // One element needs no warning, also if it is a source.
+        let element = page.layer(base).unwrap().sketch.elements[0].id;
+        let one = ElementRef {
+            layer: base,
+            element,
+        };
+        assert_eq!(warning(&[], &[one]), None);
+
+        // An empty layer and an empty group need no warning. A profile does.
+        let mut project = Project::sample("Empty");
+        let Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let empty = sketchanova_doc::Layer::new(ids, "Empty");
+        let id = empty.id;
+        page.layers.push(LayerNode::Layer(empty));
+        let nodes = BTreeSet::from([id]);
+        let after = page.without(&nodes, &[]).unwrap();
+        assert_eq!(delete_warning(page, &after, &nodes, &[]), None);
+        let outline = layer_id(&Tab::new(project.clone()), 0, "Outline");
+        let Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let members: Vec<Id> = {
+            let sketch = &page.layer(outline).unwrap().sketch;
+            let free = sketch.elements.iter().filter(|e| !e.is_profile());
+            free.map(|e| e.id).collect()
+        };
+        let profile = match page
+            .layer(outline)
+            .unwrap()
+            .sketch
+            .elements
+            .iter()
+            .find(|e| e.is_profile())
+        {
+            Some(e) => e.id,
+            None => page.create_profile(ids, outline, &members).unwrap(),
+        };
+        let r = [ElementRef {
+            layer: outline,
+            element: profile,
+        }];
+        let after = page.without(&BTreeSet::new(), &r).unwrap();
+        let text = delete_warning(page, &after, &BTreeSet::new(), &r).unwrap();
+        assert!(text.starts_with("Delete the profile \""), "{text}");
+    }
+
+    /// The Line tool stops if its layer goes away.
+    #[test]
+    fn a_deleted_layer_stops_its_line() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let page = app.tabs[0].project.pages[0].id;
+        app.tabs[0].active_layers.insert(page, holes);
+        app.ribbon.start_command(LINE);
+        frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(app.line_tool.as_ref().unwrap().target.layer_id, holes);
+        app.tabs[0].selected_nodes = BTreeSet::from([holes]);
+        delete_now(&mut app);
+        frame_events(&mut app, &ctx, vec![]);
+        let target = app.line_tool.as_ref().map(|line| line.target.layer_id);
+        assert_ne!(target, Some(holes));
+        assert!(app.tabs[0].active_layer().is_some());
+        app.tabs[0].project.validate().unwrap();
+    }
+
     #[derive(Default)]
     struct MemoryStorage(BTreeMap<String, String>);
 
@@ -2775,9 +3671,10 @@ mod tests {
                 for layer in rects {
                     for (i, (full, a)) in layer.iter().enumerate() {
                         // The count pill and the row grip have one side of 22 points (FR-009).
-                        // The scroll bar is an exception.
+                        // The scroll bar and the edge of the Layers card are exceptions.
                         let side = full.width().min(full.height());
-                        if side == ctx.global_style().spacing.scroll.bar_width {
+                        let edge = (side - T.card_gap).abs() < 0.1 && full.height() > 100.0;
+                        if edge || side == ctx.global_style().spacing.scroll.bar_width {
                             continue;
                         }
                         assert!(
@@ -3129,7 +4026,8 @@ mod tests {
         let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
         let card = egui::pos2(70.0, 270.0);
-        let gap = egui::pos2(290.0, 270.0);
+        // To the right of the hit area of the card edge.
+        let gap = egui::pos2(297.0, 270.0);
         app.tabs[0].view.snap_grid = false;
         app.ribbon.start_command(LINE);
         let pos = egui::pos2(300.0, 270.0);

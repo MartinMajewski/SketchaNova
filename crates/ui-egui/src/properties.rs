@@ -1,10 +1,12 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
 use crate::controls::{
-    checkbox, colour, line_width, main_button, mixed_colour, number, text, tri_checkbox,
+    NameEdit, checkbox, colour, line_width, main_button, mixed_colour, name_field, number, text,
+    tri_checkbox,
 };
 use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
+use crate::layers::Item;
 use crate::project_tool::ProjectTool;
 use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
@@ -205,14 +207,24 @@ pub fn show(
                 project,
                 page,
                 selection,
+                selected_nodes,
+                name_edit,
                 ..
             } = tab;
             let Some(page) = project.pages.get_mut(*page) else {
                 return;
             };
+            let mut nodes = selected_nodes.iter();
             match selection[..] {
-                [] => page_view(ui, page, &mut project.unit),
-                [r] => ask = element(ui, page, &mut project.ids, r, unit),
+                [] => match (nodes.next(), nodes.len()) {
+                    (None, _) => page_view(ui, page, &mut project.unit),
+                    (Some(&id), 0) => node_view(ui, page, id, name_edit),
+                    (_, more) => {
+                        heading(ui, "Selection");
+                        ui.label(format!("{} items selected", more + 1));
+                    }
+                },
+                [r] => ask = element(ui, page, &mut project.ids, r, unit, name_edit),
                 _ => {
                     heading(ui, "Selection");
                     ui.label(format!("{} elements selected", selection.len()));
@@ -220,6 +232,34 @@ pub fn show(
             }
         });
     ask
+}
+
+/// The panel of one selected group or layer (spec 021, FR-019).
+fn node_view(ui: &mut egui::Ui, page: &mut Page, id: Id, edit: &mut Option<NameEdit>) {
+    let (title, count) = match page.layer(id) {
+        Some(layer) => ("Layer", layer.sketch.rows().len()),
+        None => ("Group", page.group_len(id).unwrap_or_default()),
+    };
+    let refused = page.check_node(id).err().map(|e| e.to_string());
+    let page_id = page.id;
+    heading(ui, title);
+    Grid::new("node_props")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            row(ui, "Name", |ui| {
+                let Some(name) = page.node_name_mut(id) else {
+                    return;
+                };
+                ui.add_enabled_ui(refused.is_none(), |ui| {
+                    name_field(ui, name, page_id, Item::Node(id), false, edit)
+                        .on_disabled_hover_text(refused.unwrap_or_default());
+                });
+            });
+            row(ui, "Items", |ui| {
+                ui.label(count.to_string());
+            });
+        });
 }
 
 /// The page and project settings, shown when nothing is selected.
@@ -411,6 +451,7 @@ fn profile(
     sketch: &mut sketchanova_doc::Sketch,
     e: &sketchanova_doc::Element,
     layer_locked: bool,
+    name: impl FnOnce(&mut egui::Ui, &mut String),
 ) {
     heading(ui, "Profile");
     let closed = sketch.loops(e.members()).is_closed();
@@ -425,7 +466,7 @@ fn profile(
         let grid = |id| Grid::new(id).num_columns(2).spacing([12.0, 8.0]);
         grid("profile_name").show(ui, |ui| {
             row(ui, "Name", |ui| {
-                text(ui, &mut el.name);
+                name(ui, &mut el.name);
             });
         });
         ui.add_space(8.0);
@@ -447,7 +488,19 @@ fn profile(
     }
 }
 
-fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, unit: Unit) -> Ask {
+fn element(
+    ui: &mut egui::Ui,
+    page: &mut Page,
+    ids: &mut Ids,
+    r: ElementRef,
+    unit: Unit,
+    edit: &mut Option<NameEdit>,
+) -> Ask {
+    let page_id = page.id;
+    let mut name = |ui: &mut egui::Ui, name: &mut String| {
+        let item = Item::Element { r, profile: None };
+        name_field(ui, name, page_id, item, false, edit);
+    };
     let state = page.element(r).and_then(|(layer, e)| {
         let pr = layer
             .sketch
@@ -473,7 +526,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, uni
         return Ask::Nothing;
     };
     if e.is_profile() {
-        profile(ui, sketch, &e, layer_locked);
+        profile(ui, sketch, &e, layer_locked, name);
         return Ask::Nothing;
     }
     let entity = sketch.resolve(&e);
@@ -482,8 +535,9 @@ fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, uni
     if let Some(state) = state {
         ui.label(RichText::new(state).color(T.text_dim));
         let button = ui
-            .button("Remove Projection")
-            .on_hover_text("Remove the projected geometry and its constraints (Delete)");
+            .add_enabled(!layer_locked, egui::Button::new("Remove Projection"))
+            .on_hover_text("Remove the projected geometry and its constraints (Delete)")
+            .on_disabled_hover_text("The layer is locked. Unlock it first.");
         crate::theme::decorate(ui, &button, false);
         if button.clicked() {
             ask = Ask::RemoveProjection;
@@ -498,9 +552,7 @@ fn element(ui: &mut egui::Ui, page: &mut Page, ids: &mut Ids, r: ElementRef, uni
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 if let Some(el) = sketch.element_mut(e.id) {
-                    row(ui, "Name", |ui| {
-                        text(ui, &mut el.name);
-                    });
+                    row(ui, "Name", |ui| name(ui, &mut el.name));
                 }
             });
 

@@ -10,6 +10,8 @@
 
 **Changed by [specification 019](../019-sketch-profiles/spec.md)**, FR-009 to FR-011: if a change moves an end of an arc, the arc keeps its sweep angle and its other end. The centre and the radius follow. FR-019 of this specification stays in effect for the centre of an arc, and for an end of the arc itself if its opposite end is not connected.
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-007: on the canvas, the command key adds or removes an element, as Shift does.
+
 ## Clarifications
 
 ### Session 2026-12-17 (amendment after the implementation)

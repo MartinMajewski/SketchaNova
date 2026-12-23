@@ -577,10 +577,10 @@ impl Sketch {
     }
 
     /// Removes an element that goes away from its profiles (FR-024).
-    pub(crate) fn drop_member(&mut self, id: Id) {
+    pub(crate) fn drop_members(&mut self, ids: &BTreeSet<Id>) {
         for e in &mut self.elements {
             if let Shape::Profile { elements, .. } = &mut e.shape {
-                elements.retain(|m| *m != id);
+                elements.retain(|m| !ids.contains(m));
             }
         }
         self.elements

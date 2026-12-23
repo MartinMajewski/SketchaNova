@@ -1,5 +1,4 @@
 //! The floating cards on the canvas (FR-019 to FR-025): positions, frame and side card header.
-use crate::scene_tree_icons::Role;
 use crate::theme::{DARK as T, Tokens};
 use egui::{Frame, Margin, Rect, pos2};
 
@@ -58,6 +57,67 @@ pub fn card_frame() -> Frame {
 /// The distance between the card edge and the content. It includes the border of one point.
 pub const CARD_MARGIN: i8 = 12;
 
+/// The standard width of the Layers card, and the width of the Properties card.
+pub const LAYERS_WIDTH: f32 = 272.0;
+pub const PROPERTIES_WIDTH: f32 = 292.0;
+const LAYERS_LIMITS: std::ops::RangeInclusive<f32> = 240.0..=560.0;
+/// The smallest width of the canvas between the side cards.
+const CANVAS_WIDTH: f32 = 240.0;
+/// The hit area of the card edge, inside and outside the card. The gap has no space for more.
+const EDGE: [f32; 2] = [2.0, 10.0];
+
+/// The width of the Layers card from the preferences. A missing or invalid value gives the
+/// standard width (spec 021, FR-023).
+pub fn saved_layers_width(saved: Option<f32>) -> f32 {
+    saved
+        .filter(|width| LAYERS_LIMITS.contains(width))
+        .unwrap_or(LAYERS_WIDTH)
+}
+
+/// The width that the window permits. The selected width stays and returns in a larger window.
+pub fn used_layers_width(selected: f32, window: f32) -> f32 {
+    let space = window - 2.0 * T.card_gap - PROPERTIES_WIDTH - CANVAS_WIDTH;
+    selected
+        .min(space)
+        .clamp(*LAYERS_LIMITS.start(), *LAYERS_LIMITS.end())
+}
+
+/// The right edge of the Layers card. A drag gives the new width (spec 021, FR-022). The area is
+/// above the canvas, so the canvas does not get the drag.
+pub fn layers_edge(ctx: &egui::Context, card: Rect) -> Option<f32> {
+    let rect = Rect::from_x_y_ranges(
+        card.right() - EDGE[0]..=card.right() + EDGE[1],
+        card.y_range(),
+    );
+    let area = egui::Area::new(egui::Id::unique("layers_edge"))
+        .fixed_pos(rect.min)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (_, response) = ui.allocate_exact_size(rect.size(), egui::Sense::drag());
+            response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal)
+        });
+    let response = area.inner;
+    if response.hovered() || response.dragged() {
+        let round = f32::from(T.card_radius);
+        ctx.layer_painter(area.response.layer_id).vline(
+            card.right() - 1.0,
+            card.top() + round..=card.bottom() - round,
+            egui::Stroke::new(2.0, T.accent),
+        );
+    }
+    // The distance between the press and the edge stays the same during the drag.
+    let id = response.id;
+    let pointer = response.interact_pointer_pos()?;
+    if response.drag_started() {
+        let origin = ctx.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
+        ctx.data_mut(|d| d.insert_temp(id, card.right() - origin.x));
+    }
+    let offset: f32 = ctx.data(|d| d.get_temp(id))?;
+    response
+        .dragged()
+        .then_some(pointer.x + offset - card.left())
+}
+
 pub fn shadow(t: &Tokens) -> egui::Shadow {
     egui::Shadow {
         offset: [0, 3],
@@ -67,7 +127,7 @@ pub fn shadow(t: &Tokens) -> egui::Shadow {
     }
 }
 
-/// The title of a side card and a grip mark. In this feature, the grip mark has no function (FR-023).
+/// The title of a side card, and its commands at the right end (spec 021, FR-025).
 pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.label(
@@ -78,14 +138,6 @@ pub fn side_header(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::U
         );
         ui.add_space(2.);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(handle) = Role::Grip.texture(ui.ctx()) {
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
-                let icon = egui::Vec2::splat(crate::scene_tree_icons::SIZE);
-                let rect = Rect::from_center_size(rect.center(), icon);
-                crate::scene_tree_icons::paint(ui.painter(), rect, &handle, T.text_dim);
-                response.on_hover_text("Move, collapse and detach come in a later version.");
-            }
             add(ui);
         });
     });
@@ -96,23 +148,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn card_handle_is_an_icon() {
+    fn a_title_row_has_no_grip_mark() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::theme::fonts(&[]));
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             side_header(ui, "Title", |_| {});
         });
         output.textures_delta.clear();
-        let grip = Role::Grip.texture(&ctx).map(|handle| handle.id());
-        let mut images = 0;
-        for shape in &output.shapes {
-            match &shape.shape {
-                egui::Shape::Mesh(mesh) if Some(mesh.texture_id) == grip => images += 1,
-                egui::Shape::Text(text) => assert_ne!(text.galley.text(), "⠿"),
-                _ => {}
-            }
-        }
-        assert_eq!(images, 1);
+        let mesh = |entry: &egui::epaint::ClippedShape| matches!(entry.shape, egui::Shape::Mesh(_));
+        assert!(!output.shapes.iter().any(mesh));
         assert!(output.shapes.iter().any(|entry| matches!(
             &entry.shape,
             egui::Shape::Text(t)
@@ -124,37 +168,28 @@ mod tests {
     }
 
     #[test]
-    fn grip_hover_adds_no_glow() {
-        let ctx = egui::Context::default();
-        ctx.set_fonts(crate::theme::fonts(&[]));
-        crate::theme::apply(&ctx, &T);
-        let mut grip_pos = egui::Pos2::ZERO;
-        let mut first = ctx.run_ui(egui::RawInput::default(), |ui| {
-            side_header(ui, "Properties", |_| {});
-        });
-        first.textures_delta.clear();
-        let grip = Role::Grip.texture(&ctx).map(|handle| handle.id());
-        for shape in &first.shapes {
-            if let egui::Shape::Mesh(mesh) = &shape.shape
-                && Some(mesh.texture_id) == grip
-            {
-                grip_pos = mesh.calc_bounds().center();
-            }
+    fn the_layers_width_has_limits_and_keeps_space_for_the_canvas() {
+        for bad in [
+            None,
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+            Some(-5.0),
+            Some(239.0),
+            Some(561.0),
+        ] {
+            assert_eq!(saved_layers_width(bad), LAYERS_WIDTH, "{bad:?}");
         }
-        let mut hovered = ctx.run_ui(
-            egui::RawInput {
-                events: vec![egui::Event::PointerMoved(grip_pos)],
-                ..Default::default()
-            },
-            |ui| {
-                side_header(ui, "Properties", |_| {});
-            },
-        );
-        hovered.textures_delta.clear();
-        assert!(!hovered.shapes.iter().any(|s| matches!(
-            &s.shape,
-            egui::Shape::Rect(r) if r.stroke.color == T.selection_edge
-        )));
+        assert_eq!(saved_layers_width(Some(400.0)), 400.0);
+        // The smallest window: 960 − 24 − 292 − 240 points.
+        assert_eq!(used_layers_width(560.0, 960.0), 404.0);
+        assert_eq!(used_layers_width(300.0, 960.0), 300.0);
+        assert_eq!(used_layers_width(9_000.0, 3_000.0), 560.0);
+        // A window that is too small for all cards still gives the smallest width.
+        assert_eq!(used_layers_width(300.0, 100.0), 240.0);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(960.0, 600.0));
+        let sides = [used_layers_width(560.0, 960.0), PROPERTIES_WIDTH];
+        let c = card_layout(screen, 90.0, 36.0, 120.0, sides, T.card_gap);
+        assert_eq!(c.clear.width(), 240.0);
     }
 
     #[test]

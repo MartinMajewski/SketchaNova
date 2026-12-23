@@ -8,6 +8,8 @@
 
 **Changed by [specification 020](../020-layer-tree-guides/spec.md)**, FR-004, FR-005 and FR-013: the guide lines of the layer tree have a glow. Each level has an indent of 12 points. A click on the row replaces the disclosure button and the double-click. This changes FR-007, FR-012 and FR-013.
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-005: the user can select groups and layers together. This changes FR-014.
+
 **Input**: “I like it. Can we use Oxanium and the glow for the entire UI?”
 
 ## User scenarios and tests
