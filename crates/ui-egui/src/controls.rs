@@ -395,7 +395,7 @@ mod tests {
         let mut rect = egui::Rect::NOTHING;
         let draw = |on: &mut bool, rect: &mut egui::Rect, events| {
             frame(&ctx, events, |ui| {
-                *rect = checkbox(ui, on, "Hidden layers").rect;
+                *rect = checkbox(ui, on, "Hidden sketches").rect;
             })
         };
         let off = draw(&mut on, &mut rect, vec![]);

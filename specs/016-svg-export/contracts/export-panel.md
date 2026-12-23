@@ -19,7 +19,7 @@ Export the current page as an SVG file.
 
 CONTENT
 [ ] Construction geometry
-[ ] Hidden layers
+[ ] Hidden sketches
 [ ] Projected geometry
 [x] Fills
 

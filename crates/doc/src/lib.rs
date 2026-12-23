@@ -229,7 +229,7 @@ impl Page {
             name: name.into(),
             width_mm: 297.0,
             height_mm: 210.0,
-            layers: vec![TreeNode::Sketch(Sketch::new(ids, "Layer 1"))],
+            layers: vec![TreeNode::Sketch(Sketch::new(ids, "Sketch 1"))],
         }
     }
 
@@ -282,7 +282,7 @@ impl Page {
             Some(pid) => match find_node_location(&self.layers, None, pid) {
                 Some((_, _, NodeMatch::Group(group))) => group.children.len(),
                 Some((_, _, NodeMatch::Sketch)) => {
-                    return Err(SketchError::BadValue("A layer cannot hold child nodes."));
+                    return Err(SketchError::BadValue("A sketch cannot hold child nodes."));
                 }
                 None => return Err(SketchError::NotFound(pid)),
             },
@@ -351,7 +351,7 @@ impl Page {
 
     /// Move sibling sketches into a new group at the topmost selected position.
     pub fn group_sketches(&mut self, sketches: &[Id], ids: &mut Ids) -> Result<Id, SketchError> {
-        let invalid = SketchError::BadValue("Select two or more layers with the same parent.");
+        let invalid = SketchError::BadValue("Select two or more sketches with the same parent.");
         let (path, indices) = self.group_selection(sketches).ok_or(invalid.clone())?;
         let top = *indices.last().ok_or(invalid.clone())?;
         let mut siblings = &mut self.layers;
@@ -420,7 +420,7 @@ impl Page {
         }
         if self.sketches().len() == 1 {
             return Err(SketchError::BadValue(
-                "A page must have one or more layers.",
+                "A page must have one or more sketches.",
             ));
         }
         remove_sketch(&mut self.layers, id);
@@ -1272,8 +1272,8 @@ mod tests {
         let mut project = Project::new("Reorder");
         let page = &mut project.pages[0];
         let l1 = page.sketches()[0].sketch.id;
-        let l2 = Sketch::new(&mut project.ids, "Layer 2");
-        let l3 = Sketch::new(&mut project.ids, "Layer 3");
+        let l2 = Sketch::new(&mut project.ids, "Sketch 2");
+        let l3 = Sketch::new(&mut project.ids, "Sketch 3");
         let g1_child_a = Sketch::new(&mut project.ids, "Child A");
         let g1_child_b = Sketch::new(&mut project.ids, "Child B");
         let (l2_id, l3_id) = (l2.id, l3.id);
@@ -1390,7 +1390,7 @@ mod tests {
     fn move_node_moves_sketch_across_groups_and_preserves_sketch_and_projections() {
         use sketchanova_sketch::{ConstraintKind, Ref};
 
-        let mut project = Project::new("Layer Move");
+        let mut project = Project::new("Sketch Move");
         let page = &mut project.pages[0];
         let source_id = page.sketches()[0].sketch.id;
         let line_id = page
@@ -1470,7 +1470,7 @@ mod tests {
         let mut project = Project::new("Rejects");
         let page = &mut project.pages[0];
         let root_sketch = page.sketches()[0].sketch.id;
-        let inner_sketch = Sketch::new(&mut project.ids, "Inner Layer");
+        let inner_sketch = Sketch::new(&mut project.ids, "Inner Sketch");
         let inner_sketch_id = inner_sketch.id;
         let child_group = project.ids.fresh();
         let parent_group = project.ids.fresh();
@@ -1510,12 +1510,12 @@ mod tests {
         assert!(!page.can_move_node(parent_group, Some(root_sketch), 0));
         assert_eq!(
             page.move_node(parent_group, Some(root_sketch), 0),
-            Err(SketchError::BadValue("A layer cannot hold child nodes."))
+            Err(SketchError::BadValue("A sketch cannot hold child nodes."))
         );
         assert!(!page.can_move_node(root_sketch, Some(inner_sketch_id), 0));
         assert_eq!(
             page.move_node(root_sketch, Some(inner_sketch_id), 0),
-            Err(SketchError::BadValue("A layer cannot hold child nodes."))
+            Err(SketchError::BadValue("A sketch cannot hold child nodes."))
         );
 
         // Unknown IDs and out-of-range indices.

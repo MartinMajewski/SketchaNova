@@ -892,7 +892,7 @@ mod tests {
         let (x, text) = lines(&default);
         assert_eq!(x, [10]);
         assert!(!text.contains("Hidden") && !text.contains("Group"));
-        assert!(text.contains("inkscape:label=\"Copies\""), "empty layer");
+        assert!(text.contains("inkscape:label=\"Copies\""), "empty sketch");
         assert!(text.contains("fill=\"#ff0000\" fill-opacity=\"0.2\""));
         assert!(!text.contains("dasharray") && !text.contains("display"));
 

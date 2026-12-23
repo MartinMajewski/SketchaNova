@@ -193,7 +193,7 @@ impl Page {
         }
         if left == 0 {
             return Err(SketchError::BadValue(
-                "A page must have one or more layers.",
+                "A page must have one or more sketches.",
             ));
         }
         Ok(by_sketch)
@@ -384,7 +384,7 @@ mod tests {
             assert_eq!(page.check_delete(&nodes, elements), Err(why.clone()));
             why.to_string()
         };
-        let last = "A page must have one or more layers.";
+        let last = "A page must have one or more sketches.";
         assert_eq!(why(page, &[a, group], &[]), last);
         assert_eq!(why(page, &[a, b], &[]), last);
         let link = page.sketch(b).unwrap().geometry.elements[0].id;
@@ -416,11 +416,11 @@ mod tests {
         page.sketch_mut(a).unwrap().locked = true;
         assert_eq!(
             why(page, &[a], &[]),
-            "\"Layer 1\" is locked. Unlock it first."
+            "\"Sketch 1\" is locked. Unlock it first."
         );
         assert_eq!(
             why(page, &[], &[free]),
-            "\"Layer 1\" is locked. Unlock it first."
+            "\"Sketch 1\" is locked. Unlock it first."
         );
         page.sketch_mut(a).unwrap().locked = false;
         assert_eq!(page.check_element(free), Ok(()));

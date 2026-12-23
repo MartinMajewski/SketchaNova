@@ -378,7 +378,7 @@ pub(crate) fn lock_reason(
 ) -> Option<&'static str> {
     const STOP: &str = "Stop the active tool first.";
     match what {
-        Guarded::SketchTool => active_locked.then_some("The active layer is locked."),
+        Guarded::SketchTool => active_locked.then_some("The active sketch is locked."),
         Guarded::TreeChange | Guarded::PageChange => tool.map(|_| STOP),
         // A projection stays on one page (FR-018); Insert from Sketch goes to other pages.
         Guarded::OtherPage => (tool == Some(ToolKind::Project)).then_some(STOP),
@@ -2068,7 +2068,7 @@ impl SketchApp {
         let name = |i: usize| self.tabs.get(i).map_or("", |t| t.project.name.as_str());
         let (text, buttons): (String, &[&str]) = match modal {
             Modal::ShowSketch(target) => {
-                let mut text = "Show the active layer and its hidden parent groups?".to_owned();
+                let mut text = "Show the active sketch and its hidden parent groups?".to_owned();
                 if let Some(groups) = self
                     .line_page(*target)
                     .and_then(|page| line_tool::hidden_groups(&page.layers, target.sketch_id))
@@ -2982,7 +2982,7 @@ mod tests {
         assert!(app.line_tool.is_none());
         assert_eq!(
             app.ribbon.notice.as_deref(),
-            Some("The active layer is hidden.")
+            Some("The active sketch is hidden.")
         );
 
         set_reference_access(&mut app, true, false);
@@ -3002,7 +3002,7 @@ mod tests {
         assert!(app.ribbon.sketch_locked);
         assert_eq!(
             app.ribbon.notice.as_deref(),
-            Some("The active layer is locked.")
+            Some("The active sketch is locked.")
         );
 
         set_reference_access(&mut app, true, false);
@@ -4176,6 +4176,70 @@ mod tests {
         assert_eq!(app.ribbon.notice, None);
     }
 
+    /// The text literals of `code` without comments, up to its test module.
+    fn texts(code: &str) -> Vec<String> {
+        let code = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let mut out = Vec::new();
+        let mut chars = code.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '/' if chars.peek() == Some(&'/') => drop(chars.by_ref().find(|&c| c == '\n')),
+                // The character '"' does not start a text.
+                '\'' if chars.peek() == Some(&'"') => drop(chars.next()),
+                '"' => {
+                    let mut text = String::new();
+                    while let Some(c) = chars.next().filter(|&c| c != '"') {
+                        text.push(c);
+                        if c == '\\' {
+                            text.extend(chars.next());
+                        }
+                    }
+                    out.push(text);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Spec 023, SC-001: "layer" is only a part of the name of the panel.
+    #[test]
+    fn no_text_uses_the_old_name_of_a_sketch() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut found = 0;
+        for name in ["sketch", "doc", "engine", "io", "ui-egui"] {
+            for file in std::fs::read_dir(crates.join(name).join("src")).unwrap() {
+                let path = file.unwrap().path();
+                // The steps for old files are in a folder. They need the old names.
+                if path.is_dir() {
+                    continue;
+                }
+                for text in texts(&std::fs::read_to_string(&path).unwrap()) {
+                    found += 1;
+                    // The keys of the panel do not show.
+                    if matches!(text.as_str(), "layers" | "layers_width" | "layers_edge") {
+                        continue;
+                    }
+                    let mut rest = text.clone();
+                    for permitted in [
+                        "Layers",
+                        "layers panel",
+                        "layer tree",
+                        "groupmode=\\\"layer",
+                    ] {
+                        rest = rest.replace(permitted, "");
+                    }
+                    assert!(!rest.to_lowercase().contains("layer"), "{path:?}: {text}");
+                }
+            }
+        }
+        assert!(found > 500, "{found}");
+        assert_eq!(
+            texts("a(\"b\\\"c\"); // \"d\"\n'\"' \"e\""),
+            ["b\\\"c", "e"]
+        );
+    }
+
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
     #[test]
     #[ignore = "prints times"]
@@ -4470,7 +4534,7 @@ mod tests {
         let mut app = plate_app(&ctx, None);
         app.activate_project(2);
         frame_events(&mut app, &ctx, vec![]);
-        for (row, title) in [("Features", "GROUP"), ("Base", "LAYER"), ("Left", "")] {
+        for (row, title) in [("Features", "GROUP"), ("Base", "SKETCH"), ("Left", "")] {
             let output = frame_events(&mut app, &ctx, vec![]);
             let output = click_at(&mut app, &ctx, text_pos(&output, row).unwrap());
             assert_eq!(text_count(&output, row), 2, "{row}");
@@ -4625,7 +4689,7 @@ mod tests {
             });
             app.tabs[0].expanded_sketches.insert(sketch);
             app_frame(&mut app, &ctx, None);
-            time(&format!("frame, open layer, {name}"), &mut || {
+            time(&format!("frame, open sketch, {name}"), &mut || {
                 app_frame(&mut app, &ctx, None)
             });
             app.tabs[0].expanded_sketches.clear();
@@ -5468,7 +5532,9 @@ mod tests {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         let first = Point::default();
         let second = Point::new(1.0, 2.0);
-        for change in ["layer", "page", "project", "tool", "hide", "lock", "delete"] {
+        for change in [
+            "sketch", "page", "project", "tool", "hide", "lock", "delete",
+        ] {
             app.activate_project(0);
             app.tabs[0] = Tab::new(Project::sample("Test"));
             app.ribbon.start_command(LINE);
@@ -5478,7 +5544,7 @@ mod tests {
             let page = &mut app.tabs[0].project.pages[0];
             match change {
                 "page" => app.tabs[0].show_page(1),
-                "layer" => {
+                "sketch" => {
                     let other = page.sketches()[1].sketch.id;
                     app.tabs[0].active_sketches.insert(target.page_id, other);
                 }
@@ -5653,7 +5719,7 @@ mod tests {
     fn lock_reason_for_each_state() {
         use Guarded::*;
         let stop = Some("Stop the active tool first.");
-        let locked = Some("The active layer is locked.");
+        let locked = Some("The active sketch is locked.");
         let p = Some(ToolKind::Project);
         assert_eq!(lock_reason(None, false, SketchTool), None);
         assert_eq!(lock_reason(p, true, SketchTool), locked);
@@ -6125,7 +6191,7 @@ mod tests {
         let page = tab.project.pages[0].id;
         tab.active_sketches.insert(page, other);
         frame_events(&mut app, &ctx, vec![]);
-        cancelled(&app, &before, "active layer change");
+        cancelled(&app, &before, "active sketch change");
 
         let (mut app, before) = app_with_control_drag(&ctx);
         app.about_open = true;

@@ -772,10 +772,10 @@ pub fn show(
             "Project: click geometry to select it, then push Enter. Esc cancels.".to_owned()
         }
         (_, Some(_), None) => {
-            "Project: click Choose Sketch, then a layer in the layers panel.".to_owned()
+            "Project: click Choose Sketch, then a sketch in the layers panel.".to_owned()
         }
         (Some(crate::INSERT), None, None) => {
-            "Insert from Sketch: click Choose Page and Sketch, go to a page, then click a layer. \
+            "Insert from Sketch: click Choose Page and Sketch, go to a page, then click a sketch. \
              Esc cancels."
                 .to_owned()
         }
@@ -1617,7 +1617,7 @@ pub(crate) mod tests {
 
     const NON_EDITABLE: [&str; 4] = [
         "locked element",
-        "locked layer",
+        "locked sketch",
         "locked group",
         "projected line",
     ];
@@ -1635,7 +1635,7 @@ pub(crate) mod tests {
                 let sketch = page.sketch_mut(r.sketch).unwrap();
                 sketch.geometry.element_mut(r.element).unwrap().locked = true;
             }
-            "locked layer" => page.sketch_mut(r.sketch).unwrap().locked = true,
+            "locked sketch" => page.sketch_mut(r.sketch).unwrap().locked = true,
             "locked group" => {
                 let children = std::mem::take(&mut page.layers);
                 page.layers = vec![TreeNode::Group(Group {

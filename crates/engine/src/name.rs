@@ -113,7 +113,7 @@ pub fn change_name(before: &Project, after: &Project) -> &'static str {
         return if only_profiles {
             "Change Style"
         } else if added().any(|(_, i)| i.element.is_none()) {
-            "Add Layer"
+            "Add Sketch"
         } else {
             "Add"
         };
@@ -157,7 +157,7 @@ mod tests {
             ("Delete Page", |p| p.delete_page(1).unwrap()),
             ("Change Unit", |p| p.unit = Unit::In),
             ("Change Page Size", |p| p.pages[1].width_mm += 1.0),
-            ("Add Layer", |p| {
+            ("Add Sketch", |p| {
                 let sketch = Sketch::new(&mut p.ids, "New");
                 p.pages[0].layers.push(TreeNode::Sketch(sketch));
             }),

@@ -72,7 +72,7 @@ fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
         Some(format!("{} / {}", page.name, page.sketch(sketch)?.name))
     });
     if tool.choosing {
-        ui.label("Go to a page, then click a layer in the layers panel.");
+        ui.label("Go to a page, then click a sketch in the layers panel.");
     }
     let mut ask = Ask::Nothing;
     ui.horizontal(|ui| {
@@ -85,7 +85,7 @@ fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
             _ => {
                 let choose = ui
                     .button("Choose Page and Sketch")
-                    .on_hover_text("Then click a layer in the layers panel");
+                    .on_hover_text("Then click a sketch in the layers panel");
                 crate::theme::decorate(ui, &choose, false);
                 if choose.clicked() {
                     tool.choosing = true;
@@ -120,7 +120,7 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
     };
     let mut ask = Ask::Nothing;
     if tool.choosing {
-        ui.label("Click a layer in the layers panel.");
+        ui.label("Click a sketch in the layers panel.");
     } else if let Some(source) = tool.source.and_then(|id| page.sketch(id)) {
         let size = egui::TextStyle::Body.resolve(ui.style()).size;
         ui.label(
@@ -146,7 +146,7 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
     ui.horizontal(|ui| {
         let choose = ui
             .button("Choose Sketch")
-            .on_hover_text("Then click a layer in the layers panel");
+            .on_hover_text("Then click a sketch in the layers panel");
         crate::theme::decorate(ui, &choose, false);
         if choose.clicked() {
             tool.choosing = true;
@@ -237,7 +237,7 @@ pub fn show(
 /// The panel of one selected group or sketch (spec 021, FR-019).
 fn node_view(ui: &mut egui::Ui, page: &mut Page, id: Id, edit: &mut Option<NameEdit>) {
     let (title, count) = match page.sketch(id) {
-        Some(sketch) => ("Layer", sketch.geometry.rows().len()),
+        Some(sketch) => ("Sketch", sketch.geometry.rows().len()),
         None => ("Group", page.group_len(id).unwrap_or_default()),
     };
     let refused = page.check_node(id).err().map(|e| e.to_string());
@@ -298,7 +298,7 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
         });
     ui.add_space(8.0);
     ui.label(
-        RichText::new("Select an element on the canvas or in the layers list.").color(T.text_dim),
+        RichText::new("Select an element on the canvas or in the layer tree.").color(T.text_dim),
     );
 }
 
@@ -541,7 +541,7 @@ fn element(
         let button = ui
             .add_enabled(!sketch_locked, egui::Button::new("Remove Projection"))
             .on_hover_text("Remove the projected geometry and its constraints (Delete)")
-            .on_disabled_hover_text("The layer is locked. Unlock it first.");
+            .on_disabled_hover_text("The sketch is locked. Unlock it first.");
         crate::theme::decorate(ui, &button, false);
         if button.clicked() {
             ask = Ask::RemoveProjection;

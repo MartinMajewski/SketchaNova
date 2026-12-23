@@ -20,7 +20,7 @@ const BOX_PAD_X: f32 = 6.0;
 const BOX_PAD_Y: f32 = 1.0;
 const ROW_RADIUS: f32 = 7.0;
 const PREVIEW_BAR_HALF: f32 = 1.5;
-const LOCKED_SKETCH_TIP: &str = "The layer is locked. Unlock it first.";
+const LOCKED_SKETCH_TIP: &str = "The sketch is locked. Unlock it first.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DragItem {
@@ -726,10 +726,10 @@ fn sketch_ui(
             selected: rows.selected_nodes.contains(&sketch.id),
             open: (count > 0).then_some(is_open),
             depth,
-            body_id: ui.make_persistent_id(("layer_body", sketch.id)),
+            body_id: ui.make_persistent_id(("sketch_body", sketch.id)),
             name: sketch.name.clone(),
             dragging: rows.dragging,
-            grab_id: ui.make_persistent_id(("layer_grab", sketch.id)),
+            grab_id: ui.make_persistent_id(("sketch_grab", sketch.id)),
             grab_lock: rows.lock,
         },
         |ui, reserved| {
@@ -738,7 +738,7 @@ fn sketch_ui(
                 &mut sketch.locked,
                 Role::Lock,
                 Role::Unlock,
-                "Lock / unlock layer",
+                "Lock / unlock sketch",
                 rows.lock,
                 reserved,
             );
@@ -777,7 +777,7 @@ fn sketch_ui(
                         &mut sketch.visible,
                         Role::Show,
                         Role::Hide,
-                        "Show / hide layer",
+                        "Show / hide sketch",
                         None,
                         reserved,
                     );
@@ -1565,13 +1565,13 @@ pub fn show(
     side_header(ui, "Layers", |ui| {
         let add = ui
             .add_enabled_ui(lock.is_none(), |ui| {
-                icon_button(ui, Role::Add, T.text, "Add layer")
-                    .on_hover_text("Add layer")
+                icon_button(ui, Role::Add, T.text, "Add sketch")
+                    .on_hover_text("Add sketch")
                     .on_disabled_hover_text(lock.unwrap_or_default())
             })
             .inner;
         if add.clicked() {
-            let name = format!("Layer {}", page.sketches().len() + 1);
+            let name = format!("Sketch {}", page.sketches().len() + 1);
             page.layers
                 .push(TreeNode::Sketch(Sketch::new(&mut project.ids, name)));
         }
@@ -1756,7 +1756,7 @@ pub fn show(
 
     *name_edit = clicks.edit;
 
-    let popup_id = ui.make_persistent_id("layer context menu");
+    let popup_id = ui.make_persistent_id("sketch context menu");
     let Some((target, response)) = clicks.menu_row else {
         *tree_menu = None;
         egui::Popup::close_id(ui.ctx(), popup_id);
@@ -1820,10 +1820,10 @@ pub fn show(
                 if sketches.len() > 1 && only_sketches {
                     let why = lock.or_else(|| {
                         let refused = !page.can_group_sketches(&sketches);
-                        refused.then_some("Select layers with the same parent.")
+                        refused.then_some("Select sketches with the same parent.")
                     });
                     let group = ui
-                        .add_enabled(why.is_none(), egui::Button::new("Group Layers"))
+                        .add_enabled(why.is_none(), egui::Button::new("Group Sketches"))
                         .on_disabled_hover_text(why.unwrap_or_default());
                     if group.clicked() {
                         command = Some(MenuCommand::Group);
@@ -1862,7 +1862,7 @@ pub fn show(
             }
             closed_groups.remove(&group);
             selected_nodes.clear();
-            *step_name = Some("Group Layers");
+            *step_name = Some("Group Sketches");
         }
     } else {
         egui::Popup::close_id(ui.ctx(), popup_id);
@@ -2300,18 +2300,18 @@ mod tests {
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline]));
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         panel.secondary(panel.icon_pos("Holes"));
-        assert_eq!(panel.labels("Group Layers").count(), 1);
+        assert_eq!(panel.labels("Group Sketches").count(), 1);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline, holes]));
         panel.press(egui::pos2(360.0, 480.0));
-        assert_eq!(panel.labels("Group Layers").count(), 0);
+        assert_eq!(panel.labels("Group Sketches").count(), 0);
         // An element has its own menu (spec 021, FR-009).
         panel.secondary(panel.pos("Left edge"));
-        assert_eq!(panel.labels("Group Layers").count(), 0);
+        assert_eq!(panel.labels("Group Sketches").count(), 0);
         assert_eq!(panel.elements(), ["Left edge"]);
         assert!(panel.tab.selected_nodes.is_empty());
         panel.press(egui::pos2(360.0, 480.0));
         panel.secondary(panel.pos("Construction"));
-        assert_eq!(panel.labels("Group Layers").count(), 0);
+        assert_eq!(panel.labels("Group Sketches").count(), 0);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([construction]));
         assert_eq!(panel.tab.active_sketch(), Some(outline));
         assert_eq!(panel.tab.selection, geometry);
@@ -2321,7 +2321,7 @@ mod tests {
         let mut groups = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         groups.secondary(groups.icon_pos("Reference"));
         assert!(groups.group_selected());
-        assert_eq!(groups.labels("Group Layers").count(), 0);
+        assert_eq!(groups.labels("Group Sketches").count(), 0);
     }
 
     #[test]
@@ -2353,7 +2353,7 @@ mod tests {
         assert!(!panel.is_open("A"));
         panel.click(panel.icon_pos("C"), egui::Modifiers::COMMAND);
         panel.secondary(panel.pos("C"));
-        panel.press(panel.pos("Group Layers"));
+        panel.press(panel.pos("Group Sketches"));
         for pair in ["Group 1", "A", "C", "B", "D"].windows(2) {
             assert!(panel.pos(pair[0]).y < panel.pos(pair[1]).y);
         }
@@ -2381,7 +2381,7 @@ mod tests {
         panel.click(panel.pos("A"), egui::Modifiers::COMMAND);
         panel.click(panel.pos("D"), egui::Modifiers::COMMAND);
         panel.secondary(panel.icon_pos("D"));
-        panel.press(panel.pos("Group Layers"));
+        panel.press(panel.pos("Group Sketches"));
         assert_eq!(panel.tab.active_sketch(), Some(d));
         assert_eq!(panel.tab.project.pages[0].sketches()[0].sketch.id, c);
         // The selection of nodes cleared the geometry (spec 021, FR-004).
@@ -2404,12 +2404,14 @@ mod tests {
         let before = panel.tab.project.clone();
         panel.secondary(panel.pos("Outline"));
         // The sketches have different parents: the command shows the reason (spec 021, FR-011).
-        panel.hover(panel.pos("Group Layers"));
+        panel.hover(panel.pos("Group Sketches"));
         assert_eq!(
-            panel.labels("Select layers with the same parent.").count(),
+            panel
+                .labels("Select sketches with the same parent.")
+                .count(),
             1
         );
-        panel.press(panel.pos("Group Layers"));
+        panel.press(panel.pos("Group Sketches"));
         assert_eq!(panel.tab.project, before);
         panel.press(egui::pos2(360.0, 480.0));
         assert_eq!(
@@ -2422,7 +2424,7 @@ mod tests {
             panel.tab.selection.clear();
             panel.tab.selected_nodes = BTreeSet::from([holes, outline]);
             panel.secondary(panel.pos("Holes"));
-            let command = panel.pos("Group Layers");
+            let command = panel.pos("Group Sketches");
             let mut original_tab = None;
             match change {
                 "selection" => {
@@ -2448,7 +2450,7 @@ mod tests {
             }
             let expected = panel.tab.project.clone();
             panel.refresh();
-            assert_eq!(panel.labels("Group Layers").count(), 0, "{change}");
+            assert_eq!(panel.labels("Group Sketches").count(), 0, "{change}");
             panel.press(command);
             assert_eq!(panel.tab.project, expected, "{change}");
             if let Some(original) = original_tab {
@@ -2461,7 +2463,7 @@ mod tests {
         panel.press(panel.pos("Outline"));
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         panel.secondary(panel.pos("Holes"));
-        panel.press(panel.pos("Group Layers"));
+        panel.press(panel.pos("Group Sketches"));
         assert_eq!(panel.labels("Group 1").count(), 2);
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
         assert_eq!(panel.tab.active_sketch(), Some(outline));
@@ -2494,7 +2496,7 @@ mod tests {
             panel.refresh();
             let before = panel.tab.project.clone();
             panel.secondary(panel.pos("Holes"));
-            let command = panel.pos("Group Layers");
+            let command = panel.pos("Group Sketches");
             panel.hover(command);
             let why = lock_reason(Some(kind), false, Guarded::TreeChange).unwrap();
             assert_eq!(panel.labels(why).count(), 1);
@@ -2562,7 +2564,7 @@ mod tests {
         assert_eq!(panel.image("Centre lines").texture_id, sheet);
 
         panel.press(panel.add_pos());
-        let name = format!("Layer {}", panel.tab.project.pages[0].sketches().len());
+        let name = format!("Sketch {}", panel.tab.project.pages[0].sketches().len());
         panel.control(&name, "0");
         let empty = panel.sketch(&name);
         panel.tab.project.pages[0].sketch_mut(empty).unwrap().name = "Empty".into();
@@ -2862,7 +2864,7 @@ mod tests {
 
         let previous_count = panel.tab.project.pages[0].sketches().len();
         panel.press(panel.add_pos());
-        let new_name = format!("Layer {}", previous_count + 1);
+        let new_name = format!("Sketch {}", previous_count + 1);
         panel.control(&new_name, "0");
         assert_eq!(panel.labels("▸").count(), 0);
         assert_eq!(panel.labels("▾").count(), 0);
@@ -2886,7 +2888,7 @@ mod tests {
     fn counts_are_at_the_right_end_of_the_row() {
         let mut project = sketchanova_doc::Project::sample("Panel");
         let id = project.pages[0].sketches()[0].sketch.id;
-        project.pages[0].sketch_mut(id).unwrap().name = "A very long layer name ".repeat(4);
+        project.pages[0].sketch_mut(id).unwrap().name = "A very long sketch name ".repeat(4);
         let mut panel = Panel::new(project);
         panel.width = 248.0;
         panel.refresh();
@@ -2947,7 +2949,7 @@ mod tests {
         let mut project = sketchanova_doc::Project::new("Depths");
         let page = &mut project.pages[0];
         let root_sketch_id = page.sketches()[0].sketch.id;
-        page.sketch_mut(root_sketch_id).unwrap().name = "Root Layer".into();
+        page.sketch_mut(root_sketch_id).unwrap().name = "Root Sketch".into();
         let root_line = page
             .sketch_mut(root_sketch_id)
             .unwrap()
@@ -2965,7 +2967,7 @@ mod tests {
             .unwrap()
             .name = "Root Geom".into();
 
-        let mut deep_sketch = Sketch::new(&mut project.ids, "Depth 3 Layer");
+        let mut deep_sketch = Sketch::new(&mut project.ids, "Depth 3 Sketch");
         let deep_line = deep_sketch
             .geometry
             .add_line(
@@ -3012,9 +3014,9 @@ mod tests {
             ("Group D0", 4.0_f32),
             ("Group D1", 16.0),
             ("Group D2", 28.0),
-            ("Depth 3 Layer", 40.0),
+            ("Depth 3 Sketch", 40.0),
             ("Depth 4 Geom", 52.0),
-            ("Root Layer", 4.0),
+            ("Root Sketch", 4.0),
             ("Root Geom", 16.0),
         ];
         let first_box = panel.row_box_rect("Group D0");
@@ -3105,7 +3107,7 @@ mod tests {
         ] {
             assert_eq!(panel.row_box_rect(name).height(), height, "{name}");
         }
-        assert_eq!(panel.row_box_rect("Layer 1").height(), height);
+        assert_eq!(panel.row_box_rect("Sketch 1").height(), height);
         // The row shows the child count.
         panel.control("Ten Children", "10");
 
@@ -3325,7 +3327,7 @@ mod tests {
     fn tree_drag_enters_collapsed_group_extracts_to_root_and_survives_drift() {
         use sketchanova_sketch::Ref;
 
-        let mut project = sketchanova_doc::Project::new("Layer Drag");
+        let mut project = sketchanova_doc::Project::new("Sketch Drag");
         let page = &mut project.pages[0];
         let source_id = page.sketches()[0].sketch.id;
         page.sketch_mut(source_id).unwrap().name = "Source".into();
@@ -3455,7 +3457,7 @@ mod tests {
                 vec![Ref::Element(elem_ids[0])],
             )
             .unwrap();
-        let other_sketch = Sketch::new(&mut project.ids, "Other Layer");
+        let other_sketch = Sketch::new(&mut project.ids, "Other Sketch");
         let other_id = other_sketch.id;
         let holder_group = project.ids.fresh();
         page.layers.extend([
@@ -3489,7 +3491,7 @@ mod tests {
         // Drag Back over Other Layer and Holder group: zero preview bar and zero change.
         let before_outside = panel.tab.project.clone();
         panel.drag_start(panel.grab_pos("Back"));
-        panel.drag_move(panel.row_box_rect("Other Layer").center());
+        panel.drag_move(panel.row_box_rect("Other Sketch").center());
         assert_eq!(panel.preview_bar(), None);
         panel.drag_move(panel.row_box_rect("Holder").center());
         assert_eq!(panel.preview_bar(), None);
@@ -3867,7 +3869,7 @@ mod tests {
                     });
             }
         }
-        let sketch = names.expect("The sample has a layer with a profile");
+        let sketch = names.expect("The sample has a sketch with a profile");
         let top = group(&mut project.ids, "Top", children);
         project.pages[0].layers.push(top);
 
@@ -4002,7 +4004,7 @@ mod tests {
             .map(|v| v.sketch.id);
         let sketch = sketch.expect("The sample has a profile");
         let view = project.pages[0].sketch_mut(sketch).unwrap();
-        view.name = "Parent layer".into();
+        view.name = "Parent sketch".into();
         for e in &mut view.geometry.elements {
             if e.is_profile() {
                 e.name = "Parent profile".into();
@@ -4017,10 +4019,10 @@ mod tests {
             children: vec![TreeNode::Sketch(Sketch::new(&mut project.ids, "Child"))],
         }));
         let mut panel = Panel::new(project);
-        panel.press(panel.pos("Parent layer"));
+        panel.press(panel.pos("Parent sketch"));
         for (name, first_open) in [
             ("Parent group", true),
-            ("Parent layer", true),
+            ("Parent sketch", true),
             ("Parent profile", false),
         ] {
             let state =
@@ -4165,7 +4167,7 @@ mod tests {
     #[test]
     fn rows_use_depth_insets_without_a_strip() {
         let mut project = sketchanova_doc::Project::new("Root");
-        let inner = Sketch::new(&mut project.ids, "Inner Layer");
+        let inner = Sketch::new(&mut project.ids, "Inner Sketch");
         let root_group = group(
             &mut project.ids,
             "Root Group",
@@ -4173,16 +4175,16 @@ mod tests {
         );
         project.pages[0].layers.push(root_group);
         let panel = Panel::new(project);
-        for label in ["Layer 1", "Root Group"] {
+        for label in ["Sketch 1", "Root Group"] {
             assert_eq!(panel.row_inset(label), 4.0, "{label}");
         }
-        assert_eq!(panel.row_inset("Inner Layer"), 16.0);
+        assert_eq!(panel.row_inset("Inner Sketch"), 16.0);
     }
 
     #[test]
     fn deep_rows_keep_their_controls() {
         let mut project = sketchanova_doc::Project::new("Deep");
-        let mut node = TreeNode::Sketch(Sketch::new(&mut project.ids, "Deep Layer"));
+        let mut node = TreeNode::Sketch(Sketch::new(&mut project.ids, "Deep Sketch"));
         for i in (0..8).rev() {
             node = group(&mut project.ids, &format!("G{i}"), vec![node]);
         }
@@ -4190,13 +4192,13 @@ mod tests {
         let mut panel = Panel::new(project);
         panel.width = 240.0;
         panel.refresh();
-        assert_eq!(panel.row_inset("Deep Layer"), 100.0);
-        let rect = panel.row_box_rect("Deep Layer");
+        assert_eq!(panel.row_inset("Deep Sketch"), 100.0);
+        let rect = panel.row_box_rect("Deep Sketch");
         for glyph in ["👁", "·"] {
-            let at = panel.control("Deep Layer", glyph);
+            let at = panel.control("Deep Sketch", glyph);
             assert!(rect.contains(at), "{glyph} at {at:?} is outside {rect:?}");
         }
-        assert!(rect.contains(panel.grab_pos("Deep Layer")));
+        assert!(rect.contains(panel.grab_pos("Deep Sketch")));
     }
 
     #[test]
@@ -4207,7 +4209,7 @@ mod tests {
         let mut panel = Panel::new(project);
         let panel_left = panel.panel_left();
         // Above the root group: depth 0, the bar starts at the root border width.
-        panel.drag_start(panel.grab_pos("Layer 1"));
+        panel.drag_start(panel.grab_pos("Sketch 1"));
         let top = egui::pos2(panel_left + 8.0, panel.row_box_rect("Target").top() + 1.0);
         panel.drag_move(top);
         let bar = panel.preview_bar().unwrap();
@@ -4267,7 +4269,7 @@ mod tests {
     #[test]
     fn reference_highlight_moves_to_the_collapsed_group() {
         let mut project = sketchanova_doc::Project::new("Group");
-        let inner = Sketch::new(&mut project.ids, "Inner Layer");
+        let inner = Sketch::new(&mut project.ids, "Inner Sketch");
         let inner_id = inner.id;
         let node = group(&mut project.ids, "Outer", vec![TreeNode::Sketch(inner)]);
         let TreeNode::Group(g) = &node else {
@@ -4284,13 +4286,13 @@ mod tests {
             egui::Color32::from_rgb(190, 162, 255)
         );
         assert_eq!(panel.box_fill("Outer"), T.reference_fill);
-        assert_eq!(panel.labels("Inner Layer").count(), 0);
+        assert_eq!(panel.labels("Inner Sketch").count(), 0);
         assert_eq!(panel.boxes_with(T.reference_fill), 1);
         assert!(!underlined(&panel));
         // When the group is open, the sketch row takes it.
         panel.tab.closed_groups.clear();
         panel.hover(AWAY);
-        assert_eq!(panel.box_fill("Inner Layer"), T.reference_fill);
+        assert_eq!(panel.box_fill("Inner Sketch"), T.reference_fill);
         assert_eq!(panel.box_fill("Outer"), T.panel);
     }
 

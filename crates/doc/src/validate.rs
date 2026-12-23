@@ -19,7 +19,7 @@ impl Project {
         let mut seen = BTreeSet::new();
         for page in &self.pages {
             if page.sketches().is_empty() {
-                return Err(format!("Rule 1: the page \"{}\" has no layer.", page.name));
+                return Err(format!("Rule 1: the page \"{}\" has no sketch.", page.name));
             }
             let mut ids = vec![page.id];
             node_ids(&page.layers, &mut ids);
@@ -75,7 +75,8 @@ fn check_page(page: &Page) -> Result<(), String> {
     }
     for v in page.sketches() {
         let (sketch, s) = (v.sketch, &v.sketch.geometry);
-        let at = |rule: u8, what: String| format!("Rule {rule}: layer \"{}\": {what}", sketch.name);
+        let at =
+            |rule: u8, what: String| format!("Rule {rule}: sketch \"{}\": {what}", sketch.name);
         for p in &s.points {
             if !p.pos.x.is_finite() || !p.pos.y.is_finite() {
                 return Err(at(5, format!("the point {} is not a number.", p.id.0)));
@@ -151,7 +152,7 @@ fn check_page(page: &Page) -> Result<(), String> {
             if p.source_sketch == sketch.id {
                 return Err(at(
                     6,
-                    format!("the projection {} projects from its own layer.", p.id.0),
+                    format!("the projection {} projects from its own sketch.", p.id.0),
                 ));
             }
             if page.reaches(p.source_sketch, sketch.id) {

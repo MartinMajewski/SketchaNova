@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification on 2026-12-22.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: the texts of the options use "sketch" for a layer of the application. The file keeps the word "layer" of Inkscape.
+
 **Input**: User description (2026-12-22), with a screenshot of the Export tab. The workspace button and the four format buttons show text characters as icons.
 
 > New feature: SVG exporter. The currently opened and active project should have an SVG exporter that packs all layers into an SVG file (use layers in SVG if supported by the format).
@@ -22,7 +24,7 @@
 
 ### Session 2026-12-22
 
-- Q: Which content options are necessary in addition to construction geometry? → A: Hidden layers, projected geometry and fills. Each option has a detailed tooltip. The tooltip of projected geometry clearly states that the geometry appears more than one time in the file. It also gives an example of the result, for example on a laser engraver.
+- Q: Which content options are necessary in addition to construction geometry? → A: Hidden sketches, projected geometry and fills. Each option has a detailed tooltip. The tooltip of projected geometry clearly states that the geometry appears more than one time in the file. It also gives an example of the result, for example on a laser engraver.
 - Q: Which output options are necessary? → A: The area (page or drawing) and the lines (as drawn or hairline). The user did not select "Connect lines into paths" or "Selection only".
 - Q: What does one export contain if the project has more than one page? → A: The current page, in one file.
 
@@ -66,7 +68,7 @@ The maker needs different files for different uses: a cut file with thin lines a
 1. **Given** the SVG export panel opens for the first time after the app start, **When** the user looks at the options, **Then** each option has the default value from the option table.
 2. **Given** an option, **When** the pointer stays on its label or its control, **Then** the tooltip shows the text from the option table.
 3. **Given** "Construction geometry" is off, **When** the user exports, **Then** the file contains no construction geometry. **Given** it is on, **Then** the file contains it with dashed lines.
-4. **Given** "Hidden layers" is on, **When** the user exports, **Then** the file contains the hidden layers and elements, and they stay hidden in the file.
+4. **Given** "Hidden sketches" is on, **When** the user exports, **Then** the file contains the hidden layers and elements, and they stay hidden in the file.
 5. **Given** "Projected geometry" is off, **When** the user exports a page with a projection, **Then** each projected line is in the file one time, in its source layer.
 6. **Given** "Fills" is off, **When** the user exports a filled polygon, **Then** the file contains only its outline.
 7. **Given** the area is "Drawing" with a margin of 5 mm, **When** the user exports a rectangle of 40 × 20 mm made with thin lines, **Then** the file has a size of 50 × 30 mm plus the line width.
@@ -159,8 +161,8 @@ The Exporting workspace button and the SVG button show drawn icons that agree wi
 | Option | Values (default in bold) | Tooltip text |
 |---|---|---|
 | Construction geometry | on, **off** | "Construction geometry only helps you to draw. If you include it, the file contains it as dashed lines. A laser would cut or engrave these lines as part of the workpiece." |
-| Hidden layers | on, **off** | "Include layers and elements that are hidden on the canvas. They stay hidden in the file, and you can show them in Inkscape, for example. Caution: some laser programs ignore the hidden state and cut this geometry." |
-| Projected geometry | on, **off** | "Projected geometry is a copy of geometry from a different layer. The file usually contains the source already. If you include projected geometry, the same line appears two or more times in the file, exactly on top of itself. Example: a laser cuts or engraves this line two times. This burns the edge, makes the cut wider and takes more time. Include it only if you use each layer separately, or if the source layer is hidden or deleted." |
+| Hidden sketches | on, **off** | "Include sketches and elements that are hidden on the canvas. They stay hidden in the file, and you can show them in Inkscape, for example. Caution: some laser programs ignore the hidden state and cut this geometry." |
+| Projected geometry | on, **off** | "Projected geometry is a copy of geometry from a different sketch. The file usually contains the source already. If you include projected geometry, the same line appears two or more times in the file, exactly on top of itself. Example: a laser cuts or engraves this line two times. This burns the edge, makes the cut wider and takes more time. Include it only if you use each sketch separately, or if the source sketch is hidden or deleted." |
 | Fills | **on**, off | "Include the fill colours of closed shapes. Example: many laser programs engrave a filled area line by line and do not only cut its outline. Set this option to off for a file that you only want to cut." |
 | Area | **Page**, Drawing | "Page: the file has the size of the page, and all positions on the page stay the same. Geometry outside the page stays in the file, but a viewer does not show it. Drawing: the file fits tightly around the exported geometry, plus the margin. The scale is 1:1 in the two cases." |
 | Margin | **0 mm** | "The empty space between the exported geometry and the edge of the file, on all four sides." |

@@ -849,7 +849,7 @@ mod tests {
         assert!(draw.promoted.contains(&line.label));
         let hits = search("line", ribbon.ws());
         assert_eq!(hits[0].command.label, line.label);
-        assert_eq!(ribbon.locked(line), Some("The active layer is locked."));
+        assert_eq!(ribbon.locked(line), Some("The active sketch is locked."));
         assert_eq!(ribbon.search_disabled(hits[0].command), ribbon.locked(line));
         let mut hits = hits;
         static UNLOCKED: Command = Command {

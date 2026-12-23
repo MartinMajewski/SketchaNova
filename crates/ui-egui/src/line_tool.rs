@@ -160,9 +160,9 @@ impl Access {
     pub fn reason(&self) -> Option<&'static str> {
         match self {
             Self::Editable => None,
-            Self::Hidden => Some("The active layer is hidden."),
+            Self::Hidden => Some("The active sketch is hidden."),
             Self::Locked => crate::lock_reason(None, true, crate::Guarded::SketchTool),
-            Self::Missing => Some("The active layer is unavailable."),
+            Self::Missing => Some("The active sketch is unavailable."),
         }
     }
 }

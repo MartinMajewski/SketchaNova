@@ -15,9 +15,9 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 2: Story 1 - Texts (P1)
 
-- [ ] T007 [US1] Change the texts in all crates (contracts/glossary.md, FR-001, FR-002).
-- [ ] T008 [US1] Add the test that refuses "layer" in other texts (SC-001).
-- [ ] T009 [US1] Do the workspace checks, look at the screens of all tools, commit and build. Stop for the user test.
+- [x] T007 [US1] Change the texts in all crates (contracts/glossary.md, FR-001, FR-002).
+- [x] T008 [US1] Add the test that refuses "layer" in other texts (SC-001).
+- [x] T009 [US1] Do the workspace checks, look at the screens of all tools, commit and build. Stop for the user test.
 
 ## Step 3: Story 3 - Glossary (P2)
 
