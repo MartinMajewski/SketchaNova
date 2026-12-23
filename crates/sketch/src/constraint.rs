@@ -1,5 +1,5 @@
 //! Constraints: a kind with an optional value, and the points and elements that it binds.
-use crate::{Id, Ref, Shape, Sketch, SketchError};
+use crate::{Geometry, Id, Ref, Shape, SketchError};
 use serde::{Deserialize, Serialize};
 
 /// What a constraint does. Values are millimetres (Distance, Radius) or degrees (Angle).
@@ -84,16 +84,20 @@ enum Class {
 }
 
 /// Checks `refs` against the reference table of `kind` (spec FR-013, data-model.md
-/// `Constraint.refs`): all refs exist in `sketch`, are different, and have the accepted classes.
-pub fn check_refs(kind: &ConstraintKind, refs: &[Ref], sketch: &Sketch) -> Result<(), SketchError> {
+/// `Constraint.refs`): all refs exist in `geometry`, are different, and have the accepted classes.
+pub fn check_refs(
+    kind: &ConstraintKind,
+    refs: &[Ref],
+    geometry: &Geometry,
+) -> Result<(), SketchError> {
     let mut classes = Vec::with_capacity(refs.len());
     for (i, r) in refs.iter().enumerate() {
         if refs[..i].contains(r) {
             return Err(SketchError::WrongRefs(kind.clone()));
         }
         let class = match *r {
-            Ref::Point(id) => sketch.point(id).map(|_| Class::Point),
-            Ref::Element(id) => sketch.element(id).map(|e| match e.shape {
+            Ref::Point(id) => geometry.point(id).map(|_| Class::Point),
+            Ref::Element(id) => geometry.element(id).map(|e| match e.shape {
                 Shape::Line { .. } => Class::Line,
                 Shape::Circle { .. } | Shape::Arc { .. } => Class::Round,
                 Shape::Point { .. } | Shape::Polygon { .. } => Class::Other,
@@ -131,7 +135,7 @@ mod tests {
 
     /// Points p0..p2 and the elements line, line2, circle, arc, polygon and a point element.
     struct Fix {
-        s: Sketch,
+        s: Geometry,
         ids: Ids,
         p: [Ref; 3],
         line: Ref,
@@ -144,7 +148,7 @@ mod tests {
 
     fn fix() -> Fix {
         let mut ids = Ids::default();
-        let mut s = Sketch::default();
+        let mut s = Geometry::default();
         let mut pt = |x| s.add_point(&mut ids, Point::new(x, 0.0)).unwrap();
         let q = [pt(0.0), pt(1.0), pt(2.0), pt(3.0), pt(4.0), pt(5.0)];
         let mut el = |shape| Ref::Element(s.add_element(&mut ids, "e", shape).unwrap());

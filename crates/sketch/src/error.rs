@@ -16,8 +16,8 @@ pub enum SketchError {
     ReadOnly(Id),
     /// No part with this id.
     NotFound(Id),
-    /// The target layer of a projection is locked.
-    LockedLayer,
+    /// The target sketch of a projection is locked.
+    LockedSketch,
     /// The projection would make a loop of projections.
     Cycle,
     /// A sketch cannot project from itself.
@@ -44,12 +44,12 @@ impl fmt::Display for SketchError {
                 f.write_str("Projected geometry cannot change. Change its source.")
             }
             SketchError::NotFound(id) => write!(f, "The part {} does not exist.", id.0),
-            SketchError::LockedLayer => f.write_str("The layer is locked. Unlock it first."),
+            SketchError::LockedSketch => f.write_str("The sketch is locked. Unlock it first."),
             SketchError::Cycle => f.write_str(
                 "This projection would make a loop. The source sketch projects from this sketch.",
             ),
             SketchError::SameSketch => {
-                f.write_str("A sketch cannot project from itself. Select a different layer.")
+                f.write_str("A sketch cannot project from itself. Select a different sketch.")
             }
         }
     }

@@ -10,6 +10,8 @@
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-005: the user can select groups and layers together. This changes FR-014.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: “I like it. Can we use Oxanium and the glow for the entire UI?”
 
 ## User scenarios and tests

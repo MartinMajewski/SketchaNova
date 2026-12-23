@@ -1,5 +1,5 @@
 //! L5: the egui desktop front end. Layout: the menu bar, the project tab bar, then the canvas with floating
-//! cards: workspace button and ribbon (top), layers (left), properties (right), page strip (bottom).
+//! cards: workspace button and ribbon (top), sketches (left), properties (right), page strip (bottom).
 mod canvas;
 mod cards;
 mod catalogue;
@@ -7,6 +7,7 @@ mod control;
 mod controls;
 mod export;
 mod fill;
+mod glossary;
 mod hand_cursor;
 mod input;
 mod insert_tool;
@@ -27,7 +28,7 @@ pub use scene_tree_icons::app_icon;
 
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
-use sketchanova_doc::{ElementRef, Id, Page, Project, Sketch, SketchError};
+use sketchanova_doc::{ElementRef, Geometry, Id, Page, Project, SketchError};
 use sketchanova_engine::{History, same_content};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,11 +118,11 @@ pub struct Tab {
     pub page: usize,
     /// The selected elements of the current page.
     pub selection: Vec<ElementRef>,
-    /// The active layer of each page: page id → layer id. UI state, not saved (research D14).
-    pub active_layers: BTreeMap<Id, Id>,
-    /// The layers with an open child list in this tab.
-    expanded_layers: BTreeSet<Id>,
-    /// The selected groups and layers of the current page. If `selection` has an element, this
+    /// The active sketch of each page: page id → sketch id. UI state, not saved (research D14).
+    pub active_sketches: BTreeMap<Id, Id>,
+    /// The sketches with an open child list in this tab.
+    expanded_sketches: BTreeSet<Id>,
+    /// The selected groups and sketches of the current page. If `selection` has an element, this
     /// set is empty (spec 021, FR-004).
     selected_nodes: BTreeSet<Id>,
     /// The start of a Shift range.
@@ -129,16 +130,16 @@ pub struct Tab {
     /// The active edit of the name of an item.
     name_edit: Option<controls::NameEdit>,
     closed_groups: BTreeSet<Id>,
-    layer_menu: Option<layers::LayerMenu>,
-    pub(crate) layer_drag: Option<layers::LayerDrag>,
+    tree_menu: Option<layers::TreeMenu>,
+    pub(crate) tree_drag: Option<layers::TreeDrag>,
     /// A press on a control point of the canvas. UI state, not saved.
     pub(crate) control_drag: Option<control::ControlDrag>,
     /// True from a press on a control point until the primary button is up, also after a
     /// cancel. The canvas does not select during it (FR-015, FR-022).
     pub(crate) control_press: bool,
-    /// The layer of the reference geometry under the pointer, for the underline in the layers
+    /// The sketch of the reference geometry under the pointer, for the underline in the sketches
     /// panel (FR-065). UI state.
-    pub hover_layer: Option<Id>,
+    pub hover_sketch: Option<Id>,
     pub view: View,
 }
 
@@ -159,17 +160,17 @@ impl Tab {
             upgraded_from: None,
             page: 0,
             selection: Vec::new(),
-            active_layers: BTreeMap::new(),
-            expanded_layers: BTreeSet::new(),
+            active_sketches: BTreeMap::new(),
+            expanded_sketches: BTreeSet::new(),
             selected_nodes: BTreeSet::new(),
             anchor: None,
             name_edit: None,
             closed_groups: BTreeSet::new(),
-            layer_menu: None,
-            layer_drag: None,
+            tree_menu: None,
+            tree_drag: None,
             control_drag: None,
             control_press: false,
-            hover_layer: None,
+            hover_sketch: None,
             view: View::default(),
         }
     }
@@ -228,7 +229,7 @@ impl Tab {
     fn restore(&mut self, project: Project, shown: Shown) -> Project {
         let current = self.page_id();
         let old = std::mem::replace(&mut self.project, project);
-        self.layer_menu = None;
+        self.tree_menu = None;
         self.anchor = None;
         // The user can change a page that is not on the screen, for example delete it.
         let changed = |p: &&Page| !old.pages.contains(p);
@@ -254,9 +255,9 @@ impl Tab {
             self.selection.clear();
             self.selected_nodes.clear();
         }
-        // The canvas shows the control points only in the active layer (spec 021, FR-006).
+        // The canvas shows the control points only in the active sketch (spec 021, FR-006).
         if let (Some(page), Some(r)) = (page, self.selection.first()) {
-            self.active_layers.insert(page, r.layer);
+            self.active_sketches.insert(page, r.sketch);
         }
         self.shown = self.shown_now();
         old
@@ -271,14 +272,14 @@ impl Tab {
         }
     }
 
-    /// The layer of the active sketch of the current page. The default is the first layer.
-    pub fn active_layer(&self) -> Option<Id> {
+    /// The active sketch of the current page. The default is the first sketch.
+    pub fn active_sketch(&self) -> Option<Id> {
         let page = self.project.pages.get(self.page)?;
-        self.active_layers
+        self.active_sketches
             .get(&page.id)
             .copied()
-            .filter(|&id| page.layer(id).is_some())
-            .or_else(|| page.layers().first().map(|v| v.layer.id))
+            .filter(|&id| page.sketch(id).is_some())
+            .or_else(|| page.sketches().first().map(|v| v.sketch.id))
     }
 
     /// Ends the edit of a name, for example if its field is not visible any more. An empty name
@@ -295,8 +296,8 @@ impl Tab {
         self.selection.clear();
         self.selected_nodes.clear();
         self.anchor = None;
-        self.layer_menu = None;
-        self.layer_drag = None;
+        self.tree_menu = None;
+        self.tree_drag = None;
         self.cancel_control_drag();
         self.view.fit_pending = true;
     }
@@ -308,8 +309,8 @@ fn end_name(edit: &controls::NameEdit, project: &mut Project) {
     let name = page.and_then(|page| match edit.item {
         layers::Item::Node(id) => page.node_name_mut(id),
         layers::Item::Element { r, .. } => page
-            .layer_mut(r.layer)
-            .and_then(|l| l.sketch.element_mut(r.element))
+            .sketch_mut(r.sketch)
+            .and_then(|l| l.geometry.element_mut(r.element))
             .map(|e| &mut e.name),
     });
     if let Some(name) = name {
@@ -342,17 +343,17 @@ pub(crate) enum ToolKind {
 /// The ribbon label of the Insert from Sketch tool.
 const INSERT: &str = "Insert from Sketch";
 
-/// The state of the active layer tool.
-pub(crate) enum LayerTool {
+/// The state of the active tree tool.
+pub(crate) enum TreeTool {
     Project(project_tool::ProjectTool),
     Insert(insert_tool::InsertTool),
 }
 
-impl LayerTool {
+impl TreeTool {
     const fn kind(&self) -> ToolKind {
         match self {
-            LayerTool::Project(_) => ToolKind::Project,
-            LayerTool::Insert(_) => ToolKind::Insert,
+            TreeTool::Project(_) => ToolKind::Project,
+            TreeTool::Insert(_) => ToolKind::Insert,
         }
     }
 }
@@ -362,8 +363,8 @@ impl LayerTool {
 pub(crate) enum Guarded {
     /// A Sketch tab command: it changes the active sketch.
     SketchTool,
-    /// Add, delete, lock, unlock, rename or move a layer or a group.
-    LayerChange,
+    /// Add, delete, lock, unlock, rename or move a sketch or a group.
+    TreeChange,
     /// Add or delete a page.
     PageChange,
     /// Go to a different page.
@@ -378,8 +379,8 @@ pub(crate) fn lock_reason(
 ) -> Option<&'static str> {
     const STOP: &str = "Stop the active tool first.";
     match what {
-        Guarded::SketchTool => active_locked.then_some("The active layer is locked."),
-        Guarded::LayerChange | Guarded::PageChange => tool.map(|_| STOP),
+        Guarded::SketchTool => active_locked.then_some("The active sketch is locked."),
+        Guarded::TreeChange | Guarded::PageChange => tool.map(|_| STOP),
         // A projection stays on one page (FR-018); Insert from Sketch goes to other pages.
         Guarded::OtherPage => (tool == Some(ToolKind::Project)).then_some(STOP),
     }
@@ -406,7 +407,7 @@ fn page_after_delete(current: usize, deleted: usize, len: usize) -> usize {
 /// The one modal window that is open (contracts/ui-changes.md, Modal windows). Esc and a click
 /// outside do the same as Cancel.
 pub(crate) enum Modal {
-    ShowLayer(LineTarget),
+    ShowSketch(LineTarget),
     /// Close the project of tab `tab`, which has changes that are not saved.
     ConfirmClose {
         tab: usize,
@@ -467,13 +468,13 @@ fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
     }
 }
 
-/// The layer and the projection of the selected element, if it is alone and projected.
+/// The sketch and the projection of the selected element, if it is alone and projected.
 fn selected_projection(tab: &Tab) -> Option<(Id, Id)> {
     let [r] = tab.selection[..] else {
         return None;
     };
     let (_, e) = tab.project.pages.get(tab.page)?.element(r)?;
-    Some((r.layer, e.link?))
+    Some((r.sketch, e.link?))
 }
 
 /// The Delete row of a context menu, with the number of items and the reason if it is disabled
@@ -517,11 +518,11 @@ fn lost_notice(before: &Page, after: &Page) -> Option<String> {
     }
 }
 
-/// The selected elements in the sequence of the selection, with their layer.
+/// The selected elements in the sequence of the selection, with their sketch.
 fn selected_elements(selection: &[ElementRef]) -> Option<(Id, Vec<Id>)> {
-    let layer = selection.first()?.layer;
-    let ids = selection.iter().filter(|r| r.layer == layer);
-    Some((layer, ids.map(|r| r.element).collect()))
+    let sketch = selection.first()?.sketch;
+    let ids = selection.iter().filter(|r| r.sketch == sketch);
+    Some((sketch, ids.map(|r| r.element).collect()))
 }
 
 /// The actions of the context menu for the selection (spec 019, command table), and the actions
@@ -540,8 +541,8 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
         .filter(|e| e.shape.ends().is_some());
     let ends = ends.count();
     let count = selected.elements.len();
-    let sketch = selected.sketch;
-    let locked = |e: &&sketchanova_doc::Element| sketch.is_some_and(|s| s.is_locked(e));
+    let geometry = selected.geometry;
+    let locked = |e: &&sketchanova_doc::Element| geometry.is_some_and(|s| s.is_locked(e));
     let all = || selected.elements.iter().chain(&selected.profiles);
     let common = if all().any(|e| e.link.is_some()) {
         Some("Projected geometry cannot change. Change its source.")
@@ -553,11 +554,11 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
     let one_profile = selected.profiles.len() == 1;
     let target = selected.profile_of_all();
     let shared = selected.profiles.is_empty()
-        && sketch.is_some_and(|s| {
+        && geometry.is_some_and(|s| {
             let mut elements = selected.elements.iter();
             elements.any(|e| s.profiles_of(e.id).count() > 1)
         });
-    let in_a_profile = sketch.is_some_and(|s| {
+    let in_a_profile = geometry.is_some_and(|s| {
         let mut elements = selected.elements.iter();
         elements.any(|e| s.profiles_of(e.id).next().is_some())
     });
@@ -572,7 +573,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
     let mut points = selected.elements.iter();
     let points = points.any(|e| e.shape.kind() == "Point");
     let can_create = only_elements && count > 0 && !points;
-    let separate = sketch.is_some_and(|s| s.can_separate(&selected.ids()));
+    let separate = geometry.is_some_and(|s| s.can_separate(&selected.ids()));
     let mut out = Actions::default();
     // The label, if the selection permits it, if the context menu shows it, and the reason.
     for (label, permitted, shown, why) in [
@@ -627,27 +628,27 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
     out
 }
 
-/// The selection of one layer, divided into elements and profiles. Point elements count as
+/// The selection of one sketch, divided into elements and profiles. Point elements count as
 /// elements; the sketch refuses them with its own reason.
 #[derive(Default)]
 struct Selected<'a> {
-    layer: Option<Id>,
-    sketch: Option<&'a sketchanova_doc::Sketch>,
+    sketch: Option<Id>,
+    geometry: Option<&'a sketchanova_doc::Geometry>,
     elements: Vec<&'a sketchanova_doc::Element>,
     profiles: Vec<&'a sketchanova_doc::Element>,
 }
 
 impl<'a> Selected<'a> {
     fn new(page: &'a sketchanova_doc::Page, selection: &[ElementRef]) -> Self {
-        let Some((layer, ids)) = selected_elements(selection) else {
+        let Some((sketch, ids)) = selected_elements(selection) else {
             return Self::default();
         };
-        let sketch = page.layer(layer).map(|l| &l.sketch);
-        let all = ids.iter().filter_map(|&id| sketch?.element(id));
+        let geometry = page.sketch(sketch).map(|l| &l.geometry);
+        let all = ids.iter().filter_map(|&id| geometry?.element(id));
         let (profiles, elements) = all.partition(|e| e.is_profile());
         Self {
-            layer: Some(layer),
-            sketch,
+            sketch: Some(sketch),
+            geometry,
             elements,
             profiles,
         }
@@ -664,10 +665,10 @@ impl<'a> Selected<'a> {
         let profile = match self.profiles[..] {
             [p] => p,
             [] => {
-                let sketch = self.sketch?;
+                let geometry = self.geometry?;
                 let mut elements = self.elements.iter();
-                let one = elements.all(|e| sketch.profiles_of(e.id).count() == 1);
-                sketch.profiles_of(first.id).next().filter(|_| one)?
+                let one = elements.all(|e| geometry.profiles_of(e.id).count() == 1);
+                geometry.profiles_of(first.id).next().filter(|_| one)?
             }
             _ => return None,
         };
@@ -678,42 +679,42 @@ impl<'a> Selected<'a> {
     }
 }
 
-/// The clipboard text of the selection (FR-026). The selection is in one layer (FR-064).
+/// The clipboard text of the selection (FR-026). The selection is in one sketch (FR-064).
 fn copy_text(tab: &Tab) -> Option<String> {
-    let layer = tab.selection.first()?.layer;
+    let sketch = tab.selection.first()?.sketch;
     let ids: Vec<Id> = tab
         .selection
         .iter()
-        .filter(|r| r.layer == layer)
+        .filter(|r| r.sketch == sketch)
         .map(|r| r.element)
         .collect();
-    let sketch = &tab.project.pages.get(tab.page)?.layer(layer)?.sketch;
-    Some(sketchanova_io::geometry_to_text(&sketch.extract(&ids)))
+    let geometry = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
+    Some(sketchanova_io::geometry_to_text(&geometry.extract(&ids)))
 }
 
 /// Inserts `copy` into the active sketch of the current page and selects the result (FR-027,
 /// FR-037).
-fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Sketch) -> Result<(), SketchError> {
-    let layer = tab.active_layer().ok_or(SketchError::LockedLayer)?;
+fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
+    let sketch = tab.active_sketch().ok_or(SketchError::LockedSketch)?;
     let Project { pages, ids, .. } = &mut tab.project;
     let page = pages
         .get_mut(tab.page)
-        .ok_or(SketchError::NotFound(layer))?;
+        .ok_or(SketchError::NotFound(sketch))?;
     if page
-        .layers()
+        .sketches()
         .into_iter()
-        .any(|v| v.layer.id == layer && v.locked)
+        .any(|v| v.sketch.id == sketch && v.locked)
     {
-        return Err(SketchError::LockedLayer);
+        return Err(SketchError::LockedSketch);
     }
-    let sketch = &mut page
-        .layer_mut(layer)
-        .ok_or(SketchError::NotFound(layer))?
-        .sketch;
-    let made = sketch.insert(ids, copy)?;
+    let geometry = &mut page
+        .sketch_mut(sketch)
+        .ok_or(SketchError::NotFound(sketch))?
+        .geometry;
+    let made = geometry.insert(ids, copy)?;
     tab.selection = made
         .into_iter()
-        .map(|element| ElementRef { layer, element })
+        .map(|element| ElementRef { sketch, element })
         .collect();
     tab.selected_nodes.clear();
     Ok(())
@@ -734,14 +735,15 @@ pub struct SketchApp {
     ribbon_height: f32,
     about_open: bool,
     settings_open: bool,
+    glossary_open: bool,
     settings: settings::Settings,
     modal: Option<Modal>,
     /// Set after Save All or Discard All: the next close request quits.
     quit_confirmed: bool,
     /// The pointer colours of the system for the painted hand cursors.
     pointer_colours: hand_cursor::PointerColours,
-    /// The active layer tool and the index of its tab.
-    layer_tool: Option<(usize, LayerTool)>,
+    /// The active tree tool and the index of its tab.
+    tree_tool: Option<(usize, TreeTool)>,
     line_tool: Option<LineTool>,
     /// The events for the next frames.
     input: input::InputQueue,
@@ -805,11 +807,12 @@ impl SketchApp {
             ribbon_height: 90.0,
             about_open: false,
             settings_open: false,
+            glossary_open: false,
             settings,
             modal: None,
             pointer_colours: hand_cursor::PointerColours::default(),
             quit_confirmed: false,
-            layer_tool: None,
+            tree_tool: None,
             line_tool: None,
             input: input::InputQueue::default(),
             new_notice: false,
@@ -917,18 +920,18 @@ impl SketchApp {
     fn activate_project(&mut self, index: usize) {
         if index != self.active {
             self.stop_line(None);
-            self.dismiss_show_layer();
+            self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
-                tab.layer_menu = None;
-                tab.layer_drag = None;
+                tab.tree_menu = None;
+                tab.tree_drag = None;
                 tab.cancel_control_drag();
             }
             self.active = index;
         }
     }
 
-    fn dismiss_show_layer(&mut self) {
-        if matches!(self.modal, Some(Modal::ShowLayer(_))) {
+    fn dismiss_show_sketch(&mut self) {
+        if matches!(self.modal, Some(Modal::ShowSketch(_))) {
             self.modal = None;
         }
     }
@@ -940,13 +943,13 @@ impl SketchApp {
         }
         if i == self.active {
             self.stop_line(None);
-            self.dismiss_show_layer();
+            self.dismiss_show_sketch();
         } else if i < self.active {
             self.active -= 1;
             if let Some(line) = &mut self.line_tool {
                 line.target.tab -= 1;
             }
-            if let Some(Modal::ShowLayer(target)) = &mut self.modal {
+            if let Some(Modal::ShowSketch(target)) = &mut self.modal {
                 target.tab -= 1;
             }
         }
@@ -961,11 +964,8 @@ impl SketchApp {
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
-            Settings => {
-                self.settings_open = true;
-                // A text field behind the window must not get more text.
-                ctx.memory_mut(egui::Memory::stop_text_input);
-            }
+            Glossary => self.glossary_open = true,
+            Settings => self.settings_open = true,
             NewProject => self.new_project(),
             Open => self.open(),
             Save => {
@@ -1001,7 +1001,7 @@ impl SketchApp {
 
     /// Why Undo or Redo is disabled, if it is (spec 022, FR-013).
     fn step_lock(&self, action: menu_bar::MenuAction) -> Option<&'static str> {
-        if let Some(why) = lock_reason(self.blocked(), false, Guarded::LayerChange) {
+        if let Some(why) = lock_reason(self.blocked(), false, Guarded::TreeChange) {
             return Some(why);
         }
         let [undo, redo] = self.step_names();
@@ -1044,7 +1044,7 @@ impl SketchApp {
                 });
             }
         }
-        // The Line tool continues on the page and the layer that show now.
+        // The Line tool continues on the page and the sketch that show now.
         if let Some(target) = self.line_target()
             && self.line_tool.as_ref().is_some_and(|t| t.target != target)
             && self.line_access(target) == Access::Editable
@@ -1136,12 +1136,12 @@ impl SketchApp {
     fn stop_tool(&mut self) {
         self.ribbon.stop_tool();
         self.line_tool = None;
-        self.drop_layer_tool();
+        self.drop_tree_tool();
     }
 
-    /// Stops the layer tool with no change. Insert from Sketch goes back to its target page.
-    fn drop_layer_tool(&mut self) {
-        if let Some((i, LayerTool::Insert(t))) = self.layer_tool.take()
+    /// Stops the tree tool with no change. Insert from Sketch goes back to its target page.
+    fn drop_tree_tool(&mut self) {
+        if let Some((i, TreeTool::Insert(t))) = self.tree_tool.take()
             && let Some(tab) = self.tabs.get_mut(i)
             && let Some(index) = t.target_index(&tab.project)
             && index != tab.page
@@ -1358,7 +1358,7 @@ impl eframe::App for SketchApp {
             }
         }
         // The lock of a tool that started at the end of the last frame applies to the shortcuts.
-        self.sync_layer_tool();
+        self.sync_tree_tool();
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
@@ -1384,13 +1384,13 @@ impl eframe::App for SketchApp {
         let dragging = ctx.input(|i| i.pointer.primary_down());
         let drag_cancelled = self.tabs.get_mut(self.active).is_some_and(|tab| {
             let value = dragging && tab.history.is_open(&tab.project);
-            let drag = tab.layer_drag.is_some() || tab.control_drag.is_some();
+            let drag = tab.tree_drag.is_some() || tab.control_drag.is_some();
             if !(drag || value)
                 || !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
                 return false;
             }
-            tab.layer_drag = None;
+            tab.tree_drag = None;
             if tab.control_drag.is_some() {
                 tab.cancel_control_drag();
             } else if value {
@@ -1409,7 +1409,7 @@ impl eframe::App for SketchApp {
         {
             self.ribbon.stop_tool();
         }
-        self.sync_layer_tool();
+        self.sync_tree_tool();
         self.poll_export(&ctx);
         let typing = ui.ctx().egui_wants_keyboard_input();
         if !menu_open && !typing && self.ribbon.tool.is_none() {
@@ -1469,11 +1469,12 @@ impl eframe::App for SketchApp {
 
         menu_bar::about(&ctx, &mut self.about_open);
         settings::window(&ctx, &mut self.settings_open, &mut self.settings);
+        glossary::window(&ctx, &mut self.glossary_open);
         self.show_modal(&ctx);
         self.sync_line_tool();
         self.update_sketch_access();
         let canvas_blocked = menu_open || search_open || self.window_open();
-        // A tool change, an active layer change or a blocked canvas cancels a control point
+        // A tool change, an active sketch change or a blocked canvas cancels a control point
         // drag (FR-023). A page or tab change cancels it in `show_page` and `activate_project`.
         let tool_input = self.cursor_command().is_some();
         if let Some(tab) = self.tabs.get_mut(self.active)
@@ -1481,7 +1482,7 @@ impl eframe::App for SketchApp {
                 canvas_blocked
                     || tool_input
                     || d.tool != self.ribbon.tool
-                    || tab.active_layer() != Some(d.layer)
+                    || tab.active_sketch() != Some(d.sketch)
             })
         {
             tab.cancel_control_drag();
@@ -1497,8 +1498,14 @@ impl eframe::App for SketchApp {
         }
         // A drag of a row cannot continue behind a window.
         let window = self.window_open();
-        if window && let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.layer_drag = None;
+        if window {
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.tree_drag = None;
+            }
+            // A text field behind the window must not get more text.
+            if self.text_focus.is_some() {
+                ctx.memory_mut(egui::Memory::stop_text_input);
+            }
         }
         // A row or a button with the keyboard focus does not take the key, but a text field does.
         // The field of a new name edit gets the focus only after its first frame.
@@ -1508,7 +1515,7 @@ impl eframe::App for SketchApp {
             && self
                 .tabs
                 .get(self.active)
-                .is_none_or(|t| t.layer_drag.is_none() && t.name_edit.is_none())
+                .is_none_or(|t| t.tree_drag.is_none() && t.name_edit.is_none())
             && self
                 .tabs
                 .get(self.active)
@@ -1535,8 +1542,8 @@ impl eframe::App for SketchApp {
         let modal_was_open = self.modal.is_some();
         let (out, cursor) = egui::CentralPanel::no_frame()
             .show(ui, |ui| {
-                let tool = match &mut self.layer_tool {
-                    Some((i, LayerTool::Project(t))) if *i == index => Some(t),
+                let tool = match &mut self.tree_tool {
+                    Some((i, TreeTool::Project(t))) if *i == index => Some(t),
                     _ => None,
                 };
                 canvas::show(
@@ -1569,7 +1576,7 @@ impl eframe::App for SketchApp {
         let workspace = card(&ctx, "workspace", c.workspace, true, |ui| {
             ui.centered_and_justified(|ui| self.ribbon.workspace_button(ui));
         });
-        let tool = match &mut self.layer_tool {
+        let tool = match &mut self.tree_tool {
             Some((i, t)) if *i == index => Some(t),
             _ => None,
         };
@@ -1583,7 +1590,7 @@ impl eframe::App for SketchApp {
         }
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
-        let tool = match &mut self.layer_tool {
+        let tool = match &mut self.tree_tool {
             Some((i, t)) if *i == index => Some(t),
             _ => None,
         };
@@ -1611,7 +1618,7 @@ impl eframe::App for SketchApp {
             self.modal = Some(Modal::Error(e.to_string()));
         }
         if (finish || ask == properties::Ask::Project)
-            && let Some((_, LayerTool::Project(t))) = &self.layer_tool
+            && let Some((_, TreeTool::Project(t))) = &self.tree_tool
         {
             match tab
                 .project
@@ -1624,13 +1631,13 @@ impl eframe::App for SketchApp {
                     tab.step_name = Some("Project");
                     tab.selection.clear();
                     self.ribbon.stop_tool();
-                    self.layer_tool = None;
+                    self.tree_tool = None;
                 }
                 Err(e) => self.modal = Some(Modal::Error(e.to_string())),
             }
         }
         if ask == properties::Ask::Insert
-            && let Some((_, LayerTool::Insert(t))) = &self.layer_tool
+            && let Some((_, TreeTool::Insert(t))) = &self.tree_tool
         {
             match t.take(&mut tab.project) {
                 Ok((page, refs)) => {
@@ -1638,7 +1645,7 @@ impl eframe::App for SketchApp {
                     tab.show_page(page);
                     tab.selection = refs;
                     self.ribbon.stop_tool();
-                    self.layer_tool = None;
+                    self.tree_tool = None;
                 }
                 Err(e) => self.modal = Some(Modal::Error(e.to_string())),
             }
@@ -1732,7 +1739,7 @@ impl SketchApp {
         match self.ribbon.tool {
             Some(LINE) if self.line_tool.is_some() => Some(LINE),
             Some("Project") => {
-                let Some((index, LayerTool::Project(tool))) = &self.layer_tool else {
+                let Some((index, TreeTool::Project(tool))) = &self.tree_tool else {
                     return None;
                 };
                 let tab = self.tabs.get(self.active)?;
@@ -1744,44 +1751,44 @@ impl SketchApp {
         }
     }
 
-    /// The kind of the active layer tool, for the lock rules (FR-070).
+    /// The kind of the active tree tool, for the lock rules (FR-070).
     fn blocked(&self) -> Option<ToolKind> {
-        self.layer_tool.as_ref().map(|(_, t)| t.kind())
+        self.tree_tool.as_ref().map(|(_, t)| t.kind())
     }
 
-    /// Keeps the layer tool and the locked state in step with the ribbon tool, the tab and the
-    /// page (research D18). A different ribbon tool stops the layer tool with no change (FR-071).
-    fn sync_layer_tool(&mut self) {
+    /// Keeps the tree tool and the locked state in step with the ribbon tool, the tab and the
+    /// page (research D18). A different ribbon tool stops the tree tool with no change (FR-071).
+    fn sync_tree_tool(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else {
-            self.layer_tool = None;
+            self.tree_tool = None;
             return;
         };
         let page = tab.project.pages.get(tab.page);
-        let active = tab.active_layer();
+        let active = tab.active_sketch();
         let wanted = match self.ribbon.tool {
             Some("Project") => Some(ToolKind::Project),
             Some(INSERT) => Some(ToolKind::Insert),
             _ => None,
         };
         // Insert from Sketch goes to other pages (FR-035); its target page must stay.
-        let keep = matches!(&self.layer_tool, Some((i, t)) if *i == self.active
+        let keep = matches!(&self.tree_tool, Some((i, t)) if *i == self.active
         && Some(t.kind()) == wanted
         && page.is_some_and(|p| match t {
-            LayerTool::Project(pt) => pt.target_page == p.id,
-            LayerTool::Insert(it) => it.target_index(&tab.project).is_some(),
+            TreeTool::Project(pt) => pt.target_page == p.id,
+            TreeTool::Insert(it) => it.target_index(&tab.project).is_some(),
         }));
-        let started = match (&self.layer_tool, keep, wanted) {
+        let started = match (&self.tree_tool, keep, wanted) {
             (_, true, _) | (_, false, None) => None,
             (_, false, Some(kind)) => Some(page.zip(active).map(|(p, a)| match kind {
-                ToolKind::Project => project_tool::ProjectTool::start(p, a).map(LayerTool::Project),
-                ToolKind::Insert => insert_tool::InsertTool::start(p, a).map(LayerTool::Insert),
+                ToolKind::Project => project_tool::ProjectTool::start(p, a).map(TreeTool::Project),
+                ToolKind::Insert => insert_tool::InsertTool::start(p, a).map(TreeTool::Insert),
             })),
         };
         if !keep {
-            self.drop_layer_tool();
+            self.drop_tree_tool();
         }
         match started {
-            Some(Some(Ok(t))) => self.layer_tool = Some((self.active, t)),
+            Some(Some(Ok(t))) => self.tree_tool = Some((self.active, t)),
             Some(Some(Err(e))) => {
                 self.ribbon.notice = Some(e.to_string());
                 self.ribbon.stop_tool();
@@ -1793,7 +1800,7 @@ impl SketchApp {
 
     /// True if a modal window is open. It blocks the canvas and the shortcuts.
     const fn window_open(&self) -> bool {
-        self.about_open || self.settings_open || self.modal.is_some()
+        self.about_open || self.settings_open || self.glossary_open || self.modal.is_some()
     }
 
     /// Deletes the selected items as one change (spec 021, FR-012 to FR-017). One selected
@@ -1807,7 +1814,7 @@ impl SketchApp {
         if tab.selection.is_empty() && tab.selected_nodes.is_empty() {
             return;
         }
-        if let Some(why) = lock_reason(blocked, false, Guarded::LayerChange) {
+        if let Some(why) = lock_reason(blocked, false, Guarded::TreeChange) {
             self.ribbon.notice = Some(why.to_owned());
             return;
         }
@@ -1817,9 +1824,9 @@ impl SketchApp {
             return;
         };
         let result = match projection {
-            Some((layer, id)) => {
+            Some((sketch, id)) => {
                 let mut after = page.clone();
-                after.remove_projection(layer, id).map(|()| {
+                after.remove_projection(sketch, id).map(|()| {
                     after.refresh_projections();
                     after
                 })
@@ -1870,7 +1877,7 @@ impl SketchApp {
             return;
         };
         let selected = Selected::new(page, &tab.selection);
-        let Some(layer) = selected.layer else {
+        let Some(sketch) = selected.sketch else {
             return;
         };
         let elements = selected.ids();
@@ -1881,30 +1888,33 @@ impl SketchApp {
         let auto = self.settings.auto_profile;
         let result = match action {
             catalogue::JOIN => {
-                let before = page.layer(layer).map(|l| l.sketch.clone());
-                page.join(layer, &elements).inspect(|()| {
+                let before = page.sketch(sketch).map(|l| l.geometry.clone());
+                page.join(sketch, &elements).inspect(|()| {
                     if let Some(before) = before.filter(|_| auto) {
-                        page.auto_profiles(ids, layer, &before, &elements);
+                        page.auto_profiles(ids, sketch, &before, &elements);
                     }
                 })
             }
-            catalogue::SEPARATE => page.separate(ids, layer, &elements),
-            catalogue::CREATE_PROFILE => page.create_profile(ids, layer, &elements).map(|id| {
-                let r = ElementRef { layer, element: id };
+            catalogue::SEPARATE => page.separate(ids, sketch, &elements),
+            catalogue::CREATE_PROFILE => page.create_profile(ids, sketch, &elements).map(|id| {
+                let r = ElementRef {
+                    sketch,
+                    element: id,
+                };
                 open = page
                     .element(r)
-                    .is_some_and(|(l, e)| !l.sketch.loops(e.members()).is_closed());
+                    .is_some_and(|(l, e)| !l.geometry.loops(e.members()).is_closed());
                 tab.selection = vec![r];
             }),
             catalogue::ADD_TO_PROFILE => profile
                 .ok_or_else(missing)
-                .and_then(|p| page.add_to_profile(layer, p, &elements)),
+                .and_then(|p| page.add_to_profile(sketch, p, &elements)),
             catalogue::REMOVE_FROM_PROFILE => target
                 .ok_or_else(missing)
-                .and_then(|p| page.remove_from_profile(layer, p, &elements)),
+                .and_then(|p| page.remove_from_profile(sketch, p, &elements)),
             catalogue::DISSOLVE_PROFILE => profile
                 .ok_or_else(missing)
-                .and_then(|p| page.dissolve_profile(layer, p)),
+                .and_then(|p| page.dissolve_profile(sketch, p)),
             _ => Ok(()),
         };
         // A removed profile cannot stay selected.
@@ -1921,11 +1931,11 @@ impl SketchApp {
     }
 
     fn update_sketch_access(&mut self) {
-        let layer = self
+        let sketch = self
             .line_target()
-            .and_then(|target| target.layer_view(self.line_page(target)?));
-        let locked = layer.is_some_and(|view| view.locked);
-        let hidden = layer.is_some_and(|view| !view.visible);
+            .and_then(|target| target.sketch_view(self.line_page(target)?));
+        let locked = sketch.is_some_and(|view| view.locked);
+        let hidden = sketch.is_some_and(|view| !view.visible);
         self.ribbon.sketch_locked = locked;
         let notice = self.ribbon.notice.as_deref();
         let stale_lock = !locked && notice == Access::Locked.reason();
@@ -1968,7 +1978,7 @@ impl SketchApp {
             self.line_tool = None;
             return;
         }
-        self.drop_layer_tool();
+        self.drop_tree_tool();
         let target = self.line_target();
         if let Some(line) = &mut self.line_tool {
             let access = self
@@ -1992,7 +2002,7 @@ impl SketchApp {
             match access {
                 Access::Hidden => {
                     self.stop_line(None);
-                    self.modal = Some(Modal::ShowLayer(target));
+                    self.modal = Some(Modal::ShowSketch(target));
                 }
                 Access::Editable => self.line_tool = Some(LineTool::new(target)),
                 _ => self.stop_line(access.reason()),
@@ -2016,15 +2026,17 @@ impl SketchApp {
         let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
         let Project { pages, ids, .. } = &mut tab.project;
-        let layer = tool.target.layer_id;
+        let sketch = tool.target.sketch_id;
         let result = pages
             .get_mut(tab.page)
-            .ok_or(SketchError::NotFound(layer))
+            .ok_or(SketchError::NotFound(sketch))
             .and_then(|page| {
-                let target = page.layer_mut(layer).ok_or(SketchError::NotFound(layer))?;
-                let line = target.sketch.add_line(ids, a, b)?;
+                let target = page
+                    .sketch_mut(sketch)
+                    .ok_or(SketchError::NotFound(sketch))?;
+                let line = target.geometry.add_line(ids, a, b)?;
                 if auto {
-                    page.auto_profiles(ids, layer, &Sketch::default(), &[line]);
+                    page.auto_profiles(ids, sketch, &Geometry::default(), &[line]);
                 }
                 Ok(())
             });
@@ -2045,7 +2057,7 @@ impl SketchApp {
             .pages
             .get_mut(tab.page)
             .ok_or(SketchError::NotFound(target.page_id))
-            .and_then(|page| page.reveal_layer(target.layer_id));
+            .and_then(|page| page.reveal_sketch(target.sketch_id));
         match result {
             Ok(()) => {
                 self.ribbon.sketch_locked = false;
@@ -2062,11 +2074,11 @@ impl SketchApp {
         };
         let name = |i: usize| self.tabs.get(i).map_or("", |t| t.project.name.as_str());
         let (text, buttons): (String, &[&str]) = match modal {
-            Modal::ShowLayer(target) => {
-                let mut text = "Show the active layer and its hidden parent groups?".to_owned();
+            Modal::ShowSketch(target) => {
+                let mut text = "Show the active sketch and its hidden parent groups?".to_owned();
                 if let Some(groups) = self
                     .line_page(*target)
-                    .and_then(|page| line_tool::hidden_groups(&page.layers, target.layer_id))
+                    .and_then(|page| line_tool::hidden_groups(&page.layers, target.sketch_id))
                 {
                     for group in groups.into_iter().rev() {
                         text.push_str("\n• ");
@@ -2094,13 +2106,13 @@ impl SketchApp {
             ),
             Modal::ConfirmUpgrade { tab } => (
                 format!(
-                    "This file has format version {v}. After the save, SketchaNova versions that \
-                     only open version {v} cannot open it.",
-                    v = self
-                        .tabs
+                    "This file has format version {}. The save changes it to version {}. \
+                     Older SketchaNova versions cannot open it after that.",
+                    self.tabs
                         .get(*tab)
                         .and_then(|t| t.upgraded_from)
-                        .unwrap_or(0)
+                        .unwrap_or(0),
+                    sketchanova_io::FORMAT_VERSION
                 ),
                 &["Cancel", "Save"],
             ),
@@ -2141,7 +2153,7 @@ impl SketchApp {
             return;
         };
         match (modal, choice) {
-            (Modal::ShowLayer(target), "Show") => self.show_line_target(target),
+            (Modal::ShowSketch(target), "Show") => self.show_line_target(target),
             (Modal::ConfirmClose { tab }, "Save") => {
                 if self.save_or_report(tab, false) {
                     self.close_project(tab);
@@ -2290,11 +2302,11 @@ mod tests {
     }
 
     #[test]
-    fn layer_selection_belongs_to_the_current_page_and_tab() {
+    fn sketch_selection_belongs_to_the_current_page_and_tab() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let outline = layer_id(&app.tabs[0], 0, "Outline");
-        assert_eq!(outline, layer_id(&app.tabs[1], 0, "Outline"));
+        let outline = sketch_id(&app.tabs[0], 0, "Outline");
+        assert_eq!(outline, sketch_id(&app.tabs[1], 0, "Outline"));
         app.tabs[0].selected_nodes.insert(outline);
         app.activate_project(1);
         assert!(app.tabs[1].selected_nodes.is_empty());
@@ -2315,17 +2327,17 @@ mod tests {
     fn disclosure_belongs_to_the_open_tab() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let outline = layer_id(&app.tabs[0], 0, "Outline");
-        assert_eq!(outline, layer_id(&app.tabs[1], 0, "Outline"));
-        assert!(app.tabs.iter().all(|tab| tab.expanded_layers.is_empty()));
-        app.tabs[0].expanded_layers.insert(outline);
+        let outline = sketch_id(&app.tabs[0], 0, "Outline");
+        assert_eq!(outline, sketch_id(&app.tabs[1], 0, "Outline"));
+        assert!(app.tabs.iter().all(|tab| tab.expanded_sketches.is_empty()));
+        app.tabs[0].expanded_sketches.insert(outline);
         app.activate_project(1);
-        assert!(app.tabs[app.active].expanded_layers.is_empty());
+        assert!(app.tabs[app.active].expanded_sketches.is_empty());
         app.activate_project(0);
         app.tabs[0].show_page(1);
-        assert!(app.tabs[0].project.pages[1].layer(outline).is_none());
+        assert!(app.tabs[0].project.pages[1].sketch(outline).is_none());
         app.tabs[0].show_page(0);
-        assert!(app.tabs[0].expanded_layers.contains(&outline));
+        assert!(app.tabs[0].expanded_sketches.contains(&outline));
         assert!(!app.tabs[0].changed());
 
         let path = std::env::temp_dir().join(format!(
@@ -2337,13 +2349,13 @@ mod tests {
         app.activate_project(1);
         app.open_path(path.clone());
         assert_eq!(app.active, 0);
-        assert!(app.tabs[0].expanded_layers.contains(&outline));
+        assert!(app.tabs[0].expanded_sketches.contains(&outline));
         app.request_close(0);
         app.open_path(path.clone());
         std::fs::remove_file(path).unwrap();
         let reopened = &app.tabs[app.active];
-        assert_eq!(outline, layer_id(reopened, 0, "Outline"));
-        assert!(reopened.expanded_layers.is_empty());
+        assert_eq!(outline, sketch_id(reopened, 0, "Outline"));
+        assert!(reopened.expanded_sketches.is_empty());
         assert!(!reopened.changed());
     }
 
@@ -2351,38 +2363,43 @@ mod tests {
     fn line_placement_only_adds_elements_to_the_active_sketch() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let target = layer_id(&app.tabs[0], 0, "Outline");
-        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let target = sketch_id(&app.tabs[0], 0, "Outline");
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
         let order = |tab: &Tab| {
             tab.project.pages[0]
-                .layers()
+                .sketches()
                 .iter()
-                .map(|view| view.layer.id)
+                .map(|view| view.sketch.id)
                 .collect::<Vec<_>>()
         };
         let tab = &mut app.tabs[0];
         let before = tab.project.clone();
-        let layer_order = order(tab);
-        let base = before.pages[0].layer(target).unwrap().sketch.elements.len();
-        let element = before.pages[0].layer(target).unwrap().sketch.elements[0].id;
-        tab.expanded_layers.insert(holes);
+        let sketch_order = order(tab);
+        let base = before.pages[0]
+            .sketch(target)
+            .unwrap()
+            .geometry
+            .elements
+            .len();
+        let element = before.pages[0].sketch(target).unwrap().geometry.elements[0].id;
+        tab.expanded_sketches.insert(holes);
         let selected = ElementRef {
-            layer: target,
+            sketch: target,
             element,
         };
         tab.selection.push(selected);
         let check = |app: &SketchApp, added, selection: &[ElementRef]| {
             let tab = &app.tabs[0];
-            assert_eq!(tab.active_layer(), Some(target));
-            assert_eq!(order(tab), layer_order);
-            assert_eq!(tab.expanded_layers, BTreeSet::from([holes]));
+            assert_eq!(tab.active_sketch(), Some(target));
+            assert_eq!(order(tab), sketch_order);
+            assert_eq!(tab.expanded_sketches, BTreeSet::from([holes]));
             assert_eq!(tab.selection, selection);
-            for &id in &layer_order {
-                let layer = tab.project.pages[0].layer(id).unwrap();
+            for &id in &sketch_order {
+                let sketch = tab.project.pages[0].sketch(id).unwrap();
                 if id == target {
-                    assert_eq!(layer.sketch.elements.len(), base + added);
+                    assert_eq!(sketch.geometry.elements.len(), base + added);
                 } else {
-                    assert_eq!(Some(layer), before.pages[0].layer(id));
+                    assert_eq!(Some(sketch), before.pages[0].sketch(id));
                 }
             }
         };
@@ -2411,24 +2428,27 @@ mod tests {
     fn join_and_separate_change_the_selected_elements() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let target = app.tabs[0].active_layer().unwrap();
+        let target = app.tabs[0].active_sketch().unwrap();
         let lines: Vec<ElementRef> = [(0.0, 10.0), (10.0, 20.0)]
             .map(|(a, b)| {
                 let Project { pages, ids, .. } = &mut app.tabs[0].project;
-                let sketch = &mut pages[0].layer_mut(target).unwrap().sketch;
-                let element = sketch
+                let geometry = &mut pages[0].sketch_mut(target).unwrap().geometry;
+                let element = geometry
                     .add_line(ids, Point::new(a, 300.0), Point::new(b, 300.0))
                     .unwrap();
                 ElementRef {
-                    layer: target,
+                    sketch: target,
                     element,
                 }
             })
             .to_vec();
         let shared = |app: &SketchApp| {
-            let sketch = &app.tabs[0].project.pages[0].layer(target).unwrap().sketch;
+            let geometry = &app.tabs[0].project.pages[0]
+                .sketch(target)
+                .unwrap()
+                .geometry;
             let [a, b] = [0, 1].map(|i: usize| {
-                let e = sketch.element(lines[i].element).unwrap();
+                let e = geometry.element(lines[i].element).unwrap();
                 e.shape.ends().unwrap()
             });
             a[1] == b[0]
@@ -2464,7 +2484,7 @@ mod tests {
         assert!(!shared(&app));
 
         // A lock has priority over the selection.
-        set_layer_locked(&mut app, target);
+        set_sketch_locked(&mut app, target);
         app_frame(&mut app, &ctx, None);
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(catalogue::JOIN);
@@ -2473,21 +2493,21 @@ mod tests {
         assert_eq!(app.tabs[0].project, before);
     }
 
-    /// Two lines with a gap in the active layer of tab `i`, selected.
+    /// Two lines with a gap in the active sketch of tab `i`, selected.
     fn select_two_lines(app: &mut SketchApp, i: usize) -> Id {
         let tab = &mut app.tabs[i];
-        let layer = tab.active_layer().unwrap();
+        let sketch = tab.active_sketch().unwrap();
         let Project { pages, ids, .. } = &mut tab.project;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
         tab.selection = [(0.0, 10.0), (13.0, 20.0)]
             .map(|(a, b)| ElementRef {
-                layer,
-                element: sketch
+                sketch,
+                element: geometry
                     .add_line(ids, Point::new(a, 300.0), Point::new(b, 300.0))
                     .unwrap(),
             })
             .to_vec();
-        layer
+        sketch
     }
 
     #[test]
@@ -2514,40 +2534,45 @@ mod tests {
     fn a_locked_or_projected_element_refuses_the_actions() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let layer = select_two_lines(&mut app, 0);
+        let sketch = select_two_lines(&mut app, 0);
         let of = |app: &SketchApp| actions(&app.tabs[0].project.pages[0], &app.tabs[0].selection);
         let found = of(&app);
         let create = catalogue::CREATE_PROFILE;
         assert_eq!(found.menu, [create, catalogue::JOIN, catalogue::SEPARATE]);
         assert!(!found.refused.iter().any(|(label, _)| *label == create));
         let one = app.tabs[0].selection[0];
-        let sketch = &mut app.tabs[0].project.pages[0]
-            .layer_mut(layer)
+        let geometry = &mut app.tabs[0].project.pages[0]
+            .sketch_mut(sketch)
             .unwrap()
-            .sketch;
-        sketch.element_mut(one.element).unwrap().locked = true;
+            .geometry;
+        geometry.element_mut(one.element).unwrap().locked = true;
         let found = of(&app);
         assert_eq!(found.refused.len(), 6);
         assert!(found.refused.iter().all(|(_, why)| why.contains("locked")));
         // One free line: Separate shows with its reason, Join does not show.
-        let sketch = &mut app.tabs[0].project.pages[0]
-            .layer_mut(layer)
+        let geometry = &mut app.tabs[0].project.pages[0]
+            .sketch_mut(sketch)
             .unwrap()
-            .sketch;
-        sketch.element_mut(one.element).unwrap().locked = false;
+            .geometry;
+        geometry.element_mut(one.element).unwrap().locked = false;
         app.tabs[0].selection.truncate(1);
         assert_eq!(of(&app).menu, [create, catalogue::SEPARATE]);
         // Projected geometry has none of the commands.
-        let (view_layer, element) = app.tabs[0].project.pages[0]
-            .layers()
+        let (view_sketch, element) = app.tabs[0].project.pages[0]
+            .sketches()
             .iter()
             .find_map(|v| {
-                let e = v.layer.sketch.elements.iter().find(|e| e.link.is_some())?;
-                Some((v.layer.id, e.id))
+                let e = v
+                    .sketch
+                    .geometry
+                    .elements
+                    .iter()
+                    .find(|e| e.link.is_some())?;
+                Some((v.sketch.id, e.id))
             })
             .unwrap();
         app.tabs[0].selection = vec![ElementRef {
-            layer: view_layer,
+            sketch: view_sketch,
             element,
         }];
         let found = of(&app);
@@ -2558,22 +2583,25 @@ mod tests {
     fn a_join_stops_a_line_that_starts_at_a_removed_point() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let layer = select_two_lines(&mut app, 0);
+        let sketch = select_two_lines(&mut app, 0);
         let second = app.tabs[0].selection[1].element;
         app.ribbon.start_command(LINE);
         app_frame(&mut app, &ctx, None);
-        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
-        let id = sketch.element(second).unwrap().shape.ends().unwrap()[0];
+        let geometry = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        let id = geometry.element(second).unwrap().shape.ends().unwrap()[0];
         app.place_line_point(line_tool::Spot {
             at: Point::new(13.0, 300.0),
             end: Some(id),
         });
         // A move of the point moves the preview.
-        let sketch = &mut app.tabs[0].project.pages[0]
-            .layer_mut(layer)
+        let geometry = &mut app.tabs[0].project.pages[0]
+            .sketch_mut(sketch)
             .unwrap()
-            .sketch;
-        sketch.move_point(id, Point::new(14.0, 301.0)).unwrap();
+            .geometry;
+        geometry.move_point(id, Point::new(14.0, 301.0)).unwrap();
         app_frame(&mut app, &ctx, None);
         let end = Point::new(30.0, 10.0);
         let preview = app.line_tool.as_ref().unwrap().preview(end);
@@ -2584,19 +2612,22 @@ mod tests {
         assert_eq!(app.ribbon.tool, None);
     }
 
-    /// The app with the Mounting plate: the layer Outline and its elements.
+    /// The app with the Mounting plate: the sketch Outline and its elements.
     fn outline_app(ctx: &egui::Context) -> (SketchApp, Id, Vec<ElementRef>) {
         let mut app = plate_app(ctx, None);
-        let layer = layer_id(&app.tabs[0], 0, "Outline");
+        let sketch = sketch_id(&app.tabs[0], 0, "Outline");
         let id = app.tabs[0].project.pages[0].id;
-        app.tabs[0].active_layers.insert(id, layer);
-        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
-        let refs = sketch.elements.iter().map(|e| ElementRef {
-            layer,
+        app.tabs[0].active_sketches.insert(id, sketch);
+        let geometry = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        let refs = geometry.elements.iter().map(|e| ElementRef {
+            sketch,
             element: e.id,
         });
         let refs = refs.collect();
-        (app, layer, refs)
+        (app, sketch, refs)
     }
 
     fn act(app: &mut SketchApp, ctx: &egui::Context, action: &'static str) {
@@ -2608,10 +2639,10 @@ mod tests {
     #[test]
     fn a_profile_from_one_edge_opens_closes_and_goes_away() {
         let ctx = egui::Context::default();
-        let (mut app, layer, edges) = outline_app(&ctx);
-        let sketch = |app: &SketchApp| {
+        let (mut app, sketch, edges) = outline_app(&ctx);
+        let geometry = |app: &SketchApp| {
             let page = &app.tabs[0].project.pages[0];
-            page.layer(layer).unwrap().sketch.clone()
+            page.sketch(sketch).unwrap().geometry.clone()
         };
         app.tabs[0].selection = vec![edges[0]];
         act(&mut app, &ctx, catalogue::CREATE_PROFILE);
@@ -2620,7 +2651,7 @@ mod tests {
             panic!("the profile is not the selection");
         };
         let members = |app: &SketchApp| {
-            let s = sketch(app);
+            let s = geometry(app);
             s.element(profile.element).map(|p| p.members().len())
         };
         assert_eq!(members(&app), Some(5));
@@ -2628,19 +2659,19 @@ mod tests {
         app.tabs[0].selection = vec![edges[1]];
         act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
         assert_eq!(members(&app), Some(4));
-        assert_eq!(sketch(&app).rows().len(), 2);
+        assert_eq!(geometry(&app).rows().len(), 2);
 
         app.tabs[0].selection = vec![profile, edges[1]];
         act(&mut app, &ctx, catalogue::ADD_TO_PROFILE);
         assert_eq!(members(&app), Some(5));
-        let s = sketch(&app);
+        let s = geometry(&app);
         assert!(s.rings(s.element(profile.element).unwrap(), 96).is_some());
 
         app.tabs[0].selection = vec![profile];
         act(&mut app, &ctx, catalogue::DISSOLVE_PROFILE);
         assert_eq!(members(&app), None);
         assert!(app.tabs[0].selection.is_empty());
-        assert_eq!(sketch(&app).rows().len(), 5);
+        assert_eq!(geometry(&app).rows().len(), 5);
     }
 
     #[test]
@@ -2669,12 +2700,12 @@ mod tests {
     fn a_point_is_not_a_part_of_a_profile() {
         let mut project = Project::new("t");
         let Project { pages, ids, .. } = &mut project;
-        let layer = pages[0].layers()[0].layer.id;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
-        let p = sketch.add_point(ids, Point::new(1.0, 1.0)).unwrap();
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        let p = geometry.add_point(ids, Point::new(1.0, 1.0)).unwrap();
         let shape = sketchanova_sketch::Shape::Point { p };
-        let element = sketch.add_element(ids, "P", shape).unwrap();
-        let found = actions(&pages[0], &[ElementRef { layer, element }]);
+        let element = geometry.add_element(ids, "P", shape).unwrap();
+        let found = actions(&pages[0], &[ElementRef { sketch, element }]);
         assert!(found.menu.is_empty());
         assert_eq!(found.refused.len(), 6);
     }
@@ -2685,13 +2716,13 @@ mod tests {
         [0, 1, 2].map(|i| {
             for at in [corners[i], corners[(i + 1) % 3]] {
                 let page = &app.tabs[0].project.pages[0];
-                let layer = page.layers()[0].layer.id;
-                let snap = page.snap_end(at, 0.001, layer);
+                let sketch = page.sketches()[0].sketch.id;
+                let snap = page.snap_end(at, 0.001, sketch);
                 let end = snap.and_then(|(_, id)| id);
                 app.place_line_point(line_tool::Spot { at, end });
             }
-            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
-            sketch.elements.iter().filter(|e| e.is_profile()).count()
+            let geometry = &app.tabs[0].project.pages[0].sketches()[0].sketch.geometry;
+            geometry.elements.iter().filter(|e| e.is_profile()).count()
         })
     }
 
@@ -2740,6 +2771,28 @@ mod tests {
         assert!(!again.settings.auto_profile);
     }
 
+    /// Spec 023, Story 3.
+    #[test]
+    fn the_glossary_opens_from_the_help_menu_and_changes_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Help").unwrap());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Glossary").unwrap());
+        assert!(app.glossary_open && app.window_open());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(text_count(&output, "Sketch element"), 1);
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.glossary_open);
+        // The tool stays active, because Esc was for the window.
+        assert_eq!(app.ribbon.tool, Some(LINE));
+        assert!(!app.tabs[0].changed());
+    }
+
     #[test]
     fn no_command_starts_behind_the_settings_window() {
         let press = |key, modifiers| egui::Event::Key {
@@ -2778,19 +2831,19 @@ mod tests {
     fn join_and_separate_refuse_a_circle_in_the_selection() {
         let mut project = Project::sample("t");
         let Project { pages, ids, .. } = &mut project;
-        let layer = pages[0].layers()[0].layer.id;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
-        let edges = sketch.rows();
-        let center = sketch.add_point(ids, Point::new(1.0, 1.0)).unwrap();
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        let edges = geometry.rows();
+        let center = geometry.add_point(ids, Point::new(1.0, 1.0)).unwrap();
         let circle = sketchanova_sketch::Shape::Circle {
             center,
             radius: 1.0,
         };
-        let circle = sketch.add_element(ids, "C", circle).unwrap();
+        let circle = geometry.add_element(ids, "C", circle).unwrap();
         let refused = |elements: &[Id]| {
             let refs = elements
                 .iter()
-                .map(|&element| ElementRef { layer, element });
+                .map(|&element| ElementRef { sketch, element });
             let found = actions(&pages[0], &refs.collect::<Vec<_>>()).refused;
             [catalogue::JOIN, catalogue::SEPARATE].map(|l| found.iter().any(|r| r.0 == l))
         };
@@ -2801,11 +2854,11 @@ mod tests {
     #[test]
     fn a_shared_edge_needs_the_profile_for_a_removal() {
         let ctx = egui::Context::default();
-        let (mut app, layer, edges) = outline_app(&ctx);
+        let (mut app, sketch, edges) = outline_app(&ctx);
         let Project { pages, ids, .. } = &mut app.tabs[0].project;
         let all: Vec<Id> = edges.iter().map(|r| r.element).collect();
-        let first = pages[0].create_profile(ids, layer, &all).unwrap();
-        pages[0].create_profile(ids, layer, &all[..2]).unwrap();
+        let first = pages[0].create_profile(ids, sketch, &all).unwrap();
+        pages[0].create_profile(ids, sketch, &all[..2]).unwrap();
         let reason = |app: &SketchApp| {
             let tab = &app.tabs[0];
             let found = actions(&tab.project.pages[0], &tab.selection).refused;
@@ -2820,15 +2873,18 @@ mod tests {
         app.tabs[0].selection = vec![
             edges[0],
             ElementRef {
-                layer,
+                sketch,
                 element: first,
             },
         ];
         assert_eq!(reason(&app), None);
         act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
-        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
-        assert_eq!(sketch.element(first).unwrap().members().len(), 4);
-        assert_eq!(sketch.profiles_of(all[0]).count(), 1);
+        let geometry = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        assert_eq!(geometry.element(first).unwrap().members().len(), 4);
+        assert_eq!(geometry.profiles_of(all[0]).count(), 1);
     }
 
     /// SC-007: one drag step with 1 000 elements in 100 filled profiles.
@@ -2840,7 +2896,7 @@ mod tests {
         let mut app = SketchApp::new(&ctx, None);
         let mut project = Project::new("Time");
         let Project { pages, ids, .. } = &mut project;
-        let layer = pages[0].layers()[0].layer.id;
+        let sketch = pages[0].sketches()[0].sketch.id;
         for i in 0..100 {
             let (x, y) = (
                 f64::from(i % 10) * 28.0 + 15.0,
@@ -2850,31 +2906,37 @@ mod tests {
                 let t = f64::from(k) / 10.0 * std::f64::consts::TAU;
                 Point::new(x + 8.0 * t.cos(), y + 8.0 * t.sin())
             };
-            let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+            let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
             let edges: Vec<Id> = (0..10)
-                .map(|k| sketch.add_line(ids, corner(k), corner(k + 1)).unwrap())
+                .map(|k| geometry.add_line(ids, corner(k), corner(k + 1)).unwrap())
                 .collect();
-            let profile = pages[0].create_profile(ids, layer, &edges).unwrap();
-            let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+            let profile = pages[0].create_profile(ids, sketch, &edges).unwrap();
+            let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
             if let sketchanova_sketch::Shape::Profile { fill, .. } =
-                &mut sketch.element_mut(profile).unwrap().shape
+                &mut geometry.element_mut(profile).unwrap().shape
             {
                 *fill = Some([50, 139, 211, 64]);
             }
         }
         app.tabs[0] = Tab::new(project);
         app_frame(&mut app, &ctx, None);
-        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
-        let edge = sketch.geometry().next().unwrap().id;
+        let geometry = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        let edge = geometry.shapes().next().unwrap().id;
         let r = ElementRef {
-            layer,
+            sketch,
             element: edge,
         };
-        let key = sketch.control_points(edge)[0].key;
+        let key = geometry.control_points(edge)[0].key;
         // First one edge, then everything (100 profiles and their elements).
-        let sketch = &app.tabs[0].project.pages[0].layer(layer).unwrap().sketch;
-        let all = sketch.elements.iter().map(|e| ElementRef {
-            layer,
+        let geometry = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        let all = geometry.elements.iter().map(|e| ElementRef {
+            sketch,
             element: e.id,
         });
         for selection in [vec![r], all.collect()] {
@@ -2901,9 +2963,9 @@ mod tests {
         }
     }
 
-    fn set_layer_locked(app: &mut SketchApp, layer: Id) {
+    fn set_sketch_locked(app: &mut SketchApp, sketch: Id) {
         app.tabs[0].project.pages[0]
-            .layer_mut(layer)
+            .sketch_mut(sketch)
             .unwrap()
             .locked = true;
     }
@@ -2912,9 +2974,9 @@ mod tests {
         let mut app = plate_app(ctx, None);
         app.activate_project(2);
         let tab = &mut app.tabs[2];
-        let layer = layer_id(tab, 0, "Centre lines");
+        let sketch = sketch_id(tab, 0, "Centre lines");
         let page = &tab.project.pages[0];
-        tab.active_layers.insert(page.id, layer);
+        tab.active_sketches.insert(page.id, sketch);
         set_reference_access(&mut app, true, false);
         app_frame(&mut app, ctx, None);
         app.ribbon.start_command(LINE);
@@ -2925,13 +2987,13 @@ mod tests {
     }
 
     fn set_reference_access(app: &mut SketchApp, visible: bool, locked: bool) {
-        use sketchanova_doc::LayerNode;
+        use sketchanova_doc::TreeNode;
 
         let reference = app.tabs[2].project.pages[0]
             .layers
             .iter_mut()
             .find_map(|node| match node {
-                LayerNode::Group(group) if group.name == "Reference" => Some(group),
+                TreeNode::Group(group) if group.name == "Reference" => Some(group),
                 _ => None,
             })
             .unwrap();
@@ -2949,7 +3011,7 @@ mod tests {
         assert!(app.line_tool.is_none());
         assert_eq!(
             app.ribbon.notice.as_deref(),
-            Some("The active layer is hidden.")
+            Some("The active sketch is hidden.")
         );
 
         set_reference_access(&mut app, true, false);
@@ -2969,7 +3031,7 @@ mod tests {
         assert!(app.ribbon.sketch_locked);
         assert_eq!(
             app.ribbon.notice.as_deref(),
-            Some("The active layer is locked.")
+            Some("The active sketch is locked.")
         );
 
         set_reference_access(&mut app, true, false);
@@ -2991,11 +3053,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let target = app.line_target().unwrap();
-        let layer = app.tabs[0].project.pages[0]
-            .layer_mut(target.layer_id)
+        let sketch = app.tabs[0].project.pages[0]
+            .sketch_mut(target.sketch_id)
             .unwrap();
-        layer.locked = true;
-        layer.visible = false;
+        sketch.locked = true;
+        sketch.visible = false;
         app.ribbon.query = "line".into();
         app.ribbon.focus_search = true;
         app_frame(&mut app, &ctx, None);
@@ -3004,11 +3066,11 @@ mod tests {
         assert!(app.modal.is_none());
         app_frame(&mut app, &ctx, Some((egui::Key::Enter, false)));
 
-        let layer = app.tabs[0].project.pages[0]
-            .layer_mut(target.layer_id)
+        let sketch = app.tabs[0].project.pages[0]
+            .sketch_mut(target.sketch_id)
             .unwrap();
-        layer.locked = false;
-        layer.visible = true;
+        sketch.locked = false;
+        sketch.visible = true;
         app.ribbon.query = "segment".into();
         app.ribbon.focus_search = true;
         app_frame(&mut app, &ctx, None);
@@ -3166,7 +3228,7 @@ mod tests {
 
     /// Spec 022, Story 1: the keys, the menu, the unsaved mark and separate projects.
     #[test]
-    fn undo_and_redo_restore_a_deleted_layer() {
+    fn undo_and_redo_restore_a_deleted_sketch() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
@@ -3175,8 +3237,8 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project, start);
 
-        let layer = start.pages[0].layers()[1].layer.id;
-        delete(&mut app, &BTreeSet::from([layer]), &[]);
+        let sketch = start.pages[0].sketches()[1].sketch.id;
+        delete(&mut app, &BTreeSet::from([sketch]), &[]);
         app_frame(&mut app, &ctx, None);
         let deleted = app.tabs[0].project.clone();
         assert!(app.tabs[0].changed());
@@ -3210,7 +3272,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let start = app.tabs[0].project.clone();
-        let row = start.pages[0].layers()[0].layer.name.clone();
+        let row = start.pages[0].sketches()[0].sketch.name.clone();
         start_rename(&mut app, &ctx, &row);
         for text in ["A", "B", "C"] {
             type_text(&mut app, &ctx, text);
@@ -3239,7 +3301,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let start = app.tabs[0].project.clone();
-        let row = start.pages[0].layers()[0].layer.name.clone();
+        let row = start.pages[0].sketches()[0].sketch.name.clone();
         start_rename(&mut app, &ctx, &row);
         type_text(&mut app, &ctx, " New ");
         let pages = app.tabs[0].project.pages.len();
@@ -3264,7 +3326,10 @@ mod tests {
         assert_eq!(name_of_step(&app), Some("Add Page"));
         undo_key(&mut app, &ctx);
         assert_eq!(name_of_step(&app), Some("Rename"));
-        assert_eq!(app.tabs[0].project.pages[0].layers()[0].layer.name, "New");
+        assert_eq!(
+            app.tabs[0].project.pages[0].sketches()[0].sketch.name,
+            "New"
+        );
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, start.pages);
         assert_eq!(name_of_step(&app), None);
@@ -3276,7 +3341,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let start = app.tabs[0].project.clone();
-        let row = start.pages[0].layers()[0].layer.name.clone();
+        let row = start.pages[0].sketches()[0].sketch.name.clone();
         start_rename(&mut app, &ctx, &row);
         type_text(&mut app, &ctx, "New");
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
@@ -3325,16 +3390,16 @@ mod tests {
         app.ribbon.start_command(LINE);
         app_frame(&mut app, &ctx, None);
         let elements = |app: &SketchApp| {
-            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
-            let profiles = sketch.elements.iter().filter(|e| e.is_profile()).count();
-            (sketch.elements.len() - profiles, profiles)
+            let geometry = &app.tabs[0].project.pages[0].sketches()[0].sketch.geometry;
+            let profiles = geometry.elements.iter().filter(|e| e.is_profile()).count();
+            (geometry.elements.len() - profiles, profiles)
         };
         let corners = [(0.0, 0.0), (20.0, 0.0), (0.0, 20.0), (0.0, 0.0)];
         for ends in corners.windows(2) {
             for (x, y) in [ends[0], ends[1]] {
                 let at = Point::new(x, y);
                 let page = &app.tabs[0].project.pages[0];
-                let snap = page.snap_end(at, 0.001, page.layers()[0].layer.id);
+                let snap = page.snap_end(at, 0.001, page.sketches()[0].sketch.id);
                 let end = snap.and_then(|(_, id)| id);
                 app.place_line_point(line_tool::Spot { at, end });
             }
@@ -3421,13 +3486,13 @@ mod tests {
     #[test]
     fn undo_and_redo_show_the_page_and_the_selection_of_the_change() {
         let ctx = egui::Context::default();
-        let (mut app, layer, edges) = outline_app(&ctx);
+        let (mut app, sketch, edges) = outline_app(&ctx);
         app.tabs[0].project.add_page();
         app.tabs[0] = Tab::new(app.tabs[0].project.clone());
         let ids = app.tabs[0].project.pages.iter().map(|p| p.id);
         let ids: Vec<Id> = ids.collect();
         let last = ids.len() - 1;
-        app.tabs[0].active_layers.insert(ids[0], layer);
+        app.tabs[0].active_sketches.insert(ids[0], sketch);
         app.tabs[0].selection = edges[..3].to_vec();
         app_frame(&mut app, &ctx, None);
         delete(&mut app, &BTreeSet::new(), &edges[..3]);
@@ -3442,25 +3507,25 @@ mod tests {
         redo_key(&mut app, &ctx);
         assert!(app.tabs[0].selection.is_empty());
 
-        // A different page and a different active layer.
-        let other = app.tabs[0].project.pages[0].layers();
-        let other = other.iter().map(|v| v.layer.id).find(|&id| id != layer);
-        app.tabs[0].active_layers.insert(ids[0], other.unwrap());
+        // A different page and a different active sketch.
+        let other = app.tabs[0].project.pages[0].sketches();
+        let other = other.iter().map(|v| v.sketch.id).find(|&id| id != sketch);
+        app.tabs[0].active_sketches.insert(ids[0], other.unwrap());
         app.tabs[0].show_page(last);
         app_frame(&mut app, &ctx, None);
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].page, 0);
         assert_eq!(app.tabs[0].selection, edges[..3]);
-        assert_eq!(app.tabs[0].active_layer(), Some(layer));
+        assert_eq!(app.tabs[0].active_sketch(), Some(sketch));
 
-        // Groups and layers are also a selection.
+        // Groups and sketches are also a selection.
         app.tabs[0].selection.clear();
-        app.tabs[0].selected_nodes = BTreeSet::from([layer]);
+        app.tabs[0].selected_nodes = BTreeSet::from([sketch]);
         app_frame(&mut app, &ctx, None);
-        delete(&mut app, &BTreeSet::from([layer]), &[]);
+        delete(&mut app, &BTreeSet::from([sketch]), &[]);
         app_frame(&mut app, &ctx, None);
         undo_key(&mut app, &ctx);
-        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([layer]));
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([sketch]));
     }
 
     #[test]
@@ -3494,7 +3559,7 @@ mod tests {
     #[test]
     fn the_line_tool_continues_on_the_page_that_undo_shows() {
         let ctx = egui::Context::default();
-        let (mut app, layer, edges) = outline_app(&ctx);
+        let (mut app, sketch, edges) = outline_app(&ctx);
         app.tabs[0].selection = vec![edges[0]];
         app_frame(&mut app, &ctx, None);
         delete(&mut app, &BTreeSet::new(), &edges[..1]);
@@ -3508,7 +3573,7 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].selection, edges[..1]);
         assert_eq!(app.ribbon.tool, Some(LINE));
-        assert_eq!(app.line_tool.as_ref().unwrap().target.layer_id, layer);
+        assert_eq!(app.line_tool.as_ref().unwrap().target.sketch_id, sketch);
     }
 
     // The tests below are from the independent review of specification 022.
@@ -3557,9 +3622,9 @@ mod tests {
     fn an_old_projection_in_a_file_makes_no_step_and_does_not_block_undo() {
         let ctx = egui::Context::default();
         let mut project = Project::sample("Stale");
-        let outline = layer_id(&Tab::new(project.clone()), 0, "Outline");
-        let sketch = &mut project.pages[0].layer_mut(outline).unwrap().sketch;
-        sketch.points[0].pos.x += 1.0;
+        let outline = sketch_id(&Tab::new(project.clone()), 0, "Outline");
+        let geometry = &mut project.pages[0].sketch_mut(outline).unwrap().geometry;
+        geometry.points[0].pos.x += 1.0;
         project.pages.swap(0, 1);
         project.validate().unwrap();
         let mut app = SketchApp::new(&ctx, None);
@@ -3568,10 +3633,10 @@ mod tests {
         assert!(!app.tabs[0].changed());
         let start = app.tabs[0].project.pages.clone();
         let r = {
-            let layer = &start[0].layers()[0].layer;
-            let element = layer.sketch.elements[0].id;
+            let sketch = &start[0].sketches()[0].sketch;
+            let element = sketch.geometry.elements[0].id;
             ElementRef {
-                layer: layer.id,
+                sketch: sketch.id,
                 element,
             }
         };
@@ -3655,8 +3720,8 @@ mod tests {
             frame_events(&mut app, &ctx, events);
             app_frame(&mut app, &ctx, None);
             let holes = |app: &SketchApp, name| {
-                let layers = app.tabs[0].project.pages[0].layers();
-                layers.iter().any(|v| v.layer.name == name)
+                let sketches = app.tabs[0].project.pages[0].sketches();
+                sketches.iter().any(|v| v.sketch.name == name)
             };
             assert!(holes(&app, "ABCD"));
             ctx.memory_mut(egui::Memory::stop_text_input);
@@ -3668,12 +3733,12 @@ mod tests {
 
     /// Findings 4 and 7: Undo waits for the drop, and restores the selection from before a drag.
     #[test]
-    fn a_layer_drag_keeps_its_selection_and_blocks_undo() {
+    fn a_tree_drag_keeps_its_selection_and_blocks_undo() {
         let ctx = egui::Context::default();
         for undo_at_release in [true, false] {
             let mut app = plate_app(&ctx, None);
             complete_width(&mut app, &ctx, "298");
-            let outline = layer_id(&app.tabs[0], 0, "Outline");
+            let outline = sketch_id(&app.tabs[0], 0, "Outline");
             app.tabs[0].selected_nodes = BTreeSet::from([outline]);
             app_frame(&mut app, &ctx, None);
             let start = app.tabs[0].project.pages.clone();
@@ -3689,7 +3754,7 @@ mod tests {
                 let at = from.lerp(to, i as f32 / 6.0);
                 frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
             }
-            assert!(app.tabs[0].layer_drag.is_some());
+            assert!(app.tabs[0].tree_drag.is_some());
             let mut events = click_events(to, false);
             if undo_at_release {
                 events.insert(0, command_key(egui::Key::Z, false));
@@ -3710,9 +3775,9 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let pos = width_pos(&mut app, &ctx);
-        let elements = app.tabs[0].project.pages[0].layers()[0]
-            .layer
+        let elements = app.tabs[0].project.pages[0].sketches()[0]
             .sketch
+            .geometry
             .clone();
         frame_events(&mut app, &ctx, click_events(pos, true));
         for i in 1..=4 {
@@ -3720,9 +3785,9 @@ mod tests {
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
         }
         assert!(width(&app) > 297.0);
-        let layer = app.tabs[0].project.pages[0].layers()[0].layer.id;
+        let sketch = app.tabs[0].project.pages[0].sketches()[0].sketch.id;
         let element = elements.elements[0].id;
-        app.tabs[0].selection = vec![ElementRef { layer, element }];
+        app.tabs[0].selection = vec![ElementRef { sketch, element }];
         let copy = sketchanova_io::geometry_to_text(&elements.extract(&[element]));
         let tabs = app.tabs.len();
         let events = vec![
@@ -3739,7 +3804,7 @@ mod tests {
         frame_events(&mut app, &ctx, click_events(at, false));
         app_frame(&mut app, &ctx, None);
         assert_eq!(
-            app.tabs[0].project.pages[0].layers()[0].layer.sketch,
+            app.tabs[0].project.pages[0].sketches()[0].sketch.geometry,
             elements
         );
         assert_eq!(name_of_step(&app), Some("Change Page Size"));
@@ -3754,14 +3819,14 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
-        let sketch = app.tabs[0].project.pages[0].layers()[0]
-            .layer
+        let geometry = app.tabs[0].project.pages[0].sketches()[0]
             .sketch
+            .geometry
             .clone();
-        let copy = sketch.extract(&[sketch.elements[0].id]);
-        let layer = app.tabs[0].active_layer().unwrap();
+        let copy = geometry.extract(&[geometry.elements[0].id]);
+        let sketch = app.tabs[0].active_sketch().unwrap();
         app.tabs[0].project.pages[0]
-            .layer_mut(layer)
+            .sketch_mut(sketch)
             .unwrap()
             .locked = true;
         let events = vec![egui::Event::Paste(sketchanova_io::geometry_to_text(&copy))];
@@ -3772,7 +3837,7 @@ mod tests {
 
     /// Finding 6.
     #[test]
-    fn a_new_layer_tool_locks_undo_from_its_first_frame() {
+    fn a_new_tree_tool_locks_undo_from_its_first_frame() {
         let ctx = egui::Context::default();
         for tool in ["Project", INSERT] {
             let mut app = plate_app(&ctx, None);
@@ -3790,7 +3855,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         app.tabs[0] = Tab::new(Project::showcase("Lost"));
-        let base = layer_id(&app.tabs[0], 0, "Base");
+        let base = sketch_id(&app.tabs[0], 0, "Base");
         app_frame(&mut app, &ctx, None);
         delete(&mut app, &BTreeSet::from([base]), &[]);
         let notice = app.ribbon.notice.clone();
@@ -3862,11 +3927,11 @@ mod tests {
     #[test]
     fn a_file_with_geometry_on_a_projected_point_is_not_valid() {
         let mut project = Project::sample("Shared");
-        let holes = layer_id(&Tab::new(project.clone()), 0, "Holes");
-        let sketch = &mut project.pages[0].layer_mut(holes).unwrap().sketch;
-        let line = sketch.elements.iter().find(|e| e.link.is_some()).unwrap();
+        let holes = sketch_id(&Tab::new(project.clone()), 0, "Holes");
+        let geometry = &mut project.pages[0].sketch_mut(holes).unwrap().geometry;
+        let line = geometry.elements.iter().find(|e| e.link.is_some()).unwrap();
         let point = line.shape.points()[0];
-        let hole = sketch
+        let hole = geometry
             .elements
             .iter_mut()
             .find(|e| e.link.is_none())
@@ -3968,11 +4033,11 @@ mod tests {
     fn a_file_that_is_not_valid_after_the_update_does_not_open() {
         let ctx = egui::Context::default();
         let mut project = Project::sample("Broken");
-        let holes = layer_id(&Tab::new(project.clone()), 0, "Holes");
-        let sketch = &mut project.pages[0].layer_mut(holes).unwrap().sketch;
-        let line = sketch.elements.iter().find(|e| e.link.is_some()).unwrap();
+        let holes = sketch_id(&Tab::new(project.clone()), 0, "Holes");
+        let geometry = &mut project.pages[0].sketch_mut(holes).unwrap().geometry;
+        let line = geometry.elements.iter().find(|e| e.link.is_some()).unwrap();
         let point = line.shape.points()[0];
-        let hole = sketch
+        let hole = geometry
             .elements
             .iter_mut()
             .find(|e| e.link.is_none())
@@ -4140,6 +4205,150 @@ mod tests {
         assert_eq!(app.ribbon.notice, None);
     }
 
+    /// The text literals of `code` without comments, up to its test module.
+    fn texts(code: &str) -> Vec<&str> {
+        let mut rest = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let mut out = Vec::new();
+        // The part of `s` before `end`, and the part after it.
+        fn cut<'a>(s: &'a str, end: &str) -> (&'a str, &'a str) {
+            s.split_once(end).unwrap_or((s, ""))
+        }
+        while let Some(i) = rest.find(['/', '"', '\'', 'r']) {
+            rest = &rest[i..];
+            let hashes = rest[1..].bytes().take_while(|&b| b == b'#').count();
+            if rest.starts_with("//") {
+                rest = cut(rest, "\n").1;
+            } else if rest.starts_with("/*") {
+                rest = cut(rest, "*/").1;
+            } else if rest.starts_with("'\"'") {
+                // The character '"' does not start a text.
+                rest = &rest[3..];
+            } else if rest.starts_with('r') && rest[1 + hashes..].starts_with('"') {
+                let end = format!("\"{}", "#".repeat(hashes));
+                let (text, after) = cut(&rest[hashes + 2..], &end);
+                out.push(text);
+                rest = after;
+            } else if rest.starts_with('"') {
+                let mut escaped = false;
+                let end = rest[1..].find(|c| {
+                    let end = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    end
+                });
+                let end = end.map_or(rest.len(), |e| e + 1);
+                out.push(&rest[1..end]);
+                rest = rest.get(end + 1..).unwrap_or_default();
+            } else {
+                rest = &rest[1..];
+            }
+        }
+        out
+    }
+
+    /// The texts of all Rust files in `folder`, without the steps for old files.
+    fn all_texts(folder: &std::path::Path, found: &mut Vec<String>) {
+        for file in std::fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                // The migration steps need the old names.
+                if !path.ends_with("io/src/migrate") {
+                    all_texts(&path, found);
+                }
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let code = std::fs::read_to_string(&path).unwrap();
+                found.extend(texts(&code).into_iter().map(str::to_owned));
+            }
+        }
+    }
+
+    fn uses_old_name(text: &str) -> bool {
+        let permitted = [
+            "Layers",
+            // The keys of the panel do not show.
+            "layers",
+            "layers_width",
+            "layers_edge",
+            // The notes of the glossary about the names.
+            "Other names: layers panel, sketch layers, layers.",
+            "Earlier name: layer.",
+        ];
+        let rest = text
+            .replace("layers panel", "")
+            .replace("layer tree", "")
+            .replace("Layer tree", "")
+            .replace("groupmode=\\\"layer", "");
+        !permitted.contains(&text) && rest.to_lowercase().contains("layer")
+    }
+
+    /// Spec 023, SC-001: "layer" is only a part of the name of the panel.
+    #[test]
+    fn no_text_uses_the_old_name_of_a_sketch() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        for folder in ["crates", "apps"] {
+            for part in std::fs::read_dir(root.join(folder)).unwrap() {
+                let source = part.unwrap().path().join("src");
+                if source.is_dir() {
+                    all_texts(&source, &mut found);
+                }
+            }
+        }
+        assert!(found.len() > 500, "{}", found.len());
+        let old: Vec<_> = found.iter().filter(|t| uses_old_name(t)).collect();
+        assert!(old.is_empty(), "{old:?}");
+
+        let code = "a(\"b\\\"c\"); // \"d\"\n'\"' /* \" */ \"e\\\\\" r#\"f \"g\" \"# r\"h\"";
+        assert_eq!(texts(code), ["b\\\"c", "e\\\\", "f \"g\" ", "h"]);
+        for text in ["Group Layers", "Other names: layers panel, bad layer."] {
+            assert!(uses_old_name(text), "{text}");
+        }
+    }
+
+    /// Spec 023, Story 2: an old file opens as unchanged, and the user confirms the new format.
+    #[test]
+    fn an_old_file_changes_only_after_the_question() {
+        let ctx = egui::Context::default();
+        let folder = std::env::temp_dir().join(format!("sketchanova-023-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("old.sketchanova");
+        let old = include_str!("../../io/tests/fixtures/format-2-sample.json");
+        std::fs::write(&path, old).unwrap();
+        let mut app = SketchApp::new(&ctx, None);
+        app.open_path(path.clone());
+        assert!(matches!(app.modal, Some(Modal::Info(_))));
+        app.modal = None;
+        let i = app.active;
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.tabs[i].changed() && app.step_names() == [None, None]);
+
+        let pos = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, pos);
+        type_text(&mut app, &ctx, "123");
+        let save = |app: &mut SketchApp| {
+            frame_events(app, &ctx, vec![command_key(egui::Key::S, false)]);
+            assert!(matches!(app.modal, Some(Modal::ConfirmUpgrade { .. })));
+        };
+        save(&mut app);
+        // The field behind the window gets no more text.
+        type_text(&mut app, &ctx, "9");
+        assert_eq!(width(&app), 123.0);
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.modal.is_none());
+        assert_eq!(width(&app), 123.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+
+        save(&mut app);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Save").unwrap());
+        assert!(app.tabs[i].upgraded_from.is_none() && !app.tabs[i].changed());
+        let opened = sketchanova_io::open(&path).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(opened.upgraded_from, None);
+        assert_eq!(opened.project, app.tabs[i].project);
+    }
+
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
     #[test]
     #[ignore = "prints times"]
@@ -4148,11 +4357,11 @@ mod tests {
         let mut app = SketchApp::new(&ctx, None);
         let mut project = Project::new("Time");
         let Project { pages, ids, .. } = &mut project;
-        let layer = pages[0].layers()[0].layer.id;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
         for i in 0..10_000 {
             let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
-            sketch
+            geometry
                 .add_line(ids, Point::new(x, y), Point::new(x + 1.0, y + 1.0))
                 .unwrap();
         }
@@ -4320,10 +4529,10 @@ mod tests {
     fn rename_in_the_tree_changes_both_places_and_esc_restores() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
         let name = |app: &SketchApp| {
             let page = &app.tabs[0].project.pages[0];
-            page.layer(holes).unwrap().name.clone()
+            page.sketch(holes).unwrap().name.clone()
         };
         let key = |app: &mut SketchApp, key| {
             frame_events(app, &ctx, vec![key_event(key, true)]);
@@ -4396,8 +4605,8 @@ mod tests {
                 1 => app.activate_project(1),
                 2 => {
                     delete_now(&mut app);
-                    let holes = layer_id(&Tab::new(before.clone()), 0, "Holes");
-                    expected.pages[0].delete_layer(holes).unwrap();
+                    let holes = sketch_id(&Tab::new(before.clone()), 0, "Holes");
+                    expected.pages[0].delete_sketch(holes).unwrap();
                 }
                 _ => {
                     let output = frame_events(&mut app, &ctx, vec![]);
@@ -4427,14 +4636,14 @@ mod tests {
         assert_eq!(saved.pages, before.pages);
     }
 
-    /// Spec 021, FR-019: the panel shows a group and a layer, and its field changes the tree.
+    /// Spec 021, FR-019: the panel shows a group and a sketch, and its field changes the tree.
     #[test]
-    fn the_properties_panel_renames_a_group_a_layer_and_an_element() {
+    fn the_properties_panel_renames_a_group_a_sketch_and_an_element() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         app.activate_project(2);
         frame_events(&mut app, &ctx, vec![]);
-        for (row, title) in [("Features", "GROUP"), ("Base", "LAYER"), ("Left", "")] {
+        for (row, title) in [("Features", "GROUP"), ("Base", "SKETCH"), ("Left", "")] {
             let output = frame_events(&mut app, &ctx, vec![]);
             let output = click_at(&mut app, &ctx, text_pos(&output, row).unwrap());
             assert_eq!(text_count(&output, row), 2, "{row}");
@@ -4465,7 +4674,12 @@ mod tests {
         assert!(!app.tabs[2].changed());
         // Two items show their number and no name field.
         let page = &app.tabs[2].project.pages[0];
-        let ids: BTreeSet<Id> = page.layers().iter().take(2).map(|v| v.layer.id).collect();
+        let ids: BTreeSet<Id> = page
+            .sketches()
+            .iter()
+            .take(2)
+            .map(|v| v.sketch.id)
+            .collect();
         app.tabs[2].selection.clear();
         app.tabs[2].selected_nodes = ids;
         let output = frame_events(&mut app, &ctx, vec![]);
@@ -4493,16 +4707,16 @@ mod tests {
             for _ in 0..2 {
                 frame_events(&mut app, &ctx, vec![]);
             }
-            let holes = layer_id(&app.tabs[0], 0, "Holes");
+            let holes = sketch_id(&app.tabs[0], 0, "Holes");
             let page = app.tabs[0].project.pages[0].id;
             let element = app.tabs[0].project.pages[0]
-                .layer(holes)
+                .sketch(holes)
                 .unwrap()
-                .sketch
+                .geometry
                 .elements[0]
                 .id;
             let r = ElementRef {
-                layer: holes,
+                sketch: holes,
                 element,
             };
             app.tabs[0].selection = vec![r];
@@ -4522,9 +4736,9 @@ mod tests {
                 "search" => app.ribbon.query = "line".into(),
                 "settings" => app.settings_open = true,
                 _ => {
-                    app.tabs[0].layer_drag = Some(layers::LayerDrag {
+                    app.tabs[0].tree_drag = Some(layers::TreeDrag {
                         page,
-                        item: layers::DragItem::Layer(holes),
+                        item: layers::DragItem::Sketch(holes),
                         depth: 0,
                         start_x: 0.0,
                         target: None,
@@ -4553,19 +4767,19 @@ mod tests {
         let mut app = SketchApp::new(&ctx, None);
         let mut project = Project::new("Time");
         let Project { pages, ids, .. } = &mut project;
-        let layer = pages[0].layers()[0].layer.id;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
         for i in 0..10_000 {
             let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
-            sketch
+            geometry
                 .add_line(ids, Point::new(x, y), Point::new(x + 1.0, y + 1.0))
                 .unwrap();
         }
-        let all: Vec<ElementRef> = sketch
+        let all: Vec<ElementRef> = geometry
             .elements
             .iter()
             .map(|e| ElementRef {
-                layer,
+                sketch,
                 element: e.id,
             })
             .collect();
@@ -4582,12 +4796,12 @@ mod tests {
             time(&format!("frame, {name}"), &mut || {
                 app_frame(&mut app, &ctx, None)
             });
-            app.tabs[0].expanded_layers.insert(layer);
+            app.tabs[0].expanded_sketches.insert(sketch);
             app_frame(&mut app, &ctx, None);
-            time(&format!("frame, open layer, {name}"), &mut || {
+            time(&format!("frame, open sketch, {name}"), &mut || {
                 app_frame(&mut app, &ctx, None)
             });
-            app.tabs[0].expanded_layers.clear();
+            app.tabs[0].expanded_sketches.clear();
         }
         let page = &app.tabs[0].project.pages[0];
         time("check_delete", &mut || {
@@ -4601,21 +4815,21 @@ mod tests {
     fn a_drag_of_a_row_stops_behind_a_window() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
         let page = app.tabs[0].project.pages[0].id;
         // The button stays down, so the drag does not end by itself.
         let canvas = egui::pos2(640.0, 700.0);
         frame_events(&mut app, &ctx, click_events(canvas, true));
         app.modal = Some(Modal::Info("Test".into()));
-        app.tabs[0].layer_drag = Some(layers::LayerDrag {
+        app.tabs[0].tree_drag = Some(layers::TreeDrag {
             page,
-            item: layers::DragItem::Layer(holes),
+            item: layers::DragItem::Sketch(holes),
             depth: 0,
             start_x: 0.0,
             target: None,
         });
         frame_events(&mut app, &ctx, vec![]);
-        assert!(app.tabs[0].layer_drag.is_none());
+        assert!(app.tabs[0].tree_drag.is_none());
     }
 
     #[test]
@@ -4623,22 +4837,27 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let page = &mut app.tabs[0].project.pages[0];
-        let found = page.layers().iter().find_map(|v| {
-            let e = v.layer.sketch.elements.iter().find(|e| e.link.is_some())?;
+        let found = page.sketches().iter().find_map(|v| {
+            let e = v
+                .sketch
+                .geometry
+                .elements
+                .iter()
+                .find(|e| e.link.is_some())?;
             Some(ElementRef {
-                layer: v.layer.id,
+                sketch: v.sketch.id,
                 element: e.id,
             })
         });
         let r = found.expect("The sample has a projection");
-        page.layer_mut(r.layer).unwrap().locked = true;
+        page.sketch_mut(r.sketch).unwrap().locked = true;
         app.tabs[0].selection = vec![r];
         app.request_delete();
         assert!(app.modal.is_none());
         assert!(app.ribbon.notice.as_deref().unwrap().contains("is locked"));
         // Without the lock, the projection goes away and Undo brings it back.
         let page = &mut app.tabs[0].project.pages[0];
-        page.layer_mut(r.layer).unwrap().locked = false;
+        page.sketch_mut(r.sketch).unwrap().locked = false;
         app.tabs[0] = Tab::new(app.tabs[0].project.clone());
         let start = app.tabs[0].project.pages.clone();
         app.tabs[0].selection = vec![r];
@@ -4662,7 +4881,7 @@ mod tests {
         // The sample already has a lost projection. The notice counts only the new ones.
         let old = page.lost_projections();
         app.tabs[0] = Tab::new(project.clone());
-        let base = layer_id(&app.tabs[0], 0, "Base");
+        let base = sketch_id(&app.tabs[0], 0, "Base");
         app_frame(&mut app, &ctx, None);
         delete(&mut app, &BTreeSet::from([base]), &[]);
         app_frame(&mut app, &ctx, None);
@@ -4682,11 +4901,11 @@ mod tests {
 
         // A deletion without lost projections gives no notice.
         let page = &project.pages[0];
-        let free = page.layers().iter().find_map(|v| {
-            let layer = v.layer.id;
-            v.layer.sketch.elements.iter().find_map(|e| {
+        let free = page.sketches().iter().find_map(|v| {
+            let sketch = v.sketch.id;
+            v.sketch.geometry.elements.iter().find_map(|e| {
                 let r = ElementRef {
-                    layer,
+                    sketch,
                     element: e.id,
                 };
                 let after = page.without(&BTreeSet::new(), &[r]).ok()?;
@@ -4720,11 +4939,11 @@ mod tests {
         };
         let page = |app: &SketchApp| app.tabs[0].project.pages[0].clone();
         let (target, source) = (
-            layer_id(&app.tabs[0], 0, "Holes"),
-            layer_id(&app.tabs[0], 0, "Profile"),
+            sketch_id(&app.tabs[0], 0, "Holes"),
+            sketch_id(&app.tabs[0], 0, "Profile"),
         );
         press(&mut app, "Holes");
-        assert_eq!(app.tabs[0].active_layer(), Some(target));
+        assert_eq!(app.tabs[0].active_sketch(), Some(target));
         // The category is closed at this window width.
         press(&mut app, "Insert");
         press(&mut app, "Project");
@@ -4734,7 +4953,12 @@ mod tests {
         press(&mut app, "Select All");
         press(&mut app, "Project");
         assert_eq!(app.blocked(), None);
-        let made = page(&app).layer(target).unwrap().sketch.projections.len();
+        let made = page(&app)
+            .sketch(target)
+            .unwrap()
+            .geometry
+            .projections
+            .len();
         assert!(made > 0);
         assert_eq!(name_of_step(&app), Some("Project"));
 
@@ -4773,11 +4997,11 @@ mod tests {
     #[test]
     fn a_paste_clears_the_selected_nodes() {
         let mut tab = Tab::new(Project::sample("Paste"));
-        let holes = layer_id(&tab, 0, "Holes");
-        let sketch = tab.project.pages[0].layer(holes).unwrap().sketch.clone();
-        let element = sketch.elements[0].id;
+        let holes = sketch_id(&tab, 0, "Holes");
+        let geometry = tab.project.pages[0].sketch(holes).unwrap().geometry.clone();
+        let element = geometry.elements[0].id;
         tab.selected_nodes.insert(holes);
-        paste_into(&mut tab, &sketch.extract(&[element])).unwrap();
+        paste_into(&mut tab, &geometry.extract(&[element])).unwrap();
         assert_eq!(tab.selection.len(), 1);
         assert!(tab.selected_nodes.is_empty());
     }
@@ -4788,14 +5012,14 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         frame_events(&mut app, &ctx, vec![]);
-        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
         let key = |app: &mut SketchApp, key| {
             frame_events(app, &ctx, vec![key_event(key, true)]);
             frame_events(app, &ctx, vec![key_event(key, false)])
         };
         let elements = |app: &SketchApp| {
-            let layers = app.tabs[0].project.pages[0].layers();
-            let all = layers.iter().flat_map(|v| &v.layer.sketch.elements);
+            let sketches = app.tabs[0].project.pages[0].sketches();
+            let all = sketches.iter().flat_map(|v| &v.sketch.geometry.elements);
             all.filter(|e| !e.is_profile()).count()
         };
         let start = elements(&app);
@@ -4806,11 +5030,11 @@ mod tests {
 
         // One element goes away at once.
         let ids: Vec<Id> = {
-            let sketch = &app.tabs[0].project.pages[0].layer(holes).unwrap().sketch;
-            sketch.elements.iter().map(|e| e.id).collect()
+            let geometry = &app.tabs[0].project.pages[0].sketch(holes).unwrap().geometry;
+            geometry.elements.iter().map(|e| e.id).collect()
         };
         let of = |i: usize| ElementRef {
-            layer: holes,
+            sketch: holes,
             element: ids[i],
         };
         app.tabs[0].selection = vec![of(0)];
@@ -4843,9 +5067,9 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         frame_events(&mut app, &ctx, vec![]);
-        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
         app.tabs[0].project.pages[0]
-            .layer_mut(holes)
+            .sketch_mut(holes)
             .unwrap()
             .locked = true;
         let before = app.tabs[0].project.clone();
@@ -4859,21 +5083,21 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_layer_stops_its_line() {
+    fn a_deleted_sketch_stops_its_line() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
         let page = app.tabs[0].project.pages[0].id;
-        app.tabs[0].active_layers.insert(page, holes);
+        app.tabs[0].active_sketches.insert(page, holes);
         app.ribbon.start_command(LINE);
         frame_events(&mut app, &ctx, vec![]);
-        assert_eq!(app.line_tool.as_ref().unwrap().target.layer_id, holes);
+        assert_eq!(app.line_tool.as_ref().unwrap().target.sketch_id, holes);
         app.tabs[0].selected_nodes = BTreeSet::from([holes]);
         delete_now(&mut app);
         frame_events(&mut app, &ctx, vec![]);
-        let target = app.line_tool.as_ref().map(|line| line.target.layer_id);
+        let target = app.line_tool.as_ref().map(|line| line.target.sketch_id);
         assert_ne!(target, Some(holes));
-        assert!(app.tabs[0].active_layer().is_some());
+        assert!(app.tabs[0].active_sketch().is_some());
         app.tabs[0].project.validate().unwrap();
     }
 
@@ -4977,8 +5201,8 @@ mod tests {
                         .collect()
                 });
                 assert!(rects.iter().flatten().count() > 20);
-                for layer in rects {
-                    for (i, (full, a)) in layer.iter().enumerate() {
+                for sketch in rects {
+                    for (i, (full, a)) in sketch.iter().enumerate() {
                         // The count pill and the row grip have one side of 22 points (FR-009).
                         // The scroll bar and the edge of the Layers card are exceptions.
                         let side = full.width().min(full.height());
@@ -4996,7 +5220,7 @@ mod tests {
                             "{full} is outside {size:?}"
                         );
                         // A scroll area cuts the part that is not visible.
-                        for (_, b) in &layer[i + 1..] {
+                        for (_, b) in &sketch[i + 1..] {
                             let common = a.intersect(*b);
                             let apart = common.width() <= 0.5 || common.height() <= 0.5;
                             let nested =
@@ -5194,11 +5418,11 @@ mod tests {
             None,
             &ctx,
         );
-        let layer = layer_id(&app.tabs[0], 0, "Construction");
-        let Some((_, LayerTool::Project(tool))) = &mut app.layer_tool else {
+        let sketch = sketch_id(&app.tabs[0], 0, "Construction");
+        let Some((_, TreeTool::Project(tool))) = &mut app.tree_tool else {
             panic!("The Project tool must be active.");
         };
-        tool.choose(&app.tabs[0].project.pages[0], layer).unwrap();
+        tool.choose(&app.tabs[0].project.pages[0], sketch).unwrap();
         tool.choosing = true;
         let output = frame_events(&mut app, &ctx, vec![]);
         assert_cursor(&output, Some("Project"), &ctx);
@@ -5211,11 +5435,11 @@ mod tests {
         frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, false)]);
         app.ribbon.start_command("Project");
         frame_events(&mut app, &ctx, vec![]);
-        let Some((_, LayerTool::Project(tool))) = &mut app.layer_tool else {
+        let Some((_, TreeTool::Project(tool))) = &mut app.tree_tool else {
             panic!("The Project tool must be active.");
         };
         let page = &app.tabs[0].project.pages[0];
-        tool.choose(page, layer).unwrap();
+        tool.choose(page, sketch).unwrap();
         tool.select_all(page);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some("Project"), &ctx);
         assert_cursor(
@@ -5223,7 +5447,7 @@ mod tests {
             None,
             &ctx,
         );
-        assert!(app.layer_tool.is_none());
+        assert!(app.tree_tool.is_none());
         for label in [INSERT, "Rectangle", "Circle"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));
@@ -5298,15 +5522,15 @@ mod tests {
     }
 
     #[test]
-    fn cursor_requires_approval_to_start_line_on_a_hidden_layer() {
+    fn cursor_requires_approval_to_start_line_on_a_hidden_sketch() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let target = app.line_target().unwrap();
-        let layer = app.tabs[0].project.pages[0]
-            .layer_mut(target.layer_id)
+        let sketch = app.tabs[0].project.pages[0]
+            .sketch_mut(target.sketch_id)
             .unwrap();
-        layer.visible = false;
-        layer.locked = true;
+        sketch.visible = false;
+        sketch.locked = true;
         app_frame(&mut app, &ctx, None);
         let pos = egui::pos2(640.0, 550.0);
         app.ribbon.start_command(LINE);
@@ -5318,13 +5542,13 @@ mod tests {
         );
 
         app.tabs[0].project.pages[0]
-            .layer_mut(target.layer_id)
+            .sketch_mut(target.sketch_id)
             .unwrap()
             .locked = false;
         app_frame(&mut app, &ctx, None);
         app.ribbon.start_command(LINE);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
-        assert!(matches!(app.modal.take(), Some(Modal::ShowLayer(pending)) if pending == target));
+        assert!(matches!(app.modal.take(), Some(Modal::ShowSketch(pending)) if pending == target));
         app.show_line_target(target);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(LINE), &ctx);
     }
@@ -5365,13 +5589,13 @@ mod tests {
         let mut app = plate_app(&ctx, None);
         let target = app.line_target().unwrap();
         app.tabs[0].project.pages[0]
-            .layer_mut(target.layer_id)
+            .sketch_mut(target.sketch_id)
             .unwrap()
             .visible = false;
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
         app_frame(&mut app, &ctx, None);
-        assert!(matches!(app.modal, Some(Modal::ShowLayer(_))));
+        assert!(matches!(app.modal, Some(Modal::ShowSketch(_))));
         app_frame(&mut app, &ctx, None);
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
         assert!(app.modal.is_none());
@@ -5383,16 +5607,16 @@ mod tests {
     fn show_requires_the_original_target_and_can_be_cancelled() {
         let mut app = plate_app(&egui::Context::default(), None);
         let target = app.line_target().unwrap();
-        let layer = app.tabs[0].project.pages[0]
-            .layer_mut(target.layer_id)
+        let sketch = app.tabs[0].project.pages[0]
+            .sketch_mut(target.sketch_id)
             .unwrap();
-        layer.visible = false;
+        sketch.visible = false;
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
         app.sync_line_tool();
         assert!(app.line_tool.is_none());
         assert!(app.ribbon.tool.is_none());
-        assert!(matches!(app.modal, Some(Modal::ShowLayer(t)) if t == target));
+        assert!(matches!(app.modal, Some(Modal::ShowSketch(t)) if t == target));
         app.modal.take();
         assert_eq!(app.tabs[0].project, before);
         app.activate_project(1);
@@ -5405,7 +5629,7 @@ mod tests {
         app.stop_line(None);
         assert!(
             app.tabs[0].project.pages[0]
-                .layer(target.layer_id)
+                .sketch(target.sketch_id)
                 .unwrap()
                 .visible
         );
@@ -5417,7 +5641,9 @@ mod tests {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         let first = Point::default();
         let second = Point::new(1.0, 2.0);
-        for change in ["layer", "page", "project", "tool", "hide", "lock", "delete"] {
+        for change in [
+            "sketch", "page", "project", "tool", "hide", "lock", "delete",
+        ] {
             app.activate_project(0);
             app.tabs[0] = Tab::new(Project::sample("Test"));
             app.ribbon.start_command(LINE);
@@ -5427,15 +5653,15 @@ mod tests {
             let page = &mut app.tabs[0].project.pages[0];
             match change {
                 "page" => app.tabs[0].show_page(1),
-                "layer" => {
-                    let other = page.layers()[1].layer.id;
-                    app.tabs[0].active_layers.insert(target.page_id, other);
+                "sketch" => {
+                    let other = page.sketches()[1].sketch.id;
+                    app.tabs[0].active_sketches.insert(target.page_id, other);
                 }
                 "project" => app.activate_project(1),
                 "tool" => app.ribbon.start_command("Rectangle"),
-                "hide" => page.layer_mut(target.layer_id).unwrap().visible = false,
-                "lock" => page.layer_mut(target.layer_id).unwrap().locked = true,
-                "delete" => page.delete_layer(target.layer_id).unwrap(),
+                "hide" => page.sketch_mut(target.sketch_id).unwrap().visible = false,
+                "lock" => page.sketch_mut(target.sketch_id).unwrap().locked = true,
+                "delete" => page.delete_sketch(target.sketch_id).unwrap(),
                 _ => panic!(),
             }
             let before = app.tabs[app.active].project.clone();
@@ -5486,14 +5712,14 @@ mod tests {
     #[test]
     fn line_preserves_selection_and_changes_the_project_only_on_commit() {
         let mut app = plate_app(&egui::Context::default(), None);
-        let layer = app.tabs[0].active_layer().unwrap();
+        let sketch = app.tabs[0].active_sketch().unwrap();
         let element = app.tabs[0].project.pages[0]
-            .layer(layer)
+            .sketch(sketch)
             .unwrap()
-            .sketch
+            .geometry
             .elements[0]
             .id;
-        let selection = vec![ElementRef { layer, element }];
+        let selection = vec![ElementRef { sketch, element }];
         app.tabs[0].selection = selection.clone();
         let a = Point::new(-6.0, 4.0);
         let b = Point::new(9.0, 11.0);
@@ -5545,27 +5771,27 @@ mod tests {
 
     use super::*;
 
-    /// The id of the layer `name` of page `page`.
-    fn layer_id(tab: &Tab, page: usize, name: &str) -> Id {
+    /// The id of the sketch `name` of page `page`.
+    fn sketch_id(tab: &Tab, page: usize, name: &str) -> Id {
         tab.project.pages[page]
-            .layers()
+            .sketches()
             .iter()
-            .find(|v| v.layer.name == name)
+            .find(|v| v.sketch.name == name)
             .unwrap()
-            .layer
+            .sketch
             .id
     }
 
     #[test]
-    fn copy_then_paste_two_times_gives_two_copies_and_a_locked_layer_refuses() {
+    fn copy_then_paste_two_times_gives_two_copies_and_a_locked_sketch_refuses() {
         let mut tab = Tab::new(Project::sample("t"));
-        let holes = layer_id(&tab, 0, "Holes");
-        let sketch = &tab.project.pages[0].layer(holes).unwrap().sketch;
-        tab.selection = sketch
+        let holes = sketch_id(&tab, 0, "Holes");
+        let geometry = &tab.project.pages[0].sketch(holes).unwrap().geometry;
+        tab.selection = geometry
             .elements
             .iter()
             .map(|e| ElementRef {
-                layer: holes,
+                sketch: holes,
                 element: e.id,
             })
             .collect();
@@ -5575,12 +5801,12 @@ mod tests {
         assert_eq!(copy.elements.len(), 4);
 
         tab.show_page(1);
-        let mark = layer_id(&tab, 1, "Mark");
-        tab.active_layers.insert(tab.project.pages[1].id, mark);
+        let mark = sketch_id(&tab, 1, "Mark");
+        tab.active_sketches.insert(tab.project.pages[1].id, mark);
         let before = tab.project.pages[1]
-            .layer(mark)
+            .sketch(mark)
             .unwrap()
-            .sketch
+            .geometry
             .elements
             .len();
         paste_into(&mut tab, &copy).unwrap();
@@ -5588,13 +5814,13 @@ mod tests {
         paste_into(&mut tab, &copy).unwrap();
         assert_eq!(first.len(), 4);
         assert!(first.iter().all(|r| !tab.selection.contains(r)));
-        let after = &tab.project.pages[1].layer(mark).unwrap().sketch;
+        let after = &tab.project.pages[1].sketch(mark).unwrap().geometry;
         assert_eq!(after.elements.len(), before + 8);
         assert_eq!(tab.project.validate(), Ok(()));
 
-        tab.project.pages[1].layer_mut(mark).unwrap().locked = true;
+        tab.project.pages[1].sketch_mut(mark).unwrap().locked = true;
         let locked = tab.project.clone();
-        assert_eq!(paste_into(&mut tab, &copy), Err(SketchError::LockedLayer));
+        assert_eq!(paste_into(&mut tab, &copy), Err(SketchError::LockedSketch));
         assert_eq!(tab.project, locked);
     }
 
@@ -5602,12 +5828,12 @@ mod tests {
     fn lock_reason_for_each_state() {
         use Guarded::*;
         let stop = Some("Stop the active tool first.");
-        let locked = Some("The active layer is locked.");
+        let locked = Some("The active sketch is locked.");
         let p = Some(ToolKind::Project);
         assert_eq!(lock_reason(None, false, SketchTool), None);
         assert_eq!(lock_reason(p, true, SketchTool), locked);
-        assert_eq!(lock_reason(None, false, LayerChange), None);
-        assert_eq!(lock_reason(p, false, LayerChange), stop);
+        assert_eq!(lock_reason(None, false, TreeChange), None);
+        assert_eq!(lock_reason(p, false, TreeChange), stop);
         assert_eq!(lock_reason(p, false, PageChange), stop);
         assert_eq!(lock_reason(p, false, OtherPage), stop);
         assert_eq!(lock_reason(None, true, OtherPage), None);
@@ -5618,11 +5844,11 @@ mod tests {
         let mut tab = Tab::new(Project::sample("t"));
         let page = &tab.project.pages[0];
         let refs: Vec<ElementRef> = page
-            .layers()
+            .sketches()
             .iter()
             .flat_map(|v| {
-                v.layer.sketch.elements.iter().map(|e| ElementRef {
-                    layer: v.layer.id,
+                v.sketch.geometry.elements.iter().map(|e| ElementRef {
+                    sketch: v.sketch.id,
                     element: e.id,
                 })
             })
@@ -5634,7 +5860,7 @@ mod tests {
         let plain = refs[0];
         tab.selection = vec![projected];
         let link = page.element(projected).and_then(|(_, e)| e.link).unwrap();
-        assert_eq!(selected_projection(&tab), Some((projected.layer, link)));
+        assert_eq!(selected_projection(&tab), Some((projected.sketch, link)));
         tab.selection = vec![plain];
         assert!(selected_projection(&tab).is_none());
         tab.selection = vec![projected, plain];
@@ -5765,7 +5991,7 @@ mod tests {
     #[test]
     fn shift_click_adds_and_removes() {
         let r = |n| ElementRef {
-            layer: Id(1),
+            sketch: Id(1),
             element: Id(n),
         };
         let mut sel = Vec::new();
@@ -5927,31 +6153,31 @@ mod tests {
     }
 
     #[test]
-    fn layer_drag_clears_on_page_switch_and_escape_beats_active_line() {
+    fn tree_drag_clears_on_page_switch_and_escape_beats_active_line() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let page_id = app.tabs[0].project.pages[0].id;
-        let outline = layer_id(&app.tabs[0], 0, "Outline");
-        app.tabs[0].layer_drag = Some(layers::LayerDrag {
+        let outline = sketch_id(&app.tabs[0], 0, "Outline");
+        app.tabs[0].tree_drag = Some(layers::TreeDrag {
             page: page_id,
             depth: 0,
             start_x: 0.0,
-            item: layers::DragItem::Layer(outline),
+            item: layers::DragItem::Sketch(outline),
             target: None,
         });
         app.tabs[0].show_page(1);
-        assert!(app.tabs[0].layer_drag.is_none());
+        assert!(app.tabs[0].tree_drag.is_none());
         app.tabs[0].show_page(0);
 
         // With both an active Line tool and an active layer_drag, Esc cancels layer_drag first.
         app.ribbon.tool = Some(LINE);
         app.sync_line_tool();
         assert!(app.line_tool.is_some());
-        app.tabs[0].layer_drag = Some(layers::LayerDrag {
+        app.tabs[0].tree_drag = Some(layers::TreeDrag {
             page: page_id,
             depth: 0,
             start_x: 0.0,
-            item: layers::DragItem::Layer(outline),
+            item: layers::DragItem::Sketch(outline),
             target: None,
         });
         let before = app.tabs[0].project.clone();
@@ -5973,10 +6199,10 @@ mod tests {
             let drag_cancelled = app
                 .tabs
                 .get_mut(app.active)
-                .filter(|tab| tab.layer_drag.is_some())
+                .filter(|tab| tab.tree_drag.is_some())
                 .is_some_and(|tab| {
                     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                        tab.layer_drag = None;
+                        tab.tree_drag = None;
                         true
                     } else {
                         false
@@ -5987,7 +6213,7 @@ mod tests {
             assert!(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
         });
         out.textures_delta.clear();
-        assert!(app.tabs[0].layer_drag.is_none());
+        assert!(app.tabs[0].tree_drag.is_none());
         assert_eq!(app.ribbon.tool, Some(LINE));
         assert!(app.line_tool.is_some());
         assert_eq!(app.tabs[0].project, before);
@@ -5999,13 +6225,18 @@ mod tests {
         let mut app = plate_app(ctx, None);
         let tab = &mut app.tabs[0];
         let before = tab.project.pages[0].clone();
-        let layer = tab.active_layer().unwrap();
-        let element = before.layer(layer).unwrap().sketch.elements[0].id;
-        let target = ElementRef { layer, element };
-        let key = before.layer(layer).unwrap().sketch.control_points(element)[0].key;
+        let sketch = tab.active_sketch().unwrap();
+        let element = before.sketch(sketch).unwrap().geometry.elements[0].id;
+        let target = ElementRef { sketch, element };
+        let key = before
+            .sketch(sketch)
+            .unwrap()
+            .geometry
+            .control_points(element)[0]
+            .key;
         tab.control_drag = Some(control::ControlDrag {
             page: 0,
-            layer,
+            sketch,
             target,
             key,
             press: egui::Pos2::ZERO,
@@ -6065,11 +6296,11 @@ mod tests {
 
         let (mut app, before) = app_with_control_drag(&ctx);
         let tab = &mut app.tabs[0];
-        let other = layer_id(tab, 0, "Holes");
+        let other = sketch_id(tab, 0, "Holes");
         let page = tab.project.pages[0].id;
-        tab.active_layers.insert(page, other);
+        tab.active_sketches.insert(page, other);
         frame_events(&mut app, &ctx, vec![]);
-        cancelled(&app, &before, "active layer change");
+        cancelled(&app, &before, "active sketch change");
 
         let (mut app, before) = app_with_control_drag(&ctx);
         app.about_open = true;
@@ -6086,8 +6317,8 @@ mod tests {
         let text = copy_text(&app.tabs[0]).unwrap();
         // The drag itself moves a point, so compare the elements.
         let elements = |app: &SketchApp| {
-            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
-            sketch.elements.clone()
+            let geometry = &app.tabs[0].project.pages[0].sketches()[0].sketch.geometry;
+            geometry.elements.clone()
         };
         let before = elements(&app);
         // The button is down during a drag.

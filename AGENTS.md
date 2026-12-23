@@ -9,7 +9,7 @@ SketchaNova is a precise, constraint-driven 2D vector sketching app in Rust (egu
 
 ## Writing standard: ASD-STE100 — mandatory from session start
 Write all answers, explanations, documentation, specifications, plans, commit messages and code comments in ASD-STE100 Simplified Technical English. Apply it from the first answer of each session.
-- Use approved words with their approved meaning. Use technical names and technical verbs of this project (for example: constraint, primitive, sketch, layer, export).
+- Use approved words with their approved meaning. Use technical names and technical verbs of this project (for example: constraint, primitive, sketch, projection, export).
 - Use one term for one thing. Do not use synonyms.
 - Use the terms in `docs/glossary.md`. If a term changes or is new, update the glossary first.
 - Write one instruction or one topic in each sentence.

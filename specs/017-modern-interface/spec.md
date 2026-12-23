@@ -10,6 +10,8 @@
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-024: the edge of the Layers card has a hit area of 12 points. This is an exception to FR-009.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: User description (2026-12-22), with two screenshots of the Exporting workspace:
 
 > We need to work on the overall look and feel of SketchCraft

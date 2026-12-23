@@ -19,8 +19,8 @@ pub(crate) const PICK: f32 = 6.0;
 pub(crate) struct ControlDrag {
     /// The index of the page in `Tab.project.pages`.
     pub page: usize,
-    /// The active layer at the press.
-    pub layer: Id,
+    /// The active sketch at the press.
+    pub sketch: Id,
     /// The element that owns the key.
     pub target: ElementRef,
     pub key: ControlKey,
@@ -43,30 +43,30 @@ pub(crate) struct Shown {
     pub editable: bool,
 }
 
-/// The control points of the selected, visible elements of the active layer, in drawing order.
+/// The control points of the selected, visible elements of the active sketch, in drawing order.
 /// A shared sketch point shows one time. The last element in drawing order owns it (FR-008).
 pub(crate) fn collect(page: &Page, selection: &[ElementRef], active: Id) -> Vec<Shown> {
-    let Some(view) = page.layers().into_iter().find(|v| v.layer.id == active) else {
+    let Some(view) = page.sketches().into_iter().find(|v| v.sketch.id == active) else {
         return Vec::new();
     };
     if !view.visible {
         return Vec::new();
     }
-    let sketch = &view.layer.sketch;
+    let geometry = &view.sketch.geometry;
     let mut out: Vec<Shown> = Vec::new();
     // Walk the elements, not the selection, so that the result is in drawing order.
     // A selected profile shows the control points of its elements (spec 019, FR-042).
-    let selected = crate::canvas::with_members(sketch, active, selection);
-    for e in sketch.drawing().into_iter().filter(|item| item.visible) {
+    let selected = crate::canvas::with_members(geometry, active, selection);
+    for e in geometry.drawing().into_iter().filter(|item| item.visible) {
         let e = e.element;
         let target = ElementRef {
-            layer: active,
+            sketch: active,
             element: e.id,
         };
         if !selected.contains(&e.id) {
             continue;
         }
-        for cp in sketch.control_points(e.id) {
+        for cp in geometry.control_points(e.id) {
             if matches!(cp.key, ControlKey::Point(_)) {
                 out.retain(|s| s.cp.key != cp.key);
             }
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn hit_takes_the_nearest_and_the_top_control_point() {
         let target = ElementRef {
-            layer: Id(1),
+            sketch: Id(1),
             element: Id(2),
         };
         let at = |x| Shown {
@@ -152,12 +152,12 @@ mod tests {
     fn collect_keeps_active_visible_selection_and_merges_shared_points() {
         let mut project = Project::new("Test");
         let page = &mut project.pages[0];
-        let active = page.layers()[0].layer.id;
-        let other = sketchanova_doc::Layer::new(&mut project.ids, "Other");
+        let active = page.sketches()[0].sketch.id;
+        let other = sketchanova_doc::Sketch::new(&mut project.ids, "Other");
         let other_id = other.id;
-        page.layers.push(sketchanova_doc::LayerNode::Layer(other));
+        page.layers.push(sketchanova_doc::TreeNode::Sketch(other));
         let ids = &mut project.ids;
-        let s = &mut page.layer_mut(active).unwrap().sketch;
+        let s = &mut page.sketch_mut(active).unwrap().geometry;
         let [a, b, c] = [0.0, 10.0, 20.0].map(|x| s.add_point(ids, Point::new(x, 0.0)).unwrap());
         let l1 = s.add_element(ids, "L1", Shape::Line { a, b }).unwrap();
         let l2 = s
@@ -172,12 +172,12 @@ mod tests {
         s.element_mut(hidden).unwrap().visible = false;
         s.element_mut(locked).unwrap().locked = true;
         let foreign = page
-            .layer_mut(other_id)
+            .sketch_mut(other_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(ids, Point::new(0.0, 9.0), Point::new(9.0, 9.0))
             .unwrap();
-        let r = |layer, element| ElementRef { layer, element };
+        let r = |sketch, element| ElementRef { sketch, element };
 
         // The selection order does not matter. The shared point b shows one time, with L2.
         let sel = [r(active, l2), r(active, l1)];
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(at_b.target, r(active, l2));
         assert_eq!(shown.last().unwrap().target, r(active, l2));
 
-        // Hidden elements and elements of a different layer show nothing. A locked element shows
+        // Hidden elements and elements of a different sketch show nothing. A locked element shows
         // the non-editable look.
         let sel = [r(active, hidden), r(other_id, foreign), r(active, locked)];
         let shown = collect(page, &sel, active);
@@ -199,7 +199,7 @@ mod tests {
         assert!(shown.iter().all(|s| !s.editable));
         assert!(collect(page, &sel, other_id).len() == 2);
         assert!(collect(page, &[], active).is_empty());
-        page.layer_mut(active).unwrap().visible = false;
+        page.sketch_mut(active).unwrap().visible = false;
         assert!(collect(page, &sel, active).is_empty());
     }
 }

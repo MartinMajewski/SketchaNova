@@ -1,0 +1,417 @@
+{
+  "format": 3,
+  "app": "SketchaNova",
+  "project": {
+    "name": "Format 2",
+    "unit": "Mm",
+    "ids": {
+      "next": 35
+    },
+    "pages": [
+      {
+        "id": 1,
+        "name": "Page 1",
+        "width_mm": 297.0,
+        "height_mm": 210.0,
+        "layers": [
+          {
+            "Sketch": {
+              "id": 2,
+              "name": "Layer 1",
+              "visible": true,
+              "locked": false,
+              "geometry": {
+                "points": [
+                  {
+                    "id": 3,
+                    "pos": {
+                      "x": 20.0,
+                      "y": 20.0
+                    }
+                  },
+                  {
+                    "id": 10,
+                    "pos": {
+                      "x": 20.0,
+                      "y": 80.0
+                    }
+                  },
+                  {
+                    "id": 15,
+                    "pos": {
+                      "x": 120.0,
+                      "y": 80.0
+                    }
+                  },
+                  {
+                    "id": 16,
+                    "pos": {
+                      "x": 160.0,
+                      "y": 80.0
+                    }
+                  },
+                  {
+                    "id": 19,
+                    "pos": {
+                      "x": 160.0,
+                      "y": 20.0
+                    }
+                  },
+                  {
+                    "id": 22,
+                    "pos": {
+                      "x": 120.0,
+                      "y": 20.0
+                    }
+                  },
+                  {
+                    "id": 24,
+                    "pos": {
+                      "x": 20.0,
+                      "y": 120.0
+                    }
+                  },
+                  {
+                    "id": 25,
+                    "pos": {
+                      "x": 60.0,
+                      "y": 120.0
+                    }
+                  },
+                  {
+                    "id": 28,
+                    "pos": {
+                      "x": 60.0,
+                      "y": 160.0
+                    }
+                  },
+                  {
+                    "id": 30,
+                    "pos": {
+                      "x": 70.0,
+                      "y": 50.0
+                    }
+                  }
+                ],
+                "elements": [
+                  {
+                    "id": 5,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 3,
+                        "b": 22
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 8,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 22,
+                        "b": 15
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 11,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 15,
+                        "b": 10
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 14,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 10,
+                        "b": 3
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 17,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 15,
+                        "b": 16
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 20,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 16,
+                        "b": 19
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 23,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 19,
+                        "b": 22
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 26,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 24,
+                        "b": 25
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 29,
+                    "name": "Line",
+                    "shape": {
+                      "Line": {
+                        "a": 25,
+                        "b": 28
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 34,
+                    "name": "Open",
+                    "shape": {
+                      "Profile": {
+                        "elements": [
+                          26,
+                          29
+                        ],
+                        "fill": null
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 31,
+                    "name": "Hole",
+                    "shape": {
+                      "Circle": {
+                        "center": 30,
+                        "radius": 15.0
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 32,
+                    "name": "Plate",
+                    "shape": {
+                      "Profile": {
+                        "elements": [
+                          5,
+                          8,
+                          11,
+                          14,
+                          31
+                        ],
+                        "fill": [
+                          50,
+                          139,
+                          211,
+                          64
+                        ]
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 33,
+                    "name": "Flap",
+                    "shape": {
+                      "Profile": {
+                        "elements": [
+                          17,
+                          20,
+                          23,
+                          8
+                        ],
+                        "fill": [
+                          229,
+                          0,
+                          0,
+                          64
+                        ]
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  }
+                ],
+                "constraints": [],
+                "projections": []
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 use crate::Tab;
-use sketchanova_doc::{Id, LayerNode, LayerView, Page};
+use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::LineEnd;
 
@@ -7,7 +7,7 @@ use sketchanova_sketch::LineEnd;
 pub struct LineTarget {
     pub tab: usize,
     pub page_id: Id,
-    pub layer_id: Id,
+    pub sketch_id: Id,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,21 +23,21 @@ impl LineTarget {
         Some(Self {
             tab: index,
             page_id: tab.project.pages.get(tab.page)?.id,
-            layer_id: tab.active_layer()?,
+            sketch_id: tab.active_sketch()?,
         })
     }
 
-    pub fn layer_view(self, page: &Page) -> Option<LayerView<'_>> {
+    pub fn sketch_view(self, page: &Page) -> Option<SketchView<'_>> {
         if page.id != self.page_id {
             return None;
         }
-        page.layers()
+        page.sketches()
             .into_iter()
-            .find(|v| v.layer.id == self.layer_id)
+            .find(|v| v.sketch.id == self.sketch_id)
     }
 
     pub fn access(self, page: &Page) -> Access {
-        match self.layer_view(page) {
+        match self.sketch_view(page) {
             Some(v) if v.locked => Access::Locked,
             Some(v) if v.visible => Access::Editable,
             Some(_) => Access::Hidden,
@@ -46,17 +46,17 @@ impl LineTarget {
     }
 }
 
-pub fn hidden_groups(nodes: &[LayerNode], layer_id: Id) -> Option<Vec<&str>> {
+pub fn hidden_groups(nodes: &[TreeNode], sketch_id: Id) -> Option<Vec<&str>> {
     nodes.iter().find_map(|node| match node {
-        LayerNode::Layer(layer) if layer.id == layer_id => Some(Vec::new()),
-        LayerNode::Group(group) => {
-            let mut names = hidden_groups(&group.children, layer_id)?;
+        TreeNode::Sketch(sketch) if sketch.id == sketch_id => Some(Vec::new()),
+        TreeNode::Group(group) => {
+            let mut names = hidden_groups(&group.children, sketch_id)?;
             if !group.visible {
                 names.push(&group.name);
             }
             Some(names)
         }
-        LayerNode::Layer(_) => None,
+        TreeNode::Sketch(_) => None,
     })
 }
 
@@ -120,7 +120,13 @@ impl LineTool {
     /// point does not exist any more.
     pub fn refresh(&mut self, page: &Page) -> Option<()> {
         if let Some(Spot { at, end: Some(id) }) = &mut self.first {
-            *at = self.target.layer_view(page)?.layer.sketch.point(*id)?.pos;
+            *at = self
+                .target
+                .sketch_view(page)?
+                .sketch
+                .geometry
+                .point(*id)?
+                .pos;
         }
         Some(())
     }
@@ -154,9 +160,9 @@ impl Access {
     pub fn reason(&self) -> Option<&'static str> {
         match self {
             Self::Editable => None,
-            Self::Hidden => Some("The active layer is hidden."),
+            Self::Hidden => Some("The active sketch is hidden."),
             Self::Locked => crate::lock_reason(None, true, crate::Guarded::SketchTool),
-            Self::Missing => Some("The active layer is unavailable."),
+            Self::Missing => Some("The active sketch is unavailable."),
         }
     }
 }
@@ -204,17 +210,17 @@ mod tests {
     }
 
     use super::*;
-    use sketchanova_doc::{Group, LayerNode, Project};
+    use sketchanova_doc::{Group, Project, TreeNode};
 
     #[test]
-    fn target_uses_tab_page_and_effective_layer_access() {
+    fn target_uses_tab_page_and_effective_sketch_access() {
         let mut tab = Tab::new(Project::new("Test"));
         let target = LineTarget::active(2, &tab).unwrap();
         assert_eq!(target.tab, 2);
         assert_ne!(Some(target), LineTarget::active(3, &tab));
         let page = &mut tab.project.pages[0];
         assert_eq!(target.access(page), Access::Editable);
-        page.layers = vec![LayerNode::Group(Group {
+        page.layers = vec![TreeNode::Group(Group {
             id: tab.project.ids.fresh(),
             name: "Group".into(),
             visible: false,
@@ -222,7 +228,7 @@ mod tests {
             children: std::mem::take(&mut page.layers),
         })];
         assert_eq!(target.access(page), Access::Locked);
-        let LayerNode::Group(group) = &mut page.layers[0] else {
+        let TreeNode::Group(group) = &mut page.layers[0] else {
             panic!()
         };
         group.locked = false;
@@ -237,7 +243,7 @@ mod tests {
         );
         assert_eq!(
             LineTarget {
-                layer_id: Id(0),
+                sketch_id: Id(0),
                 ..target
             }
             .access(page),

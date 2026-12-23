@@ -1,13 +1,13 @@
 //! The rules that a project must obey after it is read from a file (contracts/project-file.md,
 //! "Rules checked after reading"; research D11). The file is hostile input (constitution IV).
-use crate::{LayerNode, Page, Project};
-use sketchanova_sketch::{Id, Ref, SAME_MM, Sketch, check_refs};
+use crate::{Page, Project, TreeNode};
+use sketchanova_sketch::{Geometry, Id, Ref, SAME_MM, check_refs};
 use std::collections::BTreeSet;
 
 impl Project {
     /// Checks the eight rules. The text of the error gives the first rule that fails.
     pub fn validate(&self) -> Result<(), String> {
-        // Rule 1: pages and layers.
+        // Rule 1: pages and sketches.
         if self.pages.is_empty() {
             return Err("Rule 1: the project has no page.".into());
         }
@@ -18,13 +18,13 @@ impl Project {
         }
         let mut seen = BTreeSet::new();
         for page in &self.pages {
-            if page.layers().is_empty() {
-                return Err(format!("Rule 1: the page \"{}\" has no layer.", page.name));
+            if page.sketches().is_empty() {
+                return Err(format!("Rule 1: the page \"{}\" has no sketch.", page.name));
             }
             let mut ids = vec![page.id];
             node_ids(&page.layers, &mut ids);
-            for v in page.layers() {
-                sketch_ids(&v.layer.sketch, &mut ids);
+            for v in page.sketches() {
+                sketch_ids(&v.sketch.geometry, &mut ids);
             }
             for id in ids {
                 if !seen.insert(id) {
@@ -45,11 +45,11 @@ impl Project {
     }
 }
 
-fn node_ids(nodes: &[LayerNode], out: &mut Vec<Id>) {
+fn node_ids(nodes: &[TreeNode], out: &mut Vec<Id>) {
     for node in nodes {
         match node {
-            LayerNode::Layer(l) => out.push(l.id),
-            LayerNode::Group(g) => {
+            TreeNode::Sketch(l) => out.push(l.id),
+            TreeNode::Group(g) => {
                 out.push(g.id);
                 node_ids(&g.children, out);
             }
@@ -57,7 +57,7 @@ fn node_ids(nodes: &[LayerNode], out: &mut Vec<Id>) {
     }
 }
 
-fn sketch_ids(s: &Sketch, out: &mut Vec<Id>) {
+fn sketch_ids(s: &Geometry, out: &mut Vec<Id>) {
     out.extend(s.points.iter().map(|p| p.id));
     out.extend(s.elements.iter().map(|e| e.id));
     out.extend(s.constraints.iter().map(|c| c.id));
@@ -73,9 +73,10 @@ fn check_page(page: &Page) -> Result<(), String> {
             page.name
         ));
     }
-    for v in page.layers() {
-        let (layer, s) = (v.layer, &v.layer.sketch);
-        let at = |rule: u8, what: String| format!("Rule {rule}: layer \"{}\": {what}", layer.name);
+    for v in page.sketches() {
+        let (sketch, s) = (v.sketch, &v.sketch.geometry);
+        let at =
+            |rule: u8, what: String| format!("Rule {rule}: sketch \"{}\": {what}", sketch.name);
         for p in &s.points {
             if !p.pos.x.is_finite() || !p.pos.y.is_finite() {
                 return Err(at(5, format!("the point {} is not a number.", p.id.0)));
@@ -148,23 +149,23 @@ fn check_page(page: &Page) -> Result<(), String> {
                 .map_err(|err| at(4, format!("the constraint {}: {err}", c.id.0)))?;
         }
         for p in &s.projections {
-            if p.source_layer == layer.id {
+            if p.source_sketch == sketch.id {
                 return Err(at(
                     6,
-                    format!("the projection {} projects from its own layer.", p.id.0),
+                    format!("the projection {} projects from its own sketch.", p.id.0),
                 ));
             }
-            if page.reaches(p.source_layer, layer.id) {
+            if page.reaches(p.source_sketch, sketch.id) {
                 return Err(at(6, format!("the projection {} makes a loop.", p.id.0)));
             }
             if p.lost {
                 continue;
             }
             let found = page
-                .layer(p.source_layer)
+                .sketch(p.source_sketch)
                 .is_some_and(|src| match p.source {
-                    Ref::Point(id) => src.sketch.point(id).is_some(),
-                    Ref::Element(id) => src.sketch.element(id).is_some_and(|e| !e.is_profile()),
+                    Ref::Point(id) => src.geometry.point(id).is_some(),
+                    Ref::Element(id) => src.geometry.element(id).is_some_and(|e| !e.is_profile()),
                 });
             if !found {
                 return Err(at(
@@ -180,22 +181,22 @@ fn check_page(page: &Page) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Group, Layer};
+    use crate::{Group, Sketch};
     use sketchanova_sketch::{ConstraintKind, Shape};
 
     fn sample() -> Project {
         Project::sample("t")
     }
 
-    fn holes(p: &mut Project) -> &mut Sketch {
+    fn holes(p: &mut Project) -> &mut Geometry {
         let id = p.pages[0]
-            .layers()
+            .sketches()
             .iter()
-            .find(|v| v.layer.name == "Holes")
+            .find(|v| v.sketch.name == "Holes")
             .unwrap()
-            .layer
+            .sketch
             .id;
-        &mut p.pages[0].layer_mut(id).unwrap().sketch
+        &mut p.pages[0].sketch_mut(id).unwrap().geometry
     }
 
     fn rule(p: &Project) -> String {
@@ -209,12 +210,12 @@ mod tests {
     }
 
     #[test]
-    fn rule_1_pages_and_layers() {
+    fn rule_1_pages_and_sketches() {
         let mut p = sample();
         p.pages.clear();
         assert_eq!(rule(&p), "Rule 1");
         let mut p = sample();
-        p.pages[0].layers = vec![LayerNode::Group(Group {
+        p.pages[0].layers = vec![TreeNode::Group(Group {
             id: Id(9_000),
             name: "Empty".into(),
             visible: true,
@@ -285,34 +286,34 @@ mod tests {
         let mut p = sample();
         let s = holes(&mut p);
         let own = s.projections[0].clone();
-        let layer = p.pages[0]
-            .layers()
+        let sketch = p.pages[0]
+            .sketches()
             .iter()
-            .find(|v| v.layer.name == "Holes")
+            .find(|v| v.sketch.name == "Holes")
             .unwrap()
-            .layer
+            .sketch
             .id;
-        holes(&mut p).projections[0].source_layer = layer;
+        holes(&mut p).projections[0].source_sketch = sketch;
         assert_eq!(rule(&p), "Rule 6");
         // Outline projects back from Holes: a loop.
         let mut p = sample();
         let id = p.ids.fresh();
-        let outline: &mut Layer = {
+        let outline: &mut Sketch = {
             let id = p.pages[0]
-                .layers()
+                .sketches()
                 .iter()
-                .find(|v| v.layer.name == "Outline")
+                .find(|v| v.sketch.name == "Outline")
                 .unwrap()
-                .layer
+                .sketch
                 .id;
-            p.pages[0].layer_mut(id).unwrap()
+            p.pages[0].sketch_mut(id).unwrap()
         };
         outline
-            .sketch
+            .geometry
             .projections
             .push(sketchanova_sketch::Projection {
                 id,
-                source_layer: layer,
+                source_sketch: sketch,
                 ..own
             });
         assert_eq!(rule(&p), "Rule 6");

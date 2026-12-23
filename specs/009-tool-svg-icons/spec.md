@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved reuse of the five existing geometry SVGs on 2026-12-16.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: Use the SVG icons in the ribbon and next to the cursor when a drawing tool is active.
 
 ## User Scenarios & Testing

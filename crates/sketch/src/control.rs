@@ -1,6 +1,6 @@
 //! Control points: the grab points of an element and the atomic drag of one of them
 //! (`specs/012-geometry-control-points/data-model.md`, L1).
-use crate::{Id, Shape, Sketch, SketchError};
+use crate::{Geometry, Id, Shape, SketchError};
 use sketchanova_geom::Point;
 
 /// The identity of a control point inside one element.
@@ -43,7 +43,7 @@ fn sub(a: Point, b: Point) -> Point {
     Point::new(a.x - b.x, a.y - b.y)
 }
 
-impl Sketch {
+impl Geometry {
     /// The control points of an element, in the order of the table of the data model. Empty if
     /// the element or one of its points is not in the sketch.
     pub fn control_points(&self, element: Id) -> Vec<ControlPoint> {
@@ -105,7 +105,7 @@ impl Sketch {
     }
 
     /// The new positions of the sketch points for a drag of `key` to `to`. The other points
-    /// follow in [`Sketch::move_points`]. Empty if the drag changes only values of the shape.
+    /// follow in [`Geometry::move_points`]. Empty if the drag changes only values of the shape.
     fn drag_moves(
         &self,
         e: &crate::Element,
@@ -151,7 +151,7 @@ impl Sketch {
         }
     }
 
-    /// True if [`Sketch::drag_control`] passes all refusals that need no new position.
+    /// True if [`Geometry::drag_control`] passes all refusals that need no new position.
     pub fn can_drag(&self, element: Id, key: ControlKey) -> bool {
         let Some(e) = self.element(element) else {
             return false;
@@ -279,8 +279,8 @@ mod tests {
     }
 
     /// One of each shape. Returns the sketch and the ids of the point, line, circle, arc, polygon.
-    fn sample() -> (Sketch, [Id; 5]) {
-        let mut s = Sketch::default();
+    fn sample() -> (Geometry, [Id; 5]) {
+        let mut s = Geometry::default();
         let mut ids = Ids::default();
         let q = s.add_point(&mut ids, p(50.0, 50.0)).unwrap();
         let point = s.add_element(&mut ids, "P", Shape::Point { p: q }).unwrap();
@@ -328,7 +328,7 @@ mod tests {
         (s, [point, line, circle, arc, poly])
     }
 
-    fn pos(s: &Sketch, e: Id, key: ControlKey) -> Point {
+    fn pos(s: &Geometry, e: Id, key: ControlKey) -> Point {
         s.control_points(e)
             .iter()
             .find(|c| c.key == key)
@@ -336,7 +336,7 @@ mod tests {
             .pos
     }
 
-    fn point_of(s: &Sketch, e: Id, i: usize) -> Id {
+    fn point_of(s: &Geometry, e: Id, i: usize) -> Id {
         s.element(e).unwrap().shape.points()[i]
     }
 
@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn drag_control_applies_each_rule() {
         let (mut s, [point, line, circle, arc, poly]) = sample();
-        let pk = |s: &Sketch, e, i| ControlKey::Point(point_of(s, e, i));
+        let pk = |s: &Geometry, e, i| ControlKey::Point(point_of(s, e, i));
 
         let k = pk(&s, point, 0);
         s.drag_control(point, k, p(1.0, 2.0)).unwrap();
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn drag_control_moves_shared_points() {
-        let mut s = Sketch::default();
+        let mut s = Geometry::default();
         let mut ids = Ids::default();
         let (a, b, c) = (
             s.add_point(&mut ids, p(0.0, 0.0)).unwrap(),
@@ -498,7 +498,7 @@ mod tests {
     fn drag_control_refuses_locked_projected_and_foreign_keys() {
         let (s0, [_, line, circle, ..]) = sample();
         let la = ControlKey::Point(point_of(&s0, line, 0));
-        let check = |s: &mut Sketch, e, key, why: &str| {
+        let check = |s: &mut Geometry, e, key, why: &str| {
             let before = s.clone();
             assert!(!s.can_drag(e, key), "{why}");
             assert!(s.drag_control(e, key, p(1.0, 1.0)).is_err(), "{why}");
@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     fn drag_control_moves_arcs_that_share_the_dragged_point() {
-        let mut s = Sketch::default();
+        let mut s = Geometry::default();
         let mut ids = Ids::default();
         let [m, st, en, far] = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (10.0, 20.0)]
             .map(|(x, y)| s.add_point(&mut ids, p(x, y)).unwrap());

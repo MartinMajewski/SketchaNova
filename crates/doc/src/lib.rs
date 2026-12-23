@@ -1,4 +1,4 @@
-//! L2: the document. A project holds pages. A page holds a layer tree. Each layer holds one
+//! L2: the document. A project holds pages. A page holds a layer tree. Each sketch holds one
 //! sketch (`specs/004-datamodel-and-file-operations/data-model.md`, L2).
 mod delete;
 mod projection;
@@ -9,36 +9,37 @@ mod validate;
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
-    ControlKey, ControlPoint, Drawn, Element, Id, Ids, Rgba, SAME_MM, Shape, Sketch, SketchError,
+    ControlKey, ControlPoint, Drawn, Element, Geometry, Id, Ids, Rgba, SAME_MM, Shape, SketchError,
     Style,
 };
 use std::collections::BTreeSet;
 
-/// One element on a page: its layer and its id.
+/// One element on a page: its sketch and its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ElementRef {
-    pub layer: Id,
+    pub sketch: Id,
     pub element: Id,
 }
 
+// A file with the old names beside the new ones must not lose a part (spec 023, R3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Layer {
+#[serde(deny_unknown_fields)]
+pub struct Sketch {
     pub id: Id,
     pub name: String,
     pub visible: bool,
     pub locked: bool,
-    /// Exactly one sketch for each layer (spec FR-004).
-    pub sketch: Sketch,
+    pub geometry: Geometry,
 }
 
-impl Layer {
+impl Sketch {
     pub fn new(ids: &mut Ids, name: impl Into<String>) -> Self {
         Self {
             id: ids.fresh(),
             name: name.into(),
             visible: true,
             locked: false,
-            sketch: Sketch::default(),
+            geometry: Geometry::default(),
         }
     }
 }
@@ -50,48 +51,48 @@ pub struct Group {
     pub name: String,
     pub visible: bool,
     pub locked: bool,
-    pub children: Vec<LayerNode>,
+    pub children: Vec<TreeNode>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum LayerNode {
-    Layer(Layer),
+pub enum TreeNode {
+    Sketch(Sketch),
     Group(Group),
 }
 
-/// A layer with its effective states: a hidden or locked group hides or locks its children.
+/// A sketch with its effective states: a hidden or locked group hides or locks its children.
 #[derive(Clone, Copy, Debug)]
-pub struct LayerView<'a> {
-    pub layer: &'a Layer,
+pub struct SketchView<'a> {
+    pub sketch: &'a Sketch,
     pub visible: bool,
     pub locked: bool,
 }
 
-fn collect<'a>(nodes: &'a [LayerNode], visible: bool, locked: bool, out: &mut Vec<LayerView<'a>>) {
+fn collect<'a>(nodes: &'a [TreeNode], visible: bool, locked: bool, out: &mut Vec<SketchView<'a>>) {
     for node in nodes {
         match node {
-            LayerNode::Layer(l) => out.push(LayerView {
-                layer: l,
+            TreeNode::Sketch(l) => out.push(SketchView {
+                sketch: l,
                 visible: visible && l.visible,
                 locked: locked || l.locked,
             }),
-            LayerNode::Group(g) => {
+            TreeNode::Group(g) => {
                 collect(&g.children, visible && g.visible, locked || g.locked, out)
             }
         }
     }
 }
 
-fn find_mut(nodes: &mut [LayerNode], id: Id) -> Option<&mut Layer> {
+fn find_mut(nodes: &mut [TreeNode], id: Id) -> Option<&mut Sketch> {
     nodes.iter_mut().find_map(|node| match node {
-        LayerNode::Layer(l) if l.id == id => Some(l),
-        LayerNode::Layer(_) => None,
-        LayerNode::Group(g) => find_mut(&mut g.children, id),
+        TreeNode::Sketch(l) if l.id == id => Some(l),
+        TreeNode::Sketch(_) => None,
+        TreeNode::Group(g) => find_mut(&mut g.children, id),
     })
 }
 
-fn sibling_layers(
-    nodes: &[LayerNode],
+fn sibling_sketches(
+    nodes: &[TreeNode],
     requested: &BTreeSet<Id>,
     first: Id,
     path: &mut Vec<usize>,
@@ -99,9 +100,9 @@ fn sibling_layers(
     let mut indices = Vec::new();
     let mut has_first = false;
     for (index, node) in nodes.iter().enumerate() {
-        if let LayerNode::Layer(layer) = node {
-            has_first |= layer.id == first;
-            if requested.contains(&layer.id) {
+        if let TreeNode::Sketch(sketch) = node {
+            has_first |= sketch.id == first;
+            if requested.contains(&sketch.id) {
                 indices.push(index);
             }
         }
@@ -110,9 +111,9 @@ fn sibling_layers(
         return (indices.len() == requested.len()).then_some(indices);
     }
     for (index, node) in nodes.iter().enumerate() {
-        if let LayerNode::Group(group) = node {
+        if let TreeNode::Group(group) = node {
             path.push(index);
-            if let Some(indices) = sibling_layers(&group.children, requested, first, path) {
+            if let Some(indices) = sibling_sketches(&group.children, requested, first, path) {
                 return Some(indices);
             }
             path.pop();
@@ -121,36 +122,36 @@ fn sibling_layers(
     None
 }
 
-fn reveal(nodes: &mut [LayerNode], id: Id, locked: bool) -> Result<bool, SketchError> {
+fn reveal(nodes: &mut [TreeNode], id: Id, locked: bool) -> Result<bool, SketchError> {
     for node in nodes {
         match node {
-            LayerNode::Layer(layer) if layer.id == id => {
-                if locked || layer.locked {
-                    return Err(SketchError::LockedLayer);
+            TreeNode::Sketch(sketch) if sketch.id == id => {
+                if locked || sketch.locked {
+                    return Err(SketchError::LockedSketch);
                 }
-                layer.visible = true;
+                sketch.visible = true;
                 return Ok(true);
             }
-            LayerNode::Group(group) => {
+            TreeNode::Group(group) => {
                 if reveal(&mut group.children, id, locked || group.locked)? {
                     group.visible = true;
                     return Ok(true);
                 }
             }
-            LayerNode::Layer(_) => {}
+            TreeNode::Sketch(_) => {}
         }
     }
     Ok(false)
 }
 
-/// Removes the layer `id` from the tree. Returns false if it is not there.
-fn remove_layer(nodes: &mut Vec<LayerNode>, id: Id) -> bool {
+/// Removes the sketch `id` from the tree. Returns false if it is not there.
+fn remove_sketch(nodes: &mut Vec<TreeNode>, id: Id) -> bool {
     let before = nodes.len();
-    nodes.retain(|n| !matches!(n, LayerNode::Layer(l) if l.id == id));
+    nodes.retain(|n| !matches!(n, TreeNode::Sketch(l) if l.id == id));
     nodes.len() != before
         || nodes.iter_mut().any(|n| match n {
-            LayerNode::Group(g) => remove_layer(&mut g.children, id),
-            LayerNode::Layer(_) => false,
+            TreeNode::Group(g) => remove_sketch(&mut g.children, id),
+            TreeNode::Sketch(_) => false,
         })
 }
 
@@ -160,47 +161,47 @@ struct MovePlan {
 }
 
 enum NodeMatch<'a> {
-    Layer,
+    Sketch,
     Group(&'a Group),
 }
 
 fn find_node_location(
-    nodes: &[LayerNode],
+    nodes: &[TreeNode],
     parent: Option<Id>,
     id: Id,
 ) -> Option<(Option<Id>, usize, NodeMatch<'_>)> {
     for (index, node) in nodes.iter().enumerate() {
         match node {
-            LayerNode::Layer(layer) if layer.id == id => {
-                return Some((parent, index, NodeMatch::Layer));
+            TreeNode::Sketch(sketch) if sketch.id == id => {
+                return Some((parent, index, NodeMatch::Sketch));
             }
-            LayerNode::Group(group) if group.id == id => {
+            TreeNode::Group(group) if group.id == id => {
                 return Some((parent, index, NodeMatch::Group(group)));
             }
-            LayerNode::Group(group) => {
+            TreeNode::Group(group) => {
                 if let Some(found) = find_node_location(&group.children, Some(group.id), id) {
                     return Some(found);
                 }
             }
-            LayerNode::Layer(_) => {}
+            TreeNode::Sketch(_) => {}
         }
     }
     None
 }
 
-fn contains_group(nodes: &[LayerNode], id: Id) -> bool {
+fn contains_group(nodes: &[TreeNode], id: Id) -> bool {
     nodes.iter().any(|node| match node {
-        LayerNode::Group(group) => group.id == id || contains_group(&group.children, id),
-        LayerNode::Layer(_) => false,
+        TreeNode::Group(group) => group.id == id || contains_group(&group.children, id),
+        TreeNode::Sketch(_) => false,
     })
 }
 
-fn siblings_mut(nodes: &mut Vec<LayerNode>, parent: Option<Id>) -> Option<&mut Vec<LayerNode>> {
+fn siblings_mut(nodes: &mut Vec<TreeNode>, parent: Option<Id>) -> Option<&mut Vec<TreeNode>> {
     let Some(pid) = parent else {
         return Some(nodes);
     };
     for node in nodes {
-        if let LayerNode::Group(group) = node {
+        if let TreeNode::Group(group) = node {
             if group.id == pid {
                 return Some(&mut group.children);
             }
@@ -218,53 +219,53 @@ pub struct Page {
     pub name: String,
     pub width_mm: f64,
     pub height_mm: f64,
-    /// The layer tree, in drawing order. It holds one or more layers.
-    pub layers: Vec<LayerNode>,
+    /// The layer tree, in drawing order. It holds one or more sketches.
+    pub layers: Vec<TreeNode>,
 }
 
 impl Page {
-    /// An empty A4 landscape page with one layer.
+    /// An empty A4 landscape page with one sketch.
     pub fn new(ids: &mut Ids, name: impl Into<String>) -> Self {
         Self {
             id: ids.fresh(),
             name: name.into(),
             width_mm: 297.0,
             height_mm: 210.0,
-            layers: vec![LayerNode::Layer(Layer::new(ids, "Layer 1"))],
+            layers: vec![TreeNode::Sketch(Sketch::new(ids, "Sketch 1"))],
         }
     }
 
-    /// All layers, depth-first in drawing order, with their effective states.
-    pub fn layers(&self) -> Vec<LayerView<'_>> {
+    /// All sketches, depth-first in drawing order, with their effective states.
+    pub fn sketches(&self) -> Vec<SketchView<'_>> {
         let mut out = Vec::new();
         collect(&self.layers, true, false, &mut out);
         out
     }
 
-    pub fn layer(&self, id: Id) -> Option<&Layer> {
-        self.layers()
+    pub fn sketch(&self, id: Id) -> Option<&Sketch> {
+        self.sketches()
             .into_iter()
-            .find(|v| v.layer.id == id)
-            .map(|v| v.layer)
+            .find(|v| v.sketch.id == id)
+            .map(|v| v.sketch)
     }
 
-    pub fn layer_mut(&mut self, id: Id) -> Option<&mut Layer> {
+    pub fn sketch_mut(&mut self, id: Id) -> Option<&mut Sketch> {
         find_mut(&mut self.layers, id)
     }
 
-    fn group_selection(&self, layers: &[Id]) -> Option<(Vec<usize>, Vec<usize>)> {
-        let requested: BTreeSet<_> = layers.iter().copied().collect();
-        if requested.len() < 2 || requested.len() != layers.len() {
+    fn group_selection(&self, sketches: &[Id]) -> Option<(Vec<usize>, Vec<usize>)> {
+        let requested: BTreeSet<_> = sketches.iter().copied().collect();
+        if requested.len() < 2 || requested.len() != sketches.len() {
             return None;
         }
         let mut path = Vec::new();
-        let indices = sibling_layers(&self.layers, &requested, layers[0], &mut path)?;
+        let indices = sibling_sketches(&self.layers, &requested, sketches[0], &mut path)?;
         Some((path, indices))
     }
 
-    /// Check if the IDs identify two or more direct sibling layers.
-    pub fn can_group_layers(&self, layers: &[Id]) -> bool {
-        self.group_selection(layers).is_some()
+    /// Check if the IDs identify two or more direct sibling sketches.
+    pub fn can_group_sketches(&self, sketches: &[Id]) -> bool {
+        self.group_selection(sketches).is_some()
     }
 
     fn validate_move_node(
@@ -282,8 +283,8 @@ impl Page {
             None => self.layers.len(),
             Some(pid) => match find_node_location(&self.layers, None, pid) {
                 Some((_, _, NodeMatch::Group(group))) => group.children.len(),
-                Some((_, _, NodeMatch::Layer)) => {
-                    return Err(SketchError::BadValue("A layer cannot hold child nodes."));
+                Some((_, _, NodeMatch::Sketch)) => {
+                    return Err(SketchError::BadValue("A sketch cannot hold child nodes."));
                 }
                 None => return Err(SketchError::NotFound(pid)),
             },
@@ -311,7 +312,7 @@ impl Page {
         self.validate_move_node(id, parent, index).is_ok()
     }
 
-    /// Moves a layer or group node to `parent` at pre-removal gap `index`.
+    /// Moves a sketch or group node to `parent` at pre-removal gap `index`.
     /// Consumes zero IDs and returns `Ok(false)` when the position does not change.
     pub fn move_node(
         &mut self,
@@ -350,14 +351,14 @@ impl Page {
         Ok(true)
     }
 
-    /// Move sibling layers into a new group at the topmost selected position.
-    pub fn group_layers(&mut self, layers: &[Id], ids: &mut Ids) -> Result<Id, SketchError> {
-        let invalid = SketchError::BadValue("Select two or more layers with the same parent.");
-        let (path, indices) = self.group_selection(layers).ok_or(invalid.clone())?;
+    /// Move sibling sketches into a new group at the topmost selected position.
+    pub fn group_sketches(&mut self, sketches: &[Id], ids: &mut Ids) -> Result<Id, SketchError> {
+        let invalid = SketchError::BadValue("Select two or more sketches with the same parent.");
+        let (path, indices) = self.group_selection(sketches).ok_or(invalid.clone())?;
         let top = *indices.last().ok_or(invalid.clone())?;
         let mut siblings = &mut self.layers;
         for index in path {
-            let Some(LayerNode::Group(group)) = siblings.get_mut(index) else {
+            let Some(TreeNode::Group(group)) = siblings.get_mut(index) else {
                 return Err(invalid);
             };
             siblings = &mut group.children;
@@ -365,8 +366,8 @@ impl Page {
         let names: BTreeSet<_> = siblings
             .iter()
             .map(|node| match node {
-                LayerNode::Layer(layer) => layer.name.as_str(),
-                LayerNode::Group(group) => group.name.as_str(),
+                TreeNode::Sketch(sketch) => sketch.name.as_str(),
+                TreeNode::Group(group) => group.name.as_str(),
             })
             .collect();
         let name = (1..=siblings.len() + 1)
@@ -391,7 +392,7 @@ impl Page {
         }
         remaining.insert(
             position,
-            LayerNode::Group(Group {
+            TreeNode::Group(Group {
                 id,
                 name,
                 visible: true,
@@ -404,8 +405,8 @@ impl Page {
         Ok(id)
     }
 
-    /// Shows the layer and its parent groups if the full path permits edits.
-    pub fn reveal_layer(&mut self, id: Id) -> Result<(), SketchError> {
+    /// Shows the sketch and its parent groups if the full path permits edits.
+    pub fn reveal_sketch(&mut self, id: Id) -> Result<(), SketchError> {
         if reveal(&mut self.layers, id, false)? {
             Ok(())
         } else {
@@ -413,33 +414,33 @@ impl Page {
         }
     }
 
-    /// Deletes a layer and its sketch. Projections from it in other layers become lost.
-    /// The last layer of a page cannot be deleted.
-    pub fn delete_layer(&mut self, id: Id) -> Result<(), SketchError> {
-        if self.layer(id).is_none() {
+    /// Deletes a sketch with its geometry. Projections from it in other sketches become lost.
+    /// The last sketch of a page cannot be deleted.
+    pub fn delete_sketch(&mut self, id: Id) -> Result<(), SketchError> {
+        if self.sketch(id).is_none() {
             return Err(SketchError::NotFound(id));
         }
-        if self.layers().len() == 1 {
+        if self.sketches().len() == 1 {
             return Err(SketchError::BadValue(
-                "A page must have one or more layers.",
+                "A page must have one or more sketches.",
             ));
         }
-        remove_layer(&mut self.layers, id);
+        remove_sketch(&mut self.layers, id);
         self.refresh_projections();
         Ok(())
     }
 
-    /// True if the user can drag the control point `key` of `r`: the layer is visible and not
-    /// locked, and the sketch accepts the drag (`Sketch::can_drag`).
+    /// True if the user can drag the control point `key` of `r`: the sketch is visible and not
+    /// locked, and the sketch accepts the drag (`Geometry::can_drag`).
     pub fn control_editable(&self, r: ElementRef, key: ControlKey) -> bool {
-        self.layers()
+        self.sketches()
             .iter()
-            .find(|v| v.layer.id == r.layer)
-            .is_some_and(|v| v.visible && !v.locked && v.layer.sketch.can_drag(r.element, key))
+            .find(|v| v.sketch.id == r.sketch)
+            .is_some_and(|v| v.visible && !v.locked && v.sketch.geometry.can_drag(r.element, key))
     }
 
-    /// Drags the control point `key` of `r` to `to`. A locked layer or group refuses it. On an
-    /// error the page stays unchanged. Projections in other layers follow at once (FR-017).
+    /// Drags the control point `key` of `r` to `to`. A locked sketch or group refuses it. On an
+    /// error the page stays unchanged. Projections in other sketches follow at once (FR-017).
     pub fn drag_control(
         &mut self,
         r: ElementRef,
@@ -447,144 +448,148 @@ impl Page {
         to: Point,
     ) -> Result<(), SketchError> {
         let view = self
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|v| v.layer.id == r.layer)
-            .ok_or(SketchError::NotFound(r.layer))?;
+            .find(|v| v.sketch.id == r.sketch)
+            .ok_or(SketchError::NotFound(r.sketch))?;
         if view.locked {
-            return Err(SketchError::LockedLayer);
+            return Err(SketchError::LockedSketch);
         }
-        let layer = self
-            .layer_mut(r.layer)
-            .ok_or(SketchError::NotFound(r.layer))?;
-        layer.sketch.drag_control(r.element, key, to)?;
+        let sketch = self
+            .sketch_mut(r.sketch)
+            .ok_or(SketchError::NotFound(r.sketch))?;
+        sketch.geometry.drag_control(r.element, key, to)?;
         self.refresh_projections();
         Ok(())
     }
 
-    /// The sketch of the layer `id`, if the layer and its groups are not locked.
-    fn open_sketch(&mut self, id: Id) -> Result<&mut Sketch, SketchError> {
-        if self.layers().iter().any(|v| v.layer.id == id && v.locked) {
-            return Err(SketchError::LockedLayer);
+    /// The geometry of the sketch `id`, if the sketch and its groups are not locked.
+    fn open_sketch(&mut self, id: Id) -> Result<&mut Geometry, SketchError> {
+        if self
+            .sketches()
+            .iter()
+            .any(|v| v.sketch.id == id && v.locked)
+        {
+            return Err(SketchError::LockedSketch);
         }
-        self.layer_mut(id)
-            .map(|l| &mut l.sketch)
+        self.sketch_mut(id)
+            .map(|l| &mut l.geometry)
             .ok_or(SketchError::NotFound(id))
     }
 
-    /// Connects the ends of `elements` ([`Sketch::join`]). A projection of a removed point
+    /// Connects the ends of `elements` ([`Geometry::join`]). A projection of a removed point
     /// continues with the point that replaces it.
-    pub fn join(&mut self, layer: Id, elements: &[Id]) -> Result<(), SketchError> {
-        let merged = self.open_sketch(layer)?.join(elements)?;
-        projection::retarget(&mut self.layers, layer, &merged);
+    pub fn join(&mut self, sketch: Id, elements: &[Id]) -> Result<(), SketchError> {
+        let merged = self.open_sketch(sketch)?.join(elements)?;
+        projection::retarget(&mut self.layers, sketch, &merged);
         self.refresh_projections();
         Ok(())
     }
 
-    /// Makes a profile from `elements` ([`Sketch::create_profile`]).
+    /// Makes a profile from `elements` ([`Geometry::create_profile`]).
     pub fn create_profile(
         &mut self,
         ids: &mut Ids,
-        layer: Id,
+        sketch: Id,
         elements: &[Id],
     ) -> Result<Id, SketchError> {
-        let (id, merged) = self.open_sketch(layer)?.create_profile(ids, elements)?;
-        projection::retarget(&mut self.layers, layer, &merged);
+        let (id, merged) = self.open_sketch(sketch)?.create_profile(ids, elements)?;
+        projection::retarget(&mut self.layers, sketch, &merged);
         self.refresh_projections();
         Ok(id)
     }
 
     /// Makes a profile for each outline that an edit of `changed` closed
-    /// ([`Sketch::auto_profiles`]). `before` is the sketch before the edit.
-    pub fn auto_profiles(&mut self, ids: &mut Ids, layer: Id, before: &Sketch, changed: &[Id]) {
-        if let Ok(sketch) = self.open_sketch(layer) {
-            sketch.auto_profiles(ids, before, changed);
+    /// ([`Geometry::auto_profiles`]). `before` is the sketch before the edit.
+    pub fn auto_profiles(&mut self, ids: &mut Ids, sketch: Id, before: &Geometry, changed: &[Id]) {
+        if let Ok(geometry) = self.open_sketch(sketch) {
+            geometry.auto_profiles(ids, before, changed);
         }
     }
 
-    /// Adds `elements` to a profile ([`Sketch::add_to_profile`]).
+    /// Adds `elements` to a profile ([`Geometry::add_to_profile`]).
     pub fn add_to_profile(
         &mut self,
-        layer: Id,
+        sketch: Id,
         profile: Id,
         elements: &[Id],
     ) -> Result<(), SketchError> {
-        let sketch = self.open_sketch(layer)?;
-        let merged = sketch.add_to_profile(profile, elements)?;
-        projection::retarget(&mut self.layers, layer, &merged);
+        let geometry = self.open_sketch(sketch)?;
+        let merged = geometry.add_to_profile(profile, elements)?;
+        projection::retarget(&mut self.layers, sketch, &merged);
         self.refresh_projections();
         Ok(())
     }
 
-    /// Removes `elements` from a profile ([`Sketch::remove_from_profile`]).
+    /// Removes `elements` from a profile ([`Geometry::remove_from_profile`]).
     pub fn remove_from_profile(
         &mut self,
-        layer: Id,
+        sketch: Id,
         profile: Id,
         elements: &[Id],
     ) -> Result<(), SketchError> {
-        self.open_sketch(layer)?
+        self.open_sketch(sketch)?
             .remove_from_profile(profile, elements)
     }
 
     /// Removes a profile and keeps its elements (FR-023).
-    pub fn dissolve_profile(&mut self, layer: Id, profile: Id) -> Result<(), SketchError> {
-        let sketch = self.open_sketch(layer)?;
-        let e = sketch.element(profile).filter(|e| e.is_profile());
+    pub fn dissolve_profile(&mut self, sketch: Id, profile: Id) -> Result<(), SketchError> {
+        let geometry = self.open_sketch(sketch)?;
+        let e = geometry.element(profile).filter(|e| e.is_profile());
         match e {
-            Some(_) => sketch.delete_element(profile),
+            Some(_) => geometry.delete_element(profile),
             None => Err(SketchError::NotFound(profile)),
         }
     }
 
-    /// The front profile of the layer `active` with a visible fill at `p` (FR-042).
+    /// The front profile of the sketch `active` with a visible fill at `p` (FR-042).
     pub fn pick_fill(&self, p: Point, active: Id) -> Option<ElementRef> {
         let view = self
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|v| v.layer.id == active && v.visible && !v.locked)?;
-        let sketch = &view.layer.sketch;
-        let hit = sketch.drawing().into_iter().rev().find(|item| {
+            .find(|v| v.sketch.id == active && v.visible && !v.locked)?;
+        let geometry = &view.sketch.geometry;
+        let hit = geometry.drawing().into_iter().rev().find(|item| {
             let fill = matches!(item.element.shape, Shape::Profile { fill: Some(_), .. });
             fill && item.visible
                 && !item.locked
-                && sketch
+                && geometry
                     .rings(item.element, 96)
                     .is_some_and(|rings| sketchanova_sketch::contains(&rings, p))
         })?;
         Some(ElementRef {
-            layer: active,
+            sketch: active,
             element: hit.element.id,
         })
     }
 
-    /// Gives `elements` their own end points ([`Sketch::separate`]).
+    /// Gives `elements` their own end points ([`Geometry::separate`]).
     pub fn separate(
         &mut self,
         ids: &mut Ids,
-        layer: Id,
+        sketch: Id,
         elements: &[Id],
     ) -> Result<(), SketchError> {
-        self.open_sketch(layer)?.separate(ids, elements)
+        self.open_sketch(sketch)?.separate(ids, elements)
     }
 
-    /// The end of a visible line or arc of the layer `active` nearest to `p` (spec 019, FR-002).
+    /// The end of a visible line or arc of the sketch `active` nearest to `p` (spec 019, FR-002).
     /// An end of projected geometry gives only its position. At an equal distance, an end that
     /// the sketch owns wins.
     pub fn snap_end(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<(Point, Option<Id>)> {
         let view = self
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|v| v.layer.id == active && v.visible)?;
-        let sketch = &view.layer.sketch;
-        sketch
+            .find(|v| v.sketch.id == active && v.visible)?;
+        let geometry = &view.sketch.geometry;
+        geometry
             .drawing()
             .into_iter()
             .filter(|item| item.visible)
             .filter_map(|item| Some((item.element, item.element.shape.ends()?)))
             .flat_map(|(e, ends)| {
                 // The control points are the visible ends.
-                let shown = sketch.control_points(e.id).into_iter();
+                let shown = geometry.control_points(e.id).into_iter();
                 shown.filter_map(move |c| match c.key {
                     ControlKey::Point(id) if ends.contains(&id) => {
                         Some((c.pos, id, e.link.is_none()))
@@ -593,7 +598,7 @@ impl Page {
                 })
             })
             .map(|(at, id, own)| {
-                let stored = sketch
+                let stored = geometry
                     .point(id)
                     .is_some_and(|p| p.pos.distance(at) <= SAME_MM);
                 (at, (own && stored).then_some(id))
@@ -604,62 +609,62 @@ impl Page {
             .map(|(.., at, id)| (at, id))
     }
 
-    pub fn element(&self, r: ElementRef) -> Option<(&Layer, &Element)> {
-        let layer = self.layer(r.layer)?;
-        Some((layer, layer.sketch.element(r.element)?))
+    pub fn element(&self, r: ElementRef) -> Option<(&Sketch, &Element)> {
+        let sketch = self.sketch(r.sketch)?;
+        Some((sketch, sketch.geometry.element(r.element)?))
     }
 
-    /// The nearest element within `tolerance_mm` and the layer that holds it. Only visible
-    /// layers and elements count; later (top) elements win ties.
+    /// The nearest element within `tolerance_mm` and the sketch that holds it. Only visible
+    /// sketches and elements count; later (top) elements win ties.
     fn nearest<'a>(
         &'a self,
         p: Point,
         tolerance_mm: f64,
-        layer_ok: impl Fn(&LayerView<'a>) -> bool,
+        sketch_ok: impl Fn(&SketchView<'a>) -> bool,
         element_ok: impl Fn(&Drawn) -> bool,
-    ) -> Option<(&'a Layer, Id)> {
-        let mut best: Option<(f64, &Layer, Id)> = None;
+    ) -> Option<(&'a Sketch, Id)> {
+        let mut best: Option<(f64, &Sketch, Id)> = None;
         for v in self
-            .layers()
+            .sketches()
             .into_iter()
-            .filter(|v| v.visible && layer_ok(v))
+            .filter(|v| v.visible && sketch_ok(v))
         {
-            let sketch = &v.layer.sketch;
-            for item in sketch.drawing() {
+            let geometry = &v.sketch.geometry;
+            for item in geometry.drawing() {
                 let e = item.element;
                 if !item.visible || !element_ok(&item) {
                     continue;
                 }
-                let Some(d) = sketch.resolve(e).map(|g| g.distance(p)) else {
+                let Some(d) = geometry.resolve(e).map(|g| g.distance(p)) else {
                     continue;
                 };
                 if d <= tolerance_mm && best.is_none_or(|(bd, ..)| d <= bd) {
-                    best = Some((d, v.layer, e.id));
+                    best = Some((d, v.sketch, e.id));
                 }
             }
         }
         best.map(|(_, l, e)| (l, e))
     }
 
-    /// The unlocked element of the active layer nearest to `p`, projected elements included.
-    /// Other layers are visual reference only (FR-064, FR-067).
+    /// The unlocked element of the active sketch nearest to `p`, projected elements included.
+    /// Other sketches are visual reference only (FR-064, FR-067).
     pub fn pick(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<ElementRef> {
         self.nearest(
             p,
             tolerance_mm,
-            |v| v.layer.id == active && !v.locked,
+            |v| v.sketch.id == active && !v.locked,
             |item| !item.locked,
         )
         .map(|(l, element)| ElementRef {
-            layer: l.id,
+            sketch: l.id,
             element,
         })
     }
 
-    /// The id and the name of a different layer with geometry near `p`, for the tooltip of a
-    /// reference layer (FR-065).
+    /// The id and the name of a different sketch with geometry near `p`, for the tooltip of a
+    /// reference sketch (FR-065).
     pub fn hit(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<(Id, String)> {
-        self.nearest(p, tolerance_mm, |v| v.layer.id != active, |_| true)
+        self.nearest(p, tolerance_mm, |v| v.sketch.id != active, |_| true)
             .map(|(l, _)| (l.id, l.name.clone()))
     }
 
@@ -669,11 +674,11 @@ impl Page {
             min: Point::new(0.0, 0.0),
             max: Point::new(self.width_mm, self.height_mm),
         };
-        self.layers()
+        self.sketches()
             .into_iter()
             .filter(|v| v.visible)
             .flat_map(|v| {
-                let s = &v.layer.sketch;
+                let s = &v.sketch.geometry;
                 // A fill shows also if the lines of its elements are hidden.
                 let filled = |e: &Element| {
                     let fill = matches!(e.shape, Shape::Profile { fill: Some(_), .. });
@@ -723,7 +728,7 @@ impl Project {
         self.pages.len() - 1
     }
 
-    /// Deletes the page at `index` with its layers and sketches. Refuses the last page (FR-041).
+    /// Deletes the page at `index` with its sketches. Refuses the last page (FR-041).
     pub fn delete_page(&mut self, index: usize) -> Result<(), SketchError> {
         if self.pages.len() < 2 {
             return Err(SketchError::BadValue(
@@ -742,25 +747,25 @@ impl Project {
 mod tests {
 
     #[test]
-    fn only_direct_sibling_layers_are_eligible() {
+    fn only_direct_sibling_sketches_are_eligible() {
         let mut project = Project::new("Test");
         let foreign = project.add_page();
-        let other_page = project.pages[foreign].layers()[0].layer.id;
+        let other_page = project.pages[foreign].sketches()[0].sketch.id;
         let page = &mut project.pages[0];
-        let root = page.layers()[0].layer.id;
-        let second = Layer::new(&mut project.ids, "Root 2");
+        let root = page.sketches()[0].sketch.id;
+        let second = Sketch::new(&mut project.ids, "Root 2");
         let second_id = second.id;
-        page.layers.push(LayerNode::Layer(second));
-        let a = Layer::new(&mut project.ids, "A");
-        let b = Layer::new(&mut project.ids, "B");
-        let c = Layer::new(&mut project.ids, "C");
+        page.layers.push(TreeNode::Sketch(second));
+        let a = Sketch::new(&mut project.ids, "A");
+        let b = Sketch::new(&mut project.ids, "B");
+        let c = Sketch::new(&mut project.ids, "C");
         let (a_id, b_id, c_id) = (a.id, b.id, c.id);
         let first_group = project.ids.fresh();
         for (id, children) in [
-            (first_group, vec![LayerNode::Layer(a), LayerNode::Layer(b)]),
-            (project.ids.fresh(), vec![LayerNode::Layer(c)]),
+            (first_group, vec![TreeNode::Sketch(a), TreeNode::Sketch(b)]),
+            (project.ids.fresh(), vec![TreeNode::Sketch(c)]),
         ] {
-            page.layers.push(LayerNode::Group(Group {
+            page.layers.push(TreeNode::Group(Group {
                 id,
                 name: "Branch".into(),
                 visible: true,
@@ -768,8 +773,8 @@ mod tests {
                 children,
             }));
         }
-        assert!(page.can_group_layers(&[second_id, root]));
-        assert!(page.can_group_layers(&[a_id, b_id]));
+        assert!(page.can_group_sketches(&[second_id, root]));
+        assert!(page.can_group_sketches(&[a_id, b_id]));
         for invalid in [
             vec![],
             vec![root],
@@ -780,19 +785,19 @@ mod tests {
             vec![a_id, c_id],
             vec![root, a_id],
         ] {
-            assert!(!page.can_group_layers(&invalid), "{invalid:?}");
+            assert!(!page.can_group_sketches(&invalid), "{invalid:?}");
         }
     }
 
     #[test]
-    fn group_layers_uses_sibling_order_and_first_free_name() {
+    fn group_sketches_uses_sibling_order_and_first_free_name() {
         for adjacent in [false, true] {
             let mut project = Project::new("Test");
             let page = &mut project.pages[0];
-            let layers: Vec<_> = ["D", "C", "B", "Group 1"]
-                .map(|name| Layer::new(&mut project.ids, name))
+            let sketches: Vec<_> = ["D", "C", "B", "Group 1"]
+                .map(|name| Sketch::new(&mut project.ids, name))
                 .into();
-            let occupied = LayerNode::Group(Group {
+            let occupied = TreeNode::Group(Group {
                 id: project.ids.fresh(),
                 name: "Group 3".into(),
                 visible: true,
@@ -800,35 +805,35 @@ mod tests {
                 children: vec![page.layers.remove(0)],
             });
             page.layers = std::iter::once(occupied.clone())
-                .chain(layers.iter().cloned().map(LayerNode::Layer))
+                .chain(sketches.iter().cloned().map(TreeNode::Sketch))
                 .collect();
             let lower = if adjacent { 2 } else { 1 };
             let next = project.ids.next;
             let group_id = page
-                .group_layers(&[layers[3].id, layers[lower].id], &mut project.ids)
+                .group_sketches(&[sketches[3].id, sketches[lower].id], &mut project.ids)
                 .unwrap();
             assert_eq!(group_id, Id(next));
             assert_eq!(project.ids.next, next + 1);
             let mut expected = vec![occupied];
             expected.extend(
-                layers[..3]
+                sketches[..3]
                     .iter()
                     .enumerate()
                     .filter(|(index, _)| *index != lower)
-                    .map(|(_, layer)| LayerNode::Layer(layer.clone())),
+                    .map(|(_, sketch)| TreeNode::Sketch(sketch.clone())),
             );
-            expected.push(LayerNode::Group(Group {
+            expected.push(TreeNode::Group(Group {
                 id: group_id,
                 name: "Group 2".into(),
                 visible: true,
                 locked: false,
                 children: vec![
-                    LayerNode::Layer(layers[lower].clone()),
-                    LayerNode::Layer(layers[3].clone()),
+                    TreeNode::Sketch(sketches[lower].clone()),
+                    TreeNode::Sketch(sketches[3].clone()),
                 ],
             }));
             assert_eq!(page.layers, expected);
-            assert_eq!(page.layers().len(), 5);
+            assert_eq!(page.sketches().len(), 5);
             project.validate().unwrap();
         }
     }
@@ -837,19 +842,23 @@ mod tests {
     fn invalid_group_commands_preserve_the_project() {
         let mut project = Project::sample("Test");
         let other_page = project.add_page();
-        let other = project.pages[other_page].layers()[0].layer.id;
+        let other = project.pages[other_page].sketches()[0].sketch.id;
         let ids: Vec<_> = project.pages[0]
-            .layers()
+            .sketches()
             .iter()
-            .map(|v| v.layer.id)
+            .map(|v| v.sketch.id)
             .collect();
-        let refuse = |layers: &[Id], exhausted| {
+        let refuse = |sketches: &[Id], exhausted| {
             let mut trial = project.clone();
             if exhausted {
                 trial.ids.next = u64::MAX;
             }
             let before = trial.clone();
-            assert!(trial.pages[0].group_layers(layers, &mut trial.ids).is_err());
+            assert!(
+                trial.pages[0]
+                    .group_sketches(sketches, &mut trial.ids)
+                    .is_err()
+            );
             assert_eq!(trial, before);
         };
         refuse(&[ids[0]], false);
@@ -858,28 +867,28 @@ mod tests {
         refuse(&[ids[0], Id(u64::MAX)], false);
         refuse(&ids[..2], true);
         let group = project.pages[0]
-            .group_layers(&ids[..2], &mut project.ids)
+            .group_sketches(&ids[..2], &mut project.ids)
             .unwrap();
         let before = project.clone();
         assert!(
             project.pages[0]
-                .group_layers(&[group, ids[2]], &mut project.ids)
+                .group_sketches(&[group, ids[2]], &mut project.ids)
                 .is_err()
         );
         assert_eq!(project, before);
     }
 
     #[test]
-    fn nested_group_retains_complete_layers_and_inherited_states() {
+    fn nested_group_retains_complete_sketches_and_inherited_states() {
         use sketchanova_sketch::{ConstraintKind, Ref};
 
         let mut project = Project::new("Test");
         let page = &mut project.pages[0];
-        let outside = page.layers()[0].layer.id;
-        let mut source = Layer::new(&mut project.ids, "Source");
-        let target = Layer::new(&mut project.ids, "Target");
+        let outside = page.sketches()[0].sketch.id;
+        let mut source = Sketch::new(&mut project.ids, "Source");
+        let target = Sketch::new(&mut project.ids, "Target");
         let line = source
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 0.0),
@@ -887,7 +896,7 @@ mod tests {
             )
             .unwrap();
         source
-            .sketch
+            .geometry
             .add_constraint(
                 &mut project.ids,
                 ConstraintKind::Horizontal,
@@ -897,40 +906,47 @@ mod tests {
         source.visible = false;
         let (a, b) = (source.id, target.id);
         page.layers
-            .extend([LayerNode::Layer(source), LayerNode::Layer(target)]);
+            .extend([TreeNode::Sketch(source), TreeNode::Sketch(target)]);
         page.project(&mut project.ids, b, a, Ref::Element(line))
             .unwrap();
-        page.layer_mut(b).unwrap().locked = true;
-        let target = page.layer(b).unwrap().clone();
-        let source = page.layer(a).unwrap().clone();
-        let outer = page.group_layers(&[a, b], &mut project.ids).unwrap();
-        let LayerNode::Group(parent) = &mut page.layers[1] else {
+        page.sketch_mut(b).unwrap().locked = true;
+        let target = page.sketch(b).unwrap().clone();
+        let source = page.sketch(a).unwrap().clone();
+        let outer = page.group_sketches(&[a, b], &mut project.ids).unwrap();
+        let TreeNode::Group(parent) = &mut page.layers[1] else {
             panic!("Missing parent")
         };
         parent.visible = false;
         parent.locked = true;
         let before = project.clone();
         let page = &mut project.pages[0];
-        assert!(page.group_layers(&[a, outside], &mut project.ids).is_err());
+        assert!(
+            page.group_sketches(&[a, outside], &mut project.ids)
+                .is_err()
+        );
         assert_eq!(project, before);
 
         let page = &mut project.pages[0];
-        let inner = page.group_layers(&[b, a], &mut project.ids).unwrap();
-        let LayerNode::Group(parent) = &page.layers[1] else {
+        let inner = page.group_sketches(&[b, a], &mut project.ids).unwrap();
+        let TreeNode::Group(parent) = &page.layers[1] else {
             panic!("Missing parent")
         };
         assert_eq!(parent.id, outer);
         assert_eq!(
             parent.children,
-            vec![LayerNode::Group(Group {
+            vec![TreeNode::Group(Group {
                 id: inner,
                 name: "Group 1".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Layer(source), LayerNode::Layer(target)],
+                children: vec![TreeNode::Sketch(source), TreeNode::Sketch(target)],
             })]
         );
-        for view in page.layers().into_iter().filter(|v| v.layer.id != outside) {
+        for view in page
+            .sketches()
+            .into_iter()
+            .filter(|v| v.sketch.id != outside)
+        {
             assert!(!view.visible && view.locked);
         }
         project.validate().unwrap();
@@ -940,41 +956,41 @@ mod tests {
     fn reveal_changes_only_the_unlocked_target_path() {
         let mut ids = Ids::default();
         let mut page = Page::new(&mut ids, "Test");
-        let mut layer = Layer::new(&mut ids, "Target");
-        layer.visible = false;
-        let target = layer.id;
-        let mut sibling = Layer::new(&mut ids, "Sibling");
+        let mut sketch = Sketch::new(&mut ids, "Target");
+        sketch.visible = false;
+        let target = sketch.id;
+        let mut sibling = Sketch::new(&mut ids, "Sibling");
         sibling.visible = false;
-        page.layers.push(LayerNode::Group(Group {
+        page.layers.push(TreeNode::Group(Group {
             id: ids.fresh(),
             name: "Outer".into(),
             visible: false,
             locked: true,
-            children: vec![LayerNode::Group(Group {
+            children: vec![TreeNode::Group(Group {
                 id: ids.fresh(),
                 name: "Inner".into(),
                 visible: false,
                 locked: false,
-                children: vec![LayerNode::Layer(layer), LayerNode::Layer(sibling.clone())],
+                children: vec![TreeNode::Sketch(sketch), TreeNode::Sketch(sibling.clone())],
             })],
         }));
         let before = page.clone();
-        assert_eq!(page.reveal_layer(target), Err(SketchError::LockedLayer));
-        assert_eq!(page.reveal_layer(Id(0)), Err(SketchError::NotFound(Id(0))));
+        assert_eq!(page.reveal_sketch(target), Err(SketchError::LockedSketch));
+        assert_eq!(page.reveal_sketch(Id(0)), Err(SketchError::NotFound(Id(0))));
         assert_eq!(page, before);
-        let LayerNode::Group(outer) = &mut page.layers[1] else {
+        let TreeNode::Group(outer) = &mut page.layers[1] else {
             panic!()
         };
         outer.locked = false;
-        page.reveal_layer(target).unwrap();
+        page.reveal_sketch(target).unwrap();
         assert!(
-            page.layers()
+            page.sketches()
                 .into_iter()
-                .find(|v| v.layer.id == target)
+                .find(|v| v.sketch.id == target)
                 .unwrap()
                 .visible
         );
-        assert_eq!(page.layer(sibling.id), Some(&sibling));
+        assert_eq!(page.sketch(sibling.id), Some(&sibling));
         assert_eq!(page.layers[0], before.layers[0]);
     }
 
@@ -982,11 +998,11 @@ mod tests {
     fn new_line_changes_only_the_target_sketch() {
         let mut project = Project::sample("Test");
         let before = project.clone();
-        let target = project.pages[0].layers()[1].layer.id;
+        let target = project.pages[0].sketches()[1].sketch.id;
         let id = project.pages[0]
-            .layer_mut(target)
+            .sketch_mut(target)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(&mut project.ids, Point::default(), Point::new(10.0, 5.0))
             .unwrap();
         project.validate().unwrap();
@@ -994,16 +1010,16 @@ mod tests {
         assert_eq!(
             project.pages[0].pick(Point::new(5.0, 2.5), 0.01, target),
             Some(ElementRef {
-                layer: target,
+                sketch: target,
                 element: id
             })
         );
         assert_eq!(project.pages[1..], before.pages[1..]);
-        let original = before.pages[0].layers();
-        let updated = project.pages[0].layers();
+        let original = before.pages[0].sketches();
+        let updated = project.pages[0].sketches();
         for (old, new) in original.into_iter().zip(updated) {
-            if old.layer.id != target {
-                assert_eq!(old.layer, new.layer);
+            if old.sketch.id != target {
+                assert_eq!(old.sketch, new.sketch);
             }
         }
     }
@@ -1036,20 +1052,20 @@ mod tests {
     #[test]
     fn group_states_reach_children() {
         let mut ids = Ids::default();
-        let inner = Layer::new(&mut ids, "inner");
+        let inner = Sketch::new(&mut ids, "inner");
         let mut page = Page::new(&mut ids, "p");
-        page.layers.push(LayerNode::Group(Group {
+        page.layers.push(TreeNode::Group(Group {
             id: ids.fresh(),
             name: "g".into(),
             visible: false,
             locked: true,
-            children: vec![LayerNode::Layer(inner.clone())],
+            children: vec![TreeNode::Sketch(inner.clone())],
         }));
-        let views = page.layers();
+        let views = page.sketches();
         assert_eq!(views.len(), 2);
         assert!(views[0].visible && !views[0].locked);
         assert!(!views[1].visible && views[1].locked);
-        assert!(page.layer_mut(inner.id).is_some());
+        assert!(page.sketch_mut(inner.id).is_some());
     }
 
     /// All constraint refs and all element points exist in their sketch. Each projection has
@@ -1057,12 +1073,12 @@ mod tests {
     fn refs_are_valid(p: &Project) -> bool {
         use sketchanova_sketch::Ref;
         p.pages.iter().all(|page| {
-            page.layers().iter().all(|v| {
-                let s = &v.layer.sketch;
+            page.sketches().iter().all(|v| {
+                let s = &v.sketch.geometry;
                 let source_exists = |l: Id, r: Ref| {
-                    page.layer(l).is_some_and(|l| match r {
-                        Ref::Point(id) => l.sketch.point(id).is_some(),
-                        Ref::Element(id) => l.sketch.element(id).is_some(),
+                    page.sketch(l).is_some_and(|l| match r {
+                        Ref::Point(id) => l.geometry.point(id).is_some(),
+                        Ref::Element(id) => l.geometry.element(id).is_some(),
                     })
                 };
                 let has_projection = |link: Option<Id>| {
@@ -1077,15 +1093,15 @@ mod tests {
                     && s.projections.iter().all(|pr| {
                         let copy = s.elements.iter().find(|e| e.link == Some(pr.id));
                         let source_kind =
-                            page.layer(pr.source_layer).and_then(|l| match pr.source {
+                            page.sketch(pr.source_sketch).and_then(|l| match pr.source {
                                 Ref::Element(id) => {
-                                    l.sketch.element(id).map(|e| Some(e.shape.kind()))
+                                    l.geometry.element(id).map(|e| Some(e.shape.kind()))
                                 }
-                                Ref::Point(id) => l.sketch.point(id).map(|_| None),
+                                Ref::Point(id) => l.geometry.point(id).map(|_| None),
                             });
                         !s.projection_points(pr.id).is_empty()
                             && (pr.lost
-                                || (source_exists(pr.source_layer, pr.source)
+                                || (source_exists(pr.source_sketch, pr.source)
                                     && source_kind == Some(copy.map(|e| e.shape.kind()))))
                     })
                     && s.points.iter().all(|q| has_projection(q.link))
@@ -1095,29 +1111,29 @@ mod tests {
     }
 
     #[test]
-    fn delete_layer_marks_projections_from_it_lost() {
+    fn delete_sketch_marks_projections_from_it_lost() {
         let mut p = Project::sample("t");
         let page = &mut p.pages[0];
-        let outline = page.layers()[0].layer.id;
-        page.delete_layer(outline).unwrap();
-        let views = page.layers();
+        let outline = page.sketches()[0].sketch.id;
+        page.delete_sketch(outline).unwrap();
+        let views = page.sketches();
         let holes = &views
             .iter()
-            .find(|v| v.layer.name == "Holes")
+            .find(|v| v.sketch.name == "Holes")
             .unwrap()
-            .layer;
-        assert!(holes.sketch.projections.iter().all(|pr| pr.lost));
-        assert!(!holes.sketch.projections.is_empty());
+            .sketch;
+        assert!(holes.geometry.projections.iter().all(|pr| pr.lost));
+        assert!(!holes.geometry.projections.is_empty());
         let mut one = Page::new(&mut p.ids, "one");
-        let only = one.layers()[0].layer.id;
-        assert!(one.delete_layer(only).is_err());
+        let only = one.sketches()[0].sketch.id;
+        assert!(one.delete_sketch(only).is_err());
         assert_eq!(
-            one.delete_layer(Id(u64::MAX)),
+            one.delete_sketch(Id(u64::MAX)),
             Err(SketchError::NotFound(Id(u64::MAX)))
         );
     }
 
-    /// SC-002 and SC-003: 1 000 random operations on the layers of the plate page.
+    /// SC-002 and SC-003: 1 000 random operations on the sketches of the plate page.
     #[test]
     fn random_operations_keep_refs_valid_and_refusals_change_nothing() {
         use sketchanova_sketch::{ConstraintKind as K, Ref, Shape};
@@ -1135,17 +1151,17 @@ mod tests {
             let before = p.clone();
             let Project { ids, pages, .. } = &mut p;
             let page = &mut pages[0];
-            let lids: Vec<Id> = page.layers().iter().map(|v| v.layer.id).collect();
+            let lids: Vec<Id> = page.sketches().iter().map(|v| v.sketch.id).collect();
             let (lid, other) = (lids[rnd(lids.len())], lids[rnd(lids.len())]);
             // One id in ten is a ghost, so that some operations are refused.
-            let point = |s: &Sketch, r: &mut dyn FnMut(usize) -> usize| {
+            let point = |s: &Geometry, r: &mut dyn FnMut(usize) -> usize| {
                 if s.points.is_empty() || r(10) == 0 {
                     ghost
                 } else {
                     s.points[r(s.points.len())].id
                 }
             };
-            let element = |s: &Sketch, r: &mut dyn FnMut(usize) -> usize| {
+            let element = |s: &Geometry, r: &mut dyn FnMut(usize) -> usize| {
                 if s.elements.is_empty() || r(10) == 0 {
                     ghost
                 } else {
@@ -1161,7 +1177,7 @@ mod tests {
             let ok = if op >= 6 {
                 match op {
                     6 => {
-                        let src = &page.layer(other).unwrap().sketch;
+                        let src = &page.sketch(other).unwrap().geometry;
                         let source = if rnd(2) == 0 {
                             Ref::Point(point(src, &mut rnd))
                         } else {
@@ -1170,7 +1186,7 @@ mod tests {
                         page.project(ids, lid, other, source).is_ok()
                     }
                     7 => {
-                        let s = &page.layer(lid).unwrap().sketch;
+                        let s = &page.sketch(lid).unwrap().geometry;
                         let id = match s.projections.len() {
                             0 => ghost,
                             n => s.projections[rnd(n)].id,
@@ -1179,13 +1195,13 @@ mod tests {
                     }
                     8 => {
                         let n = format!("L{}", ids.next);
-                        page.layers.push(LayerNode::Layer(Layer::new(ids, n)));
+                        page.layers.push(TreeNode::Sketch(Sketch::new(ids, n)));
                         true
                     }
-                    _ => page.delete_layer(lid).is_ok(),
+                    _ => page.delete_sketch(lid).is_ok(),
                 }
             } else {
-                let s = &mut page.layer_mut(lid).unwrap().sketch;
+                let s = &mut page.sketch_mut(lid).unwrap().geometry;
                 match op {
                     0 => s
                         .add_point(ids, Point::new(value(&mut rnd), value(&mut rnd)))
@@ -1238,9 +1254,9 @@ mod tests {
                 accepted += 1;
                 made += usize::from(op == 6);
                 lost += p.pages[0]
-                    .layers()
+                    .sketches()
                     .iter()
-                    .flat_map(|v| &v.layer.sketch.projections)
+                    .flat_map(|v| &v.sketch.geometry.projections)
                     .filter(|pr| pr.lost)
                     .count();
             } else {
@@ -1257,23 +1273,23 @@ mod tests {
     fn move_node_reorders_siblings_at_root_and_inside_groups() {
         let mut project = Project::new("Reorder");
         let page = &mut project.pages[0];
-        let l1 = page.layers()[0].layer.id;
-        let l2 = Layer::new(&mut project.ids, "Layer 2");
-        let l3 = Layer::new(&mut project.ids, "Layer 3");
-        let g1_child_a = Layer::new(&mut project.ids, "Child A");
-        let g1_child_b = Layer::new(&mut project.ids, "Child B");
+        let l1 = page.sketches()[0].sketch.id;
+        let l2 = Sketch::new(&mut project.ids, "Sketch 2");
+        let l3 = Sketch::new(&mut project.ids, "Sketch 3");
+        let g1_child_a = Sketch::new(&mut project.ids, "Child A");
+        let g1_child_b = Sketch::new(&mut project.ids, "Child B");
         let (l2_id, l3_id) = (l2.id, l3.id);
         let (ca_id, cb_id) = (g1_child_a.id, g1_child_b.id);
         let g1_id = project.ids.fresh();
         page.layers.extend([
-            LayerNode::Layer(l2),
-            LayerNode::Layer(l3),
-            LayerNode::Group(Group {
+            TreeNode::Sketch(l2),
+            TreeNode::Sketch(l3),
+            TreeNode::Group(Group {
                 id: g1_id,
                 name: "Group 1".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Layer(g1_child_a), LayerNode::Layer(g1_child_b)],
+                children: vec![TreeNode::Sketch(g1_child_a), TreeNode::Sketch(g1_child_b)],
             }),
         ]);
         let next_before = project.ids.next;
@@ -1285,8 +1301,8 @@ mod tests {
             p.layers
                 .iter()
                 .map(|n| match n {
-                    LayerNode::Layer(l) => l.id,
-                    LayerNode::Group(g) => g.id,
+                    TreeNode::Sketch(l) => l.id,
+                    TreeNode::Group(g) => g.id,
                 })
                 .collect::<Vec<_>>()
         };
@@ -1299,15 +1315,15 @@ mod tests {
         // Reorder siblings inside Group 1.
         assert!(page.can_move_node(cb_id, Some(g1_id), 0));
         assert_eq!(page.move_node(cb_id, Some(g1_id), 0), Ok(true));
-        let LayerNode::Group(g1) = &page.layers[0] else {
+        let TreeNode::Group(g1) = &page.layers[0] else {
             panic!("Missing group")
         };
         let child_ids: Vec<Id> = g1
             .children
             .iter()
             .map(|n| match n {
-                LayerNode::Layer(l) => l.id,
-                LayerNode::Group(g) => g.id,
+                TreeNode::Sketch(l) => l.id,
+                TreeNode::Group(g) => g.id,
             })
             .collect();
         assert_eq!(child_ids, vec![cb_id, ca_id]);
@@ -1319,7 +1335,7 @@ mod tests {
     fn move_node_moves_nested_group_subtree_to_root_and_sibling_group() {
         let mut project = Project::new("Subtree");
         let page = &mut project.pages[0];
-        let leaf = Layer::new(&mut project.ids, "Leaf");
+        let leaf = Sketch::new(&mut project.ids, "Leaf");
         let leaf_id = leaf.id;
         let inner_id = project.ids.fresh();
         let outer_a_id = project.ids.fresh();
@@ -1329,17 +1345,17 @@ mod tests {
             name: "Inner".into(),
             visible: false,
             locked: true,
-            children: vec![LayerNode::Layer(leaf)],
+            children: vec![TreeNode::Sketch(leaf)],
         };
         page.layers.extend([
-            LayerNode::Group(Group {
+            TreeNode::Group(Group {
                 id: outer_a_id,
                 name: "Outer A".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Group(inner.clone())],
+                children: vec![TreeNode::Group(inner.clone())],
             }),
-            LayerNode::Group(Group {
+            TreeNode::Group(Group {
                 id: outer_b_id,
                 name: "Outer B".into(),
                 visible: true,
@@ -1353,8 +1369,8 @@ mod tests {
         assert!(page.can_move_node(inner_id, None, 3));
         assert_eq!(page.move_node(inner_id, None, 3), Ok(true));
         assert_eq!(page.layers.len(), 4);
-        assert_eq!(page.layers[3], LayerNode::Group(inner.clone()));
-        let LayerNode::Group(outer_a) = &page.layers[1] else {
+        assert_eq!(page.layers[3], TreeNode::Group(inner.clone()));
+        let TreeNode::Group(outer_a) = &page.layers[1] else {
             panic!("Missing Outer A")
         };
         assert!(outer_a.children.is_empty());
@@ -1363,48 +1379,48 @@ mod tests {
         assert!(page.can_move_node(inner_id, Some(outer_b_id), 0));
         assert_eq!(page.move_node(inner_id, Some(outer_b_id), 0), Ok(true));
         assert_eq!(page.layers.len(), 3);
-        let LayerNode::Group(outer_b) = &page.layers[2] else {
+        let TreeNode::Group(outer_b) = &page.layers[2] else {
             panic!("Missing Outer B")
         };
-        assert_eq!(outer_b.children, vec![LayerNode::Group(inner)]);
-        assert!(page.layer(leaf_id).is_some());
+        assert_eq!(outer_b.children, vec![TreeNode::Group(inner)]);
+        assert!(page.sketch(leaf_id).is_some());
         assert_eq!(project.ids.next, next_before);
         project.validate().unwrap();
     }
 
     #[test]
-    fn move_node_moves_layer_across_groups_and_preserves_sketch_and_projections() {
+    fn move_node_moves_sketch_across_groups_and_preserves_sketch_and_projections() {
         use sketchanova_sketch::{ConstraintKind, Ref};
 
-        let mut project = Project::new("Layer Move");
+        let mut project = Project::new("Sketch Move");
         let page = &mut project.pages[0];
-        let source_id = page.layers()[0].layer.id;
+        let source_id = page.sketches()[0].sketch.id;
         let line_id = page
-            .layer_mut(source_id)
+            .sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 0.0),
                 Point::new(20.0, 0.0),
             )
             .unwrap();
-        page.layer_mut(source_id)
+        page.sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_constraint(
                 &mut project.ids,
                 ConstraintKind::Horizontal,
                 vec![Ref::Element(line_id)],
             )
             .unwrap();
-        let mut target = Layer::new(&mut project.ids, "Target");
+        let mut target = Sketch::new(&mut project.ids, "Target");
         target.visible = false;
         let target_id = target.id;
         let group_id = project.ids.fresh();
         page.layers.extend([
-            LayerNode::Layer(target),
-            LayerNode::Group(Group {
+            TreeNode::Sketch(target),
+            TreeNode::Group(Group {
                 id: group_id,
                 name: "Container".into(),
                 visible: true,
@@ -1419,30 +1435,30 @@ mod tests {
             Ref::Element(line_id),
         )
         .unwrap();
-        page.layer_mut(target_id).unwrap().locked = true;
-        let target_snapshot = page.layer(target_id).unwrap().clone();
+        page.sketch_mut(target_id).unwrap().locked = true;
+        let target_snapshot = page.sketch(target_id).unwrap().clone();
         let next_before = project.ids.next;
 
-        // Move target layer into the group, then back to root index 0.
+        // Move target sketch into the group, then back to root index 0.
         assert_eq!(page.move_node(target_id, Some(group_id), 0), Ok(true));
-        assert_eq!(page.layer(target_id), Some(&target_snapshot));
+        assert_eq!(page.sketch(target_id), Some(&target_snapshot));
         page.refresh_projections();
         assert!(
-            page.layer(target_id)
+            page.sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
         );
 
         assert_eq!(page.move_node(target_id, None, 0), Ok(true));
-        assert_eq!(page.layer(target_id), Some(&target_snapshot));
+        assert_eq!(page.sketch(target_id), Some(&target_snapshot));
         page.refresh_projections();
         assert!(
-            page.layer(target_id)
+            page.sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -1455,22 +1471,22 @@ mod tests {
     fn move_node_rejects_cycles_invalid_parents_and_noops_without_mutation() {
         let mut project = Project::new("Rejects");
         let page = &mut project.pages[0];
-        let root_layer = page.layers()[0].layer.id;
-        let inner_layer = Layer::new(&mut project.ids, "Inner Layer");
-        let inner_layer_id = inner_layer.id;
+        let root_sketch = page.sketches()[0].sketch.id;
+        let inner_sketch = Sketch::new(&mut project.ids, "Inner Sketch");
+        let inner_sketch_id = inner_sketch.id;
         let child_group = project.ids.fresh();
         let parent_group = project.ids.fresh();
-        page.layers.push(LayerNode::Group(Group {
+        page.layers.push(TreeNode::Group(Group {
             id: parent_group,
             name: "Parent".into(),
             visible: true,
             locked: false,
-            children: vec![LayerNode::Group(Group {
+            children: vec![TreeNode::Group(Group {
                 id: child_group,
                 name: "Child".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Layer(inner_layer)],
+                children: vec![TreeNode::Sketch(inner_sketch)],
             })],
         }));
         let before = project.clone();
@@ -1493,15 +1509,15 @@ mod tests {
         );
 
         // Layer cannot act as a parent.
-        assert!(!page.can_move_node(parent_group, Some(root_layer), 0));
+        assert!(!page.can_move_node(parent_group, Some(root_sketch), 0));
         assert_eq!(
-            page.move_node(parent_group, Some(root_layer), 0),
-            Err(SketchError::BadValue("A layer cannot hold child nodes."))
+            page.move_node(parent_group, Some(root_sketch), 0),
+            Err(SketchError::BadValue("A sketch cannot hold child nodes."))
         );
-        assert!(!page.can_move_node(root_layer, Some(inner_layer_id), 0));
+        assert!(!page.can_move_node(root_sketch, Some(inner_sketch_id), 0));
         assert_eq!(
-            page.move_node(root_layer, Some(inner_layer_id), 0),
-            Err(SketchError::BadValue("A layer cannot hold child nodes."))
+            page.move_node(root_sketch, Some(inner_sketch_id), 0),
+            Err(SketchError::BadValue("A sketch cannot hold child nodes."))
         );
 
         // Unknown IDs and out-of-range indices.
@@ -1511,24 +1527,24 @@ mod tests {
             page.move_node(ghost, None, 0),
             Err(SketchError::NotFound(ghost))
         );
-        assert!(!page.can_move_node(root_layer, Some(ghost), 0));
+        assert!(!page.can_move_node(root_sketch, Some(ghost), 0));
         assert_eq!(
-            page.move_node(root_layer, Some(ghost), 0),
+            page.move_node(root_sketch, Some(ghost), 0),
             Err(SketchError::NotFound(ghost))
         );
-        assert!(!page.can_move_node(root_layer, None, 3));
+        assert!(!page.can_move_node(root_sketch, None, 3));
         assert_eq!(
-            page.move_node(root_layer, None, 3),
+            page.move_node(root_sketch, None, 3),
             Err(SketchError::BadValue(
                 "The target tree position is out of range."
             ))
         );
 
         // No-op moves are valid but return Ok(false) with zero mutation.
-        assert!(page.can_move_node(root_layer, None, 0));
-        assert_eq!(page.move_node(root_layer, None, 0), Ok(false));
-        assert!(page.can_move_node(root_layer, None, 1));
-        assert_eq!(page.move_node(root_layer, None, 1), Ok(false));
+        assert!(page.can_move_node(root_sketch, None, 0));
+        assert_eq!(page.move_node(root_sketch, None, 0), Ok(false));
+        assert!(page.can_move_node(root_sketch, None, 1));
+        assert_eq!(page.move_node(root_sketch, None, 1), Ok(false));
         assert!(page.can_move_node(parent_group, None, 1));
         assert_eq!(page.move_node(parent_group, None, 1), Ok(false));
         assert!(page.can_move_node(parent_group, None, 2));
@@ -1543,29 +1559,29 @@ mod tests {
 
         let mut project = Project::new("Multilevel");
         let page = &mut project.pages[0];
-        let source_id = page.layers()[0].layer.id;
+        let source_id = page.sketches()[0].sketch.id;
         let line_id = page
-            .layer_mut(source_id)
+            .sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 0.0),
                 Point::new(15.0, 0.0),
             )
             .unwrap();
-        let target = Layer::new(&mut project.ids, "Target");
+        let target = Sketch::new(&mut project.ids, "Target");
         let target_id = target.id;
         let hidden_locked_group = project.ids.fresh();
         let inner_open_group = project.ids.fresh();
         page.layers.extend([
-            LayerNode::Layer(target),
-            LayerNode::Group(Group {
+            TreeNode::Sketch(target),
+            TreeNode::Group(Group {
                 id: hidden_locked_group,
                 name: "Hidden Locked".into(),
                 visible: false,
                 locked: true,
-                children: vec![LayerNode::Group(Group {
+                children: vec![TreeNode::Group(Group {
                     id: inner_open_group,
                     name: "Inner Open".into(),
                     visible: true,
@@ -1583,7 +1599,11 @@ mod tests {
         .unwrap();
 
         let effective = |p: &Page, id: Id| {
-            let v = p.layers().into_iter().find(|v| v.layer.id == id).unwrap();
+            let v = p
+                .sketches()
+                .into_iter()
+                .find(|v| v.sketch.id == id)
+                .unwrap();
             (v.visible, v.locked)
         };
         assert_eq!(effective(page, target_id), (true, false));
@@ -1595,13 +1615,13 @@ mod tests {
         );
         assert_eq!(effective(page, target_id), (false, true));
         // Own flags stay unchanged while effective states follow the ancestor group.
-        assert!(page.layer(target_id).unwrap().visible);
-        assert!(!page.layer(target_id).unwrap().locked);
+        assert!(page.sketch(target_id).unwrap().visible);
+        assert!(!page.sketch(target_id).unwrap().locked);
         page.refresh_projections();
         assert!(
-            page.layer(target_id)
+            page.sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -1614,9 +1634,9 @@ mod tests {
         assert_eq!(effective(page, target_id), (true, false));
         page.refresh_projections();
         assert!(
-            page.layer(target_id)
+            page.sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -1627,42 +1647,45 @@ mod tests {
     /// The element of the sample page with this name, and its first control key.
     fn named(page: &Page, name: &str) -> (ElementRef, ControlKey) {
         let v = page
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|v| v.layer.sketch.elements.iter().any(|e| e.name == name))
+            .find(|v| v.sketch.geometry.elements.iter().any(|e| e.name == name))
             .unwrap();
         let e = v
-            .layer
             .sketch
+            .geometry
             .elements
             .iter()
             .find(|e| e.name == name)
             .unwrap();
         let r = ElementRef {
-            layer: v.layer.id,
+            sketch: v.sketch.id,
             element: e.id,
         };
-        (r, v.layer.sketch.control_points(e.id)[0].key)
+        (r, v.sketch.geometry.control_points(e.id)[0].key)
     }
 
     #[test]
-    fn page_drag_control_refuses_locked_layer_and_group() {
+    fn page_drag_control_refuses_locked_sketch_and_group() {
         let project = Project::sample("Test");
         let (r, key) = named(&project.pages[0], "Left edge");
         let to = Point::new(1.0, 1.0);
 
         let mut page = project.pages[0].clone();
         assert!(page.control_editable(r, key));
-        page.layer_mut(r.layer).unwrap().locked = true;
+        page.sketch_mut(r.sketch).unwrap().locked = true;
         let before = page.clone();
         assert!(!page.control_editable(r, key));
-        assert_eq!(page.drag_control(r, key, to), Err(SketchError::LockedLayer));
+        assert_eq!(
+            page.drag_control(r, key, to),
+            Err(SketchError::LockedSketch)
+        );
         assert_eq!(page, before);
 
-        // A locked group locks its children, also when the layer itself is unlocked.
+        // A locked group locks its children, also when the sketch itself is unlocked.
         let mut page = project.pages[0].clone();
         let nodes = std::mem::take(&mut page.layers);
-        page.layers = vec![LayerNode::Group(Group {
+        page.layers = vec![TreeNode::Group(Group {
             id: Id(9000),
             name: "Locked".into(),
             visible: true,
@@ -1671,11 +1694,14 @@ mod tests {
         })];
         let before = page.clone();
         assert!(!page.control_editable(r, key));
-        assert_eq!(page.drag_control(r, key, to), Err(SketchError::LockedLayer));
+        assert_eq!(
+            page.drag_control(r, key, to),
+            Err(SketchError::LockedSketch)
+        );
         assert_eq!(page, before);
 
         let unknown = ElementRef {
-            layer: Id(9001),
+            sketch: Id(9001),
             element: r.element,
         };
         assert!(!page.control_editable(unknown, key));
@@ -1690,18 +1716,18 @@ mod tests {
         let mut page = Project::sample("Test").pages[0].clone();
         let (r, key) = named(&page, "Left edge");
         let to = Point::new(60.0, 70.0);
-        // The sample projects the left edge into a different layer.
+        // The sample projects the left edge into a different sketch.
         let projected = |page: &Page| {
-            page.layers()
+            page.sketches()
                 .into_iter()
-                .filter(|v| v.layer.id != r.layer)
+                .filter(|v| v.sketch.id != r.sketch)
                 .flat_map(|v| {
-                    v.layer
-                        .sketch
+                    v.sketch
+                        .geometry
                         .elements
                         .iter()
                         .filter(|e| e.link.is_some())
-                        .map(|e| v.layer.sketch.control_points(e.id)[0].pos)
+                        .map(|e| v.sketch.geometry.control_points(e.id)[0].pos)
                         .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>()
@@ -1718,32 +1744,32 @@ mod tests {
         let mut p = Project::new("t");
         let Project { pages, ids, .. } = &mut p;
         let page = &mut pages[0];
-        let layer = page.layers()[0].layer.id;
-        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
-        let center = sketch.add_point(ids, Point::new(500.0, 500.0)).unwrap();
+        let sketch = page.sketches()[0].sketch.id;
+        let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let center = geometry.add_point(ids, Point::new(500.0, 500.0)).unwrap();
         let shape = Shape::Circle {
             center,
             radius: 50.0,
         };
-        let circle = sketch.add_element(ids, "C", shape).unwrap();
-        sketch.element_mut(circle).unwrap().visible = false;
-        let profile = page.create_profile(ids, layer, &[circle]).unwrap();
+        let circle = geometry.add_element(ids, "C", shape).unwrap();
+        geometry.element_mut(circle).unwrap().visible = false;
+        let profile = page.create_profile(ids, sketch, &[circle]).unwrap();
         assert!(page.extent().max.x < 500.0);
-        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
-        if let Shape::Profile { fill, .. } = &mut sketch.element_mut(profile).unwrap().shape {
+        let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
+        if let Shape::Profile { fill, .. } = &mut geometry.element_mut(profile).unwrap().shape {
             *fill = Some([1, 2, 3, 255]);
         }
         assert_eq!(page.extent().max.x, 550.0);
         // A click in the fill selects the profile. A lock or a hole stops it.
         let inside = Point::new(510.0, 500.0);
         let r = ElementRef {
-            layer,
+            sketch,
             element: profile,
         };
-        assert_eq!(page.pick_fill(inside, layer), Some(r));
-        assert_eq!(page.pick_fill(Point::new(560.0, 500.0), layer), None);
-        let sketch = &mut page.layer_mut(layer).unwrap().sketch;
-        sketch.element_mut(profile).unwrap().locked = true;
-        assert_eq!(page.pick_fill(inside, layer), None);
+        assert_eq!(page.pick_fill(inside, sketch), Some(r));
+        assert_eq!(page.pick_fill(Point::new(560.0, 500.0), sketch), None);
+        let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
+        geometry.element_mut(profile).unwrap().locked = true;
+        assert_eq!(page.pick_fill(inside, sketch), None);
     }
 }

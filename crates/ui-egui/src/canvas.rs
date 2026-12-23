@@ -11,7 +11,7 @@ use egui::{
     Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2,
     vec2,
 };
-use sketchanova_doc::{ElementRef, Id, Page, SAME_MM, Sketch, Style};
+use sketchanova_doc::{ElementRef, Geometry, Id, Page, SAME_MM, Style};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Entity, Ref};
 use std::collections::BTreeSet;
@@ -132,11 +132,11 @@ fn draw_grid(painter: &egui::Painter, cam: &Camera, view: &View, sheet: Rect, cl
     }
 }
 
-/// The elements of `refs` in one layer, with the elements of each profile.
-pub(crate) fn with_members(sketch: &Sketch, layer: Id, refs: &[ElementRef]) -> BTreeSet<Id> {
-    let in_layer = refs.iter().filter(|r| r.layer == layer);
-    let ids: BTreeSet<Id> = in_layer.map(|r| r.element).collect();
-    let profiles = sketch.elements.iter().filter(|e| ids.contains(&e.id));
+/// The elements of `refs` in one sketch, with the elements of each profile.
+pub(crate) fn with_members(geometry: &Geometry, sketch: Id, refs: &[ElementRef]) -> BTreeSet<Id> {
+    let in_sketch = refs.iter().filter(|r| r.sketch == sketch);
+    let ids: BTreeSet<Id> = in_sketch.map(|r| r.element).collect();
+    let profiles = geometry.elements.iter().filter(|e| ids.contains(&e.id));
     let members: Vec<Id> = profiles.flat_map(|e| e.members()).copied().collect();
     ids.into_iter().chain(members).collect()
 }
@@ -230,9 +230,13 @@ fn dimension_label(
     painter.galley(bg.min + vec2(5.0, 2.0), galley, Color32::WHITE);
 }
 
-/// The candidate preview of the Project tool in place of the source layer (FR-063).
+/// The candidate preview of the Project tool in place of the source sketch (FR-063).
 fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &ProjectTool) {
-    let Some(sketch) = tool.source.and_then(|id| page.layer(id)).map(|l| &l.sketch) else {
+    let Some(geometry) = tool
+        .source
+        .and_then(|id| page.sketch(id))
+        .map(|l| &l.geometry)
+    else {
         return;
     };
     for c in tool.candidates(page) {
@@ -243,7 +247,7 @@ fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &Pr
         };
         match c.source {
             Ref::Element(id) => {
-                let Some(entity) = sketch.element(id).and_then(|e| sketch.resolve(e)) else {
+                let Some(entity) = geometry.element(id).and_then(|e| geometry.resolve(e)) else {
                     continue;
                 };
                 let style = Style {
@@ -262,7 +266,7 @@ fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &Pr
                 );
             }
             Ref::Point(id) => {
-                if let Some(p) = sketch.point(id) {
+                if let Some(p) = geometry.point(id) {
                     let r = if picked { 4.0 } else { 2.5 };
                     painter.circle_filled(cam.to_screen(p.pos), r, color.gamma_multiply(opacity));
                 }
@@ -443,7 +447,7 @@ pub fn show(
     line: Option<&LineTool>,
 ) -> (Out, Option<CursorDisplay>) {
     let tool = ribbon.tool;
-    let active = tab.active_layer();
+    let active = tab.active_sketch();
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
     painter.rect_filled(rect, 0, T.canvas);
@@ -493,7 +497,7 @@ pub fn show(
     );
 
     // Hover, pick and draw. Picking tolerance is 6 screen points.
-    // Only the active sketch reacts; other layers are visual reference (FR-064, FR-065).
+    // Only the active sketch reacts; other sketches are visual reference (FR-064, FR-065).
     let hover = response.hover_pos();
     let cursor = hover.map(|s| cam.to_model(s));
     let at = cursor.zip(active).map(|(c, a)| {
@@ -508,7 +512,7 @@ pub fn show(
     let reference = at
         .filter(|_| hovered.is_none())
         .and_then(|(p, tol, a)| page.hit(p, tol, a));
-    tab.hover_layer = reference.as_ref().map(|(id, _)| *id);
+    tab.hover_sketch = reference.as_ref().map(|(id, _)| *id);
     if let Some((_, name)) = &reference {
         response.clone().on_hover_text_at_pointer(name);
     }
@@ -551,7 +555,7 @@ pub fn show(
                 tab.control_press = true;
                 tab.control_drag = Some(control::ControlDrag {
                     page: tab.page,
-                    layer: a,
+                    sketch: a,
                     target: s.target,
                     key: s.cp.key,
                     press: hover.unwrap_or_default(),
@@ -579,8 +583,8 @@ pub fn show(
             }
         } else if response.secondary_clicked()
             && !hovered.is_some_and(|h| {
-                page.layer(h.layer).is_some_and(|l| {
-                    with_members(&l.sketch, h.layer, &tab.selection).contains(&h.element)
+                page.sketch(h.sketch).is_some_and(|l| {
+                    with_members(&l.geometry, h.sketch, &tab.selection).contains(&h.element)
                 })
             })
         {
@@ -617,22 +621,26 @@ pub fn show(
     }
     let preview = project.as_deref().and_then(|t| t.source);
     for v in page
-        .layers()
+        .sketches()
         .into_iter()
-        .filter(|v| v.visible && Some(v.layer.id) != preview)
+        .filter(|v| v.visible && Some(v.sketch.id) != preview)
     {
-        let sketch = &v.layer.sketch;
-        let opacity = if Some(v.layer.id) == active { 1.0 } else { 0.5 };
+        let geometry = &v.sketch.geometry;
+        let opacity = if Some(v.sketch.id) == active {
+            1.0
+        } else {
+            0.5
+        };
         // An element has the highlight of its profile.
-        let selected = with_members(sketch, v.layer.id, &tab.selection);
-        let under_pointer = with_members(sketch, v.layer.id, hovered.as_slice());
-        for item in sketch.drawing().into_iter().filter(|item| item.visible) {
+        let selected = with_members(geometry, v.sketch.id, &tab.selection);
+        let under_pointer = with_members(geometry, v.sketch.id, hovered.as_slice());
+        for item in geometry.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
             if let sketchanova_sketch::Shape::Profile {
                 fill: Some([r, g, b, a]),
                 ..
             } = e.shape
-                && let Some(rings) = sketch.rings(e, 96)
+                && let Some(rings) = geometry.rings(e, 96)
             {
                 let rings: Vec<Vec<Pos2>> = rings
                     .iter()
@@ -641,7 +649,7 @@ pub fn show(
                 let color = Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(opacity);
                 painter.extend(crate::fill::mesh(&rings, color).map(Shape::mesh));
             }
-            let Some(entity) = sketch.resolve(e) else {
+            let Some(entity) = geometry.resolve(e) else {
                 continue;
             };
             let highlight = if selected.contains(&e.id) {
@@ -653,7 +661,7 @@ pub fn show(
             };
             // Projected geometry has its own colour; lost geometry is dashed (FR-023).
             let projected = e.link.map(|id| {
-                let lost = sketch.projections.iter().any(|p| p.id == id && p.lost);
+                let lost = geometry.projections.iter().any(|p| p.id == id && p.lost);
                 Style {
                     stroke: if lost { T.lost } else { T.projected }.to_array(),
                     construction: lost,
@@ -674,20 +682,24 @@ pub fn show(
         draw_candidates(&painter, &cam, page, tool);
     }
     if let [r] = tab.selection[..]
-        && let Some((layer, e)) = page.element(r)
-        && let Some(entity) = layer.sketch.resolve(e)
+        && let Some((sketch, e)) = page.element(r)
+        && let Some(entity) = sketch.geometry.resolve(e)
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
     }
     // The open ends of a selected profile: a ring with a gap (spec 019, contract commands.md).
-    let layers = page.layers();
-    let shown = |r: &&ElementRef| layers.iter().any(|v| v.layer.id == r.layer && v.visible);
+    let sketches = page.sketches();
+    let shown = |r: &&ElementRef| {
+        sketches
+            .iter()
+            .any(|v| v.sketch.id == r.sketch && v.visible)
+    };
     let marked = tab.selection.iter().filter(shown);
-    for (layer, e) in marked.filter_map(|&r| page.element(r)) {
+    for (sketch, e) in marked.filter_map(|&r| page.element(r)) {
         if !e.visible {
             continue;
         }
-        for p in layer.sketch.open_ends(e) {
+        for p in sketch.geometry.open_ends(e) {
             let at = cam.to_screen(p);
             let stroke = Stroke::new(2.0, T.contextual);
             let arc = (0..=20).map(|i| {
@@ -733,11 +745,11 @@ pub fn show(
         .filter(|_| view.snap_points)
         .zip(screen)
         .and_then(|(line, screen)| {
-            let layer = line.target.layer_id;
+            let sketch = line.target.sketch_id;
             let tolerance = f64::from(6.0 / cam.zoom);
-            page.snap_end(cam.model_point(screen), tolerance, layer)
+            page.snap_end(cam.model_point(screen), tolerance, sketch)
                 // The grid can put the marker on an end that is farther from the pointer.
-                .or_else(|| page.snap_end(cursor_position(&cam, view, screen), SAME_MM, layer))
+                .or_else(|| page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch))
         });
     let spot = snap.map_or_else(
         || screen.map(|screen| cursor_position(&cam, view, screen).into()),
@@ -760,10 +772,10 @@ pub fn show(
             "Project: click geometry to select it, then push Enter. Esc cancels.".to_owned()
         }
         (_, Some(_), None) => {
-            "Project: click Choose Sketch, then a layer in the layers panel.".to_owned()
+            "Project: click Choose Sketch, then a sketch in the layers panel.".to_owned()
         }
         (Some(crate::INSERT), None, None) => {
-            "Insert from Sketch: click Choose Page and Sketch, go to a page, then click a layer. \
+            "Insert from Sketch: click Choose Page and Sketch, go to a page, then click a sketch. \
              Esc cancels."
                 .to_owned()
         }
@@ -970,12 +982,12 @@ pub(crate) mod tests {
     #[test]
     fn an_end_point_has_priority_over_the_grid() {
         let mut fixture = CanvasTest::new(true);
-        let layer = fixture.line.target.layer_id;
+        let sketch = fixture.line.target.sketch_id;
         let Project { pages, ids, .. } = &mut fixture.tab.project;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
         let end = Point::new(41.3, 57.2);
-        let line = sketch.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
-        let id = sketch.element(line).unwrap().shape.ends().unwrap()[1];
+        let line = geometry.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
+        let id = geometry.element(line).unwrap().shape.ends().unwrap()[1];
         fixture.tab.view.snap_grid = true;
         fixture.frame(Vec::new(), false);
         let near = fixture.screen(41.3, 57.2) + vec2(4.0, -3.0);
@@ -994,12 +1006,12 @@ pub(crate) mod tests {
     #[test]
     fn a_grid_position_on_an_end_point_uses_the_end_point() {
         let mut fixture = CanvasTest::new(true);
-        let layer = fixture.line.target.layer_id;
+        let sketch = fixture.line.target.sketch_id;
         let Project { pages, ids, .. } = &mut fixture.tab.project;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
         let end = Point::new(40.0, 60.0);
-        let line = sketch.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
-        let id = sketch.element(line).unwrap().shape.ends().unwrap()[1];
+        let line = geometry.add_line(ids, Point::new(20.0, 20.0), end).unwrap();
+        let id = geometry.element(line).unwrap().shape.ends().unwrap()[1];
         fixture.tab.view.snap_grid = true;
         fixture.tab.view.grid_mm = 5.0;
         fixture.frame(Vec::new(), false);
@@ -1181,18 +1193,18 @@ pub(crate) mod tests {
         fixture.ribbon.start_command("Project");
         let page = &fixture.tab.project.pages[0];
         let holes = page
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|view| view.layer.name == "Holes")
+            .find(|view| view.sketch.name == "Holes")
             .unwrap()
-            .layer
+            .sketch
             .id;
         let outline = page
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|view| view.layer.name == "Outline")
+            .find(|view| view.sketch.name == "Outline")
             .unwrap()
-            .layer
+            .sketch
             .id;
         let mut project = ProjectTool::start(page, holes).unwrap();
         project.choose(page, outline).unwrap();
@@ -1220,15 +1232,15 @@ pub(crate) mod tests {
         );
     }
 
-    /// A tab with one point, line, circle, arc and 6-side polygon on the active layer.
+    /// A tab with one point, line, circle, arc and 6-side polygon on the active sketch.
     fn shapes_tab() -> (Tab, [sketchanova_doc::ElementRef; 5]) {
         use sketchanova_sketch::Shape as S;
         let mut project = sketchanova_doc::Project::new("Test");
-        let layer = project.pages[0].layers()[0].layer.id;
+        let sketch = project.pages[0].sketches()[0].sketch.id;
         let ids = &mut project.ids;
-        let s = &mut project.pages[0].layer_mut(layer).unwrap().sketch;
+        let s = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
         let mut pt =
-            |s: &mut sketchanova_doc::Sketch, x, y| s.add_point(ids, Point::new(x, y)).unwrap();
+            |s: &mut sketchanova_doc::Geometry, x, y| s.add_point(ids, Point::new(x, y)).unwrap();
         let [q, c, ac, st, en, pc] = [
             pt(s, 20.0, 150.0),
             pt(s, 80.0, 150.0),
@@ -1241,7 +1253,7 @@ pub(crate) mod tests {
             .add_line(ids, Point::new(20.0, 100.0), Point::new(60.0, 100.0))
             .unwrap();
         let mut add =
-            |s: &mut sketchanova_doc::Sketch, shape| s.add_element(ids, "E", shape).unwrap();
+            |s: &mut sketchanova_doc::Geometry, shape| s.add_element(ids, "E", shape).unwrap();
         let elements = [
             add(s, S::Point { p: q }),
             line,
@@ -1270,7 +1282,7 @@ pub(crate) mod tests {
                 },
             ),
         ];
-        let refs = elements.map(|element| sketchanova_doc::ElementRef { layer, element });
+        let refs = elements.map(|element| sketchanova_doc::ElementRef { sketch, element });
         (Tab::new(project), refs)
     }
 
@@ -1352,13 +1364,13 @@ pub(crate) mod tests {
         for shift in [false, true] {
             // The circle centre is not on the outline: an unguarded click there clears.
             let (mut fixture, line_vertex) = CanvasTest::with_selected_line();
-            let circle = fixture.tab.project.pages[0].layers()[0]
-                .layer
+            let circle = fixture.tab.project.pages[0].sketches()[0]
                 .sketch
+                .geometry
                 .elements[2]
                 .id;
             fixture.tab.selection = vec![sketchanova_doc::ElementRef {
-                layer: fixture.tab.selection[0].layer,
+                sketch: fixture.tab.selection[0].sketch,
                 element: circle,
             }];
             let vertex = line_vertex + vec2(60.0, -50.0) * fixture.tab.view.zoom;
@@ -1436,11 +1448,11 @@ pub(crate) mod tests {
     }
 
     /// Both keys keep the elements at an empty place and add an element (spec 021, FR-007). A
-    /// click with no key clears the full selection, also the groups and layers.
+    /// click with no key clears the full selection, also the groups and sketches.
     #[test]
     fn both_keys_add_on_the_canvas_and_an_empty_click_clears_all() {
         let (mut fixture, vertex) = CanvasTest::with_selected_line();
-        let layer = fixture.tab.selection[0].layer;
+        let sketch = fixture.tab.selection[0].sketch;
         let line = fixture.tab.selection.clone();
         let away = vertex + vec2(120.0, 130.0);
         let [a, b] = fixture.line_points()[..] else {
@@ -1450,7 +1462,7 @@ pub(crate) mod tests {
         let middle = fixture.screen(part(a.x, b.x), part(a.y, b.y));
         for modifiers in [Modifiers::SHIFT, Modifiers::COMMAND] {
             fixture.tab.selection.clear();
-            fixture.tab.selected_nodes.insert(layer);
+            fixture.tab.selected_nodes.insert(sketch);
             for pos in [middle, away] {
                 for pressed in [true, false] {
                     let click = Event::PointerButton {
@@ -1468,7 +1480,7 @@ pub(crate) mod tests {
             fixture.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], false);
         }
         fixture.tab.selection.clear();
-        fixture.tab.selected_nodes.insert(layer);
+        fixture.tab.selected_nodes.insert(sketch);
         fixture.press(away, PointerButton::Primary, false);
         fixture.frame(vec![button(away, PointerButton::Primary, false)], false);
         assert!(fixture.tab.selected_nodes.is_empty());
@@ -1548,14 +1560,14 @@ pub(crate) mod tests {
 
     #[test]
     fn drag_updates_the_projection_in_the_same_frame() {
-        use sketchanova_doc::{Layer, LayerNode};
+        use sketchanova_doc::{Sketch, TreeNode};
         let (mut fixture, vertex) = CanvasTest::with_selected_line();
         let project = &mut fixture.tab.project;
-        let source = project.pages[0].layers()[0].layer.id;
+        let source = project.pages[0].sketches()[0].sketch.id;
         let line = fixture.tab.selection[0].element;
-        let other = Layer::new(&mut project.ids, "B");
+        let other = Sketch::new(&mut project.ids, "B");
         let target = other.id;
-        project.pages[0].layers.push(LayerNode::Layer(other));
+        project.pages[0].layers.push(TreeNode::Sketch(other));
         project.pages[0]
             .project(&mut project.ids, target, source, Ref::Element(line))
             .unwrap();
@@ -1564,10 +1576,10 @@ pub(crate) mod tests {
         let to = fixture.screen(35.0, 70.0);
         fixture.frame(vec![Event::PointerMoved(to)], false);
         let page = &fixture.tab.project.pages[0];
-        let sketch = &page.layer(target).unwrap().sketch;
-        let projected = sketch.elements.iter().find(|e| e.link.is_some()).unwrap();
+        let geometry = &page.sketch(target).unwrap().geometry;
+        let projected = geometry.elements.iter().find(|e| e.link.is_some()).unwrap();
         assert!(near(
-            sketch.control_points(projected.id)[0].pos,
+            geometry.control_points(projected.id)[0].pos,
             Point::new(35.0, 70.0)
         ));
     }
@@ -1605,7 +1617,7 @@ pub(crate) mod tests {
 
     const NON_EDITABLE: [&str; 4] = [
         "locked element",
-        "locked layer",
+        "locked sketch",
         "locked group",
         "projected line",
     ];
@@ -1613,20 +1625,20 @@ pub(crate) mod tests {
     /// A fixture with the selected line of `shapes_tab` made non-editable in one of the 4 cases of
     /// FR-024, and the screen position of its first vertex.
     fn non_editable_case(case: &str) -> (CanvasTest, Pos2) {
-        use sketchanova_doc::{Group, Layer, LayerNode};
+        use sketchanova_doc::{Group, Sketch, TreeNode};
         let (mut fixture, vertex) = CanvasTest::with_selected_line();
         let r = fixture.tab.selection[0];
         let project = &mut fixture.tab.project;
         let page = &mut project.pages[0];
         match case {
             "locked element" => {
-                let layer = page.layer_mut(r.layer).unwrap();
-                layer.sketch.element_mut(r.element).unwrap().locked = true;
+                let sketch = page.sketch_mut(r.sketch).unwrap();
+                sketch.geometry.element_mut(r.element).unwrap().locked = true;
             }
-            "locked layer" => page.layer_mut(r.layer).unwrap().locked = true,
+            "locked sketch" => page.sketch_mut(r.sketch).unwrap().locked = true,
             "locked group" => {
                 let children = std::mem::take(&mut page.layers);
-                page.layers = vec![LayerNode::Group(Group {
+                page.layers = vec![TreeNode::Group(Group {
                     id: project.ids.fresh(),
                     name: "Group".into(),
                     visible: true,
@@ -1635,16 +1647,16 @@ pub(crate) mod tests {
                 })];
             }
             _ => {
-                let other = Layer::new(&mut project.ids, "B");
+                let other = Sketch::new(&mut project.ids, "B");
                 let target = other.id;
-                page.layers.push(LayerNode::Layer(other));
-                page.project(&mut project.ids, target, r.layer, Ref::Element(r.element))
+                page.layers.push(TreeNode::Sketch(other));
+                page.project(&mut project.ids, target, r.sketch, Ref::Element(r.element))
                     .unwrap();
-                let projected = page.layer(target).unwrap().sketch.elements[0].id;
+                let projected = page.sketch(target).unwrap().geometry.elements[0].id;
                 let id = page.id;
-                fixture.tab.active_layers.insert(id, target);
+                fixture.tab.active_sketches.insert(id, target);
                 fixture.tab.selection = vec![sketchanova_doc::ElementRef {
-                    layer: target,
+                    sketch: target,
                     element: projected,
                 }];
             }
@@ -1712,12 +1724,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn construction_line_on_an_unlocked_layer_drags() {
+    fn construction_line_on_an_unlocked_sketch_drags() {
         let (mut fixture, vertex) = CanvasTest::with_selected_line();
         let r = fixture.tab.selection[0];
-        let layer = fixture.tab.project.pages[0].layer_mut(r.layer).unwrap();
-        layer
-            .sketch
+        let sketch = fixture.tab.project.pages[0].sketch_mut(r.sketch).unwrap();
+        sketch
+            .geometry
             .element_mut(r.element)
             .unwrap()
             .style
@@ -1736,14 +1748,14 @@ pub(crate) mod tests {
     fn release_after_a_cancelled_press_does_not_select() {
         let (mut fixture, line_vertex) = CanvasTest::with_selected_line();
         // The circle centre is not on the outline: an unguarded click there clears.
-        let circle = fixture.tab.project.pages[0].layers()[0]
-            .layer
+        let circle = fixture.tab.project.pages[0].sketches()[0]
             .sketch
+            .geometry
             .elements[2]
             .id;
-        let layer = fixture.tab.selection[0].layer;
+        let sketch = fixture.tab.selection[0].sketch;
         let selection = vec![sketchanova_doc::ElementRef {
-            layer,
+            sketch,
             element: circle,
         }];
         fixture.tab.selection = selection.clone();
@@ -1910,9 +1922,9 @@ pub(crate) mod tests {
         /// The model positions of the line of `shapes_tab`.
         fn line_points(&self) -> Vec<Point> {
             let page = &self.tab.project.pages[0];
-            let layer = page.layers()[0].layer;
-            layer
-                .sketch
+            let sketch = page.sketches()[0].sketch;
+            sketch
+                .geometry
                 .control_points(self.tab.selection[0].element)
                 .iter()
                 .map(|c| c.pos)

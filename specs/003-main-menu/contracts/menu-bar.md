@@ -55,9 +55,17 @@ The interface size comes from specification 017 (FR-017).
 | Smaller Interface | enabled; disabled at 80 % | `Cmd/Ctrl+-` |
 | Standard Interface Size | enabled; disabled at 100 % | `Cmd/Ctrl+0` |
 
-## Window, Help
+## Window
 
-Each menu has one entry: "Coming later" (disabled).
+The menu has one entry: "Coming later" (disabled).
+
+## Help
+
+**Changed by [specification 023](../../023-sketch-terms/spec.md)**: The glossary replaces "Coming later".
+
+| Entry | State | Shortcut |
+|---|---|---|
+| Glossary | enabled | — |
 
 ## Reserved keys (FR-014)
 

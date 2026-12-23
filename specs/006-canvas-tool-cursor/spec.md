@@ -6,6 +6,8 @@
 
 **Status**: Implemented on 2026-12-14
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: Show the standard pointer for idle work and selection. Show a precision cross and the active tool's icon during a tool operation.
 
 ## User Scenarios & Testing

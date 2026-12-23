@@ -1,6 +1,6 @@
 //! Profiles: elements that together describe an area (spec 019, FR-012 to FR-026). A profile
 //! holds only element ids. The loops and the closed state follow from the common end points.
-use crate::{Element, Entity, Id, Ids, SAME_MM, Shape, Sketch, SketchError, Style};
+use crate::{Element, Entity, Geometry, Id, Ids, SAME_MM, Shape, SketchError, Style};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,7 +42,7 @@ impl Loops {
 pub struct Drawn<'a> {
     /// A profile gives only its fill. Its elements follow as own items.
     pub element: &'a Element,
-    /// The states with the profiles of the element. The layer is not included.
+    /// The states with the profiles of the element. The sketch is not included.
     pub visible: bool,
     pub locked: bool,
 }
@@ -134,9 +134,9 @@ pub fn contains(rings: &[Vec<Point>], p: Point) -> bool {
     left % 2 == 1
 }
 
-impl Sketch {
+impl Geometry {
     /// The elements that have geometry of their own: all but the profiles.
-    pub fn geometry(&self) -> impl Iterator<Item = &Element> {
+    pub fn shapes(&self) -> impl Iterator<Item = &Element> {
         self.elements.iter().filter(|e| !e.is_profile())
     }
 
@@ -155,7 +155,7 @@ impl Sketch {
             .collect()
     }
 
-    /// The direct rows of the layer, back to front: profiles, and own elements in no profile.
+    /// The direct rows of the sketch, back to front: profiles, and own elements in no profile.
     pub fn rows(&self) -> Vec<Id> {
         let members = self.all_members();
         self.elements
@@ -421,7 +421,7 @@ impl Sketch {
     }
 
     /// Makes a profile without a fill from `elements`. One line or arc gives its full chain
-    /// (FR-019). Returns the profile and the joined points, as [`Sketch::join`].
+    /// (FR-019). Returns the profile and the joined points, as [`Geometry::join`].
     pub fn create_profile(
         &mut self,
         ids: &mut Ids,
@@ -483,7 +483,7 @@ impl Sketch {
     /// Makes a profile without a fill for each outline that an edit of `changed` closed (FR-041).
     /// `before` is the sketch before the edit: outlines that were closed already do not change. An
     /// outline that cannot be a profile, for example with a locked edge, stays as it is.
-    pub fn auto_profiles(&mut self, ids: &mut Ids, before: &Sketch, changed: &[Id]) {
+    pub fn auto_profiles(&mut self, ids: &mut Ids, before: &Geometry, changed: &[Id]) {
         for &id in changed {
             let outline = self.closed_outline(id);
             if let Some(outline) = outline.filter(|o| before.closed_outline(id).as_ref() != Some(o))
@@ -597,7 +597,7 @@ mod tests {
         Point::new(x, y)
     }
 
-    fn lines(s: &mut Sketch, ids: &mut Ids, q: &[(f64, f64)]) -> Vec<Id> {
+    fn lines(s: &mut Geometry, ids: &mut Ids, q: &[(f64, f64)]) -> Vec<Id> {
         let n = q.len();
         (0..n)
             .map(|i| {
@@ -607,25 +607,25 @@ mod tests {
             .collect()
     }
 
-    fn square(s: &mut Sketch, ids: &mut Ids, at: (f64, f64), size: f64) -> Vec<Id> {
+    fn square(s: &mut Geometry, ids: &mut Ids, at: (f64, f64), size: f64) -> Vec<Id> {
         let (x, y) = at;
         let q = [(x, y), (x + size, y), (x + size, y + size), (x, y + size)];
         lines(s, ids, &q)
     }
 
-    fn circle(s: &mut Sketch, ids: &mut Ids, x: f64, y: f64, radius: f64) -> Id {
+    fn circle(s: &mut Geometry, ids: &mut Ids, x: f64, y: f64, radius: f64) -> Id {
         let center = s.add_point(ids, p(x, y)).unwrap();
         s.add_element(ids, "C", Shape::Circle { center, radius })
             .unwrap()
     }
 
-    fn get(s: &Sketch, id: Id) -> &Element {
+    fn get(s: &Geometry, id: Id) -> &Element {
         s.element(id).unwrap()
     }
 
     #[test]
     fn one_edge_gives_the_full_outline_and_moves_nothing() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let positions: Vec<_> = edges.iter().map(|&e| s.resolve(get(&s, e))).collect();
         let (profile, merged) = s.create_profile(&mut ids, &edges[2..3]).unwrap();
@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn a_branch_needs_a_full_selection_and_an_edge_can_be_shared() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let left = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let right = lines(
             &mut s,
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn a_circle_inside_is_a_hole() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let hole = circle(&mut s, &mut ids, 5.0, 5.0, 2.0);
         let mut all = vec![hole];
         all.extend(square(&mut s, &mut ids, (0.0, 0.0), 10.0));
@@ -695,7 +695,7 @@ mod tests {
 
     #[test]
     fn remove_and_add_open_and_close_a_profile() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
         s.remove_from_profile(profile, &edges[1..2]).unwrap();
@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn delete_keeps_the_other_parts() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
         s.delete_element(edges[0]).unwrap();
@@ -732,8 +732,8 @@ mod tests {
 
     #[test]
     fn only_an_outline_with_an_area_is_closed() {
-        let closed = |make: &dyn Fn(&mut Sketch, &mut Ids) -> Vec<Id>| {
-            let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let closed = |make: &dyn Fn(&mut Geometry, &mut Ids) -> Vec<Id>| {
+            let (mut s, mut ids) = (Geometry::default(), Ids::default());
             let all = make(&mut s, &mut ids);
             let (profile, _) = s.create_profile(&mut ids, &all).unwrap();
             s.rings(get(&s, profile), 96).is_some()
@@ -744,7 +744,7 @@ mod tests {
         let folded = [(0.0, 0.0), (10.0, 5.0), (4.0, 2.0)];
         assert!(!closed(&|s, ids| lines(s, ids, &folded)));
         // Two arcs with the same ends: equal arcs have no area, an arc and its chord have one.
-        let arc = |s: &mut Sketch, ids: &mut Ids, chord: bool| {
+        let arc = |s: &mut Geometry, ids: &mut Ids, chord: bool| {
             let [c, a, b] = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
                 .map(|(x, y)| s.add_point(ids, p(x, y)).unwrap());
             let shape = Shape::Arc {
@@ -762,7 +762,7 @@ mod tests {
 
     #[test]
     fn a_profile_accepts_only_its_element_types() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
         let q = s.add_point(&mut ids, p(50.0, 50.0)).unwrap();
@@ -793,7 +793,7 @@ mod tests {
 
     #[test]
     fn a_join_cannot_make_a_branch_in_a_profile() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let mut edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         edges.extend(square(&mut s, &mut ids, (12.0, 0.0), 10.0));
         s.create_profile(&mut ids, &edges).unwrap();
@@ -805,7 +805,7 @@ mod tests {
 
     #[test]
     fn a_copy_has_the_same_drawing_sequence() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let disc = circle(&mut s, &mut ids, 0.0, 0.0, 5.0);
         let (profile, _) = s.create_profile(&mut ids, &[disc]).unwrap();
         s.element_mut(profile).unwrap().name = "Disc".into();
@@ -839,7 +839,7 @@ mod tests {
 
     #[test]
     fn a_new_profile_keeps_the_place_of_its_front_element() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let back = s.add_line(&mut ids, p(0.0, 90.0), p(9.0, 90.0)).unwrap();
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (first, _) = s.create_profile(&mut ids, &edges).unwrap();
@@ -852,7 +852,7 @@ mod tests {
 
     #[test]
     fn a_very_thin_connected_outline_is_traced() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let q = [(0.0, 0.0), (10.0, 0.0), (10.0, 0.0008), (0.0, 0.0008)]
             .map(|(x, y)| s.add_point(&mut ids, p(x, y)).unwrap());
         let edges: Vec<Id> = (0..4)
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn locks_and_wrong_shapes_are_refused_without_a_change() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
         let extra = s.add_line(&mut ids, p(50.0, 0.0), p(60.0, 0.0)).unwrap();
@@ -896,7 +896,7 @@ mod tests {
 
     #[test]
     fn a_chain_without_an_area_has_no_open_end() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let folded = lines(&mut s, &mut ids, &[(0.0, 0.0), (10.0, 5.0), (4.0, 2.0)]);
         let (profile, _) = s.create_profile(&mut ids, &folded).unwrap();
         assert!(s.rings(get(&s, profile), 96).is_none());
@@ -905,7 +905,7 @@ mod tests {
 
     #[test]
     fn a_style_change_reaches_all_elements_and_only_one_setting() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let other = s.add_line(&mut ids, p(50.0, 0.0), p(60.0, 0.0)).unwrap();
         s.element_mut(edges[0]).unwrap().style.stroke = [1, 2, 3, 255];
@@ -930,9 +930,9 @@ mod tests {
 
     #[test]
     fn only_a_newly_closed_outline_becomes_a_profile() {
-        let empty = Sketch::default();
-        let count = |s: &Sketch| s.elements.iter().filter(|e| e.is_profile()).count();
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let empty = Geometry::default();
+        let count = |s: &Geometry| s.elements.iter().filter(|e| e.is_profile()).count();
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         // Equal positions without a connection do not close an outline.
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         s.auto_profiles(&mut ids, &empty, &edges);
@@ -958,7 +958,7 @@ mod tests {
 
         // A diagonal makes a branch.
         let mut branch = joined.clone();
-        let ends = |s: &Sketch, e| s.element(e).unwrap().shape.ends().unwrap();
+        let ends = |s: &Geometry, e| s.element(e).unwrap().shape.ends().unwrap();
         let (a, b) = (ends(&branch, all[0])[0], ends(&branch, all[2])[0]);
         let diagonal = branch
             .add_element(&mut ids, "D", Shape::Line { a, b })
@@ -976,7 +976,7 @@ mod tests {
 
     #[test]
     fn a_flat_arc_and_two_chords_have_an_area() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let on = |deg: f64| {
             p(
                 100.0 * deg.to_radians().cos(),
@@ -996,14 +996,14 @@ mod tests {
         ];
         let edges = shapes.map(|shape| s.add_element(&mut ids, "E", shape).unwrap());
         assert!(s.loops(&edges).is_closed());
-        s.auto_profiles(&mut ids, &Sketch::default(), &edges[2..]);
+        s.auto_profiles(&mut ids, &Geometry::default(), &edges[2..]);
         assert_eq!(s.rows().len(), 1);
     }
 
     #[test]
     fn the_automatic_creation_counts_construction_edges() {
-        let empty = Sketch::default();
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let empty = Geometry::default();
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         s.join(&edges).unwrap();
         s.element_mut(edges[0]).unwrap().style.construction = true;
@@ -1022,7 +1022,7 @@ mod tests {
 
     #[test]
     fn create_profile_moves_no_end_farther_than_the_tolerance() {
-        let (mut s, mut ids) = (Sketch::default(), Ids::default());
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let line = s
             .add_line(&mut ids, p(100.0009, 0.0), p(150.0, 0.0))
             .unwrap();

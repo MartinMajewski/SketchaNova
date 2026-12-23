@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "app": "SketchaNova",
   "project": {
     "name": "Application mark",
@@ -22,12 +22,12 @@
               "locked": false,
               "children": [
                 {
-                  "Layer": {
+                  "Sketch": {
                     "id": 1,
                     "name": "Star",
                     "visible": true,
                     "locked": false,
-                    "sketch": {
+                    "geometry": {
                       "points": [
                         {
                           "id": 2,
@@ -186,12 +186,12 @@
                   }
                 },
                 {
-                  "Layer": {
+                  "Sketch": {
                     "id": 14,
                     "name": "Upper hook",
                     "visible": true,
                     "locked": false,
-                    "sketch": {
+                    "geometry": {
                       "points": [
                         {
                           "id": 15,
@@ -401,12 +401,12 @@
                   }
                 },
                 {
-                  "Layer": {
+                  "Sketch": {
                     "id": 30,
                     "name": "Lower hook",
                     "visible": true,
                     "locked": false,
-                    "sketch": {
+                    "geometry": {
                       "points": [
                         {
                           "id": 31,
@@ -619,12 +619,12 @@
             }
           },
           {
-            "Layer": {
+            "Sketch": {
               "id": 46,
               "name": "Centre lines",
               "visible": true,
               "locked": true,
-              "sketch": {
+              "geometry": {
                 "points": [
                   {
                     "id": 47,

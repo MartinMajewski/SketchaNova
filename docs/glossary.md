@@ -1,16 +1,45 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved the terms of the layer tree on 2026-12-23.
+The user approved these terms on 2026-12-23.
 
-## Layer tree
+If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
-| Term | Other permitted names | Meaning | Symbol in the tree |
-|---|---|---|---|
-| **Layer tree** | layers panel, sketch layers, layers | The panel at the left side with the title "Layers". It shows the groups, sketches and sketch elements of the current page. | — |
-| **Group** (plural: groups) | — | A row that contains sketches and other groups. | Folder |
-| **Sketch** (plural: sketches) | — | A row that contains sketch elements. | Sheet of paper |
-| **Sketch element** (plural: sketch elements) | element | A leaf of the tree, for example a line, a circle or an arc. | The shape of the element |
+## Terms
+
+### The drawing
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Project** | All pages of one drawing. A project is one file. | — |
+| **Page** | A sheet with its own size and its own layer tree. | — |
+
+### The layer tree
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Layer tree** | The panel at the left side. It shows the groups, sketches and sketch elements of the page. | Other names: layers panel, sketch layers, layers. |
+| **Group** | A folder for sketches and other groups. | — |
+| **Sketch** | A set of sketch elements that you can show, hide and lock together. | Earlier name: layer. |
+| **Active sketch** | The sketch that gets new sketch elements. The layer tree shows its name in blue. | — |
+| **Sketch element** | One part of a sketch, for example a line, a circle or an arc. | Other name: element. |
+
+### Geometry
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Profile** | A sketch element that connects other elements to one area. A closed profile can have a fill. | — |
+| **Construction geometry** | Elements that help you to draw. The canvas shows them with dashed lines. | — |
+| **Projection** | A linked copy of geometry from a different sketch of the same page. It follows its source. | — |
+| **Control point** | A point of a selected element that you can drag. | — |
+
+### Changes
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Step** | One change of the project that Undo can remove. | — |
+
+## Example
 
 ```text
 Layer tree
@@ -21,19 +50,31 @@ Layer tree
       └─ Hole 02      sketch element
 ```
 
+In the tree, a group has a folder symbol. A sketch has the symbol of a sheet of paper. A sketch element has the symbol of its shape.
+
 ## Rules
 
-- "Layers" is the name of the full panel. Do not use "layer" for one sketch.
-- A **profile** is a sketch element that refers to other sketch elements. It is the only sketch element with rows below it.
+- "Layers" is the name of the full panel. Do not use "layer" for one sketch. A test refuses such texts in the application.
+- A profile is the only sketch element with rows below it.
 - In the ribbon, a set of commands is a **category**, not a group.
+- In an exported SVG file, a sketch is a layer of Inkscape. This is the word of that application.
+
+## Names in the code
+
+| Name | Meaning |
+|---|---|
+| `Sketch` | A sketch: its name, its states and its `Geometry` |
+| `Geometry` | The points, elements, constraints and projections of one sketch |
+| `TreeNode` | A group or a sketch |
+| `Page.layers` | The layer tree of a page |
 
 ## Old names
 
-The specifications 001 to 022 use "layer" for a sketch. The app, the code and the project file also use it until specification 023 changes them. After that change, the app must still open old project files.
+The specifications 001 to 022 and the project files of the versions 1 and 2 use old names.
 
 | Old name | Term |
 |---|---|
-| Layer | Sketch. In the old code, a `Layer` has the name and the states, and its `Sketch` has the geometry. The user sees both as one sketch. |
+| Layer | Sketch |
 | Tree group (specification 002) | Group |
 | Sketch item (specification 021), geometry element, geometry item | Sketch element |
 | Tree node (specification 021) | Group or sketch |

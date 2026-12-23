@@ -1,0 +1,239 @@
+//! The glossary of the Help menu (spec 023). The terms and meanings are the same as in
+//! `docs/glossary.md`. Change both in the same commit; a test compares them.
+use crate::scene_tree_icons::Role;
+use crate::theme::{DARK as T, decorate, display};
+use egui::{Color32, RichText};
+
+struct Term {
+    name: &'static str,
+    meaning: &'static str,
+    /// Other permitted names, or the earlier name.
+    note: &'static str,
+    symbol: Option<(Role, Color32)>,
+}
+
+const fn term(name: &'static str, meaning: &'static str) -> Term {
+    Term {
+        name,
+        meaning,
+        note: "",
+        symbol: None,
+    }
+}
+
+const GLOSSARY: &[(&str, &[Term])] = &[
+    (
+        "The drawing",
+        &[
+            term(
+                "Project",
+                "All pages of one drawing. A project is one file.",
+            ),
+            term("Page", "A sheet with its own size and its own layer tree."),
+        ],
+    ),
+    (
+        "The layer tree",
+        &[
+            Term {
+                note: "Other names: layers panel, sketch layers, layers.",
+                ..term(
+                    "Layer tree",
+                    "The panel at the left side. It shows the groups, sketches and sketch elements of the page.",
+                )
+            },
+            Term {
+                symbol: Some((Role::Group, T.group_icon)),
+                ..term("Group", "A folder for sketches and other groups.")
+            },
+            Term {
+                note: "Earlier name: layer.",
+                symbol: Some((Role::Sketch, T.sketch_icon)),
+                ..term(
+                    "Sketch",
+                    "A set of sketch elements that you can show, hide and lock together.",
+                )
+            },
+            term(
+                "Active sketch",
+                "The sketch that gets new sketch elements. The layer tree shows its name in blue.",
+            ),
+            Term {
+                note: "Other name: element.",
+                symbol: Some((Role::Circle, T.geometry_icon)),
+                ..term(
+                    "Sketch element",
+                    "One part of a sketch, for example a line, a circle or an arc.",
+                )
+            },
+        ],
+    ),
+    (
+        "Geometry",
+        &[
+            term(
+                "Profile",
+                "A sketch element that connects other elements to one area. A closed profile can have a fill.",
+            ),
+            term(
+                "Construction geometry",
+                "Elements that help you to draw. The canvas shows them with dashed lines.",
+            ),
+            term(
+                "Projection",
+                "A linked copy of geometry from a different sketch of the same page. It follows its source.",
+            ),
+            term(
+                "Control point",
+                "A point of a selected element that you can drag.",
+            ),
+        ],
+    ),
+    (
+        "Changes",
+        &[term(
+            "Step",
+            "One change of the project that Undo can remove.",
+        )],
+    ),
+];
+
+const WIDTH: f32 = 600.0;
+const TERM_WIDTH: f32 = 150.0;
+
+/// The glossary window. Close, Esc or a click outside closes it.
+pub(crate) fn window(ctx: &egui::Context, open: &mut bool) {
+    if !*open {
+        return;
+    }
+    let screen = ctx.content_rect().size();
+    let response = egui::Modal::new(egui::Id::unique("glossary")).show(ctx, |ui| {
+        // A minimized window can have no size.
+        ui.set_width((screen.x - 80.0).clamp(0.0, WIDTH));
+        let size = egui::TextStyle::Heading.resolve(ui.style()).size;
+        ui.label(
+            RichText::new("Glossary")
+                .font(display(size))
+                .color(T.reference_edge),
+        );
+        egui::ScrollArea::vertical()
+            // The title, the button and the frame need the other part.
+            .max_height((screen.y - 150.0).max(120.0))
+            .show(ui, |ui| {
+                for (heading, terms) in GLOSSARY {
+                    crate::heading(ui, heading);
+                    for term in *terms {
+                        entry(ui, term);
+                    }
+                }
+            });
+        ui.add_space(16.0);
+        let close = ui.button("Close");
+        decorate(ui, &close, false);
+        close.clicked()
+    });
+    if response.inner || response.should_close() {
+        *open = false;
+    }
+}
+
+fn entry(ui: &mut egui::Ui, term: &Term) {
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    ui.horizontal_top(|ui| {
+        let icon = crate::scene_tree_icons::SIZE;
+        // The symbol is decoration: the term beside it is the text for screen readers.
+        match term.symbol {
+            Some((role, tint)) => {
+                ui.add(egui::WidgetAtom::new(role.atom(ui, Some(tint))));
+            }
+            None => ui.add_space(icon + ui.spacing().item_spacing.x),
+        }
+        let layout = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(egui::vec2(TERM_WIDTH, 0.0), layout, |ui| {
+            ui.set_width(TERM_WIDTH);
+            ui.label(RichText::new(term.name).font(display(body)));
+        });
+        ui.vertical(|ui| {
+            ui.label(term.meaning);
+            if !term.note.is_empty() {
+                ui.label(RichText::new(term.note).small().color(T.text_dim));
+            }
+        });
+    });
+    ui.add_space(1.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FR-012 and FR-013.
+    #[test]
+    fn the_window_and_the_file_have_the_same_terms() {
+        let file = include_str!("../../../docs/glossary.md");
+        let mut count = 0;
+        for (heading, terms) in GLOSSARY {
+            let mut table = format!("### {heading}\n\n| Term | Meaning | Note |\n|---|---|---|\n");
+            for t in *terms {
+                let note = if t.note.is_empty() { "—" } else { t.note };
+                table.push_str(&format!("| **{}** | {} | {note} |\n", t.name, t.meaning));
+                count += 1;
+            }
+            // The empty line shows that the file has no more rows.
+            assert!(file.contains(&format!("{table}\n")), "{table}");
+        }
+        assert_eq!(count, 12);
+        assert_eq!(file.matches("\n| **").count(), count);
+        assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
+    }
+
+    #[test]
+    fn all_terms_are_in_a_small_window_and_esc_closes_it() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        let mut open = true;
+        let mut run = |size: egui::Vec2, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| window(ui.ctx(), &mut open));
+            out.textures_delta.clear();
+            let texts: Vec<(String, egui::Rect)> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.visual_bounding_rect()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (texts, open)
+        };
+        run(egui::Vec2::ZERO, vec![]);
+        for size in [egui::vec2(1280.0, 1200.0), egui::vec2(480.0, 300.0)] {
+            // The window finds its size in the first frames.
+            for _ in 0..8 {
+                run(size, vec![]);
+            }
+            let (texts, _) = run(size, vec![]);
+            let find = |name: &str| texts.iter().find(|(t, _)| t == name).map(|(_, r)| *r);
+            let close = find("Close").expect("the button is visible");
+            assert!(close.bottom() < size.y && close.right() < size.x);
+            assert!(find("Project").is_some());
+            if size.y > 1000.0 {
+                assert!(find("Step").unwrap().bottom() < close.top());
+            }
+        }
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(!run(egui::vec2(480.0, 300.0), vec![esc]).1);
+    }
+}

@@ -1,5 +1,7 @@
 # Contract: project file format 2
 
+**Changed by [specification 023](../../023-sketch-terms/contracts/project-file.md)**: format 3 changes three names.
+
 This contract adds to the [project file contract](../../004-datamodel-and-file-operations/contracts/project-file.md) of specification 004.
 
 ## The profile in the file

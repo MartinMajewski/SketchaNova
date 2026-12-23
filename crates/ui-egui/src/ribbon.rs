@@ -33,7 +33,7 @@ pub struct RibbonState {
     on_context: bool,
     /// The active tool. `None` = the selection state.
     pub tool: Option<&'static str>,
-    /// The active layer is locked: the Sketch tab commands are disabled (spec 004, FR-069).
+    /// The active sketch is locked: the Sketch tab commands are disabled (spec 004, FR-069).
     pub sketch_locked: bool,
     pub prefs: RibbonPrefs,
     /// A message for the user, for example after a fifth pin.
@@ -849,7 +849,7 @@ mod tests {
         assert!(draw.promoted.contains(&line.label));
         let hits = search("line", ribbon.ws());
         assert_eq!(hits[0].command.label, line.label);
-        assert_eq!(ribbon.locked(line), Some("The active layer is locked."));
+        assert_eq!(ribbon.locked(line), Some("The active sketch is locked."));
         assert_eq!(ribbon.search_disabled(hits[0].command), ribbon.locked(line));
         let mut hits = hits;
         static UNLOCKED: Command = Command {

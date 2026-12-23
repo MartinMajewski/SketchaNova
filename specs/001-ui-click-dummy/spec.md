@@ -5,6 +5,8 @@
 **Status**: Implemented
 **Input**: User description: "Create a UI layout with mocked/placeholder content for the first click-dummy: project tabs on top, a ribbon with workflow categories, layers on the left, properties on the right, the sketch plane on a grid in the centre, and a page control strip at the bottom. Look and feel leaning on SolidCraft."
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Navigate the workspace (Priority: P1)

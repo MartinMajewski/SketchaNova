@@ -19,8 +19,8 @@ pub const SVG: &str = "SVG";
 
 // The tooltip texts of the option table in the specification (FR-019).
 const CONSTRUCTION: &str = "Construction geometry only helps you to draw. If you include it, the file contains it as dashed lines. A laser would cut or engrave these lines as part of the workpiece.";
-const HIDDEN: &str = "Include layers and elements that are hidden on the canvas. They stay hidden in the file, and you can show them in Inkscape, for example. Caution: some laser programs ignore the hidden state and cut this geometry.";
-const PROJECTED: &str = "Projected geometry is a copy of geometry from a different layer. The file usually contains the source already. If you include projected geometry, the same line appears two or more times in the file, exactly on top of itself. Example: a laser cuts or engraves this line two times. This burns the edge, makes the cut wider and takes more time. Include it only if you use each layer separately, or if the source layer is hidden or deleted.";
+const HIDDEN: &str = "Include sketches and elements that are hidden on the canvas. They stay hidden in the file, and you can show them in Inkscape, for example. Caution: some laser programs ignore the hidden state and cut this geometry.";
+const PROJECTED: &str = "Projected geometry is a copy of geometry from a different sketch. The file usually contains the source already. If you include projected geometry, the same line appears two or more times in the file, exactly on top of itself. Example: a laser cuts or engraves this line two times. This burns the edge, makes the cut wider and takes more time. Include it only if you use each sketch separately, or if the source sketch is hidden or deleted.";
 const FILLS: &str = "Include the fill colours of closed shapes. Example: many laser programs engrave a filled area line by line and do not only cut its outline. Set this option to off for a file that you only want to cut.";
 const AREA: &str = "Page: the file has the size of the page, and all positions on the page stay the same. Geometry outside the page stays in the file, but a viewer does not show it. Drawing: the file fits tightly around the exported geometry, plus the margin. The scale is 1:1 in the two cases.";
 const MARGIN: &str =
@@ -44,7 +44,7 @@ fn options(ui: &mut egui::Ui, o: &mut SvgOptions, unit: Unit) {
     heading(ui, "Content");
     for (value, label, tip) in [
         (&mut o.construction, "Construction geometry", CONSTRUCTION),
-        (&mut o.hidden, "Hidden layers", HIDDEN),
+        (&mut o.hidden, "Hidden sketches", HIDDEN),
         (&mut o.projected, "Projected geometry", PROJECTED),
         (&mut o.fills, "Fills", FILLS),
     ] {

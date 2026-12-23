@@ -24,7 +24,7 @@ const CACHE_ID: &str = "scene tree icons";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Role {
     Group,
-    Layer,
+    Sketch,
     Geometry,
     Point,
     Line,
@@ -78,7 +78,7 @@ impl Role {
         }
         match self {
             Self::Group => phosphor!("folder"),
-            Self::Layer => phosphor!("file"),
+            Self::Sketch => phosphor!("file"),
             Self::Geometry => phosphor!("shapes"),
             Self::Point => phosphor!("dot-outline"),
             Self::Line => phosphor!("line-segment"),
@@ -303,7 +303,7 @@ mod tests {
 
         let roles = [
             Role::Group,
-            Role::Layer,
+            Role::Sketch,
             Role::Geometry,
             Role::Point,
             Role::Line,

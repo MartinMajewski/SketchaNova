@@ -9,7 +9,7 @@ use sketchanova_geom::{Point, Unit};
 const POINTS_PER_MM_100: f32 = 96.0 / 25.4;
 const GRID_STEPS_MM: [f32; 7] = [0.5, 1.0, 2.0, 2.5, 5.0, 10.0, 25.0];
 
-/// `tool` is the active layer tool: it disables page changes (FR-070). The result is the index
+/// `tool` is the active tree tool: it disables page changes (FR-070). The result is the index
 /// of a page that the user wants to delete (Delete This Page, FR-038).
 pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<usize> {
     let unit = tab.project.unit;

@@ -1,5 +1,5 @@
 //! Sample content: a mounting plate and a symmetric logo (data-model.md, "Sample content").
-use crate::{Layer, LayerNode, Page, Project};
+use crate::{Page, Project, Sketch, TreeNode};
 use sketchanova_geom::{Point, Unit};
 use sketchanova_sketch::{ConstraintKind as K, Id, Ids, Ref, Shape, SketchError};
 
@@ -7,20 +7,20 @@ pub(crate) const CONSTRUCTION: [u8; 4] = [214, 132, 32, 255];
 
 /// Adds points and returns their ids.
 pub(crate) fn points<const N: usize>(
-    layer: &mut Layer,
+    sketch: &mut Sketch,
     ids: &mut Ids,
     at: [(f64, f64); N],
 ) -> Result<[Id; N], SketchError> {
     let mut out = [Id(0); N];
     for (o, (x, y)) in out.iter_mut().zip(at) {
-        *o = layer.sketch.add_point(ids, Point::new(x, y))?;
+        *o = sketch.geometry.add_point(ids, Point::new(x, y))?;
     }
     Ok(out)
 }
 
-pub(crate) fn find(layer: &Layer, name: &str) -> Result<Id, SketchError> {
-    layer
-        .sketch
+pub(crate) fn find(sketch: &Sketch, name: &str) -> Result<Id, SketchError> {
+    sketch
+        .geometry
         .elements
         .iter()
         .find(|e| e.name == name)
@@ -28,8 +28,8 @@ pub(crate) fn find(layer: &Layer, name: &str) -> Result<Id, SketchError> {
         .ok_or(SketchError::NotFound(Id(0)))
 }
 
-fn outline(ids: &mut Ids) -> Result<Layer, SketchError> {
-    let mut l = Layer::new(ids, "Outline");
+fn outline(ids: &mut Ids) -> Result<Sketch, SketchError> {
+    let mut l = Sketch::new(ids, "Outline");
     let [a, b, c, d, e, fc] = points(
         &mut l,
         ids,
@@ -42,7 +42,7 @@ fn outline(ids: &mut Ids) -> Result<Layer, SketchError> {
             (228.5, 145.0),
         ],
     )?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let bottom = s.add_element(ids, "Bottom edge", Shape::Line { a, b })?;
     let right = s.add_element(ids, "Right edge", Shape::Line { a: b, b: c })?;
     let fillet = s.add_element(
@@ -75,14 +75,14 @@ fn outline(ids: &mut Ids) -> Result<Layer, SketchError> {
     Ok(l)
 }
 
-fn holes(ids: &mut Ids) -> Result<Layer, SketchError> {
-    let mut l = Layer::new(ids, "Holes");
+fn holes(ids: &mut Ids) -> Result<Sketch, SketchError> {
+    let mut l = Sketch::new(ids, "Holes");
     let centres = points(
         &mut l,
         ids,
         [(63.5, 60.0), (233.5, 60.0), (63.5, 150.0), (148.5, 105.0)],
     )?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let mut h = [Id(0); 4];
     for (i, (name, radius)) in [
         ("Hole A", 4.0),
@@ -114,8 +114,8 @@ fn holes(ids: &mut Ids) -> Result<Layer, SketchError> {
     Ok(l)
 }
 
-fn construction(ids: &mut Ids) -> Result<Layer, SketchError> {
-    let mut l = Layer::new(ids, "Construction");
+fn construction(ids: &mut Ids) -> Result<Sketch, SketchError> {
+    let mut l = Sketch::new(ids, "Construction");
     l.locked = true;
     let [a, b, c, d] = points(
         &mut l,
@@ -123,8 +123,8 @@ fn construction(ids: &mut Ids) -> Result<Layer, SketchError> {
         [(38.5, 105.0), (258.5, 105.0), (148.5, 35.0), (148.5, 175.0)],
     )?;
     for (name, a, b) in [("Center line X", a, b), ("Center line Y", c, d)] {
-        let id = l.sketch.add_element(ids, name, Shape::Line { a, b })?;
-        if let Some(e) = l.sketch.element_mut(id) {
+        let id = l.geometry.add_element(ids, name, Shape::Line { a, b })?;
+        if let Some(e) = l.geometry.element_mut(id) {
             e.style.construction = true;
             e.style.stroke = CONSTRUCTION;
             e.style.stroke_mm = 0.2;
@@ -133,9 +133,9 @@ fn construction(ids: &mut Ids) -> Result<Layer, SketchError> {
     Ok(l)
 }
 
-fn mark(ids: &mut Ids) -> Result<Layer, SketchError> {
-    let mut l = Layer::new(ids, "Mark");
-    let s = &mut l.sketch;
+fn mark(ids: &mut Ids) -> Result<Sketch, SketchError> {
+    let mut l = Sketch::new(ids, "Mark");
+    let s = &mut l.geometry;
     let (cx, cy) = (105.0, 105.0);
     let mut petals = Vec::new();
     for k in 0..6 {
@@ -199,7 +199,7 @@ impl Project {
         let holes = holes(&mut ids)?;
         let (outline_id, holes_id) = (outline.id, holes.id);
         let left = find(&outline, "Left edge")?;
-        let hole_a = match holes.sketch.element(find(&holes, "Hole A")?) {
+        let hole_a = match holes.geometry.element(find(&holes, "Hole A")?) {
             Some(e) => e.shape.points()[0],
             None => return Err(SketchError::NotFound(Id(0))),
         };
@@ -209,21 +209,21 @@ impl Project {
             width_mm: 297.0,
             height_mm: 210.0,
             layers: vec![
-                LayerNode::Layer(outline),
-                LayerNode::Layer(holes),
-                LayerNode::Layer(construction(&mut ids)?),
+                TreeNode::Sketch(outline),
+                TreeNode::Sketch(holes),
+                TreeNode::Sketch(construction(&mut ids)?),
             ],
         };
         let pr = plate.project(&mut ids, holes_id, outline_id, Ref::Element(left))?;
-        if let Some(h) = plate.layer_mut(holes_id) {
+        if let Some(h) = plate.sketch_mut(holes_id) {
             let edge = h
-                .sketch
+                .geometry
                 .elements
                 .iter()
                 .find(|e| e.link == Some(pr))
                 .map(|e| e.id)
                 .ok_or(SketchError::NotFound(pr))?;
-            h.sketch.add_constraint(
+            h.geometry.add_constraint(
                 &mut ids,
                 K::Distance(15.0),
                 vec![Ref::Point(hole_a), Ref::Element(edge)],
@@ -234,7 +234,7 @@ impl Project {
             name: "Logo".into(),
             width_mm: 210.0,
             height_mm: 210.0,
-            layers: vec![LayerNode::Layer(mark(&mut ids)?)],
+            layers: vec![TreeNode::Sketch(mark(&mut ids)?)],
         };
         Ok(Self {
             name,
@@ -251,16 +251,16 @@ mod tests {
     use crate::ElementRef;
 
     fn by_name(page: &Page, name: &str) -> ElementRef {
-        page.layers()
+        page.sketches()
             .iter()
             .find_map(|v| {
-                v.layer
-                    .sketch
+                v.sketch
+                    .geometry
                     .elements
                     .iter()
                     .find(|e| e.name == name)
                     .map(|e| ElementRef {
-                        layer: v.layer.id,
+                        sketch: v.sketch.id,
                         element: e.id,
                     })
             })
@@ -272,22 +272,22 @@ mod tests {
         assert!(Project::try_sample("t".into()).is_ok());
     }
 
-    fn layer(page: &Page, name: &str) -> Id {
-        page.layers()
+    fn sketch(page: &Page, name: &str) -> Id {
+        page.sketches()
             .iter()
-            .find(|v| v.layer.name == name)
+            .find(|v| v.sketch.name == name)
             .unwrap()
-            .layer
+            .sketch
             .id
     }
 
     #[test]
-    fn pick_finds_only_the_active_layer() {
+    fn pick_finds_only_the_active_sketch() {
         let mut page = Project::sample("t").pages.remove(0);
         let (outline, holes, construction) = (
-            layer(&page, "Outline"),
-            layer(&page, "Holes"),
-            layer(&page, "Construction"),
+            sketch(&page, "Outline"),
+            sketch(&page, "Holes"),
+            sketch(&page, "Construction"),
         );
         let left = Point::new(48.5, 100.0);
         let top = Point::new(100.0, 165.0);
@@ -297,16 +297,16 @@ mod tests {
         );
         // The projected Left edge in Holes is picked, the Top edge of Outline is not.
         let projected = page.pick(left, 1.0, holes).unwrap();
-        assert_eq!(projected.layer, holes);
+        assert_eq!(projected.sketch, holes);
         assert!(page.element(projected).unwrap().1.link.is_some());
         assert_eq!(page.pick(top, 1.0, holes), None);
         assert_eq!(page.hit(top, 1.0, holes), Some((outline, "Outline".into())));
         assert_eq!(page.hit(top, 1.0, outline), None);
-        // A locked or hidden active layer picks nothing.
+        // A locked or hidden active sketch picks nothing.
         assert_eq!(page.pick(Point::new(148.5, 80.0), 1.0, construction), None);
         let bore = by_name(&page, "Center bore");
         assert_eq!(page.pick(Point::new(126.5, 105.0), 1.0, holes), Some(bore));
-        page.layer_mut(holes).unwrap().visible = false;
+        page.sketch_mut(holes).unwrap().visible = false;
         assert_eq!(page.pick(Point::new(126.5, 105.0), 1.0, holes), None);
     }
 
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn plate_outline_is_closed() {
         let p = Project::sample("t");
-        let outline = &p.pages[0].layers()[0].layer.sketch;
+        let outline = &p.pages[0].sketches()[0].sketch.geometry;
         assert_eq!(outline.elements.len(), 5);
         for e in &outline.elements {
             for pt in e.shape.points() {
@@ -343,13 +343,13 @@ mod tests {
             by_name(&page, "Top edge"),
         );
         let start = page
-            .layer(fillet.layer)
+            .sketch(fillet.sketch)
             .unwrap()
-            .sketch
+            .geometry
             .control_points(fillet.element)[1];
         let to = Point::new(start.pos.x + 2.0, start.pos.y);
         page.drag_control(fillet, start.key, to).unwrap();
-        let s = &page.layer(fillet.layer).unwrap().sketch;
+        let s = &page.sketch(fillet.sketch).unwrap().geometry;
         assert_eq!(s.control_points(right.element)[1].pos, to);
         // The top edge starts at the true end of the arc.
         assert!(
@@ -372,14 +372,14 @@ mod tests {
             by_name(&page, "Top edge"),
         );
         let key = page
-            .layer(right.layer)
+            .sketch(right.sketch)
             .unwrap()
-            .sketch
+            .geometry
             .control_points(right.element)[1]
             .key;
         page.drag_control(right, key, Point::new(235.0, 130.0))
             .unwrap();
-        let s = &page.layer(right.layer).unwrap().sketch;
+        let s = &page.sketch(right.sketch).unwrap().geometry;
         let arc_end = s.control_points(fillet.element)[2].pos;
         assert!(s.control_points(top.element)[0].pos.distance(arc_end) < 1e-9);
     }
@@ -394,14 +394,14 @@ mod tests {
         );
         // The start of the top edge is the end of the fillet.
         let key = page
-            .layer(top.layer)
+            .sketch(top.sketch)
             .unwrap()
-            .sketch
+            .geometry
             .control_points(top.element)[0]
             .key;
         page.drag_control(top, key, Point::new(222.0, 170.0))
             .unwrap();
-        let s = &page.layer(top.layer).unwrap().sketch;
+        let s = &page.sketch(top.sketch).unwrap().geometry;
         let arc = s.control_points(fillet.element);
         assert!(s.control_points(top.element)[0].pos.distance(arc[2].pos) < 1e-9);
         assert!(s.control_points(right.element)[1].pos.distance(arc[1].pos) < 1e-9);

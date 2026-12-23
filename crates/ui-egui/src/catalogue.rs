@@ -348,7 +348,7 @@ const MODIFY: Category = Category {
             icon!("commands/remove-from-profile"),
             A,
             I,
-            "Remove the selected elements from their profile. They stay in the layer.",
+            "Remove the selected elements from their profile. They stay in the sketch.",
         )
         .syn(&["detach"])
         .head("Profile"),

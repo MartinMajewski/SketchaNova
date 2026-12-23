@@ -18,7 +18,7 @@ The sample illustrates the interface. It has no production tolerances or materia
 
 The baseline uses the interface from specification 018. A temporary capture tool set the view.
 The [baseline of specification 014](../../specs/014-element-class-colours/flange-01-baseline.png) shows the earlier interface.
-The project file stores the geometry and layer states. The application controls selection and expansion.
+The project file stores the geometry and the states of the sketches. The application controls selection and expansion.
 
 ## Expected results
 
@@ -38,5 +38,5 @@ SketchaNova opens it at the start, in the second tab.
 
 - The Mark page measures 96 × 96 mm. One unit of the drawing is 1 mm.
 - The group Mark contains the closed contours of the star, the upper hook and the lower hook.
-- The locked layer Centre lines contains construction geometry.
+- The locked sketch Centre lines contains construction geometry.
 - The [contract of the mark](../../specs/018-sketchanova-name-and-mark/contracts/mark.md) gives the geometry.

@@ -8,6 +8,8 @@
 
 **Changed by [specification 022](../022-undo-redo/spec.md)**, FR-019 and FR-020: a deletion opens no question. This replaces FR-015. A notice gives the number of lost projections.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: User description (2026-12-23):
 
 > 1. Make the Layers tree view resizable in width.

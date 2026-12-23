@@ -7,7 +7,7 @@ use sketchanova_doc::Project;
 use std::collections::VecDeque;
 
 /// The number of steps that Undo can remove (FR-004).
-// shortcut: 100 steps with 100 000 elements need about 1.8 GB, share the copies of unchanged layers when projects become so large.
+// shortcut: 100 steps with 100 000 elements need about 1.8 GB, share the copies of unchanged sketches when projects become so large.
 pub const MAX_STEPS: usize = 100;
 
 /// True if the user sees no difference. The next free id is not content.
@@ -109,9 +109,9 @@ mod tests {
 
     fn add_line(project: &mut Project, x: f64) {
         let Project { pages, ids, .. } = project;
-        let layer = pages[0].layers()[0].layer.id;
-        let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
-        sketch
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        geometry
             .add_line(ids, Point::new(x, 0.0), Point::new(x, 1.0))
             .unwrap();
     }

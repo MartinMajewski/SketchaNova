@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "app": "SketchaNova",
   "project": {
     "name": "Flange 01",
@@ -22,12 +22,12 @@
               "locked": true,
               "children": [
                 {
-                  "Layer": {
+                  "Sketch": {
                     "id": 19,
                     "name": "Guide",
                     "visible": true,
                     "locked": false,
-                    "sketch": {
+                    "geometry": {
                       "points": [
                         {
                           "id": 20,
@@ -149,12 +149,12 @@
               "locked": false,
               "children": [
                 {
-                  "Layer": {
+                  "Sketch": {
                     "id": 6,
                     "name": "Holes",
                     "visible": true,
                     "locked": false,
-                    "sketch": {
+                    "geometry": {
                       "points": [
                         {
                           "id": 7,
@@ -339,12 +339,12 @@
                   }
                 },
                 {
-                  "Layer": {
+                  "Sketch": {
                     "id": 1,
                     "name": "Profile",
                     "visible": true,
                     "locked": false,
-                    "sketch": {
+                    "geometry": {
                       "points": [
                         {
                           "id": 2,

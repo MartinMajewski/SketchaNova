@@ -5,9 +5,9 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 | Layer | Crate | Role |
 |---|---|---|
 | L0 | `crates/geom` (`sketchanova-geom`) | `Point`, `Rect`, display `Unit`s; distances. No deps. |
-| L1 | `crates/sketch` (`sketchanova-sketch`) | `Sketch`: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. `connect.rs`: common end points without a constraint (`join`, `separate`) and `move_points`, the one function that moves points and keeps arcs on their ends. `profile.rs`: a profile is an element that refers to other elements and owns the fill; the loops are calculated, and `Sketch::drawing` gives the one drawing sequence for the canvas, the picking and the export (spec 019). **The constraint solver goes here.** |
-| L2 | `crates/doc` (`sketchanova-doc`) | `Project` → `Page` → layer tree (`Layer`, `Group`); projections between the sketches of a page; `Project::validate`; sample content. `delete.rs`: `Page::without` deletes groups, layers and elements on a copy of the page, or gives the reason for the refusal (spec 021). |
-| L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
+| L1 | `crates/sketch` (`sketchanova-sketch`) | `Geometry`, the content of one sketch: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. `connect.rs`: common end points without a constraint (`join`, `separate`) and `move_points`, the one function that moves points and keeps arcs on their ends. `profile.rs`: a profile is an element that refers to other elements and owns the fill; the loops are calculated, and `Geometry::drawing` gives the one drawing sequence for the canvas, the picking and the export (spec 019). **The constraint solver goes here.** |
+| L2 | `crates/doc` (`sketchanova-doc`) | `Project` → `Page` → layer tree (`TreeNode`: a `Sketch` or a `Group`). A `Sketch` has a name, its states and its `Geometry` (spec 023); projections between the sketches of a page; `Project::validate`; sample content. `delete.rs`: `Page::without` deletes groups, sketches and elements on a copy of the page, or gives the reason for the refusal (spec 021). |
+| L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save; format 3 since spec 023) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
 | L4 | `crates/engine` (`sketchanova-engine`) | `History`: the steps for Undo and Redo of one open project (spec 022). Each step keeps a full copy of the project, so an action needs no undo code. `name.rs` finds the name of a step from the difference between two copies. |
 | L5 | `crates/ui-egui` (`sketchanova-ui-egui`) | The egui front end. |
 | app | `apps/sketchanova` | `main.rs`: window + `SketchApp`. |
@@ -17,17 +17,17 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 ```text
 Project ─┬─ name, unit, next_id
          └─ pages: [Page] (1 or more)
-              └─ layers: [LayerNode] (tree, drawing order, 1 or more layers)
-                   ├─ Layer ── sketch: Sketch
-                   └─ Group ── children: [LayerNode]
+              └─ layers: [TreeNode] (tree, drawing order, 1 or more sketches)
+                   ├─ Sketch ── geometry: Geometry
+                   └─ Group ── children: [TreeNode]
 
-Sketch ─┬─ points:      [SketchPoint]   shared by elements and constraints
-        ├─ elements:    [Element]       refer to points
-        ├─ constraints: [Constraint]    refer to points and elements of this sketch
-        └─ projections: [Projection]    own read-only points and elements of this sketch
+Geometry ─┬─ points:      [SketchPoint]   shared by elements and constraints
+          ├─ elements:    [Element]       refer to points
+          ├─ constraints: [Constraint]    refer to points and elements of this sketch
+          └─ projections: [Projection]    own read-only points and elements of this sketch
 ```
 
-The project file is `{format, app, project}`. A file of an older format goes through the migration steps of `crates/io/src/migrate.rs`. Then `Project::validate` checks it. See `specs/004-datamodel-and-file-operations/contracts/project-file.md`.
+The project file is `{format, app, project}`. A file of an older format goes through the migration steps of `crates/io/src/migrate.rs`. Then `Project::validate` checks it. See `specs/023-sketch-terms/contracts/project-file.md` for format 3 and its links to the older formats.
 
 ## UI layout (`crates/ui-egui/src`)
 
@@ -58,21 +58,22 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).
 - `settings.rs`: the settings of the application and their window (spec 019). The app storage keeps them, not the project file.
+- `glossary.rs`: the glossary window of the Help menu (spec 023). Its terms are the same as in `docs/glossary.md`, and a test compares them.
 - `fill.rs`: the triangles for the fill of a profile, with `lyon_tessellation` (spec 019). egui fills only convex shapes.
 - `cards.rs`: `card_layout` gives the card rectangles with one gap. `layers_edge` sets the width of the Layers card, which is an application preference (spec 021). `card_frame` gives the card look. Menus and popups get the same look from `theme.rs`.
 - `theme.rs`: The dark theme uses corporate tokens v1.4.0. State tints have priority over class colours. The [015 interface contract](../specs/015-interface-wide-oxanium/contracts/interface.md) defines the inner glow for selection and focus.
 - The embedded Oxanium Regular face supplies UI text and numeric values. Oxanium SemiBold supplies titles and emphasis. Local Arial and bundled fonts supply missing glyphs.
 - `ribbon.rs` includes each class mark in the category button width. See the [interface contract](../specs/014-element-class-colours/contracts/interface.md).
-- `layers.rs`: the layer tree. A click on a parent row selects and opens the parent, and a second click closes it. Each open group, layer and profile has a guide line in its class colour. The drop depth follows the horizontal movement of the drag (spec 020). `pick` applies a click with its modifier to the selection, and the context menu has Rename, Group Layers and Delete (spec 021).
+- `layers.rs`: the layer tree. A click on a parent row selects and opens the parent, and a second click closes it. Each open group, sketch and profile has a guide line in its class colour. The drop depth follows the horizontal movement of the drag (spec 020). `pick` applies a click with its modifier to the selection, and the context menu has Rename, Group Sketches and Delete (spec 021).
 - `controls.rs`: `name_field` is the one text field for the name of an item, in the tree and in the properties panel (spec 021). The file also has the controls that the egui style cannot draw: checkbox, main button, danger button, value group, number field, text field and colour (spec 017).
 - `input.rs`: a queue that gives each action (click, command key, Enter, Paste) its own frame, so that the sequence of fast input stays correct (spec 022, research R9).
 - `interface_size.rs`: the size of the full interface, 80 % to 200 %. A small window limits the used size. The selected size is an application preference (spec 017).
 - `scene_tree_icons.rs`: SVG icons rasterized to textures, one for each size and density. The sources are the Phosphor files in `assets/icons/phosphor/`, the own drawings in `assets/icons/commands/` and `assets/icons/scene-tree/arc.svg`. The macro `icon!` in `catalogue.rs` puts the SVG of each command into the catalogue. `ribbon.rs` gives the icons their class colour.
 - `export.rs`: the SVG export panel, its options and the worker thread that writes the file (spec 016). `SketchApp.export` holds its state. The panel shows while SVG is the active ribbon tool.
 - `hand_cursor.rs`: the hand cursors (`Grab`, `Grabbing`, `PointingHand`) are painted from Phosphor icons in the pointer colours of the system. On macOS, the pointer colours come from the `defaults` tool.
-- State: `SketchApp { tabs: Vec<Tab>, active, ribbon, ribbon_height, about_open, modal, quit_confirmed, layer_tool }`.
-- Each `Tab` has its `Project`, the `saved` copy (a different project shows "●"), the file `path`, `upgraded_from`, the current page, the selected elements (`selection`) or the selected groups and layers (`selected_nodes`), the active layer of each page and the `View` (camera, grid and snap settings).
-- `layer_tool` is the active tool that depends on the layer tree: Project (`project_tool.rs`) or Insert from Sketch (`insert_tool.rs`). While it is active, the lock rules of `lock_reason` disable the layer and page changes.
+- State: `SketchApp { tabs: Vec<Tab>, active, ribbon, ribbon_height, about_open, modal, quit_confirmed, tree_tool }`.
+- Each `Tab` has its `Project`, the `saved` copy (a different project shows "●"), the file `path`, `upgraded_from`, the current page, the selected elements (`selection`) or the selected groups and sketches (`selected_nodes`), the active sketch of each page and the `View` (camera, grid and snap settings).
+- `tree_tool` is the active tool that depends on the layer tree: Project (`project_tool.rs`) or Insert from Sketch (`insert_tool.rs`). While it is active, the lock rules of `lock_reason` disable the changes of the layer tree and the pages.
 - `history` in each `Tab` keeps the steps for Undo and Redo. One place at the end of `SketchApp::ui` makes them: it compares the project with the last copy after all panels. It waits while a pointer button is down or a text field has the focus. It checks the project with `Project::validate` first and refuses an invalid change. New code that changes the project thus needs no call. A command can set `step_name` to give its own name to the step (spec 022).
-- `modal` is the one open modal window: show a hidden layer, close or quit with changes, save over an older format, or a message. Esc does the same as Cancel. A deletion opens no window, because Undo exists.
-- Canvas camera: model mm, y up. `zoom` = screen points per mm. Scroll pans. Pinch or Cmd+scroll zooms around the cursor. Middle or right drag pans. With no active tool, a click selects and a right-click opens the context menu. If a menu or the About window was open at the frame start, the click only closes it. The canvas gets the pointer input in the gaps between the cards. With no tool that accepts canvas input, the canvas shows the control points of the selected elements of the active layer (spec 012, `crates/ui-egui/src/control.rs`). A drag of a control point moves or changes the element. The Line tool uses an end point again if the click is within 6 screen points and Snap points is on (spec 019, `Page::snap_end`). `Esc` cancels the drag. Over a control point that cannot change, the pointer stays the standard pointer and a lock badge shows beside it.
+- `modal` is the one open modal window: show a hidden sketch, close or quit with changes, save over an older format, or a message. Esc does the same as Cancel. A deletion opens no window, because Undo exists.
+- Canvas camera: model mm, y up. `zoom` = screen points per mm. Scroll pans. Pinch or Cmd+scroll zooms around the cursor. Middle or right drag pans. With no active tool, a click selects and a right-click opens the context menu. If a menu or the About window was open at the frame start, the click only closes it. The canvas gets the pointer input in the gaps between the cards. With no tool that accepts canvas input, the canvas shows the control points of the selected elements of the active sketch (spec 012, `crates/ui-egui/src/control.rs`). A drag of a control point moves or changes the element. The Line tool uses an end point again if the click is within 6 screen points and Snap points is on (spec 019, `Page::snap_end`). `Esc` cancels the drag. Over a control point that cannot change, the pointer stays the standard pointer and a lock badge shows beside it.

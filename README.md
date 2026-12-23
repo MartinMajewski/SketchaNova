@@ -2,7 +2,7 @@
 
 Precise, constraint-driven 2D vector sketching in Rust. Technical drawings and precise artwork with real measurements and constraints, exported as SVG/DXF/DWG for laser cutters and other tools.
 
-Status: **early development**. These functions operate: projects with pages, layers and groups, the Line tool, connected ends, profiles with a fill, control points, project files and the SVG export. The constraint solver, the other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
+Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line tool, connected ends, profiles with a fill, control points, project files and the SVG export. The constraint solver, the other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
 
 ```sh
 cargo run -p sketchanova

@@ -178,18 +178,19 @@ pub enum Ref {
 
 /// Read-only geometry in this sketch that copies a point or a line of a different sketch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Projection {
     pub id: Id,
-    pub source_layer: Id,
+    pub source_sketch: Id,
     pub source: Ref,
     /// The source is gone. The geometry keeps its last position.
     pub lost: bool,
 }
 
-/// The geometry of one layer. All lists are in drawing order.
+/// The geometry of one sketch. All lists are in drawing order.
 /// shortcut: linear search by id for elements, add an id index when a page holds more than 100 000 elements.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Sketch {
+pub struct Geometry {
     pub points: Vec<SketchPoint>,
     pub elements: Vec<Element>,
     pub constraints: Vec<Constraint>,
@@ -204,7 +205,7 @@ fn finite(p: Point) -> Result<(), SketchError> {
     }
 }
 
-impl Sketch {
+impl Geometry {
     /// Points are added with increasing ids, so the binary search finds them. The linear search
     /// is for a file with a different sequence.
     pub fn point(&self, id: Id) -> Option<&SketchPoint> {
@@ -218,7 +219,7 @@ impl Sketch {
         self.elements.iter().find(|e| e.id == id)
     }
 
-    /// For name, style and states. Change the shape only with [`Sketch::set_shape`].
+    /// For name, style and states. Change the shape only with [`Geometry::set_shape`].
     pub fn element_mut(&mut self, id: Id) -> Option<&mut Element> {
         self.elements.iter_mut().find(|e| e.id == id)
     }
@@ -381,7 +382,7 @@ impl Sketch {
     }
 
     /// Moves a shared point: all elements that use it change, and connected arcs follow
-    /// ([`Sketch::move_points`]). It does not obey the constraints (the solver comes later).
+    /// ([`Geometry::move_points`]). It does not obey the constraints (the solver comes later).
     pub fn move_point(&mut self, id: Id, pos: Point) -> Result<(), SketchError> {
         self.move_points(&[(id, pos)])
     }
@@ -420,7 +421,7 @@ impl Sketch {
         self.delete_elements(&BTreeSet::from([id]))
     }
 
-    /// As [`Sketch::delete_element`] for many elements. On an error, the sketch stays the same.
+    /// As [`Geometry::delete_element`] for many elements. On an error, the sketch stays the same.
     pub fn delete_elements(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
         let mut candidates = BTreeSet::new();
         let mut missing = ids.clone();
@@ -454,7 +455,7 @@ impl Sketch {
         Ok(())
     }
 
-    /// Moves one row ([`Sketch::rows`]) to the pre-removal gap `index` among the rows. Projected
+    /// Moves one row ([`Geometry::rows`]) to the pre-removal gap `index` among the rows. Projected
     /// elements and elements of a profile stay at their indices. Returns `Ok(false)` if the order does not change.
     pub fn reorder_element(&mut self, id: Id, index: usize) -> Result<bool, SketchError> {
         let Some(element) = self.element(id) else {
@@ -503,7 +504,7 @@ impl Sketch {
     pub fn add_projection(
         &mut self,
         ids: &mut Ids,
-        source_layer: Id,
+        source_sketch: Id,
         source: Ref,
         at: &[Point],
         shape: Option<&Shape>,
@@ -544,7 +545,7 @@ impl Sketch {
         }
         self.projections.push(Projection {
             id,
-            source_layer,
+            source_sketch,
             source,
             lost: false,
         });
@@ -708,10 +709,10 @@ impl Sketch {
     }
 }
 
-impl Sketch {
+impl Geometry {
     /// A copy of the elements `ids` (a profile with its elements), the points that they use and the constraints that bind only
     /// copied parts. Projected elements do not come along (FR-028).
-    pub fn extract(&self, ids: &[Id]) -> Sketch {
+    pub fn extract(&self, ids: &[Id]) -> Geometry {
         let mut wanted: BTreeSet<Id> = ids.iter().copied().collect();
         for id in ids {
             wanted.extend(self.element(*id).into_iter().flat_map(Element::members));
@@ -727,7 +728,7 @@ impl Sketch {
             Ref::Point(p) => used.contains(p),
             Ref::Element(id) => elements.iter().any(|e| e.id == *id),
         };
-        Sketch {
+        Geometry {
             points: self
                 .points
                 .iter()
@@ -749,7 +750,7 @@ impl Sketch {
     /// not linked to its source (FR-029, FR-030). All or nothing: a refused part leaves the
     /// sketch unchanged. The text can come from the clipboard, so each part is checked. Returns
     /// the new rows: the profiles, and the elements in no new profile.
-    pub fn insert(&mut self, ids: &mut Ids, copy: &Sketch) -> Result<Vec<Id>, SketchError> {
+    pub fn insert(&mut self, ids: &mut Ids, copy: &Geometry) -> Result<Vec<Id>, SketchError> {
         const DAMAGED: SketchError = SketchError::BadValue("The copied geometry is damaged.");
         let parts = copy.points.len() + copy.elements.len() + copy.constraints.len();
         ids.next
@@ -855,27 +856,27 @@ mod tests {
             link: None,
         };
         for ids in [vec![1, 4, 7, 9], vec![9, 1, 7, 4], vec![4, 9, 1, 7]] {
-            let sketch = Sketch {
+            let geometry = Geometry {
                 points: ids.iter().copied().map(point).collect(),
-                ..Sketch::default()
+                ..Geometry::default()
             };
             for id in ids {
-                assert_eq!(sketch.point(Id(id)), Some(&point(id)));
+                assert_eq!(geometry.point(Id(id)), Some(&point(id)));
             }
-            assert_eq!(sketch.point(Id(5)), None);
+            assert_eq!(geometry.point(Id(5)), None);
         }
     }
 
     #[test]
     fn add_line_publishes_all_three_records_or_none() {
-        let mut sketch = Sketch::default();
+        let mut geometry = Geometry::default();
         let mut ids = Ids::default();
         let a = Point::new(-1.25, 4.0);
         let b = Point::new(8.125, -3.0);
-        assert_eq!(sketch.add_line(&mut ids, a, b), Ok(Id(3)));
+        assert_eq!(geometry.add_line(&mut ids, a, b), Ok(Id(3)));
         assert_eq!(ids.next, 4);
         assert_eq!(
-            sketch.points,
+            geometry.points,
             [
                 SketchPoint {
                     id: Id(1),
@@ -890,7 +891,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sketch.elements,
+            geometry.elements,
             [Element {
                 id: Id(3),
                 name: "Line".into(),
@@ -909,9 +910,9 @@ mod tests {
             (u64::MAX - 2, b),
         ] {
             ids.next = next;
-            let before = sketch.clone();
-            assert!(sketch.add_line(&mut ids, a, end).is_err());
-            assert_eq!(sketch, before);
+            let before = geometry.clone();
+            assert!(geometry.add_line(&mut ids, a, end).is_err());
+            assert_eq!(geometry, before);
             assert_eq!(ids.next, next);
         }
     }
@@ -919,9 +920,9 @@ mod tests {
     use super::*;
 
     /// A square of four lines that share their corners.
-    fn square() -> (Sketch, Ids, [Id; 4], [Id; 4]) {
+    fn square() -> (Geometry, Ids, [Id; 4], [Id; 4]) {
         let mut ids = Ids::default();
-        let mut s = Sketch::default();
+        let mut s = Geometry::default();
         let p = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
             .map(|(x, y)| s.add_point(&mut ids, Point::new(x, y)).unwrap());
         let l = [0, 1, 2, 3].map(|i| {
@@ -964,7 +965,7 @@ mod tests {
         assert_eq!(copy.elements.len(), 3);
         assert_eq!(copy.points.len(), 4);
         assert_eq!(copy.constraints.len(), 2);
-        let mut target = Sketch::default();
+        let mut target = Geometry::default();
         let first = target.insert(&mut ids, &copy).unwrap();
         let second = target.insert(&mut ids, &copy).unwrap();
         assert_eq!(target.elements.len(), 6);
@@ -1017,7 +1018,7 @@ mod tests {
     #[test]
     fn resolve_each_shape() {
         let mut ids = Ids::default();
-        let mut s = Sketch::default();
+        let mut s = Geometry::default();
         let c = s.add_point(&mut ids, Point::new(0.0, 0.0)).unwrap();
         let a = s.add_point(&mut ids, Point::new(5.0, 0.0)).unwrap();
         let b = s.add_point(&mut ids, Point::new(0.0, 5.0)).unwrap();
@@ -1231,7 +1232,8 @@ mod tests {
 
         // Move the back element to the front.
         assert_eq!(s.reorder_element(l[0], 4), Ok(true));
-        let order = |sketch: &Sketch| sketch.elements.iter().map(|e| e.id).collect::<Vec<_>>();
+        let order =
+            |geometry: &Geometry| geometry.elements.iter().map(|e| e.id).collect::<Vec<_>>();
         assert_eq!(order(&s), vec![l[1], l[2], l[3], l[0]]);
 
         // Move the front element to the middle.
@@ -1250,7 +1252,7 @@ mod tests {
     #[test]
     fn reorder_element_keeps_projected_indices_fixed() {
         let mut ids = Ids::default();
-        let mut s = Sketch::default();
+        let mut s = Geometry::default();
         let e0 = s
             .add_line(&mut ids, Point::new(0.0, 0.0), Point::new(10.0, 0.0))
             .unwrap();
@@ -1292,7 +1294,8 @@ mod tests {
             .find(|e| e.link == Some(p2_proj))
             .unwrap()
             .id;
-        let order = |sketch: &Sketch| sketch.elements.iter().map(|e| e.id).collect::<Vec<_>>();
+        let order =
+            |geometry: &Geometry| geometry.elements.iter().map(|e| e.id).collect::<Vec<_>>();
         assert_eq!(order(&s), vec![e0, p1, e1, p2, e2]);
 
         // Move e0 to the front among listed elements.
