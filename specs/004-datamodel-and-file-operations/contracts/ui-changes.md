@@ -58,6 +58,8 @@ Both commands are promoted (show as buttons in the category), in this sequence.
 
 ## Project tool (FR-060 to FR-063, FR-068)
 
+**Replaced** by the [contract of specification 024](../../024-project-selection/contracts/project-tool.md).
+
 | Step | Properties panel | Canvas | Layers panel |
 |---|---|---|---|
 | Start | heading "Project", the tooltip text, button **Choose Sketch**, **Cancel** | as before | as before |

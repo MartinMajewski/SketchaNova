@@ -12,6 +12,8 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
 
+**Changed by [specification 024](../024-project-selection/spec.md)**: the Project tool accepts geometry of many sketches directly in the layer tree and on the canvas. This changes User Story 8, FR-061 to FR-064, FR-070 and SC-011. The buttons Choose Sketch and Select All do not exist.
+
 **Input**: User description: "Implement the first version of the data model that will be used to represent the sketches drawn." Revision 2: "Hold one Sketch per Layer and one Layer-graph per page, and multiple pages per project. Constraint only within one sketch but project points and lines onto other sketches on demand. […] this feature includes opening, saving and closing a project […]. Moreover, a model versioning system is needed […]. Backward compatibility is a requirement. Forward compatibility is not supported." Revision 3: layer graph confirmed. No projection across pages; in its place, a copy of sketch geometry with the clipboard and an Insert tool. An older file is written over after a warning. Revision 4: delete a page; short label for the Insert tool; Move, Scale and Rotate can stay "Coming later". Revision 5: a Project tool in the Insert category; all geometry can be projected; only the active sketch and its projected geometry can be used for snapping and constraints; other layers are visual reference.
 
 ## Context

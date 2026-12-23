@@ -94,8 +94,12 @@ The user wants to see the target and the choice before the projection.
 - **Element that is in two rows** (a shared element of two profiles): it is one time in the choice. Both rows show it.
 - **Hidden source or element**: the user can select it in the tree. The canvas then shows it while it is in the choice.
 - **Locked source**: the user can select it, because the projection does not change the source.
-- **Point of a selected element**: the element contains its points. The tool makes no second projection for the point.
+- **Point of a selected or projected element**: the element contains its points, so the point is not a candidate. If the user selects the element, its points leave the choice.
 - **Overlapping curves of two sketches**: a click selects the front curve. The tree gives access to the other curve.
+- **Shift-click after a click on the canvas**: an added element stays. It is the start of the range only if there is no other start. A removed element becomes a gap.
+- **Shift-click after Clear**: it selects only the clicked row.
+- **Click on one of many selected parents**: only this parent is in the choice, and it stays open.
+- **End of the tool while the tree is open for the pointer**: the tree closes and scrolls back.
 - **Click on an empty place of the canvas**: the choice stays.
 - **Closed row**: a parent row with a part of the choice shows the number of these parts.
 - **Pointer below the layers card**: the tree does not open, because the card would grow under the pointer.
@@ -122,7 +126,7 @@ The user wants to see the target and the choice before the projection.
 - **FR-008**: A click with the command key on a parent whose elements are all in the choice MUST remove them. In all other cases, it MUST add all of them.
 - **FR-009**: A range MUST contain only the sketch elements of its visible rows. If a closed parent is in the range, all its elements MUST be in the range. The same applies to a parent that is the first or the last row of the range.
 - **FR-010**: The open and close rules of a click on a parent (specification 020, FR-013) MUST stay the same.
-- **FR-011**: The choice MUST NOT change the active sketch or the normal selection.
+- **FR-011**: The choice and the projection MUST NOT change the active sketch or the normal selection.
 
 **Choice on the canvas**
 

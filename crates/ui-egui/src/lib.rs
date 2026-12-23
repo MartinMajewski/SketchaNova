@@ -1629,7 +1629,6 @@ impl eframe::App for SketchApp {
             {
                 Ok(_) => {
                     tab.step_name = Some("Project");
-                    tab.selection.clear();
                     self.ribbon.stop_tool();
                     self.tree_tool = None;
                 }
@@ -4407,6 +4406,30 @@ mod tests {
         assert_ne!(text_pos(&output, "Filler 39"), first);
         let output = hover_at(&mut app, &ctx, at(100.0, 80.0));
         assert_eq!(text_pos(&output, "Filler 39"), first);
+        // F-06: it also scrolls back if the tool stops or the tab changes in this time.
+        for stop in ["esc", "tab"] {
+            hover_at(&mut app, &ctx, bottom_edge);
+            if stop == "esc" {
+                app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+            } else {
+                app.active = 2;
+                app_frame(&mut app, &ctx, None);
+                app.active = 0;
+            }
+            for _ in 0..2 {
+                app_frame(&mut app, &ctx, None);
+            }
+            let output = hover_at(&mut app, &ctx, at(100.0, 80.0));
+            assert_eq!(text_pos(&output, "Filler 39"), first, "{stop}");
+            app.ribbon.start_command("Project");
+            app_frame(&mut app, &ctx, None);
+        }
+        // After a fast click, the tree stays at the selected element.
+        click_at(&mut app, &ctx, bottom_edge);
+        let output = hover_at(&mut app, &ctx, at(100.0, 80.0));
+        assert_eq!(text_count(&output, "Bottom edge"), 1);
+        click_at(&mut app, &ctx, bottom_edge);
+        app.tabs[0].expanded_sketches.clear();
         app.tabs[0].project.pages[0].layers.truncate(before_layers);
 
         // A selection keeps the tree open.

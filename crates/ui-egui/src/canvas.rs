@@ -3,7 +3,7 @@
 use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
 use crate::line_tool::{LineTool, Spot};
-use crate::project_tool::{Part, ProjectTool, Shown};
+use crate::project_tool::{Hit, Part, ProjectTool, Shown};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
 use crate::{Tab, View, theme::DARK as T};
@@ -533,18 +533,22 @@ pub fn show(
             ProjectTool::candidate_at(&tool.shown(page), at, f64::from(6.0 / cam.zoom))
         });
         // Below the layers card, the open tree would grow under the pointer and close again.
-        tool.reveal = candidate.filter(|_| hover.is_some_and(|h| h.x >= clear.left()));
+        let reveal = candidate.filter(|_| hover.is_some_and(|h| h.x >= clear.left()));
+        if tool.reveal != reveal {
+            tool.reveal = reveal;
+            tool.kept = false;
+        }
     }
     // The candidate gives the names, not a different element in front of it (spec 024, FR-020).
     let reference = candidate
-        .and_then(|part| {
+        .and_then(|Hit { part, element }| {
             let point = if matches!(part.1, Ref::Point(_)) {
                 "point of "
             } else {
                 ""
             };
-            let e = crate::project_tool::element_of(page, part)?;
-            let sketch = &page.sketch(part.0)?.name;
+            let source = page.sketch(part.0)?;
+            let (sketch, e) = (&source.name, source.geometry.element(element)?);
             Some((part.0, format!("{sketch}: {point}{}", e.name)))
         })
         .or(reference);
@@ -556,15 +560,15 @@ pub fn show(
     let mut finish = false;
     if let Some(tool) = project.as_deref_mut() {
         if response.clicked()
-            && let Some(part) = candidate
+            && let Some(hit) = candidate
         {
-            tool.toggle(part);
+            tool.toggle(page, hit.part);
             // The tree is open to the candidate only for the pointer. A selection keeps it open.
-            if tool.picked.contains(&part) && tool.reveal.is_some() {
-                let parents = crate::project_tool::parents(page, part);
+            if tool.picked.contains(&hit.part) && tool.reveal.is_some() {
+                let parents = crate::project_tool::parents(page, hit);
                 tab.closed_groups.retain(|id| !parents.groups.contains(id));
                 tab.expanded_sketches.extend(parents.sketches);
-                tool.offset_before = None;
+                tool.kept = true;
             }
             ui.ctx().request_repaint();
         }
@@ -717,6 +721,7 @@ pub fn show(
         }
     }
     if let (Some(tool), Some(shown)) = (project.as_deref(), &shown) {
+        let candidate = candidate.map(|h| h.part);
         draw_candidates(&painter, &cam, page, tool, shown, candidate);
     }
     if let [r] = tab.selection[..]
@@ -1254,7 +1259,7 @@ pub(crate) mod tests {
         let shown = project.shown(&fixture.tab.project.pages[0]);
         let at = Point::new(100.0, 45.5);
         assert_eq!(
-            ProjectTool::candidate_at(&shown, at, 6.0 / f64::from(cam.zoom)),
+            ProjectTool::candidate_at(&shown, at, 6.0 / f64::from(cam.zoom)).map(|h| h.part),
             project.picked.first().copied()
         );
     }

@@ -8,7 +8,8 @@ The project file and the types in `doc` do not change.
 |---|---|
 | `target_page`, `target_sketch` | The target, set at the start |
 | `picked` | The choice: a set of (sketch id, point or element) |
-| `anchor` | The start of a Shift range, with the choice from before the range |
+| `anchor` | The start of a Shift range, with the choice without the range |
+| `kept` | A click selected `reveal`, so the tree stays open and does not scroll back |
 | `in_tree` | The row under the pointer in the tree. The canvas highlights its candidates. |
 | `reveal` | The candidate under the pointer on the canvas. The tree opens to it. |
 

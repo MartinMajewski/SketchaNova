@@ -27,7 +27,7 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 3: Completion
 
-- [ ] T009 Get the independent review from an Orca worker. Correct the findings.
-- [ ] T010 [P] Update `docs/architecture.md`, `docs/glossary.md`, and specification 004 with its contract.
-- [ ] T011 Do the quickstart. Record the results and the screenshots in `verification.md`.
+- [x] T009 Get the independent review from an Orca worker. Correct the findings.
+- [x] T010 [P] Update `docs/architecture.md`, `docs/glossary.md`, and specification 004 with its contract.
+- [x] T011 Do the quickstart. Record the results and the screenshots in `verification.md`.
 - [ ] T012 Set the specification status and ask the user for the merge approval.

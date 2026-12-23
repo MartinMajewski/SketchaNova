@@ -1,7 +1,7 @@
 //! The state of the Project tool (spec 004, User Story 8; spec 024). No egui here, so the rules
 //! have unit tests.
 use crate::layers::{Item, Pick, holds, range_start};
-use sketchanova_doc::{Element, Ids, Page, SketchError, TreeNode};
+use sketchanova_doc::{Element, ElementRef, Ids, Page, SketchError, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Id, Ref, Shape};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,8 +45,6 @@ struct Anchor {
     gap: bool,
     /// The choice without the range.
     base: BTreeSet<Part>,
-    /// The choice after the last click in the tree.
-    result: BTreeSet<Part>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,10 +56,9 @@ pub struct ProjectTool {
     /// The row under the pointer. The canvas highlights its candidates (FR-022).
     pub in_tree: Option<Item>,
     /// The candidate under the pointer on the canvas. The tree opens to it (FR-021).
-    pub reveal: Option<Part>,
-    /// The scroll position of the tree in the last frame, and before `reveal`.
-    pub tree_offset: f32,
-    pub offset_before: Option<f32>,
+    pub reveal: Option<Hit>,
+    /// A click selected `reveal`, so the tree stays as it is.
+    pub kept: bool,
     anchor: Option<Anchor>,
 }
 
@@ -159,8 +156,7 @@ impl ProjectTool {
             picked: BTreeSet::new(),
             in_tree: None,
             reveal: None,
-            tree_offset: 0.0,
-            offset_before: None,
+            kept: false,
             anchor: None,
         })
     }
@@ -218,13 +214,9 @@ impl ProjectTool {
             return;
         }
         if how == Pick::Range
-            && let Some(mut a) = self.anchor.take()
+            && let Some(a) = self.anchor.take()
             && let Some(to) = order.iter().position(|&row| row == item)
         {
-            // The canvas changed the choice after the last click: keep it all.
-            if a.result != self.picked {
-                a.base.clone_from(&self.picked);
-            }
             let chosen = |row| {
                 let parts = candidates.of(row);
                 !parts.is_empty() && parts.iter().all(|p| a.base.contains(p))
@@ -233,12 +225,12 @@ impl ProjectTool {
                 self.picked.clone_from(&a.base);
                 for i in from.min(to)..=from.max(to) {
                     // The children of an open parent have own rows. The user clicked the two
-                    // ends, so they count in full.
-                    if i == from || i == to || !candidates.is_open(order, i) {
+                    // ends, so they count in full. After a gap, the range starts beside the click.
+                    if order[i] == a.row || i == to || !candidates.is_open(order, i) {
                         self.picked.extend(candidates.of(order[i]));
                     }
                 }
-                a.result.clone_from(&self.picked);
+                self.drop_inner_points(page);
                 self.anchor = Some(a);
                 return;
             }
@@ -254,6 +246,7 @@ impl ProjectTool {
                 self.picked.clear();
             }
             self.picked.extend(parts);
+            self.drop_inner_points(page);
         }
         self.anchor = Some(Anchor {
             row: item,
@@ -264,19 +257,82 @@ impl ProjectTool {
             } else {
                 BTreeSet::new()
             },
-            result: self.picked.clone(),
         });
     }
 
     /// Adds or removes one part, for a click on the canvas (FR-012, FR-013).
-    pub fn toggle(&mut self, part: Part) {
-        if !self.picked.remove(&part) {
+    /// It is also the start of a later Shift range if there is no start, or if it makes a gap.
+    pub fn toggle(&mut self, page: &Page, part: Part) {
+        let (sketch, r) = part;
+        let row = match r {
+            Ref::Element(element) => page.sketch(sketch).map(|s| Item::Element {
+                r: ElementRef { sketch, element },
+                profile: s.geometry.profiles_of(element).next().map(|p| p.id),
+            }),
+            // A point has no row.
+            Ref::Point(_) => None,
+        };
+        let gap = self.picked.remove(&part);
+        if !gap {
             self.picked.insert(part);
+            self.drop_inner_points(page);
+        }
+        match (&mut self.anchor, row) {
+            _ if self.picked.is_empty() => self.anchor = None,
+            (Some(a), _) if !gap => {
+                a.base.insert(part);
+            }
+            (_, Some(row)) => {
+                let base = if gap {
+                    self.picked.clone()
+                } else {
+                    BTreeSet::new()
+                };
+                self.anchor = Some(Anchor { row, gap, base });
+            }
+            (Some(a), None) => {
+                a.base.remove(&part);
+            }
+            (None, None) => {}
         }
     }
 
     pub fn clear(&mut self) {
         self.picked.clear();
+        self.anchor = None;
+    }
+
+    /// The row of the last click in the tree, if its candidates are the full choice.
+    pub fn only(&self, rows: &BTreeMap<Id, RowState>) -> Option<Item> {
+        let a = self.anchor.as_ref().filter(|a| !a.gap)?;
+        let (Item::Node(id)
+        | Item::Element {
+            r: ElementRef { element: id, .. },
+            ..
+        }) = a.row;
+        let of = self.picked.len();
+        (rows.get(&id) == Some(&RowState::Part { chosen: of, of })).then_some(a.row)
+    }
+
+    /// The points of the elements that are projected or in the choice. The projection of an
+    /// element contains its points, so they are not candidates.
+    fn inner_points(&self, page: &Page, done: &BTreeSet<Part>) -> BTreeSet<Id> {
+        let mut out = BTreeSet::new();
+        for v in page.sketches() {
+            for e in v.sketch.geometry.shapes() {
+                let part = (v.sketch.id, Ref::Element(e.id));
+                if self.picked.contains(&part) || done.contains(&part) {
+                    out.extend(e.shape.points());
+                }
+            }
+        }
+        out
+    }
+
+    fn drop_inner_points(&mut self, page: &Page) {
+        let inner = self.inner_points(page, &BTreeSet::new());
+        self.picked
+            .retain(|(_, r)| !matches!(r, Ref::Point(p) if inner.contains(p)));
     }
 
     /// The state of each group, sketch, profile and element of the page.
@@ -361,6 +417,7 @@ impl ProjectTool {
         let done = self.done(page);
         let pointed = self.in_tree.map(|row| self.candidates(page).of(row));
         let pointed: BTreeSet<Part> = pointed.into_iter().flatten().collect();
+        let inner = self.inner_points(page, &done);
         let mut out = Vec::new();
         for v in page.sketches() {
             if self.refused(page, v.sketch.id).is_some() {
@@ -377,6 +434,15 @@ impl ProjectTool {
                         element: e,
                         chosen,
                         pointed,
+                        points: e
+                            .shape
+                            .points()
+                            .into_iter()
+                            .filter(|&p| {
+                                let part = (v.sketch.id, Ref::Point(p));
+                                !inner.contains(&p) && !done.contains(&part)
+                            })
+                            .collect(),
                         done: done.contains(&part),
                     });
                 }
@@ -387,12 +453,12 @@ impl ProjectTool {
 
     /// The candidate under `p`: a point within `tol` wins over a curve, and on an equal distance
     /// the front element wins (FR-012, FR-013). `shown` comes from [`Self::shown`].
-    pub fn candidate_at(shown: &[Shown], p: Point, tol: f64) -> Option<Part> {
+    pub fn candidate_at(shown: &[Shown], p: Point, tol: f64) -> Option<Hit> {
         /// Two curves with this part of the tolerance between them look the same.
         const SAME: f64 = 0.1;
-        let mut points: Option<(f64, Part)> = None;
-        let mut curves: Option<(f64, Part)> = None;
-        let nearer = |best: &mut Option<(f64, Part)>, d: f64, part: Part| {
+        let mut points: Option<(f64, Hit)> = None;
+        let mut curves: Option<(f64, Hit)> = None;
+        let nearer = |best: &mut Option<(f64, Hit)>, d: f64, part: Hit| {
             if d <= tol && best.is_none_or(|(b, _)| d < b - tol * SAME) {
                 *best = Some((d, part));
             }
@@ -400,21 +466,30 @@ impl ProjectTool {
         for s in shown.iter().rev() {
             let geometry = &s.sketch.geometry;
             let element = (s.sketch.id, Ref::Element(s.element.id));
-            for id in s.element.shape.points() {
+            let hit = |part| Hit {
+                part,
+                element: s.element.id,
+            };
+            // The tree shows a point element as a row, so the canvas selects the element.
+            if let Shape::Point { .. } = s.element.shape {
+                let own = s.element.shape.points();
+                for at in own.into_iter().filter_map(|id| geometry.point(id)) {
+                    if !s.done {
+                        nearer(&mut points, at.pos.distance(p), hit(element));
+                    }
+                }
+                continue;
+            }
+            for &id in &s.points {
                 if let Some(at) = geometry.point(id) {
-                    // The tree shows a point element as a row, so the canvas selects the element.
-                    let part = match s.element.shape {
-                        Shape::Point { .. } if s.done => continue,
-                        Shape::Point { .. } => element,
-                        _ => (s.sketch.id, Ref::Point(id)),
-                    };
+                    let part = hit((s.sketch.id, Ref::Point(id)));
                     nearer(&mut points, at.pos.distance(p), part);
                 }
             }
             if !s.done
                 && let Some(entity) = geometry.resolve(s.element)
             {
-                nearer(&mut curves, entity.distance(p), element);
+                nearer(&mut curves, entity.distance(p), hit(element));
             }
         }
         points.or(curves).map(|(_, part)| part)
@@ -447,16 +522,15 @@ impl ProjectTool {
     }
 }
 
-/// The element of a part: the element itself, or the element that has the point.
-pub fn element_of(page: &Page, (sketch, r): Part) -> Option<&Element> {
-    let geometry = &page.sketch(sketch)?.geometry;
-    match r {
-        Ref::Element(id) => geometry.element(id),
-        Ref::Point(p) => geometry.shapes().find(|e| e.shape.points().contains(&p)),
-    }
+/// The candidate at a position on the canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub part: Part,
+    /// The element of the part, or the element that has the point.
+    pub element: Id,
 }
 
-/// The parents of the row of a part (FR-021).
+/// The parents of the row of a candidate (FR-021).
 #[derive(Default)]
 pub struct Parents {
     pub groups: Vec<Id>,
@@ -464,20 +538,21 @@ pub struct Parents {
     pub sketches: Vec<Id>,
 }
 
-pub fn parents(page: &Page, part: Part) -> Parents {
+pub fn parents(page: &Page, hit: Hit) -> Parents {
+    let sketch = hit.part.0;
     let mut out = Parents::default();
     let mut nodes = &page.layers[..];
     while let Some(g) = nodes.iter().find_map(|node| match node {
-        TreeNode::Group(g) if holds(&g.children, part.0) => Some(g),
+        TreeNode::Group(g) if holds(&g.children, sketch) => Some(g),
         _ => None,
     }) {
         out.groups.push(g.id);
         nodes = &g.children;
     }
-    out.sketches.push(part.0);
-    if let (Some(s), Some(e)) = (page.sketch(part.0), element_of(page, part)) {
+    out.sketches.push(sketch);
+    if let Some(s) = page.sketch(sketch) {
         out.sketches
-            .extend(s.geometry.profiles_of(e.id).map(|p| p.id));
+            .extend(s.geometry.profiles_of(hit.element).map(|p| p.id));
     }
     out
 }
@@ -489,6 +564,8 @@ pub struct Shown<'a> {
     pub chosen: bool,
     /// The pointer is on its row in the tree.
     pub pointed: bool,
+    /// Its points that are candidates or in the choice.
+    pub points: Vec<Id>,
     /// The target has a projection of it, so it is not a candidate.
     pub done: bool,
 }
@@ -496,7 +573,7 @@ pub struct Shown<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchanova_doc::{ElementRef, Project};
+    use sketchanova_doc::Project;
 
     fn sketch(page: &Page, name: &str) -> Id {
         let views = page.sketches();
@@ -645,10 +722,10 @@ mod tests {
         assert_eq!(tool.picked, BTreeSet::from([x, edges[0]]));
         tool.click(page, row(y), Pick::Range, &order);
         assert_eq!(tool.picked, BTreeSet::from([x, y]));
-        // A part from the canvas stays.
-        tool.toggle(edges[3]);
+        // A part from the canvas stays, and the range can become smaller.
+        tool.toggle(page, edges[3]);
         tool.click(page, row(x), Pick::Range, &order);
-        assert_eq!(tool.picked, BTreeSet::from([x, y, edges[3]]));
+        assert_eq!(tool.picked, BTreeSet::from([x, edges[3]]));
         // The command key makes a gap. The next range does not fill it.
         tool.click(page, Item::Node(outline), Pick::Only, &order);
         tool.click(page, row(edges[1]), Pick::Toggle, &order);
@@ -665,17 +742,93 @@ mod tests {
         assert_eq!(tool.picked.len(), 6);
     }
 
+    /// Findings F-02, F-04 and F-05 of the review.
+    #[test]
+    fn a_range_starts_correctly_after_a_gap_clear_and_the_canvas() {
+        let (p, mut tool, [outline, _, construction]) = setup();
+        let page = &p.pages[0];
+        let line = |name| part(page, construction, name);
+        let (x, y) = (line("Center line X"), line("Center line Y"));
+        let edges = ["Top edge", "Corner fillet", "Right edge", "Bottom edge"]
+            .map(|name| part(page, outline, name));
+        let mut order = vec![
+            Item::Node(construction),
+            row(y),
+            row(x),
+            Item::Node(outline),
+        ];
+        order.extend(edges.map(row));
+        // The gap is above the open Outline. The range has only the visible rows.
+        tool.click(page, row(y), Pick::Only, &order);
+        tool.click(page, row(x), Pick::Range, &order);
+        tool.click(page, row(x), Pick::Toggle, &order);
+        tool.click(page, row(edges[0]), Pick::Range, &order);
+        assert_eq!(tool.picked, BTreeSet::from([y, edges[0]]));
+        // Clear also removes the start of the range.
+        tool.clear();
+        tool.click(page, row(edges[3]), Pick::Range, &order);
+        assert_eq!(tool.picked, BTreeSet::from([edges[3]]));
+        // The first element from the canvas is the start of a range.
+        tool.clear();
+        tool.toggle(page, edges[0]);
+        tool.click(page, row(edges[2]), Pick::Range, &order);
+        assert_eq!(tool.picked, BTreeSet::from([edges[0], edges[1], edges[2]]));
+        // An element that the canvas removed stays a gap.
+        tool.toggle(page, edges[1]);
+        tool.click(page, row(edges[3]), Pick::Range, &order);
+        assert_eq!(tool.picked, BTreeSet::from([edges[0], edges[2], edges[3]]));
+    }
+
+    /// Findings F-01, F-07 and P-01 of the review.
+    #[test]
+    fn a_point_of_a_chosen_or_projected_element_is_not_a_candidate() {
+        let (p, mut tool, [outline, holes, _]) = setup();
+        let at = |tool: &ProjectTool, page: &Page| {
+            // The right end of the Bottom edge.
+            let geometry = &page.sketch(outline).unwrap().geometry;
+            let Ref::Element(id) = part(page, outline, "Bottom edge").1 else {
+                unreachable!()
+            };
+            let ends = geometry.element(id).unwrap().shape.points();
+            let pos = ends.iter().map(|&p| geometry.point(p).unwrap().pos);
+            let right = pos.max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+            ProjectTool::candidate_at(&tool.shown(page), right, 0.5).map(|h| h.part)
+        };
+        let page = &p.pages[0];
+        let point = at(&tool, page).unwrap();
+        assert!(matches!(point.1, Ref::Point(_)));
+        // The element replaces its point, so the check mark removes everything.
+        tool.toggle(page, point);
+        tool.click(page, Item::Node(outline), Pick::Toggle, &[]);
+        assert_eq!(tool.counts(page), [("Outline", 4)]);
+        assert!(!matches!(at(&tool, page), Some((_, Ref::Point(_)))));
+        tool.click(page, Item::Node(outline), Pick::Toggle, &[]);
+        assert!(tool.picked.is_empty());
+
+        // A projected point, and the points of a projected element.
+        let bottom = part(page, outline, "Bottom edge");
+        for source in [point, bottom] {
+            let mut p = p.clone();
+            let mut tool = tool.clone();
+            tool.toggle(&p.pages[0], source);
+            tool.finish(&mut p.pages[0], &mut p.ids).unwrap();
+            let tool = ProjectTool::start(&p.pages[0], holes).unwrap();
+            assert_ne!(at(&tool, &p.pages[0]), Some(point));
+        }
+        p.validate().unwrap();
+    }
+
     #[test]
     fn the_canvas_finds_the_candidates_of_all_visible_sources() {
         let (mut p, mut tool, [outline, _, construction]) = setup();
         let at = |tool: &ProjectTool, page: &Page, x, y| {
-            ProjectTool::candidate_at(&tool.shown(page), Point::new(x, y), 2.0)
+            ProjectTool::candidate_at(&tool.shown(page), Point::new(x, y), 2.0).map(|h| h.part)
         };
         let page = &p.pages[0];
         let bottom = part(page, outline, "Bottom edge");
         let axis = part(page, construction, "Center line Y");
-        // The bottom-left corner (48.5, 45) is a point of the Bottom edge and the Left edge.
-        assert!(matches!(at(&tool, page, 49.0, 45.5), Some((s, Ref::Point(_))) if s == outline));
+        // The bottom-left corner (48.5, 45) is also a point of the projected Left edge.
+        assert_eq!(at(&tool, page, 49.0, 45.5), Some(bottom));
         assert_eq!(at(&tool, page, 100.0, 45.5), Some(bottom));
         assert_eq!(at(&tool, page, 148.5, 80.0), Some(axis));
         assert_eq!(at(&tool, page, 100.0, 80.0), None);
@@ -703,7 +856,7 @@ mod tests {
         let geometry = &page.sketch(outline).unwrap().geometry;
         let inner = geometry.element(id).unwrap().shape.points()[1];
         for part in [fillet, axis, (outline, Ref::Point(inner))] {
-            tool.toggle(part);
+            tool.toggle(page, part);
         }
         let before = page.sketch(holes).unwrap().geometry.projections.len();
         let made = tool.finish(&mut p.pages[0], &mut p.ids).unwrap();
