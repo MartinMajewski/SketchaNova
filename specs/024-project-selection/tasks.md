@@ -1,0 +1,26 @@
+# Tasks: Select geometry for a projection in the layer tree
+
+**Input**: [spec.md](spec.md), [plan.md](plan.md), [data-model.md](data-model.md), [contract](contracts/project-tool.md)
+
+The tasks are sequential if they have no `[P]`. Commit after each step. Then build the application and stop for the user test.
+
+## Step 1: Stories 1 and 2 - The choice in the tree and on the canvas (P1)
+
+- [ ] T001 [US1] Replace the source and the picked list in `project_tool.rs` with the choice of many sources. Add the click rules and the projection as one change (FR-002, FR-003, FR-005 to FR-009).
+- [ ] T002 [US1] Give the clicks of the tree to the tool while it is active (FR-001, FR-010, FR-011). Use the range rule of `layers.rs` again.
+- [ ] T003 [US2] Show and select the candidates of all sources on the canvas (FR-012 to FR-014).
+- [ ] T004 [US1] Remove Choose Sketch and Select All from the panel. Show the choice in the rows (FR-015).
+- [ ] T005 [US1] Test the click rules, the canvas, the full sequence with Undo, and that the normal selection stays. Do the workspace checks, commit and build. Stop for the user test.
+
+## Step 2: Story 3 - Display (P2)
+
+- [ ] T006 [US3] Show the state of parent rows, dim the refused rows and give the reasons (FR-016, FR-018).
+- [ ] T007 [US3] Show the target and the number of parts for each source in the panel (FR-017).
+- [ ] T008 [US3] Test the states and the texts. Measure SC-005. Do the workspace checks, commit and build. Stop for the user test.
+
+## Step 3: Completion
+
+- [ ] T009 Get the independent review from an Orca worker. Correct the findings.
+- [ ] T010 [P] Update `docs/architecture.md`, `docs/glossary.md`, and specification 004 with its contract.
+- [ ] T011 Do the quickstart. Record the results and the screenshots in `verification.md`.
+- [ ] T012 Set the specification status and ask the user for the merge approval.
