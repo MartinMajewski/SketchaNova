@@ -8,6 +8,7 @@ mod controls;
 mod export;
 mod fill;
 mod hand_cursor;
+mod input;
 mod insert_tool;
 mod interface_size;
 mod layers;
@@ -202,24 +203,12 @@ impl Tab {
             && let Err(why) = self.project.validate()
         {
             self.restore(self.history.current().clone(), before);
-            return Some(format!("The change is not possible. {why}"));
+            // The number of the rule has no meaning for the user.
+            let why = why.split_once(": ").map_or(why.as_str(), |(_, text)| text);
+            return Some(format!("{REFUSED}: {why}"));
         }
         self.history.record(&self.project, name, before, now);
         None
-    }
-
-    /// Makes a step of a text edit before the command of the same click.
-    fn record_edit_before_click(&mut self) {
-        if self.history.is_open(&self.project) {
-            let mut project = self.project.clone();
-            if let Some(edit) = &self.name_edit {
-                end_name(edit, &mut project);
-            }
-            if project.validate().is_ok() {
-                let shown = self.shown.clone();
-                self.history.record(&project, None, shown.clone(), shown);
-            }
-        }
     }
 
     /// Goes one step back, or forward with `redo`. The result is the project from before.
@@ -510,10 +499,13 @@ pub(crate) fn delete_button(
         .clicked()
 }
 
-/// True from the press of a pointer button to the end of the frame of its release.
+/// True during a click or a drag. A command must not become a part of it.
 fn pointer_busy(ctx: &egui::Context) -> bool {
-    ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
+    ctx.input(|i| i.pointer.any_down())
 }
+
+/// The start of the notice for a change that breaks a rule of the project file.
+const REFUSED: &str = "The change is not possible";
 
 /// The notice after a deletion that took the source of other projections (spec 022, FR-020).
 fn lost_notice(before: &Page, after: &Page) -> Option<String> {
@@ -751,6 +743,8 @@ pub struct SketchApp {
     /// The active layer tool and the index of its tab.
     layer_tool: Option<(usize, LayerTool)>,
     line_tool: Option<LineTool>,
+    /// The events for the next frames.
+    input: input::InputQueue,
     /// The text field with the focus at the end of the last frame.
     text_focus: Option<egui::Id>,
     /// The tab and the page of the last frame.
@@ -815,6 +809,7 @@ impl SketchApp {
             quit_confirmed: false,
             layer_tool: None,
             line_tool: None,
+            input: input::InputQueue::default(),
             text_focus: None,
             text_view: None,
             export: export::SvgExport::default(),
@@ -1075,7 +1070,18 @@ impl SketchApp {
                 }
             }
         }
-        let down = ctx.input(|i| i.pointer.any_down());
+        let down = pointer_busy(ctx);
+        // Esc cancels the drag of a number or a colour. The drags of the canvas and of the tree
+        // use the key before this point.
+        if down
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && let Some(tab) = self.tabs.get_mut(self.active)
+            && tab.history.is_open(&tab.project)
+        {
+            tab.project = tab.history.current().clone();
+            ctx.stop_dragging();
+            ctx.request_repaint();
+        }
         for tab in &mut self.tabs {
             if tab.control_drag.as_ref().is_some_and(|d| d.started) {
                 tab.step_name = Some("Move Point");
@@ -1085,8 +1091,12 @@ impl SketchApp {
             }
             // During a press, `shown` stays as it was before it: a drag can clear the selection.
             if tab.edit_ended || (!down && focus.is_none()) {
-                if let Some(why) = tab.record() {
-                    self.ribbon.notice = Some(why);
+                let open = tab.history.is_open(&tab.project);
+                let refused = tab.record();
+                // The notice about a refused change is old after the next step.
+                let old = self.ribbon.notice.as_ref();
+                if refused.is_some() || (open && old.is_some_and(|n| n.starts_with(REFUSED))) {
+                    self.ribbon.notice = refused;
                     ctx.request_repaint();
                 }
             } else if !down && !tab.history.is_open(&tab.project) {
@@ -1215,7 +1225,14 @@ impl SketchApp {
             return;
         }
         match sketchanova_io::open(&path) {
-            Ok(o) => {
+            Ok(mut o) => {
+                // The update of old projections can change the geometry, so check it again.
+                refresh_all(&mut o.project);
+                if let Err(why) = o.project.validate() {
+                    let error = sketchanova_io::FileError::Invalid(why);
+                    self.modal = Some(Modal::Error(error.to_string()));
+                    return;
+                }
                 if let Some(old) = o.upgraded_from {
                     self.modal = Some(Modal::Info(format!(
                         "This file has format version {old}. SketchaNova changed it to version {}. \
@@ -1316,6 +1333,14 @@ fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
 }
 
 impl eframe::App for SketchApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.input.extend(raw_input.events.drain(..));
+        raw_input.events = self.input.next_frame();
+        if !self.input.is_empty() {
+            ctx.request_repaint();
+        }
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
@@ -1331,13 +1356,6 @@ impl eframe::App for SketchApp {
                 Some(edit) if edit.seen => edit.seen = false,
                 _ => tab.end_name_edit(),
             }
-        }
-        // The press and the release are in one frame, so the click can also start a command.
-        if self.text_focus.is_some()
-            && ctx.input(|i| i.pointer.any_pressed() && i.pointer.any_click())
-            && let Some(tab) = self.tabs.get_mut(self.active)
-        {
-            tab.record_edit_before_click();
         }
         // The lock of a tool that started at the end of the last frame applies to the shortcuts.
         self.sync_layer_tool();
@@ -1393,6 +1411,7 @@ impl eframe::App for SketchApp {
         // The search shortcuts (FR-012). `S` operates only when no text field has the focus.
         let window = self.window_open();
         if !window
+            && !busy
             && ui.input_mut(|i| {
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)
                     || (!typing && i.consume_key(egui::Modifiers::NONE, egui::Key::S))
@@ -3027,18 +3046,23 @@ mod tests {
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
         use eframe::App;
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1280.0, 800.0),
-            )),
-            events,
-            ..egui::RawInput::default()
-        };
-        let mut frame = eframe::Frame::_new_kittest();
-        let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
-        output.textures_delta.clear();
-        output
+        app.input.extend(events);
+        loop {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            app.raw_input_hook(ctx, &mut input);
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+            output.textures_delta.clear();
+            if app.input.is_empty() {
+                return output;
+            }
+        }
     }
 
     /// The centre of the first text `label` in the output.
@@ -3804,7 +3828,7 @@ mod tests {
             assert_eq!(name_of_step(&app), None);
             let notice = app.ribbon.notice.clone().unwrap_or_default();
             assert!(
-                notice.starts_with("The change is not possible."),
+                notice.starts_with("The change is not possible: the page"),
                 "{notice}"
             );
         }
@@ -3826,15 +3850,14 @@ mod tests {
         app.tabs[0].project.validate().unwrap();
     }
 
-    /// Finding 12: a file can contain an element on a projected point.
+    /// Findings 12 and F: only the projection can use a projected point.
     #[test]
-    fn a_projection_with_a_used_point_stays() {
-        let ctx = egui::Context::default();
+    fn a_file_with_geometry_on_a_projected_point_is_not_valid() {
         let mut project = Project::sample("Shared");
         let holes = layer_id(&Tab::new(project.clone()), 0, "Holes");
         let sketch = &mut project.pages[0].layer_mut(holes).unwrap().sketch;
         let line = sketch.elements.iter().find(|e| e.link.is_some()).unwrap();
-        let (line, point) = (line.id, line.shape.points()[0]);
+        let point = line.shape.points()[0];
         let hole = sketch
             .elements
             .iter_mut()
@@ -3844,23 +3867,168 @@ mod tests {
             center: point,
             radius: 4.0,
         };
-        project.validate().unwrap();
+        assert!(project.validate().is_err());
+    }
+
+    /// A click on Add page, which has no text.
+    fn add_page_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
+        let output = frame_events(app, ctx, vec![]);
+        let adds = role_images(&output, ctx, scene_tree_icons::Role::Add);
+        let strip = adds.into_iter().filter(|p| p.y > 700.0);
+        strip.min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
+    }
+
+    /// Finding A: Esc in the search does not touch a completed drag.
+    #[test]
+    fn esc_in_the_search_keeps_a_completed_drag() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let pos = width_pos(&mut app, &ctx);
+        frame_events(&mut app, &ctx, click_events(pos, true));
+        let at = pos + egui::vec2(60.0, 0.0);
+        frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        let dragged = width(&app);
+        assert!(dragged > 180.0);
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::K, false)]);
+        frame_events(&mut app, &ctx, click_events(at, false));
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::K, false)]);
+        app_frame(&mut app, &ctx, None);
+        assert!(ctx.text_edit_focused());
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(width(&app), dragged);
+        assert_eq!(name_of_step(&app), Some("Change Page Size"));
+    }
+
+    /// Finding B: a click in the active field moves only the cursor.
+    #[test]
+    fn a_click_in_the_active_field_continues_the_edit() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        complete_width(&mut app, &ctx, "185");
+        undo_key(&mut app, &ctx);
+        let pos = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, pos);
+        type_text(&mut app, &ctx, "123");
+        let click = [click_events(pos, true), click_events(pos, false)].concat();
+        frame_events(&mut app, &ctx, click);
+        assert!(ctx.text_edit_focused());
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(width(&app), 180.0);
+        assert_eq!(app.tabs[0].history.redo_name(), Some("Change Page Size"));
+    }
+
+    /// Findings C, D and E: the end of an edit and a click arrive together.
+    #[test]
+    fn an_edit_and_a_fast_click_keep_their_sequence() {
+        let ctx = egui::Context::default();
+        let text = |t: &str| egui::Event::Text(t.into());
+        let esc = key_event(egui::Key::Escape, true);
+        for (typed, last, left, steps) in [
+            ("123", esc, 180.0, 1),
+            ("123", text("4"), 1234.0, 2),
+            ("", text("0"), 180.0, 1),
+        ] {
+            let mut app = flange(&ctx);
+            let add = add_page_pos(&mut app, &ctx);
+            let pos = width_pos(&mut app, &ctx);
+            click_at(&mut app, &ctx, pos);
+            if !typed.is_empty() {
+                type_text(&mut app, &ctx, typed);
+            }
+            let mut events = vec![last];
+            events.extend(click_events(add, true));
+            events.extend(click_events(add, false));
+            frame_events(&mut app, &ctx, events);
+            app_frame(&mut app, &ctx, None);
+            let tab = &app.tabs[0];
+            assert_eq!((tab.project.pages.len(), tab.page), (2, 1), "{left}");
+            assert_eq!(tab.project.pages[0].width_mm, left);
+            assert_eq!(name_of_step(&app), Some("Add Page"));
+            for _ in 0..steps {
+                assert!(name_of_step(&app).is_some());
+                undo_key(&mut app, &ctx);
+            }
+            assert_eq!(name_of_step(&app), None);
+            assert_eq!(width(&app), 180.0);
+        }
+    }
+
+    /// Finding F: the file check sees the geometry after the update of the projections.
+    #[test]
+    fn a_file_that_is_not_valid_after_the_update_does_not_open() {
+        let ctx = egui::Context::default();
+        let mut project = Project::sample("Broken");
+        let holes = layer_id(&Tab::new(project.clone()), 0, "Holes");
+        let sketch = &mut project.pages[0].layer_mut(holes).unwrap().sketch;
+        let line = sketch.elements.iter().find(|e| e.link.is_some()).unwrap();
+        let point = line.shape.points()[0];
+        let hole = sketch
+            .elements
+            .iter_mut()
+            .find(|e| e.link.is_none())
+            .unwrap();
+        hole.shape = sketchanova_sketch::Shape::Circle {
+            center: point,
+            radius: 4.0,
+        };
+        let folder = std::env::temp_dir().join(format!("sketchanova-022-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("broken.sketchanova");
+        std::fs::write(&path, sketchanova_io::to_json(&project).unwrap()).unwrap();
         let mut app = SketchApp::new(&ctx, None);
-        app.tabs[0] = Tab::new(project);
+        let tabs = app.tabs.len();
+        app.open_path(path);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(app.tabs.len(), tabs);
+        assert!(matches!(app.modal, Some(Modal::Error(_))));
+    }
+
+    /// Finding G: a shortcut directly after a click.
+    #[test]
+    fn a_shortcut_directly_after_a_click_operates() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        complete_width(&mut app, &ctx, "185");
+        let mut events = click_events(egui::pos2(640.0, 720.0), true);
+        events.extend(click_events(egui::pos2(640.0, 720.0), false));
+        events.push(command_key(egui::Key::Z, false));
+        frame_events(&mut app, &ctx, events);
+        assert_eq!(width(&app), 180.0);
+    }
+
+    /// Finding H: Esc cancels a number drag and the zoom field.
+    #[test]
+    fn esc_cancels_a_number_drag_and_the_zoom() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let pos = width_pos(&mut app, &ctx);
+        frame_events(&mut app, &ctx, click_events(pos, true));
+        let to = |x: f32| vec![egui::Event::PointerMoved(pos + egui::vec2(x, 0.0))];
+        frame_events(&mut app, &ctx, to(60.0));
+        assert_ne!(width(&app), 180.0);
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        frame_events(&mut app, &ctx, to(90.0));
+        assert_eq!(width(&app), 180.0);
+        frame_events(&mut app, &ctx, click_events(pos, false));
         app_frame(&mut app, &ctx, None);
-        let start = app.tabs[0].project.clone();
-        delete(
-            &mut app,
-            &BTreeSet::new(),
-            &[ElementRef {
-                layer: holes,
-                element: line,
-            }],
-        );
+        assert_eq!((width(&app), name_of_step(&app)), (180.0, None));
+
+        let zoom = app.tabs[0].view.zoom;
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let field = text_pos(&output, " %").unwrap() - egui::vec2(12.0, 0.0);
+        click_at(&mut app, &ctx, field);
+        assert!(ctx.text_edit_focused());
+        type_text(&mut app, &ctx, "275");
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
         app_frame(&mut app, &ctx, None);
-        assert_eq!(app.tabs[0].project.pages, start.pages);
-        assert!(app.ribbon.notice.is_some());
-        assert_eq!(name_of_step(&app), None);
+        assert_eq!(app.tabs[0].view.zoom, zoom);
+        click_at(&mut app, &ctx, field);
+        type_text(&mut app, &ctx, "275");
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Enter, true)]);
+        app_frame(&mut app, &ctx, None);
+        assert!((app.tabs[0].view.zoom / zoom - 1.0).abs() > 0.5);
     }
 
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
@@ -5807,14 +5975,20 @@ mod tests {
         let target = app.tabs[0].control_drag.as_ref().unwrap().target;
         app.tabs[0].selection = vec![target];
         let text = copy_text(&app.tabs[0]).unwrap();
-        let before = app.tabs[0].project.clone();
-        frame_events(
-            &mut app,
-            &ctx,
-            vec![egui::Event::Paste(text), key_event(egui::Key::Delete, true)],
-        );
+        // The drag itself moves a point, so compare the elements.
+        let elements = |app: &SketchApp| {
+            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
+            sketch.elements.clone()
+        };
+        let before = elements(&app);
+        // The button is down during a drag.
+        let mut events = click_events(egui::pos2(640.0, 700.0), true);
+        events.push(egui::Event::Paste(text));
+        events.push(key_event(egui::Key::Delete, true));
+        frame_events(&mut app, &ctx, events);
         assert!(app.modal.is_none());
-        assert_eq!(app.tabs[0].project, before);
+        assert!(app.tabs[0].control_drag.is_some());
+        assert_eq!(elements(&app), before);
         assert_eq!(app.tabs[0].selection, vec![target]);
     }
 }

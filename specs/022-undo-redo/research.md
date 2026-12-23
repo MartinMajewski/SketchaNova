@@ -20,7 +20,7 @@
 ## R3. The end of a text edit
 
 - **Problem**: As standard, egui removes the focus from a text field on the release of a click. The same click can start a command, for example Hide. The two changes would become one step. A drag would not end the edit at all.
-- **Decision**: The application sets egui to remove the focus on the press. The edit becomes a step at the end of this frame, after its last input. If the press and the release are in one frame, the application records the edit first.
+- **Decision**: The application sets egui to remove the focus on the press. The edit becomes a step at the end of this frame, after its last input.
 - **Esc**: The open change is only the text edit, because the last action is already a step. Esc thus restores the last copy. This applies to all fields.
 - **Different project or page**: The edit ends, and its field forgets its own undo function. A text thus cannot go into a different project.
 - **Undo during a text edit**: a click on the Edit menu ends the edit. The edit becomes a step before the user selects Undo.
@@ -51,7 +51,16 @@
 
 ## R8. Corrections after the independent review
 
-- **Commands during a drag**: From the press to the release of a pointer button, the application ignores the menu shortcuts, Delete and Paste. A command thus cannot become a part of a drag, and a save cannot write an intermediate position.
+- **Commands during a drag**: While a pointer button is down, the application ignores the menu shortcuts, the search shortcuts, Delete and Paste. A command thus cannot become a part of a drag, and a save cannot write an intermediate position.
 - **Selection of a drag**: A drag can clear the selection at its start. The state before the step thus comes from before the press.
 - **Check of each step**: Before it records a step, the application checks the project with the rules of the project file. If the check fails, the change goes away and a notice gives the reason. Undo and Redo thus always restore a valid project. The check takes 1.7 ms with 10 000 elements and occurs only after a change.
-- **Old projections in a file**: The application updates the projections of all pages when it opens a project, before the first copy. Without this, a visit to a page made a step and blocked the earlier steps.
+- **Old projections in a file**: The application updates the projections of all pages when it opens a project, before the first copy. Without this, a visit to a page made a step and blocked the earlier steps. It then checks the project again. If the check fails, the file does not open.
+- **Owner of a projected point**: Only the elements of a projection can use its points. The file check now refuses all other uses (rule 3). The commands of the application already refuse them.
+- **Esc during a drag of a number or a colour**: the drag stops, and the last copy comes back.
+
+## R9. One action in each frame
+
+- **Problem**: egui gives all events of a frame together. A text, a key and a click in one frame lose their sequence. The independent review found lost characters, wrong steps and an invalid page index with such input.
+- **Decision**: A queue in `input.rs` divides the input before egui gets it. A frame contains one action (a button event, a command key, Enter, Tab, Esc, Delete, Backspace, Copy, Cut or Paste) or the text before the next action. The application then requests the next frame at once.
+- **Reason**: One place corrects all these cases. Each action sees the result of the action before it.
+- **Cost**: an action that arrives together with a different action waits for one frame. Normal typing has no delay.
