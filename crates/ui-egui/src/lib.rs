@@ -93,6 +93,8 @@ pub struct Tab {
     selected_nodes: BTreeSet<Id>,
     /// The start of a Shift range.
     anchor: Option<layers::Anchor>,
+    /// The active edit of the name of an item.
+    name_edit: Option<controls::NameEdit>,
     closed_groups: BTreeSet<Id>,
     layer_menu: Option<layers::LayerMenu>,
     pub(crate) layer_drag: Option<layers::LayerDrag>,
@@ -120,6 +122,7 @@ impl Tab {
             expanded_layers: BTreeSet::new(),
             selected_nodes: BTreeSet::new(),
             anchor: None,
+            name_edit: None,
             closed_groups: BTreeSet::new(),
             layer_menu: None,
             layer_drag: None,
@@ -154,6 +157,25 @@ impl Tab {
             .copied()
             .filter(|&id| page.layer(id).is_some())
             .or_else(|| page.layers().first().map(|v| v.layer.id))
+    }
+
+    /// Ends the edit of a name, for example if its field is not visible any more. An empty name
+    /// thus cannot stay (spec 021, FR-021).
+    fn end_name_edit(&mut self) {
+        let Some(edit) = self.name_edit.take() else {
+            return;
+        };
+        let page = self.project.pages.iter_mut().find(|p| p.id == edit.page);
+        let name = page.and_then(|page| match edit.item {
+            layers::Item::Node(id) => page.node_name_mut(id),
+            layers::Item::Element { r, .. } => page
+                .layer_mut(r.layer)
+                .and_then(|l| l.sketch.element_mut(r.element))
+                .map(|e| &mut e.name),
+        });
+        if let Some(name) = name {
+            edit.end(name);
+        }
     }
 
     /// Shows a different page, with no selection.
@@ -1062,6 +1084,10 @@ impl SketchApp {
     }
 
     fn write_or_report(&mut self, i: usize, ask: bool) -> bool {
+        // The file never contains an empty name from an edit that is not complete.
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.end_name_edit();
+        }
         match self.save_tab(i, ask) {
             Ok(saved) => saved,
             Err(e) => {
@@ -1110,6 +1136,13 @@ impl eframe::App for SketchApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // An edit whose field was not visible in the last frame is complete.
+        for tab in &mut self.tabs {
+            match &mut tab.name_edit {
+                Some(edit) if edit.seen => edit.seen = false,
+                _ => tab.end_name_edit(),
+            }
+        }
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
@@ -2838,6 +2871,212 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             },
         ]
+    }
+
+    fn click_at(app: &mut SketchApp, ctx: &egui::Context, pos: egui::Pos2) -> egui::FullOutput {
+        frame_events(app, ctx, click_events(pos, true));
+        frame_events(app, ctx, click_events(pos, false));
+        frame_events(app, ctx, vec![])
+    }
+
+    /// The number of texts with this content. The tree and the properties panel each have one.
+    fn text_count(output: &egui::FullOutput, label: &str) -> usize {
+        let is = |entry: &&egui::epaint::ClippedShape| {
+            matches!(&entry.shape,
+            egui::Shape::Text(text) if text.galley.text() == label)
+        };
+        output.shapes.iter().filter(is).count()
+    }
+
+    /// Opens the context menu of a row and selects Rename. The field then has the focus.
+    fn start_rename(app: &mut SketchApp, ctx: &egui::Context, row: &str) {
+        // The first frame only measures the cards.
+        frame_events(app, ctx, vec![]);
+        let output = frame_events(app, ctx, vec![]);
+        // The properties panel can show the same name, so use the text at the left side.
+        let tree = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == row && t.pos.x < 280.0 => {
+                Some(t.pos + t.galley.size() / 2.0)
+            }
+            _ => None,
+        });
+        let pos = tree.unwrap();
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(app, ctx, vec![egui::Event::PointerMoved(pos), button]);
+        }
+        let output = frame_events(app, ctx, vec![]);
+        let rename = text_pos(&output, "Rename").expect("The menu has Rename");
+        click_at(app, ctx, rename);
+        frame_events(app, ctx, vec![]);
+        assert!(ctx.text_edit_focused());
+    }
+
+    fn type_text(app: &mut SketchApp, ctx: &egui::Context, text: &str) -> egui::FullOutput {
+        frame_events(app, ctx, vec![egui::Event::Text(text.to_owned())]);
+        frame_events(app, ctx, vec![])
+    }
+
+    /// Spec 021, FR-018, FR-020 and FR-021.
+    #[test]
+    fn rename_in_the_tree_changes_both_places_and_esc_restores() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = layer_id(&app.tabs[0], 0, "Holes");
+        let name = |app: &SketchApp| {
+            let page = &app.tabs[0].project.pages[0];
+            page.layer(holes).unwrap().name.clone()
+        };
+        let key = |app: &mut SketchApp, key| {
+            frame_events(app, &ctx, vec![key_event(key, true)]);
+            frame_events(app, &ctx, vec![key_event(key, false)]);
+            frame_events(app, &ctx, vec![])
+        };
+        // The full name is selected, so the first text replaces it.
+        start_rename(&mut app, &ctx, "Holes");
+        let output = type_text(&mut app, &ctx, " Bores");
+        assert_eq!(name(&app), " Bores");
+        assert_eq!(text_count(&output, " Bores"), 2);
+        // The frame of the field does not cover the count and the eye of its row.
+        let y = text_pos(&output, " Bores").unwrap().y;
+        let count = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == "4" && (t.pos.y - y).abs() < 20.0 => {
+                Some(t.pos.x)
+            }
+            _ => None,
+        });
+        let field = output.shapes.iter().filter_map(|entry| match &entry.shape {
+            egui::Shape::Rect(r)
+                if r.fill == T.chrome
+                    && r.rect.width() < 240.0
+                    && r.rect.contains(egui::pos2(150.0, y)) =>
+            {
+                Some(r.rect.right())
+            }
+            _ => None,
+        });
+        let right = field.fold(f32::MIN, f32::max);
+        let gap = count.unwrap() - right;
+        assert!((4.0..20.0).contains(&gap), "{gap}");
+        // Delete and Backspace change the text and not the selection.
+        key(&mut app, egui::Key::Backspace);
+        assert_eq!(name(&app), " Bore");
+        assert!(app.modal.is_none());
+        let output = key(&mut app, egui::Key::Enter);
+        assert_eq!(name(&app), "Bore");
+        assert_eq!(text_count(&output, "Bore"), 2);
+        assert!(app.tabs[0].name_edit.is_none());
+        assert!(!ctx.text_edit_focused());
+
+        // Esc restores the name. An empty name does the same with Enter.
+        let before = app.tabs[0].project.clone();
+        for (text, end) in [("Wrong", egui::Key::Escape), ("  ", egui::Key::Enter)] {
+            start_rename(&mut app, &ctx, "Bore");
+            type_text(&mut app, &ctx, text);
+            assert_eq!(name(&app), text);
+            key(&mut app, end);
+            assert_eq!(app.tabs[0].project, before, "{text:?}");
+        }
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([holes]));
+    }
+
+    #[test]
+    fn an_edit_ends_if_its_field_goes_away() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let before = app.tabs[0].project.clone();
+        // A page change, a tab change, a lost item and a click on a different row.
+        for case in 0..4 {
+            app.tabs[0].project = before.clone();
+            app.activate_project(0);
+            app.tabs[0].show_page(0);
+            start_rename(&mut app, &ctx, "Holes");
+            type_text(&mut app, &ctx, " ");
+            let mut expected = before.clone();
+            match case {
+                0 => app.tabs[0].show_page(1),
+                1 => app.activate_project(1),
+                2 => {
+                    app.delete_selected(0);
+                    let holes = layer_id(&Tab::new(before.clone()), 0, "Holes");
+                    expected.pages[0].delete_layer(holes).unwrap();
+                }
+                _ => {
+                    let output = frame_events(&mut app, &ctx, vec![]);
+                    let other = text_pos(&output, "Construction").unwrap();
+                    click_at(&mut app, &ctx, other);
+                }
+            }
+            for _ in 0..3 {
+                frame_events(&mut app, &ctx, vec![]);
+            }
+            assert!(app.tabs[0].name_edit.is_none(), "case {case}");
+            assert_eq!(app.tabs[0].project, expected, "case {case}");
+        }
+        // A save during the edit writes the old name in place of the empty one.
+        app.tabs[0].project = before.clone();
+        app.tabs[0].show_page(0);
+        start_rename(&mut app, &ctx, "Holes");
+        type_text(&mut app, &ctx, " ");
+        let path = std::env::temp_dir().join(format!(
+            "sketchanova-name-{}.sketchanova",
+            std::process::id()
+        ));
+        app.tabs[0].path = Some(path.clone());
+        assert!(app.write_or_report(0, false));
+        let saved = sketchanova_io::open(&path).unwrap().project;
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(saved.pages, before.pages);
+    }
+
+    /// Spec 021, FR-019: the panel shows a group and a layer, and its field changes the tree.
+    #[test]
+    fn the_properties_panel_renames_a_group_a_layer_and_an_element() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.activate_project(2);
+        frame_events(&mut app, &ctx, vec![]);
+        for (row, title) in [("Features", "GROUP"), ("Base", "LAYER"), ("Left", "")] {
+            let output = frame_events(&mut app, &ctx, vec![]);
+            let output = click_at(&mut app, &ctx, text_pos(&output, row).unwrap());
+            assert_eq!(text_count(&output, row), 2, "{row}");
+            let upper = |entry: &egui::epaint::ClippedShape| {
+                matches!(&entry.shape,
+                egui::Shape::Text(t) if t.galley.text().to_uppercase() == title)
+            };
+            assert!(
+                title.is_empty() || output.shapes.iter().any(upper),
+                "{title}"
+            );
+            // The field is the text at the right side of the window.
+            let field = output.shapes.iter().find_map(|entry| match &entry.shape {
+                egui::Shape::Text(t) if t.galley.text() == row && t.pos.x > 900.0 => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            });
+            click_at(&mut app, &ctx, field.unwrap());
+            frame_events(&mut app, &ctx, vec![key_event(egui::Key::End, true)]);
+            let output = type_text(&mut app, &ctx, " new");
+            let text = format!("{row} new");
+            assert_eq!(text_count(&output, &text), 2, "{text}");
+            frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            assert_eq!(text_count(&output, row), 2, "{row} after Esc");
+        }
+        assert!(!app.tabs[2].changed());
+        // Two items show their number and no name field.
+        let page = &app.tabs[2].project.pages[0];
+        let ids: BTreeSet<Id> = page.layers().iter().take(2).map(|v| v.layer.id).collect();
+        app.tabs[2].selection.clear();
+        app.tabs[2].selected_nodes = ids;
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(text_count(&output, "2 items selected"), 1);
     }
 
     /// Spec 021, FR-015 to FR-017.

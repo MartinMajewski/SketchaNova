@@ -23,11 +23,11 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 3: Story 3 - Names (P1)
 
-- [ ] T012 [US3] Add `name_field` in `controls.rs` and `Tab.name_edit` (FR-020, FR-021).
-- [ ] T013 [US3] Add Rename to the context menu and the text field to the row (FR-018).
-- [ ] T014 [US3] Add the view of a group or a layer to `properties.rs`. Use `name_field` for all items (FR-019).
-- [ ] T015 [US3] Test Enter, Esc, an empty name, a lost row, locks and equal text in both places.
-- [ ] T016 [US3] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T012 [US3] Add `name_field` in `controls.rs` and `Tab.name_edit` (FR-020, FR-021).
+- [x] T013 [US3] Add Rename to the context menu and the text field to the row (FR-018).
+- [x] T014 [US3] Add the view of a group or a layer to `properties.rs`. Use `name_field` for all items (FR-019).
+- [x] T015 [US3] Test Enter, Esc, an empty name, a lost row, locks and equal text in both places.
+- [x] T016 [US3] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 4: Stories 4 and 5 - Card (P2, P3)
 

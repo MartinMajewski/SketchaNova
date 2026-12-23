@@ -1,5 +1,6 @@
 //! Left panel: the layer tree of the page and the elements of each sketch, with visibility and
 //! lock toggles. A click on a layer name makes its sketch the active sketch.
+use crate::controls::NameEdit;
 use crate::project_tool::reason;
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, LayerTool, Tab, ToolKind, cards::side_header, lock_reason, theme::DARK as T};
@@ -413,13 +414,40 @@ fn row_label(
 /// the left (spec 017, FR-012). A long name becomes shorter, so that `trailing` stays visible.
 fn name_and_trailing(
     ui: &mut egui::Ui,
-    name: impl FnOnce(&mut egui::Ui),
-    trailing: impl FnOnce(&mut egui::Ui),
+    reserved: &mut Vec<egui::Rect>,
+    name: impl FnOnce(&mut egui::Ui, &mut Vec<egui::Rect>),
+    trailing: impl FnOnce(&mut egui::Ui, &mut Vec<egui::Rect>),
 ) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        trailing(ui);
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), name);
+        trailing(ui, reserved);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            name(ui, reserved);
+        });
     });
+}
+
+/// The icon and the text field of a row during Rename. The result is false if the row has no
+/// edit.
+fn rename_field(
+    ui: &mut egui::Ui,
+    role: Role,
+    item: Item,
+    name: &mut String,
+    edit: &mut Option<NameEdit>,
+    reserved: &mut Vec<egui::Rect>,
+) -> bool {
+    let Some(page) = edit
+        .as_ref()
+        .filter(|e| e.in_tree && e.item == item)
+        .map(|e| e.page)
+    else {
+        return false;
+    };
+    row_label(ui, role, RichText::new(""), None);
+    let response = crate::controls::name_field(ui, name, page, item, true, edit);
+    // A click in the field is not a click on the row.
+    reserved.push(response.rect);
+    true
 }
 
 /// The identity of a row (spec 021).
@@ -618,6 +646,8 @@ struct Clicks {
     choose: Option<Id>,
     /// The item and its depth.
     drag_start: Option<(DragItem, usize)>,
+    /// The active edit of a name.
+    edit: Option<NameEdit>,
 }
 
 impl Clicks {
@@ -644,6 +674,7 @@ pub(super) struct LayerMenu {
 /// A command of the context menu.
 #[derive(Clone, Copy, PartialEq)]
 enum MenuCommand {
+    Rename,
     Group,
     Delete,
 }
@@ -731,10 +762,14 @@ fn layer_ui(
             };
             name_and_trailing(
                 ui,
-                |ui| {
-                    row_label(ui, Role::Layer, name, tint);
+                reserved,
+                |ui, reserved| {
+                    let (item, edit) = (Item::Node(layer.id), &mut clicks.edit);
+                    if !rename_field(ui, Role::Layer, item, &mut layer.name, edit, reserved) {
+                        row_label(ui, Role::Layer, name, tint);
+                    }
                 },
-                |ui| {
+                |ui, reserved| {
                     toggle(
                         ui,
                         &mut layer.visible,
@@ -903,6 +938,10 @@ fn geometry_row(
         layer: row.layer,
         element: e.id,
     };
+    let item = Item::Element {
+        r: elem_ref,
+        profile: row.parent,
+    };
     let kind = e.shape.kind();
     let key = (row.layer, row.parent, e.id);
     let elem_box = row_box(
@@ -931,10 +970,13 @@ fn geometry_row(
                 );
             }
             let tint = (!(row.shown && e.visible)).then_some(T.text_dim);
-            let label = |ui: &mut egui::Ui| {
-                row_label(ui, Role::for_kind(kind), RichText::new(&e.name), tint);
+            let role = Role::for_kind(kind);
+            let label = |ui: &mut egui::Ui, reserved: &mut Vec<egui::Rect>| {
+                if !rename_field(ui, role, item, &mut e.name, &mut clicks.edit, reserved) {
+                    row_label(ui, role, RichText::new(&e.name), tint);
+                }
             };
-            name_and_trailing(ui, label, |ui| {
+            name_and_trailing(ui, reserved, label, |ui, reserved| {
                 toggle(
                     ui,
                     &mut e.visible,
@@ -963,10 +1005,6 @@ fn geometry_row(
             Some(false) => "Profile. Click to show the elements.",
             None => kind,
         });
-    let item = Item::Element {
-        r: elem_ref,
-        profile: row.parent,
-    };
     clicks.order.push(item);
     clicks.menu(rows, item, &elem_box);
     if elem_box.clicked() {
@@ -1065,10 +1103,15 @@ fn nodes_ui(
                         let name = RichText::new(&g.name).font(crate::theme::display(size));
                         name_and_trailing(
                             ui,
-                            |ui| {
-                                row_label(ui, Role::Group, name, None);
+                            reserved,
+                            |ui, reserved| {
+                                let (item, edit) = (Item::Node(g.id), &mut clicks.edit);
+                                if !rename_field(ui, Role::Group, item, &mut g.name, edit, reserved)
+                                {
+                                    row_label(ui, Role::Group, name, None);
+                                }
                             },
-                            |ui| {
+                            |ui, reserved| {
                                 toggle(
                                     ui,
                                     &mut g.visible,
@@ -1482,6 +1525,7 @@ pub fn show(
         expanded_layers,
         selected_nodes,
         anchor,
+        name_edit,
         closed_groups,
         layer_menu,
         layer_drag,
@@ -1573,7 +1617,10 @@ pub fn show(
         tool_active: blocked.is_some(),
         dragging: layer_drag.is_some(),
     };
-    let mut clicks = Clicks::default();
+    let mut clicks = Clicks {
+        edit: name_edit.take(),
+        ..Clicks::default()
+    };
     let mut hits = Vec::new();
     // The card height agrees with the content. Longer content scrolls (FR-022).
     let scroll = egui::ScrollArea::vertical()
@@ -1696,6 +1743,8 @@ pub fn show(
         active_layers.insert(page.id, layer);
     }
 
+    *name_edit = clicks.edit;
+
     let popup_id = ui.make_persistent_id("layer context menu");
     let Some((target, response)) = clicks.menu_row else {
         *layer_menu = None;
@@ -1741,6 +1790,22 @@ pub fn show(
             .id(popup_id)
             .show(|ui| {
                 let mut command = None;
+                let why = lock.map(str::to_owned).or_else(|| {
+                    if layers.len() + selection.len() > 1 {
+                        return Some("Select one item.".to_owned());
+                    }
+                    let refused = match target {
+                        Item::Node(id) => page.check_node(id),
+                        Item::Element { r, .. } => page.check_element(r),
+                    };
+                    refused.err().map(|e| e.to_string())
+                });
+                let rename = ui
+                    .add_enabled(why.is_none(), egui::Button::new("Rename"))
+                    .on_disabled_hover_text(why.unwrap_or_default());
+                if rename.clicked() {
+                    command = Some(MenuCommand::Rename);
+                }
                 if layers.len() > 1 && only_layers {
                     let why = lock.or_else(|| {
                         let refused = !page.can_group_layers(&layers);
@@ -1762,6 +1827,22 @@ pub fn show(
                 command
             })
             .and_then(|output| output.inner);
+        let name = match target {
+            Item::Node(id) => page.node_name_mut(id).cloned(),
+            Item::Element { r, .. } => page.element(r).map(|(_, e)| e.name.clone()),
+        };
+        if command == Some(MenuCommand::Rename)
+            && let Some(before) = name
+        {
+            *name_edit = Some(NameEdit {
+                page: page.id,
+                item: target,
+                before,
+                in_tree: true,
+                start: true,
+                seen: true,
+            });
+        }
         if command == Some(MenuCommand::Group)
             && let Ok(group) = page.group_layers(&layers, &mut project.ids)
         {
@@ -2325,6 +2406,8 @@ mod tests {
         );
 
         for change in ["selection", "target", "guard", "dismiss", "page", "tab"] {
+            // The click of the last case can select a geometry row.
+            panel.tab.selection.clear();
             panel.tab.selected_nodes = BTreeSet::from([holes, outline]);
             panel.secondary(panel.pos("Holes"));
             let command = panel.pos("Group Layers");
@@ -3660,6 +3743,11 @@ mod tests {
         panel.press(panel.pos("Delete 2 Items"));
         assert!(std::mem::take(&mut panel.delete));
         assert_eq!(panel.labels("Delete 2 Items").count(), 0);
+        // Rename needs one item (spec 021, FR-010).
+        panel.secondary(panel.pos("Hole C"));
+        panel.press(panel.pos("Rename"));
+        assert!(panel.tab.name_edit.is_none());
+        panel.press(egui::pos2(360.0, 480.0));
         // A different row becomes the only selected item.
         panel.secondary(panel.pos("Hole B"));
         assert_eq!(panel.elements(), ["Hole B"]);
@@ -3677,6 +3765,10 @@ mod tests {
         assert_eq!(panel.labels(why).count(), 1);
         panel.press(panel.pos("Delete"));
         assert!(!panel.delete);
+        // Each click closes the menu.
+        panel.secondary(panel.pos("Holes"));
+        panel.press(panel.pos("Rename"));
+        assert!(panel.tab.name_edit.is_none());
         panel.press(egui::pos2(360.0, 480.0));
 
         // An active tool keeps the selection and gives its reason.

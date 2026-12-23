@@ -1,6 +1,8 @@
 //! The controls that the egui style cannot draw (spec 017, contracts/controls.md).
+use crate::layers::Item;
 use crate::theme::{DARK as T, decorate, display};
 use egui::{Color32, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
+use sketchanova_doc::Id;
 
 /// The side of the checkbox square, in points.
 const BOX: f32 = 18.0;
@@ -228,6 +230,92 @@ pub(crate) fn text(ui: &mut Ui, value: &mut String) -> Response {
     let field = egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER);
     let response = ui.add(field);
     decorate(ui, &response, false);
+    response
+}
+
+/// An edit of a name (spec 021, FR-018 to FR-021). The text goes directly into the project, so
+/// the tree and the properties panel always show the same name.
+#[derive(Clone, Debug)]
+pub(crate) struct NameEdit {
+    pub page: Id,
+    pub item: Item,
+    /// The name before the edit. Esc and an empty name restore it.
+    pub before: String,
+    /// The field is in the row of the tree, not in the properties panel.
+    pub in_tree: bool,
+    /// The field gets the focus and selects its text in the next frame.
+    pub start: bool,
+    /// A panel showed the field in this frame. If not, the application ends the edit.
+    pub seen: bool,
+}
+
+impl NameEdit {
+    /// The end of the edit: no spaces at the ends, and the old name for an empty one.
+    pub fn end(&self, name: &mut String) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            name.clone_from(&self.before);
+        } else if trimmed.len() != name.len() {
+            *name = trimmed.to_owned();
+        }
+    }
+}
+
+/// The text field for a name. `edit` keeps the old name while the field has the focus.
+pub(crate) fn name_field(
+    ui: &mut Ui,
+    name: &mut String,
+    page: Id,
+    item: Item,
+    in_tree: bool,
+    edit: &mut Option<NameEdit>,
+) -> Response {
+    let before = name.clone();
+    // The identity contains the item: a different item never gets the cursor of this one.
+    let id = egui::Id::unique(("name_field", in_tree, format!("{item:?}")));
+    let mut output = egui::TextEdit::singleline(name)
+        .id(id)
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(if in_tree {
+            // Keep the frame and its glow away from the count.
+            ui.available_width() - 6.0
+        } else {
+            ui.spacing().text_edit_width
+        })
+        .show(ui);
+    let response = output.response.response.clone();
+    decorate(ui, &response, false);
+    let own = |e: &NameEdit| (e.page, e.item, e.in_tree) == (page, item, in_tree);
+    match edit.as_mut().filter(|e| own(e)) {
+        Some(e) if e.start => {
+            e.start = false;
+            e.seen = true;
+            response.request_focus();
+            let all = egui::text::CCursorRange::select_all(&output.galley);
+            output.state.cursor.set_char_range(Some(all));
+            output.state.store(ui.ctx(), id);
+        }
+        Some(e) if response.has_focus() => e.seen = true,
+        Some(e) => {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                name.clone_from(&e.before);
+            } else {
+                e.end(name);
+            }
+            *edit = None;
+        }
+        None if response.has_focus() => {
+            *edit = Some(NameEdit {
+                page,
+                item,
+                before,
+                in_tree,
+                start: false,
+                seen: true,
+            });
+        }
+        None => {}
+    }
     response
 }
 
