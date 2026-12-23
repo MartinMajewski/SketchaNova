@@ -110,7 +110,7 @@ The user wants to see the target and the choice before the projection.
 - **FR-006**: An item MUST mean these candidates: a sketch element means itself, a profile means its elements, a sketch means all its elements, and a group means all elements of all its sources.
 - **FR-007**: The choice MUST accept items of different sketches and of different kinds. This is an exception to specification 021, FR-004.
 - **FR-008**: A click with the command key on a parent whose elements are all in the choice MUST remove them. In all other cases, it MUST add all of them.
-- **FR-009**: A range MUST contain only the sketch elements of its visible rows. If a closed parent is in the range, all its elements MUST be in the range.
+- **FR-009**: A range MUST contain only the sketch elements of its visible rows. If a closed parent is in the range, all its elements MUST be in the range. The same applies to a parent that is the first or the last row of the range.
 - **FR-010**: The open and close rules of a click on a parent (specification 020, FR-013) MUST stay the same.
 - **FR-011**: The choice MUST NOT change the active sketch or the normal selection.
 
