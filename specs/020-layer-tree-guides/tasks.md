@@ -15,10 +15,10 @@ All code tasks are sequential, because they change `crates/ui-egui/src/layers.rs
 
 ## Phase 2: Story 3 - Grip and eye (P2)
 
-- [ ] T007 [US3] Put the grip first and the eye last in each row (FR-007 to FR-009).
-- [ ] T008 [US3] Keep the start depth in `LayerDrag`. Calculate the drop depth from the horizontal movement (FR-010).
-- [ ] T009 [US3] Test the sequence, the eye column, a narrow panel and the drop depth. Change the drag tests for the new grip position.
-- [ ] T010 [US3] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T007 [US3] Put the grip first and the eye last in each row (FR-007 to FR-009).
+- [x] T008 [US3] Keep the start depth in `LayerDrag`. Calculate the drop depth from the horizontal movement (FR-010).
+- [x] T009 [US3] Test the sequence, the eye column, a narrow panel and the drop depth. Change the drag tests for the new grip position.
+- [x] T010 [US3] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Phase 3: Story 1 - Guide lines (P1)
 

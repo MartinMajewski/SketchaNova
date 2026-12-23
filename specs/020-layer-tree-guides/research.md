@@ -18,6 +18,7 @@
 - **Decision**: depth = start depth + full steps of 12 points of horizontal movement. The code then uses the nearest valid depth, as today.
 - **Reason**: A vertical drag keeps the depth (FR-010). A small horizontal movement of the hand, less than 12 points, has no effect.
 - **Rejected**: the absolute pointer position. A press near the right edge of the grip would then select the next level.
+- **Detail**: `LayerDrag` keeps the press position. egui clears its own press position in the frame of the release.
 - **Consequence**: To drop a root row at the end of an open group, the user moves the pointer 12 points to the right. A drop on the group row also operates, as today.
 
 ## R4. Open state for assistive technology

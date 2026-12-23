@@ -3733,6 +3733,8 @@ mod tests {
         let outline = layer_id(&app.tabs[0], 0, "Outline");
         app.tabs[0].layer_drag = Some(layers::LayerDrag {
             page: page_id,
+            depth: 0,
+            start_x: 0.0,
             item: layers::DragItem::Layer(outline),
             target: None,
         });
@@ -3746,6 +3748,8 @@ mod tests {
         assert!(app.line_tool.is_some());
         app.tabs[0].layer_drag = Some(layers::LayerDrag {
             page: page_id,
+            depth: 0,
+            start_x: 0.0,
             item: layers::DragItem::Layer(outline),
             target: None,
         });
