@@ -231,7 +231,7 @@ fn dimension_label(
 }
 
 /// The candidates of the Project tool in place of their sketches (spec 024, FR-014). `hover` is
-/// the point under the pointer.
+/// the candidate under the pointer.
 fn draw_candidates(
     painter: &egui::Painter,
     cam: &Camera,
@@ -244,7 +244,8 @@ fn draw_candidates(
         let Some(entity) = s.sketch.geometry.resolve(s.element) else {
             continue;
         };
-        let (color, opacity) = match (s.done, s.chosen) {
+        let hovered = s.pointed || hover == Some((s.sketch.id, Ref::Element(s.element.id)));
+        let (color, opacity) = match (s.done, s.chosen || hovered) {
             (true, _) => (T.projected, 1.0),
             (false, true) => (T.candidate, 1.0),
             (false, false) => (T.candidate, 0.6),
@@ -255,7 +256,12 @@ fn draw_candidates(
             stroke: color.to_array(),
             construction: false,
         };
-        let glow = s.chosen.then_some(color);
+        // Blue as the row in the tree. The grey of the normal hover is weaker than the choice.
+        let glow = if hovered {
+            Some(T.selection)
+        } else {
+            s.chosen.then_some(color)
+        };
         draw_item(painter, cam, &entity, &style, glow, opacity);
     }
     for part in tool.picked.iter().chain(&hover) {
@@ -267,6 +273,13 @@ fn draw_candidates(
             } else {
                 (3.0, 0.8)
             };
+            if hover == Some(*part) {
+                painter.circle_filled(
+                    cam.to_screen(p.pos),
+                    r + 3.0,
+                    T.selection.gamma_multiply(0.45),
+                );
+            }
             let color = T.candidate.gamma_multiply(opacity);
             painter.circle_filled(cam.to_screen(p.pos), r, color);
         }
@@ -510,22 +523,49 @@ pub fn show(
     let reference = at
         .filter(|_| hovered.is_none())
         .and_then(|(p, tol, a)| page.hit(p, tol, a));
+    let mut candidate = None;
+    if let Some(tool) = project.as_deref_mut() {
+        if hover.is_some() {
+            tool.in_tree = None;
+        }
+        candidate = cursor.filter(|_| !menu_open).and_then(|c| {
+            let at = Point::new(f64::from(c.x), f64::from(c.y));
+            ProjectTool::candidate_at(&tool.shown(page), at, f64::from(6.0 / cam.zoom))
+        });
+        // Below the layers card, the open tree would grow under the pointer and close again.
+        tool.reveal = candidate.filter(|_| hover.is_some_and(|h| h.x >= clear.left()));
+    }
+    // The candidate gives the names, not a different element in front of it (spec 024, FR-020).
+    let reference = candidate
+        .and_then(|part| {
+            let point = if matches!(part.1, Ref::Point(_)) {
+                "point of "
+            } else {
+                ""
+            };
+            let e = crate::project_tool::element_of(page, part)?;
+            let sketch = &page.sketch(part.0)?.name;
+            Some((part.0, format!("{sketch}: {point}{}", e.name)))
+        })
+        .or(reference);
     tab.hover_sketch = reference.as_ref().map(|(id, _)| *id);
     if let Some((_, name)) = &reference {
         response.clone().on_hover_text_at_pointer(name);
     }
     // The Project tool: a click picks or clears a candidate (FR-064); Enter finishes (FR-068).
     let mut finish = false;
-    let mut candidate = None;
     if let Some(tool) = project.as_deref_mut() {
-        candidate = cursor.filter(|_| !menu_open).and_then(|c| {
-            let at = Point::new(f64::from(c.x), f64::from(c.y));
-            ProjectTool::candidate_at(&tool.shown(page), at, f64::from(6.0 / cam.zoom))
-        });
         if response.clicked()
             && let Some(part) = candidate
         {
             tool.toggle(part);
+            // The tree is open to the candidate only for the pointer. A selection keeps it open.
+            if tool.picked.contains(&part) && tool.reveal.is_some() {
+                let parents = crate::project_tool::parents(page, part);
+                tab.closed_groups.retain(|id| !parents.groups.contains(id));
+                tab.expanded_sketches.extend(parents.sketches);
+                tool.offset_before = None;
+            }
             ui.ctx().request_repaint();
         }
         finish = !menu_open

@@ -4348,6 +4348,104 @@ mod tests {
         assert_eq!(opened.project, app.tabs[i].project);
     }
 
+    /// Spec 024, FR-020 to FR-022: the pointer on the canvas opens the tree, and the pointer in
+    /// the tree shows a hidden element on the canvas.
+    #[test]
+    fn the_tree_and_the_canvas_show_the_candidate_under_the_pointer() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
+        let outline = sketch_id(&app.tabs[0], 0, "Outline");
+        let page = app.tabs[0].project.pages[0].id;
+        app.tabs[0].active_sketches.insert(page, holes);
+        app.tabs[0].expanded_sketches.clear();
+        app.ribbon.start_command("Project");
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let sheet = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Rect(r) if r.fill == T.sheet => Some(r.rect.left_bottom()),
+            _ => None,
+        });
+        let zoom = app.tabs[0].view.zoom;
+        let at = |x: f32, y: f32| sheet.unwrap() + egui::vec2(x, -y) * zoom;
+        let bottom_edge = at(100.0, 45.0);
+        assert_eq!(text_count(&output, "Bottom edge"), 0);
+
+        let before_layers = app.tabs[0].project.pages[0].layers.len();
+        let highlights = |output: &egui::FullOutput| {
+            let glow = T.selection.gamma_multiply(0.45);
+            let is = |entry: &&egui::epaint::ClippedShape| match &entry.shape {
+                egui::Shape::LineSegment { stroke, .. } => stroke.color == glow,
+                egui::Shape::Path(p) => p.stroke.color == egui::epaint::ColorMode::Solid(glow),
+                _ => false,
+            };
+            output.shapes.iter().filter(is).count()
+        };
+        let output = hover_at(&mut app, &ctx, bottom_edge);
+        assert_eq!(text_count(&output, "Bottom edge"), 1);
+        assert_eq!(highlights(&output), 1);
+        let output = hover_at(&mut app, &ctx, at(100.0, 80.0));
+        assert_eq!(text_count(&output, "Bottom edge"), 0);
+        assert_eq!(highlights(&output), 0);
+        assert!(app.tabs[0].expanded_sketches.is_empty());
+
+        // A long tree scrolls to the element and then back.
+        let Project { pages, ids, .. } = &mut app.tabs[0].project;
+        for i in 0..40 {
+            let sketch = sketchanova_doc::Sketch::new(ids, format!("Filler {i}"));
+            pages[0]
+                .layers
+                .push(sketchanova_doc::TreeNode::Sketch(sketch));
+        }
+        let before = frame_events(&mut app, &ctx, vec![]);
+        let first = text_pos(&before, "Filler 39");
+        assert_eq!(text_count(&before, "Outline"), 0);
+        let output = hover_at(&mut app, &ctx, bottom_edge);
+        assert_eq!(text_count(&output, "Bottom edge"), 1);
+        assert_ne!(text_pos(&output, "Filler 39"), first);
+        let output = hover_at(&mut app, &ctx, at(100.0, 80.0));
+        assert_eq!(text_pos(&output, "Filler 39"), first);
+        app.tabs[0].project.pages[0].layers.truncate(before_layers);
+
+        // A selection keeps the tree open.
+        click_at(&mut app, &ctx, bottom_edge);
+        let output = hover_at(&mut app, &ctx, at(100.0, 80.0));
+        assert_eq!(text_count(&output, "Bottom edge"), 1);
+        assert!(app.tabs[0].expanded_sketches.contains(&outline));
+
+        // A hidden element shows while the pointer is on its row, or if it is in the choice.
+        let sketch = app.tabs[0].project.pages[0].sketch_mut(outline).unwrap();
+        let edge = |e: &&mut sketchanova_sketch::Element| e.name == "Top edge";
+        sketch
+            .geometry
+            .elements
+            .iter_mut()
+            .find(edge)
+            .unwrap()
+            .visible = false;
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let row = text_pos(&output, "Top edge").unwrap();
+        let shown = |app: &SketchApp| {
+            let Some((_, TreeTool::Project(tool))) = &app.tree_tool else {
+                unreachable!()
+            };
+            let shown = tool.shown(&app.tabs[0].project.pages[0]);
+            shown.iter().any(|s| s.element.name == "Top edge")
+        };
+        assert!(!shown(&app));
+        hover_at(&mut app, &ctx, row);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert!(shown(&app));
+        assert_eq!(highlights(&output), 1);
+        hover_at(&mut app, &ctx, at(100.0, 80.0));
+        assert!(!shown(&app));
+        click_at(&mut app, &ctx, row);
+        hover_at(&mut app, &ctx, at(100.0, 80.0));
+        assert!(shown(&app));
+    }
+
     /// Spec 024, SC-005: run with `--release --ignored --nocapture`.
     #[test]
     #[ignore = "prints times"]
@@ -4400,7 +4498,7 @@ mod tests {
             // The middle of a line. The canvas can select its line or an end point.
             let line = sheet.unwrap() + egui::vec2(100.5, -100.5) * app.tabs[0].view.zoom;
             let row = text_pos(&output, &name).unwrap();
-            for (place, pos) in [("canvas", line), ("tree", row), ("canvas", line)] {
+            for (place, pos) in [("tree", row), ("canvas", line), ("canvas", line)] {
                 frame_events(&mut app, &ctx, click_events(pos, true));
                 // The release changes the choice, and the next frame shows it in the tree.
                 let start = std::time::Instant::now();

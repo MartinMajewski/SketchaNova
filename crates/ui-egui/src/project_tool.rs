@@ -1,6 +1,6 @@
 //! The state of the Project tool (spec 004, User Story 8; spec 024). No egui here, so the rules
 //! have unit tests.
-use crate::layers::{Item, Pick, range_start};
+use crate::layers::{Item, Pick, holds, range_start};
 use sketchanova_doc::{Element, Ids, Page, SketchError, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Id, Ref, Shape};
@@ -55,6 +55,13 @@ pub struct ProjectTool {
     pub target_sketch: Id,
     /// The choice: the parts that the user selected for the projection.
     pub picked: BTreeSet<Part>,
+    /// The row under the pointer. The canvas highlights its candidates (FR-022).
+    pub in_tree: Option<Item>,
+    /// The candidate under the pointer on the canvas. The tree opens to it (FR-021).
+    pub reveal: Option<Part>,
+    /// The scroll position of the tree in the last frame, and before `reveal`.
+    pub tree_offset: f32,
+    pub offset_before: Option<f32>,
     anchor: Option<Anchor>,
 }
 
@@ -150,6 +157,10 @@ impl ProjectTool {
             target_page: page.id,
             target_sketch,
             picked: BTreeSet::new(),
+            in_tree: None,
+            reveal: None,
+            tree_offset: 0.0,
+            offset_before: None,
             anchor: None,
         })
     }
@@ -344,9 +355,12 @@ impl ProjectTool {
     }
 
     /// The elements of all sources that the canvas shows, back to front, with their state: chosen,
-    /// or projected already. A hidden element shows only while it is in the choice.
+    /// or projected already. A hidden element shows only while it is in the choice, or while the
+    /// pointer is on its row.
     pub fn shown<'a>(&self, page: &'a Page) -> Vec<Shown<'a>> {
         let done = self.done(page);
+        let pointed = self.in_tree.map(|row| self.candidates(page).of(row));
+        let pointed: BTreeSet<Part> = pointed.into_iter().flatten().collect();
         let mut out = Vec::new();
         for v in page.sketches() {
             if self.refused(page, v.sketch.id).is_some() {
@@ -356,11 +370,13 @@ impl ProjectTool {
                 let e = item.element;
                 let part = (v.sketch.id, Ref::Element(e.id));
                 let chosen = self.picked.contains(&part);
-                if !e.is_profile() && (chosen || (v.visible && item.visible)) {
+                let pointed = pointed.contains(&part);
+                if !e.is_profile() && (chosen || pointed || (v.visible && item.visible)) {
                     out.push(Shown {
                         sketch: v.sketch,
                         element: e,
                         chosen,
+                        pointed,
                         done: done.contains(&part),
                     });
                 }
@@ -431,11 +447,48 @@ impl ProjectTool {
     }
 }
 
+/// The element of a part: the element itself, or the element that has the point.
+pub fn element_of(page: &Page, (sketch, r): Part) -> Option<&Element> {
+    let geometry = &page.sketch(sketch)?.geometry;
+    match r {
+        Ref::Element(id) => geometry.element(id),
+        Ref::Point(p) => geometry.shapes().find(|e| e.shape.points().contains(&p)),
+    }
+}
+
+/// The parents of the row of a part (FR-021).
+#[derive(Default)]
+pub struct Parents {
+    pub groups: Vec<Id>,
+    /// The sketch and the profiles.
+    pub sketches: Vec<Id>,
+}
+
+pub fn parents(page: &Page, part: Part) -> Parents {
+    let mut out = Parents::default();
+    let mut nodes = &page.layers[..];
+    while let Some(g) = nodes.iter().find_map(|node| match node {
+        TreeNode::Group(g) if holds(&g.children, part.0) => Some(g),
+        _ => None,
+    }) {
+        out.groups.push(g.id);
+        nodes = &g.children;
+    }
+    out.sketches.push(part.0);
+    if let (Some(s), Some(e)) = (page.sketch(part.0), element_of(page, part)) {
+        out.sketches
+            .extend(s.geometry.profiles_of(e.id).map(|p| p.id));
+    }
+    out
+}
+
 /// An element of a source on the canvas.
 pub struct Shown<'a> {
     pub sketch: &'a sketchanova_doc::Sketch,
     pub element: &'a Element,
     pub chosen: bool,
+    /// The pointer is on its row in the tree.
+    pub pointed: bool,
     /// The target has a projection of it, so it is not a candidate.
     pub done: bool,
 }

@@ -18,6 +18,13 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 - [x] T007 [US3] Show the target and the number of parts for each source in the panel (FR-017).
 - [x] T008 [US3] Test the states and the texts. Measure SC-005. Do the workspace checks, commit and build. Stop for the user test.
 
+## Step 2b: Findings of the user test (P1)
+
+- [x] T013 [US1] Remove the candidates of a row with a click on its check mark (FR-019).
+- [x] T014 [US2] Highlight the candidate under the pointer on the canvas and open the tree to it (FR-020, FR-021).
+- [x] T015 [US1] Highlight the candidates of the row under the pointer on the canvas, also hidden ones (FR-022).
+- [x] T016 Test the three functions. Do the workspace checks, commit and build. Stop for the user test.
+
 ## Step 3: Completion
 
 - [ ] T009 Get the independent review from an Orca worker. Correct the findings.

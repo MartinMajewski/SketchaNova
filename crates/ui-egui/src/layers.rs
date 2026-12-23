@@ -1,11 +1,12 @@
 //! Left panel: the layer tree of the page and the elements of each sketch, with visibility and
 //! lock toggles. A click on the name of a sketch makes it the active sketch.
 use crate::controls::NameEdit;
-use crate::project_tool::RowState;
+use crate::project_tool::{Parents, RowState, element_of, parents};
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, TreeTool, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
 use sketchanova_doc::{ElementRef, Id, Sketch, TreeNode};
+use sketchanova_sketch::Ref;
 use std::collections::{BTreeMap, BTreeSet};
 
 const THIN_BORDER: f32 = 1.0;
@@ -118,6 +119,9 @@ fn child_count(ui: &mut egui::Ui, count: usize, state: Option<RowState>) {
     ui.label(RichText::new(text).small().color(colour));
 }
 
+/// The tooltip of the check mark of a row in the choice of the Project tool.
+const REMOVE: &str = "Remove from the selection";
+
 /// The name and the icon of a row that a tree tool cannot use.
 fn refused_colour() -> egui::Color32 {
     T.text_dim.gamma_multiply(0.6)
@@ -185,6 +189,10 @@ struct BoxOutcome {
     body: egui::Response,
     /// False if the press or the release was in a control (FR-011).
     clean: bool,
+    /// The pointer is on the box.
+    hovered: bool,
+    /// A click on the check mark (spec 024, FR-019).
+    remove: bool,
 }
 
 impl BoxOutcome {
@@ -282,7 +290,8 @@ fn row_box(
                 .unwrap_or(false)
     });
 
-    let highlight = if !spec.dragging && ui.rect_contains_pointer(box_rect) {
+    let hovered = !spec.dragging && ui.rect_contains_pointer(box_rect);
+    let highlight = if hovered {
         Highlight::RowHover
     } else {
         spec.highlight
@@ -313,7 +322,7 @@ fn row_box(
             egui::StrokeKind::Inside,
         );
     }
-    let edge = if partly {
+    let edge = if partly && highlight != Highlight::Reference {
         Some(T.candidate)
     } else {
         colours.map(|c| c.1)
@@ -327,16 +336,25 @@ fn row_box(
         );
     }
 
-    let grab_sense = if spec.grab_lock.is_none() {
+    let grab_sense = if chosen {
+        egui::Sense::click()
+    } else if spec.grab_lock.is_none() {
         egui::Sense::click_and_drag()
     } else {
         egui::Sense::hover()
     };
     let grab_resp = ui.interact(grab_rect, spec.grab_id, grab_sense);
+    let remove = chosen && grab_resp.clicked();
     let drag_started = spec.grab_lock.is_none()
         && grab_resp.is_pointer_button_down_on()
         && ui.input(|input| input.pointer.primary_pressed());
-    let grab_resp = if let Some(why) = spec.grab_lock {
+    let grab_resp = if chosen {
+        grab_resp.widget_info(|| {
+            let name = format!("{REMOVE}: {}", spec.name);
+            egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+        });
+        grab_resp.on_hover_text(REMOVE)
+    } else if let Some(why) = spec.grab_lock {
         grab_resp.on_hover_text(why)
     } else if grab_resp.is_pointer_button_down_on() || grab_resp.dragged() {
         grab_resp.on_hover_cursor(egui::CursorIcon::Grabbing)
@@ -344,7 +362,7 @@ fn row_box(
         grab_resp.on_hover_cursor(egui::CursorIcon::Grab)
     };
 
-    if spec.grab_lock.is_none() {
+    if chosen || spec.grab_lock.is_none() {
         crate::theme::decorate(ui, &grab_resp, false);
     }
     let grip_color = if spec.grab_lock.is_some() {
@@ -355,7 +373,9 @@ fn row_box(
         T.text_dim
     };
     // The grip has no function while the tool is active, so its place shows the check mark.
-    let (role, grip_color) = if chosen {
+    let (role, grip_color) = if chosen && (grab_resp.hovered() || grab_resp.has_focus()) {
+        (Role::Close, T.danger)
+    } else if chosen {
         (Role::Current, T.candidate)
     } else {
         (Role::Grip, grip_color)
@@ -373,6 +393,8 @@ fn row_box(
         drag_started,
         body,
         clean,
+        hovered,
+        remove,
     }
 }
 
@@ -418,7 +440,7 @@ fn has_node(nodes: &[TreeNode], id: Id) -> bool {
 
 /// True if `nodes` hold the sketch `id`, also inside groups. A collapsed group that holds the
 /// reference sketch gets the highlight in its place (FR-065, FR-067).
-fn holds(nodes: &[TreeNode], id: Id) -> bool {
+pub(crate) fn holds(nodes: &[TreeNode], id: Id) -> bool {
     nodes.iter().any(|n| match n {
         TreeNode::Sketch(l) => l.id == id,
         TreeNode::Group(g) => holds(&g.children, id),
@@ -665,6 +687,10 @@ struct Rows<'a> {
     /// The sketch with the reference highlight: the reference sketch under the pointer, or the
     /// source of a selected projected element. It is visible and on this page.
     reference: Option<Id>,
+    /// The element under the pointer on the canvas, for the Project tool (spec 024, FR-021).
+    revealed: Option<Id>,
+    /// The row that must be visible: `revealed`, or the element of the point under the pointer.
+    scroll_to: Option<Id>,
     /// While a tree tool waits for a sketch: each sketch, with the reason if it cannot be
     /// chosen (FR-035, FR-062).
     choose: Option<BTreeMap<Id, Option<String>>>,
@@ -698,6 +724,8 @@ struct Clicks {
     drag_start: Option<(DragItem, usize)>,
     /// The active edit of a name.
     edit: Option<NameEdit>,
+    /// The row under the pointer.
+    hover: Option<Item>,
 }
 
 impl Rows<'_> {
@@ -738,6 +766,17 @@ impl Rows<'_> {
 }
 
 impl Clicks {
+    /// Keeps the row under the pointer, and a click on its check mark. All its candidates are in
+    /// the choice, so Toggle removes them.
+    fn point(&mut self, item: Item, row: &BoxOutcome) {
+        if row.hovered {
+            self.hover = Some(item);
+        }
+        if row.remove {
+            self.pick = Some((item, Pick::Toggle));
+        }
+    }
+
     /// Keeps the row for the context menu: a new right-click, or the row of the open menu.
     fn menu(&mut self, rows: &Rows, item: Item, row: &BoxOutcome) {
         let other = self.menu_row.as_ref();
@@ -877,6 +916,7 @@ fn sketch_ui(
     let tip = rows.tip(sketch.id, project, tip);
     sketch_box.body.clone().on_hover_text(tip);
     clicks.menu(rows, Item::Node(sketch.id), &sketch_box);
+    clicks.point(Item::Node(sketch.id), &sketch_box);
     clicks.order.push(Item::Node(sketch.id));
     if sketch_box.clicked() {
         match (&rows.choose, refused, rows.tool_active) {
@@ -1046,7 +1086,11 @@ fn geometry_row(
     let elem_box = row_box(
         ui,
         BoxSpec {
-            highlight: Highlight::None,
+            highlight: if rows.revealed == Some(e.id) {
+                Highlight::Reference
+            } else {
+                Highlight::None
+            },
             selected: rows.states.is_none() && rows.selection.contains(&elem_ref),
             state: rows.state(e.id),
             open: row.profile.map(|p| p.expanded),
@@ -1112,8 +1156,14 @@ fn geometry_row(
     };
     let tip = rows.tip(e.id, project, normal);
     elem_box.body.clone().on_hover_text(tip);
+    if rows.scroll_to == Some(e.id) {
+        // Without an animation, so that a request in each frame has no effect.
+        let none = egui::style::ScrollAnimation::none();
+        ui.scroll_to_rect_animation(elem_box.rect, None, none);
+    }
     clicks.order.push(item);
     clicks.menu(rows, item, &elem_box);
+    clicks.point(item, &elem_box);
     if elem_box.clicked() {
         let pick = Pick::from(ui.input(|input| input.modifiers));
         let accepts = rows.accepts(e.id);
@@ -1254,6 +1304,7 @@ fn nodes_ui(
                 }
                 clicks.order.push(Item::Node(g.id));
                 clicks.menu(rows, Item::Node(g.id), &group_box);
+                clicks.point(Item::Node(g.id), &group_box);
                 if group_box.clicked() {
                     // A tool keeps the selection. The click then only opens or closes the group,
                     // so that the user can reach a source sketch in it (spec 020, FR-017).
@@ -1641,7 +1692,7 @@ fn paint_preview_bar(
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
-    tool: Option<&mut TreeTool>,
+    mut tool: Option<&mut TreeTool>,
     blocked: Option<ToolKind>,
 ) -> bool {
     let active = tab.active_sketch();
@@ -1729,16 +1780,32 @@ pub fn show(
         Some(TreeTool::Project(t)) => Some(t.rows(page)),
         _ => None,
     };
+    let reveal = match tool.as_deref() {
+        Some(TreeTool::Project(t)) => t.reveal,
+        _ => None,
+    };
+    let scroll_to = reveal.and_then(|part| element_of(page, part)).map(|e| e.id);
+    let revealed = scroll_to.filter(|&id| reveal.is_some_and(|(_, r)| r == Ref::Element(id)));
+    // Open only in this frame, so the tree closes when the pointer leaves the candidate.
+    let mut parents = reveal.map_or_else(Parents::default, |part| parents(page, part));
+    parents.groups.retain(|id| closed_groups.remove(id));
+    parents.sketches.retain(|&id| expanded_sketches.insert(id));
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
         selected_nodes,
         menu_target: tree_menu.as_ref().map(|menu| menu.target),
-        reference: hover_sketch.or(source).filter(|id| {
-            page.sketches()
-                .iter()
-                .any(|v| v.sketch.id == *id && v.visible)
-        }),
+        revealed,
+        scroll_to,
+        // Only one box has the highlight.
+        reference: hover_sketch
+            .or(source)
+            .filter(|_| revealed.is_none())
+            .filter(|id| {
+                page.sketches()
+                    .iter()
+                    .any(|v| v.sketch.id == *id && v.visible)
+            }),
         choose,
         states,
         source: chosen,
@@ -1758,7 +1825,15 @@ pub fn show(
     };
     let mut hits = Vec::new();
     // The card height agrees with the content. Longer content scrolls (FR-022).
-    let scroll = egui::ScrollArea::vertical()
+    let mut area = egui::ScrollArea::vertical();
+    if let Some(TreeTool::Project(t)) = tool.as_deref_mut() {
+        if reveal.is_some() {
+            t.offset_before.get_or_insert(t.tree_offset);
+        } else if let Some(y) = t.offset_before.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+    }
+    let scroll = area
         .auto_shrink([false, true])
         .max_height(ui.available_height())
         .show(ui, |ui| {
@@ -1777,6 +1852,13 @@ pub fn show(
                 &mut hits,
             )
         });
+    if let Some(TreeTool::Project(t)) = tool.as_deref_mut() {
+        t.tree_offset = scroll.state.clamped_offset().y;
+    }
+    closed_groups.extend(parents.groups);
+    for id in parents.sketches {
+        expanded_sketches.remove(&id);
+    }
     if let Some((item, depth)) = clicks.drag_start
         && lock.is_none()
         && tree_drag.is_none()
@@ -1865,6 +1947,10 @@ pub fn show(
     }
     match tool {
         Some(TreeTool::Project(t)) => {
+            if t.in_tree != clicks.hover {
+                t.in_tree = clicks.hover;
+                ui.ctx().request_repaint();
+            }
             if let Some((item, how)) = clicks.pick.take() {
                 t.click(page, item, how, &clicks.order);
                 ui.ctx().request_repaint();
@@ -2895,6 +2981,45 @@ mod tests {
         assert!(panel.is_open("Outline"));
         panel.press(panel.pos("Construction"));
         assert_eq!(panel.tab.active_sketch(), Some(target));
+    }
+
+    /// Spec 024, FR-019 and FR-022.
+    #[test]
+    fn a_check_mark_removes_its_row_from_the_choice() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        panel.press(panel.pos("Holes"));
+        let target = panel.sketch("Holes");
+        let page = &panel.tab.project.pages[0];
+        let tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
+        panel.tool = Some(TreeTool::Project(tool));
+        panel.blocked = Some(ToolKind::Project);
+        panel.refresh();
+        let tool = |panel: &Panel| match panel.tool.as_ref().unwrap() {
+            TreeTool::Project(tool) => tool.clone(),
+            TreeTool::Insert(_) => unreachable!(),
+        };
+        panel.press(panel.pos("Outline"));
+        panel.refresh();
+        assert_eq!(tool(&panel).picked.len(), 4);
+        assert!(panel.is_open("Outline"));
+
+        let y = panel.pos("Outline").y;
+        let mark = panel.role_pos(Role::Current, Some(y)).unwrap();
+        panel.hover(mark);
+        assert!(panel.role_pos(Role::Close, Some(y)).is_some());
+        assert_eq!(panel.labels(REMOVE).count(), 1);
+        panel.press(mark);
+        assert!(tool(&panel).picked.is_empty());
+        assert!(panel.is_open("Outline"));
+        // The grip has no function during the tool.
+        panel.press(mark);
+        assert!(tool(&panel).picked.is_empty());
+
+        // The canvas gets the row under the pointer.
+        let outline = panel.sketch("Outline");
+        assert_eq!(tool(&panel).in_tree, Some(Item::Node(outline)));
+        panel.hover(egui::pos2(590.0, 590.0));
+        assert_eq!(tool(&panel).in_tree, None);
     }
 
     /// A row outside the visible area has no contents, but it must have the same height.

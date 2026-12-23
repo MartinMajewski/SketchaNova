@@ -30,12 +30,20 @@ Total                            3
 | Row | Tooltip |
 |---|---|
 | Permitted element | Project this element |
+| Check mark of a row in the choice | Remove from the selection |
 | Permitted profile | Project all elements of this profile |
 | Permitted sketch or group | Project all geometry of this sketch / of this group |
 | Target | This is the target of the projection. |
 | Sketch that would make a loop | This sketch projects from the target. |
 | Element that is projected already | Already projected into this sketch. |
 | No candidate | No geometry to project. |
+
+## Tooltip on the canvas
+
+| Candidate | Tooltip |
+|---|---|
+| Element | "Profile: Outer edge" (sketch, element) |
+| Point | "Profile: point of Outer edge" |
 
 ## Notice at the start
 

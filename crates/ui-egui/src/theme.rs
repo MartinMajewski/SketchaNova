@@ -48,9 +48,8 @@ pub struct Tokens {
     pub candidate: Color32,
     /// The row of a chosen candidate (spec 024).
     pub candidate_fill: Color32,
-    /// Destructive actions and warning marks only (spec 013, FR-023).
-    #[allow(dead_code)]
-    // No control uses `danger` yet (spec 013, FR-023).
+    /// Destructive actions and warning marks only (spec 013, FR-023), and the X that removes a
+    /// row from the choice of the Project tool (spec 024, FR-019).
     pub danger: Color32,
     /// The fill and the edge of the reference highlight of a Layers panel box.
     pub reference_fill: Color32,
@@ -495,6 +494,8 @@ mod tests {
         }
         assert!(contrast(t.border_control, t.card) >= 4.5);
         assert!(contrast(t.danger, t.card) >= 4.5);
+        // An icon needs 3:1.
+        assert!(contrast(t.danger, t.candidate_fill) >= 3.0);
         assert!(contrast(t.chrome, t.selection_edge) >= 4.5);
         for class in [t.modify_icon, t.arrange_icon, t.insert_icon] {
             assert!(contrast(class, t.card) >= 4.5);
