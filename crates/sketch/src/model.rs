@@ -13,6 +13,7 @@ pub struct Id(pub u64);
 
 /// The id source of a project. Ids never repeat.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ids {
     pub next: u64,
 }
@@ -35,6 +36,7 @@ impl Ids {
 pub type Rgba = [u8; 4];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Style {
     pub stroke_mm: f32,
     pub stroke: Rgba,
@@ -54,6 +56,7 @@ impl Default for Style {
 
 /// A position that elements and constraints of one sketch share.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SketchPoint {
     pub id: Id,
     pub pos: Point,
@@ -64,6 +67,7 @@ pub struct SketchPoint {
 
 /// The geometry of an element, by point references.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Shape {
     Point {
         p: Id,
@@ -157,6 +161,7 @@ impl Shape {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Element {
     pub id: Id,
     pub name: String,
@@ -190,6 +195,7 @@ pub struct Projection {
 /// The geometry of one sketch. All lists are in drawing order.
 /// shortcut: linear search by id for elements, add an id index when a page holds more than 100 000 elements.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Geometry {
     pub points: Vec<SketchPoint>,
     pub elements: Vec<Element>,

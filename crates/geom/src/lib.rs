@@ -1,6 +1,7 @@
 //! L0: plain 2D geometry and display units. The model is always in millimetres, y up.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Point {
     pub x: f64,
     pub y: f64,

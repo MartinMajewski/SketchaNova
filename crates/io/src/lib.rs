@@ -99,14 +99,25 @@ pub fn from_json(text: &str) -> Result<Opened, FileError> {
     let format = value
         .get("format")
         .and_then(|f| f.as_u64())
-        .and_then(|f| u32::try_from(f).ok())
         .filter(|&f| f >= 1)
+        // A number that is too large is also a newer version.
+        .map(|f| u32::try_from(f).unwrap_or(u32::MAX))
         .ok_or_else(|| FileError::Damaged("The format version is missing.".into()))?;
+    let unknown = value.as_object().and_then(|parts| {
+        let known = ["format", "app", "project"];
+        parts.keys().find(|k| !known.contains(&k.as_str())).cloned()
+    });
     if format > FORMAT_VERSION {
         return Err(FileError::Newer {
             file: format,
             supported: FORMAT_VERSION,
         });
+    }
+    // After the version check: a newer version can have more parts.
+    if let Some(name) = unknown {
+        return Err(FileError::Damaged(format!(
+            "The part \"{name}\" is unknown."
+        )));
     }
     migrate(&mut value, format, MIGRATIONS)?;
     let project: Project = serde_json::from_value(value["project"].take())
@@ -568,6 +579,79 @@ mod tests {
             old_names(&mut new);
             assert_eq!(new, old);
         }
+    }
+
+    /// Each accepted project opens again, also with the most groups and the deepest content.
+    #[test]
+    fn a_project_with_too_many_nested_groups_is_refused() {
+        use sketchanova_doc::{Group, MAX_GROUP_DEPTH, TreeNode};
+        let mut project = Project::sample("Deep");
+        let Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let outline = page.sketches()[0].sketch.id;
+        let edge = page.sketch(outline).unwrap().geometry.elements[0].id;
+        let id = page.create_profile(ids, outline, &[edge]).unwrap();
+        let geometry = &mut page.sketch_mut(outline).unwrap().geometry;
+        if let Shape::Profile { fill, .. } = &mut geometry.element_mut(id).unwrap().shape {
+            *fill = Some([1, 2, 3, 4]);
+        }
+        let wrap = |project: &mut Project| {
+            let id = project.ids.fresh();
+            let children = std::mem::take(&mut project.pages[0].layers);
+            project.pages[0].layers = vec![TreeNode::Group(Group {
+                id,
+                name: "Group".into(),
+                visible: true,
+                locked: false,
+                children,
+            })];
+        };
+        for _ in 0..MAX_GROUP_DEPTH {
+            wrap(&mut project);
+        }
+        project.validate().unwrap();
+        assert_eq!(
+            from_json(&to_json(&project).unwrap()).unwrap().project,
+            project
+        );
+        wrap(&mut project);
+        let path = dir("deep").join("deep.sketchanova");
+        assert!(matches!(save(&path, &project), Err(FileError::Invalid(_))));
+        assert!(!path.exists());
+    }
+
+    /// The next save would remove an unknown part.
+    #[test]
+    fn unknown_parts_of_a_file_are_refused() {
+        let good: serde_json::Value =
+            serde_json::from_str(&to_json(&Project::sample("t")).unwrap()).unwrap();
+        let element = "/project/pages/0/layers/0/Sketch/geometry/elements/0";
+        for path in [
+            "".to_owned(),
+            "/project".to_owned(),
+            "/project/ids".to_owned(),
+            "/project/pages/0".to_owned(),
+            "/project/pages/0/layers/0/Sketch".to_owned(),
+            "/project/pages/0/layers/0/Sketch/geometry".to_owned(),
+            "/project/pages/0/layers/0/Sketch/geometry/points/0".to_owned(),
+            "/project/pages/0/layers/0/Sketch/geometry/points/0/pos".to_owned(),
+            "/project/pages/0/layers/0/Sketch/geometry/constraints/0".to_owned(),
+            element.to_owned(),
+            format!("{element}/style"),
+            format!("{element}/shape/Line"),
+        ] {
+            let mut bad = good.clone();
+            bad.pointer_mut(&path).unwrap()["fill"] = serde_json::json!(null);
+            assert!(from_json(&bad.to_string()).is_err(), "{path}");
+        }
+        // A profile came with format 2.
+        let old = include_str!("../tests/fixtures/format-2-sample.json");
+        let old = old.replacen("\"format\": 2", "\"format\": 1", 1);
+        let error = from_json(&old).unwrap_err().to_string();
+        assert!(error.contains("profile"), "{error}");
+        // A very large version number is a newer version.
+        let newer = r#"{"format":4294967296,"app":"SketchaNova","project":{}}"#;
+        assert!(matches!(from_json(newer), Err(FileError::Newer { .. })));
     }
 
     /// Mixed names and damaged parts give a reason.

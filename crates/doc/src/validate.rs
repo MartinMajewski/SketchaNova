@@ -4,6 +4,18 @@ use crate::{Page, Project, TreeNode};
 use sketchanova_sketch::{Geometry, Id, Ref, SAME_MM, check_refs};
 use std::collections::BTreeSet;
 
+/// The number of groups inside each other that a project file can have. The file reader stops at
+/// 128 levels of JSON: a group has 3 levels, and the other parts have 13.
+pub const MAX_GROUP_DEPTH: usize = 38;
+
+fn depth(nodes: &[TreeNode]) -> usize {
+    let groups = nodes.iter().filter_map(|node| match node {
+        TreeNode::Group(g) => Some(1 + depth(&g.children)),
+        TreeNode::Sketch(_) => None,
+    });
+    groups.max().unwrap_or(0)
+}
+
 impl Project {
     /// Checks the eight rules. The text of the error gives the first rule that fails.
     pub fn validate(&self) -> Result<(), String> {
@@ -20,6 +32,12 @@ impl Project {
         for page in &self.pages {
             if page.sketches().is_empty() {
                 return Err(format!("Rule 1: the page \"{}\" has no sketch.", page.name));
+            }
+            if depth(&page.layers) > MAX_GROUP_DEPTH {
+                return Err(format!(
+                    "Rule 1: the page \"{}\" has more than {MAX_GROUP_DEPTH} groups inside each other.",
+                    page.name
+                ));
             }
             let mut ids = vec![page.id];
             node_ids(&page.layers, &mut ids);

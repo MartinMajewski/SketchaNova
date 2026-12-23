@@ -6,6 +6,8 @@ mod sample;
 mod showcase;
 mod validate;
 
+pub use validate::MAX_GROUP_DEPTH;
+
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
@@ -21,7 +23,8 @@ pub struct ElementRef {
     pub element: Id,
 }
 
-// A file with the old names beside the new ones must not lose a part (spec 023, R3).
+// All parts of a file are strict: a part with an unknown name must not get lost with the next
+// save (spec 023, R3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sketch {
@@ -46,6 +49,7 @@ impl Sketch {
 
 /// A group of nodes in the layer tree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Group {
     pub id: Id,
     pub name: String,
@@ -214,6 +218,7 @@ fn siblings_mut(nodes: &mut Vec<TreeNode>, parent: Option<Id>) -> Option<&mut Ve
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Page {
     pub id: Id,
     pub name: String,
@@ -700,6 +705,7 @@ impl Page {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Project {
     pub name: String,
     pub unit: Unit,
