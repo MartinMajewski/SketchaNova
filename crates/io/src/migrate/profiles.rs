@@ -102,6 +102,9 @@ pub fn sketch_to_2(
     let old = std::mem::take(list_mut(geometry, "elements")?);
     let elements = list_mut(geometry, "elements")?;
     for mut e in old {
+        if e.pointer("/shape/Profile").is_some() {
+            return Err("A profile is not a part of this format.".into());
+        }
         let style = e
             .get_mut("style")
             .and_then(Value::as_object_mut)

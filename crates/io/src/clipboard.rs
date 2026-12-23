@@ -3,7 +3,7 @@
 use crate::FileError;
 use crate::migrate::profiles::{largest_id, sketch_to_2};
 use serde::{Deserialize, Serialize};
-use sketchanova_sketch::Geometry;
+use sketchanova_sketch::{Geometry, Ref};
 use std::collections::BTreeSet;
 
 /// The version of the clipboard text.
@@ -28,6 +28,15 @@ pub fn geometry_to_text(geometry: &Geometry) -> String {
     geometry.projections.clear();
     geometry.elements.retain(|e| e.link.is_none());
     geometry.points.retain(|p| p.link.is_none());
+    // A constraint cannot refer to a part that does not come along.
+    let mut constraints = std::mem::take(&mut geometry.constraints);
+    constraints.retain(|c| {
+        c.refs.iter().all(|r| match r {
+            Ref::Point(id) => geometry.point(*id).is_some(),
+            Ref::Element(id) => geometry.element(*id).is_some(),
+        })
+    });
+    geometry.constraints = constraints;
     serde_json::to_string(&Clip {
         sketchanova_geometry: GEOMETRY_VERSION,
         geometry,
@@ -91,6 +100,23 @@ mod tests {
             .geometry;
         let ids: Vec<_> = s.elements.iter().map(|e| e.id).collect();
         s.extract(&ids)
+    }
+
+    /// A constraint of the sample refers to projected geometry, which does not come along.
+    #[test]
+    fn constraints_without_their_geometry_do_not_come_along() {
+        let mut p = Project::sample("t");
+        let holes = p.pages[0].sketches()[1].sketch.geometry.clone();
+        let copy = geometry_from_text(&geometry_to_text(&holes))
+            .unwrap()
+            .unwrap();
+        assert!(!copy.constraints.is_empty());
+        assert!(copy.constraints.len() < holes.constraints.len());
+        let Project { pages, ids, .. } = &mut p;
+        let target = pages[0].sketches()[0].sketch.id;
+        let target = &mut pages[0].sketch_mut(target).unwrap().geometry;
+        target.insert(ids, &copy).unwrap();
+        p.validate().unwrap();
     }
 
     #[test]

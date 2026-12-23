@@ -39,6 +39,8 @@ It wrote old files with the earlier version and compared all values. It found no
 
 ## Problems of earlier versions that are not a part of this feature
 
+The defect record [project-file-reader](../../docs/defects/project-file-reader.md) corrects these problems.
+
 - A project with 40 or more groups inside each other can be saved, but it does not open again.
 - The application ignores unknown parts of a file, for example the old fill of format 1 in a file of format 2. The next save removes them.
 - A copied text without the normal selection step can contain constraints without their geometry. The present commands do not make such a text.

@@ -34,6 +34,13 @@ Format 3 is the same as [format 2](../../019-sketch-profiles/contracts/project-f
 
 A name of the user, for example "Layer 1", does not change.
 
+## Strict reader
+
+Added by the defect record [project-file-reader](../../../docs/defects/project-file-reader.md):
+
+- A part with an unknown name makes the file invalid.
+- A page can have a maximum of 38 groups inside each other (rule 1).
+
 ## Clipboard text
 
 No change. Version 2 contains the geometry of a sketch under the key `sketch`.
