@@ -1,0 +1,48 @@
+# Research: Undo and redo
+
+## R1. Full copies, not commands
+
+- **Decision**: Each step keeps a full copy of the project.
+- **Reason**: The restored state is exact (FR-002). The code is small, and a new action needs no undo code.
+- **Measurement** (release build, 10 000 lines with 20 000 points): copy 0.22 ms, comparison 0.05 ms, memory 1.8 MB. 100 steps thus need approximately 180 MB. The limit in SC-004 is 500 MB.
+- **Rejected**: one command type with an inverse function for each action. The interface changes the project directly in many places. Each place would need a command, and an incorrect inverse function would damage the drawing.
+- **Limit**: with 100 000 elements, 100 steps need approximately 1.8 GB. Shared copies of unchanged layers are the upgrade. A `shortcut:` comment records this.
+
+## R2. One place that records
+
+- **Decision**: At the end of a frame, the application compares the project with the last recorded copy. If they are different and the action is complete, it records a step.
+- **Complete action**: no pointer button is down, no text field has the focus, and no control point drag or name edit is active.
+- **Reason**: A drag and a text edit write into the project in each frame. Their end is the only correct limit of the step (FR-008).
+- **Automatic results**: the recording occurs after `refresh_projections`. Automatic profiles occur in the same frame as their line (FR-009).
+- **Cancelled actions**: Esc restores the old values. The comparison finds no difference (FR-010).
+- **Used ids only**: a failed action can use an id without a change of the content. Such a difference makes no step.
+
+## R3. A click that ends a text edit
+
+- **Problem**: egui removes the focus from a text field in the frame of the click. The same click can start a command, for example Hide. The two changes would become one step.
+- **Decision**: If the project has a change that is not recorded at the start of a frame with a pointer release, the application keeps a copy. If the text edit ends in this frame, it records this copy first. The rules for spaces and an empty name also apply to this copy.
+- **Undo during a text edit**: a click on the Edit menu ends the edit. The edit becomes a step before the user selects Undo.
+
+## R4. Shortcuts and text fields
+
+- **Fact**: the text field of egui 0.37 has its own undo function for the command key with Z, for Shift with these keys, and for the command key with Y.
+- **Decision**: The menu shortcuts skip Undo and Redo while a text field has the focus or a name edit is active.
+- **Detail**: Ctrl+Y is a second shortcut for Redo on Windows and Linux only. It is not in the menu text.
+
+## R5. Page and selection
+
+- **Decision**: In each frame without an open change, the application keeps the current page id and the selection. This is the state before the next action. The state after the action comes from the frame that records.
+- **Page rule**: the application shows the kept page. If this page did not change in the step, but a different page did, it shows the changed page.
+- **Reason**: The user can delete a page from its tab without a change of the current page.
+
+## R6. Ids after Undo
+
+- **Decision**: Undo and Redo restore the content, but the next free id never becomes smaller.
+- **Reason**: An id thus never refers to two items, also not in data of the interface that remembers an id.
+- **Consequence**: The unsaved mark compares the name, the unit and the pages. It ignores the next free id (FR-018).
+
+## R7. Names
+
+- **Decision**: A command with its own text gives this text as the name. All other names come from the difference between the copies.
+- **Reason**: Fields and rows change the project in many places. One function gives their names, and each future action gets a name automatically.
+- **Last choice**: if no rule applies, the name is "Change".
