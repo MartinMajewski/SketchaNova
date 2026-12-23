@@ -35,6 +35,8 @@ The canvas context menu gets Delete after Copy Sketch Geometry. The menu shows t
 | Lost projections | + "K projections in other layers lose their source." |
 | Always the last sentence | You cannot undo this. |
 
+**Changed by [specification 022](../../022-undo-redo/spec.md)**: This warning does not exist any more.
+
 The buttons are Cancel and Delete. Esc does the same as Cancel.
 
 ## Name field

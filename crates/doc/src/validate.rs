@@ -109,6 +109,14 @@ fn check_page(page: &Page) -> Result<(), String> {
                     ),
                 ));
             }
+            // A projection moves or removes its points, so no other element can use them.
+            let own = |id: &Id| s.point(*id).is_some_and(|p| p.link == e.link);
+            if !e.shape.points().iter().all(own) {
+                return Err(at(
+                    3,
+                    format!("the element \"{}\" uses a point of a projection.", e.name),
+                ));
+            }
             if e.is_profile() {
                 if e.link.is_some() {
                     return Err(at(7, format!("the profile \"{}\" is projected.", e.name)));

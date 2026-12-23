@@ -67,7 +67,7 @@ Its points and its line element are in the same sketch with `"link": 40`.
 
 1. One or more pages. Each page has one or more layers in its tree.
 2. All ids are unique in the project. `ids.next` is larger than each id.
-3. Each reference (shape points, constraint refs, projection source and owned parts) points to a part that exists, in the correct sketch.
+3. Each reference (shape points, constraint refs, projection source and owned parts) points to a part that exists, in the correct sketch. Only the elements of a projection use its points (added by [specification 022](../../022-undo-redo/spec.md)).
 4. Each constraint agrees with the reference table in [data-model.md](../data-model.md).
 5. All numbers are finite. Radius > 0. Sides ≥ 3. Distance ≥ 0. Page width and height > 0.
 6. No projection cycle. No projection from its own layer.

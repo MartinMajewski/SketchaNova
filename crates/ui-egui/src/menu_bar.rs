@@ -15,6 +15,8 @@ pub enum MenuAction {
     SaveAs,
     DeletePage,
     CloseProject,
+    Undo,
+    Redo,
     LargerInterface,
     SmallerInterface,
     StandardInterface,
@@ -105,6 +107,13 @@ pub const MENUS: &[Menu] = &[
         ],
     },
     Menu {
+        title: "Edit",
+        entries: &[
+            cmd("Undo", Some(Undo), Some(Key::Z)),
+            cmd_shift("Redo", Redo, Key::Z),
+        ],
+    },
+    Menu {
         title: "View",
         entries: &[
             cmd("Larger Interface", Some(LargerInterface), Some(Key::Plus)),
@@ -133,13 +142,19 @@ pub const MENUS: &[Menu] = &[
 /// Why an enabled command is disabled now, if it is. The caller knows the state.
 pub type Disabled<'a> = &'a dyn Fn(MenuAction) -> Option<&'static str>;
 
-/// The menu bar. The result is the command that the user selected in this frame.
-pub fn show(ui: &mut egui::Ui, disabled: Disabled<'_>) -> Option<MenuAction> {
+/// The menu bar. `steps` has the names of the steps for Undo and Redo. The result is the command
+/// that the user selected in this frame.
+pub fn show(
+    ui: &mut egui::Ui,
+    disabled: Disabled<'_>,
+    steps: [Option<&str>; 2],
+) -> Option<MenuAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
         let size = egui::TextStyle::Button.resolve(ui.style()).size;
         for (i, menu) in MENUS.iter().enumerate() {
-            let add = |ui: &mut egui::Ui| add_entries(ui, menu.entries, disabled, &mut action);
+            let add =
+                |ui: &mut egui::Ui| add_entries(ui, menu.entries, disabled, steps, &mut action);
             // The first title is the logo (FR-001a): the mark and the name.
             let response = if i == 0 {
                 let mark = atom(ui, MARK_SMALL, crate::scene_tree_icons::SIZE, Some(NO_TINT));
@@ -148,7 +163,11 @@ pub fn show(ui: &mut egui::Ui, disabled: Disabled<'_>) -> Option<MenuAction> {
                     .color(T.accent);
                 ui.menu_button((mark, name), add).response
             } else {
-                ui.menu_button(menu.title, add).response
+                // A short title also gets the minimum hit area (spec 017, FR-009).
+                let button = Button::new(menu.title).min_size(egui::vec2(28.0, 0.0));
+                egui::containers::menu::MenuButton::from_button(button)
+                    .ui(ui, add)
+                    .0
             };
             crate::theme::decorate(ui, &response, false);
         }
@@ -160,6 +179,7 @@ fn add_entries(
     ui: &mut egui::Ui,
     entries: &[Entry],
     disabled: Disabled<'_>,
+    steps: [Option<&str>; 2],
     action: &mut Option<MenuAction>,
 ) {
     for entry in entries {
@@ -169,7 +189,9 @@ fn add_entries(
             }
             Entry::Submenu { label, entries } => {
                 let response = ui
-                    .menu_button(*label, |ui| add_entries(ui, entries, disabled, action))
+                    .menu_button(*label, |ui| {
+                        add_entries(ui, entries, disabled, steps, action)
+                    })
                     .response;
                 crate::theme::decorate(ui, &response, false);
             }
@@ -178,7 +200,15 @@ fn add_entries(
                 action: Some(a),
                 shortcut,
             } => {
-                let mut button = Button::new(*label);
+                let step = match a {
+                    Undo => steps[0],
+                    Redo => steps[1],
+                    _ => None,
+                };
+                let mut button = match step {
+                    Some(name) => Button::new(format!("{label} {name}")),
+                    None => Button::new(*label),
+                };
                 if let Some(s) = shortcut {
                     button = button.shortcut_text(ui.ctx().format_shortcut(s));
                 }
@@ -220,12 +250,15 @@ fn commands(
     }
 }
 
-/// Consumes the shortcut of one enabled command and gives its action (FR-012, FR-013).
-pub fn shortcuts(ctx: &egui::Context) -> Option<MenuAction> {
+/// Consumes the shortcut of one enabled command and gives its action (FR-012, FR-013). During the
+/// edit of a text, Undo and Redo stay for the text field (spec 022, FR-014).
+pub fn shortcuts(ctx: &egui::Context, editing: bool) -> Option<MenuAction> {
     let mut all = Vec::new();
     for menu in MENUS {
         commands(menu.entries, &mut all);
     }
+    all.retain(|(_, a, _)| !(editing && matches!(a, Some(Undo | Redo))));
+    let ctrl_y = !editing && !ctx.os().is_mac();
     // `Cmd+S` also matches `Cmd+Shift+S`, so the shortcuts with Shift go first.
     all.sort_by_key(|(_, _, s)| !s.is_some_and(|s| s.modifiers.shift));
     ctx.input_mut(|i| {
@@ -239,6 +272,7 @@ pub fn shortcuts(ctx: &egui::Context) -> Option<MenuAction> {
                 i.consume_key(Modifiers::COMMAND, Key::Equals)
                     .then_some(LargerInterface)
             })
+            .or_else(|| (ctrl_y && i.consume_key(Modifiers::COMMAND, Key::Y)).then_some(Redo))
     })
 }
 
@@ -319,6 +353,7 @@ mod tests {
             [
                 "SketchaNova: About | - | Settings | Update | - | Quit",
                 "Project: New | Open… | Open Recent > No recent projects | - | Save | Save As… | - | Project Settings | - | Delete Current Page | - | Close Project",
+                "Edit: Undo | Redo",
                 "View: Larger Interface | Smaller Interface | Standard Interface Size",
                 "Window: Coming later",
                 "Help: Coming later",
@@ -344,6 +379,8 @@ mod tests {
                 ("Save As…", SaveAs),
                 ("Delete Current Page", DeletePage),
                 ("Close Project", CloseProject),
+                ("Undo", Undo),
+                ("Redo", Redo),
                 ("Larger Interface", LargerInterface),
                 ("Smaller Interface", SmallerInterface),
                 ("Standard Interface Size", StandardInterface)
@@ -361,7 +398,7 @@ mod tests {
             assert_ne!(k.logical_key, Key::K);
             assert_ne!(k.logical_key, Key::Escape);
         }
-        assert_eq!(keys.len(), 10);
+        assert_eq!(keys.len(), 12);
     }
 
     #[test]
@@ -403,7 +440,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    show(ui, &|_| None);
+                    show(ui, &|_| None, [None; 2]);
                 },
             );
             out.textures_delta.clear();
@@ -438,12 +475,12 @@ mod tests {
         crate::theme::apply(&ctx, &T);
         let mut open = true;
         let mut first_bar = ctx.run_ui(egui::RawInput::default(), |ui| {
-            show(ui, &|_| None);
+            show(ui, &|_| None, [None; 2]);
             about(ui.ctx(), &mut open);
         });
         first_bar.textures_delta.clear();
         let mut bar = ctx.run_ui(egui::RawInput::default(), |ui| {
-            show(ui, &|_| None);
+            show(ui, &|_| None, [None; 2]);
             about(ui.ctx(), &mut open);
         });
         bar.textures_delta.clear();
@@ -481,6 +518,7 @@ mod tests {
                         ui,
                         MENUS[1].entries,
                         &|a| (a == DeletePage).then_some("Locked"),
+                        [None; 2],
                         &mut action,
                     );
                 },

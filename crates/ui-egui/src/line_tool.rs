@@ -129,6 +129,16 @@ impl LineTool {
         Some([self.first?.at, cursor])
     }
 
+    pub fn has_first(&self) -> bool {
+        self.first.is_some()
+    }
+
+    /// Removes the first point. True if there was one (spec 022).
+    pub fn drop_first(&mut self) -> bool {
+        self.retry = false;
+        self.first.take().is_some()
+    }
+
     pub fn prompt(&self) -> &'static str {
         if self.retry {
             "Click a different second point. Press Escape to cancel."

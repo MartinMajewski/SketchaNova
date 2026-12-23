@@ -36,6 +36,15 @@ The title of the SketchCraft menu is the logo "◆ SketchCraft" (FR-001a). The s
 | *separator* | | |
 | Close Project | enabled | `Cmd/Ctrl+W` |
 
+## Edit
+
+**Changed by [specification 022](../../022-undo-redo/spec.md)**: This menu is new.
+
+| Entry | State | Shortcut |
+|---|---|---|
+| Undo | enabled if a step is available; shows its name; disabled while a layer tool is active | `Cmd/Ctrl+Z` |
+| Redo | enabled if a step is available; shows its name; disabled while a layer tool is active | `Cmd/Ctrl+Shift+Z` (also `Ctrl+Y` on Windows and Linux) |
+
 ## View
 
 The interface size comes from specification 017 (FR-017).

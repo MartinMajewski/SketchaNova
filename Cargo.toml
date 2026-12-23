@@ -12,6 +12,7 @@ rust-version = "1.95"
 sketchanova-geom = { path = "crates/geom" }
 sketchanova-sketch = { path = "crates/sketch" }
 sketchanova-doc = { path = "crates/doc" }
+sketchanova-engine = { path = "crates/engine" }
 sketchanova-io = { path = "crates/io" }
 sketchanova-ui-egui = { path = "crates/ui-egui" }
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }

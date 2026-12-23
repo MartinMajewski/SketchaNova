@@ -72,9 +72,19 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
             .speed(1.0)
             .max_decimals(0)
             .suffix(" %");
+        let before = view.zoom;
         let zoom = crate::controls::number(ui, field);
         if zoom.changed() {
             view.zoom = percent / 100.0 * POINTS_PER_MM_100;
+        }
+        // The zoom has no step for Undo, so Esc needs the value from before the edit.
+        if zoom.gained_focus() || zoom.drag_started() {
+            ui.data_mut(|d| d.insert_temp(zoom.id, before));
+        } else if (zoom.lost_focus() || zoom.dragged() || zoom.drag_stopped())
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+            && let Some(old) = ui.data(|d| d.get_temp::<f32>(zoom.id))
+        {
+            view.zoom = old;
         }
         let zoom_in = icon_button(ui, Role::Add, T.text, "Zoom in").on_hover_text("Zoom in");
         if zoom_in.clicked() {

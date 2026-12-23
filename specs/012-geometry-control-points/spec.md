@@ -12,6 +12,8 @@
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-007: on the canvas, the command key adds or removes an element, as Shift does.
 
+**Changed by [specification 022](../022-undo-redo/spec.md)**, FR-008: a drag of a control point is one step for Undo.
+
 ## Clarifications
 
 ### Session 2026-12-17 (amendment after the implementation)
