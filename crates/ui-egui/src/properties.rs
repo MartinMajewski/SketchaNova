@@ -47,7 +47,7 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     Nothing,
-    /// Remove the selected projection, after a confirmation (FR-067).
+    /// Remove the selected projection (spec 004, FR-067).
     RemoveProjection,
     /// Make the projections of the Project tool, then stop it (FR-068).
     Project,

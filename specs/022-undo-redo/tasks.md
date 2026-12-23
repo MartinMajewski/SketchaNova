@@ -26,8 +26,8 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 4: Story 4 - Delete without a question (P2)
 
-- [ ] T012 [US4] Remove the three question windows for deletions. Add the notice for lost projections (FR-019, FR-020).
-- [ ] T013 [US4] Test each deletion and its Undo, also with lost projections (FR-009). Do the workspace checks, commit and build. Stop for the user test.
+- [x] T012 [US4] Remove the three question windows for deletions. Add the notice for lost projections (FR-019, FR-020).
+- [x] T013 [US4] Test each deletion and its Undo, also with lost projections (FR-009). Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 5: Completion
 

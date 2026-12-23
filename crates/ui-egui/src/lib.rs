@@ -26,7 +26,7 @@ pub use scene_tree_icons::app_icon;
 
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
-use sketchanova_doc::{ElementRef, Id, LayerNode, Page, Project, Sketch, SketchError};
+use sketchanova_doc::{ElementRef, Id, Page, Project, Sketch, SketchError};
 use sketchanova_engine::{History, same_content};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -406,34 +406,12 @@ fn page_after_delete(current: usize, deleted: usize, len: usize) -> usize {
 /// outside do the same as Cancel.
 pub(crate) enum Modal {
     ShowLayer(LineTarget),
-    /// Remove a projection of the current page of tab `tab` (FR-067).
-    ConfirmRemoveProjection {
-        tab: usize,
-        page: usize,
-        layer: Id,
-        projection: Id,
-        name: String,
-    },
     /// Close the project of tab `tab`, which has changes that are not saved.
     ConfirmClose {
         tab: usize,
     },
     /// Quit with projects that have changes that are not saved (research D15).
     ConfirmQuit,
-    /// Delete these items of the page `page` of tab `tab` (spec 021, FR-015). The window deletes
-    /// the items that its text names, not the current selection.
-    ConfirmDelete {
-        tab: usize,
-        page: Id,
-        nodes: BTreeSet<Id>,
-        elements: Vec<ElementRef>,
-        text: String,
-    },
-    /// Delete page `page` of tab `tab` (FR-040).
-    ConfirmDeletePage {
-        tab: usize,
-        page: usize,
-    },
     /// Save over a file of an older format version (FR-054).
     ConfirmUpgrade {
         tab: usize,
@@ -488,19 +466,13 @@ fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
     }
 }
 
-/// The modal window that removes the projection of the selected element, if it is projected.
-fn remove_request(tab: &Tab, index: usize) -> Option<Modal> {
+/// The layer and the projection of the selected element, if it is alone and projected.
+fn selected_projection(tab: &Tab) -> Option<(Id, Id)> {
     let [r] = tab.selection[..] else {
         return None;
     };
     let (_, e) = tab.project.pages.get(tab.page)?.element(r)?;
-    Some(Modal::ConfirmRemoveProjection {
-        tab: index,
-        page: tab.page,
-        layer: r.layer,
-        projection: e.link?,
-        name: e.name.clone(),
-    })
+    Some((r.layer, e.link?))
 }
 
 /// The Delete row of a context menu, with the number of items and the reason if it is disabled
@@ -526,69 +498,14 @@ pub(crate) fn delete_button(
         .clicked()
 }
 
-/// The text of the warning before a deletion, or `None` if the deletion needs no warning
-/// (spec 021, FR-015). `after` is the page without the items.
-fn delete_warning(
-    page: &Page,
-    after: &Page,
-    nodes: &BTreeSet<Id>,
-    elements: &[ElementRef],
-) -> Option<String> {
-    fn find(nodes: &[LayerNode], id: Id) -> Option<&LayerNode> {
-        nodes.iter().find_map(|node| match node {
-            LayerNode::Group(g) if g.id != id => find(&g.children, id),
-            LayerNode::Layer(l) if l.id != id => None,
-            node => Some(node),
-        })
+/// The notice after a deletion that took the source of other projections (spec 022, FR-020).
+fn lost_notice(before: &Page, after: &Page) -> Option<String> {
+    let old = before.lost_projections();
+    match after.lost_projections().difference(&old).count() {
+        0 => None,
+        1 => Some("1 projection lost its source.".to_owned()),
+        n => Some(format!("{n} projections lost their source.")),
     }
-    // A child of a selected group counts with its group.
-    let nodes = &page.outermost(nodes);
-    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
-    let ((count, before), (left, now)) = (page.elements_and_lost(), after.elements_and_lost());
-    let (gone, lost) = (count.saturating_sub(left), now.difference(&before).count());
-    let mut text = match (nodes.first(), elements) {
-        (Some(&id), []) if nodes.len() == 1 => {
-            let (name, empty) = match find(&page.layers, id)? {
-                LayerNode::Group(g) => (&g.name, g.children.is_empty()),
-                LayerNode::Layer(l) => (&l.name, l.sketch == Default::default()),
-            };
-            if empty {
-                return None;
-            }
-            match gone {
-                0 => format!("Delete \"{name}\" and its contents?"),
-                1 => format!("Delete \"{name}\"? Its 1 element goes away."),
-                n => format!("Delete \"{name}\"? Its {n} elements go away."),
-            }
-        }
-        (None, [r]) => {
-            let (_, e) = page.element(*r)?;
-            if !e.is_profile() {
-                return None;
-            }
-            let name = &e.name;
-            match gone {
-                0 => format!("Delete the profile \"{name}\"? Its elements stay in other profiles."),
-                n => {
-                    let count = plural(n, "element");
-                    format!("Delete the profile \"{name}\" with its {count}?")
-                }
-            }
-        }
-        _ => format!(
-            "Delete {} items? {} go{} away.",
-            nodes.len() + elements.len(),
-            plural(gone, "element"),
-            if gone == 1 { "es" } else { "" },
-        ),
-    };
-    if lost > 0 {
-        let count = plural(lost, "projection");
-        let verb = if lost == 1 { "loses its" } else { "lose their" };
-        text.push_str(&format!(" {count} in other layers {verb} source."));
-    }
-    text.push_str(" You cannot undo this.");
-    Some(text)
 }
 
 /// The selected elements in the sequence of the selection, with their layer.
@@ -1034,10 +951,7 @@ impl SketchApp {
             }
             DeletePage => {
                 if let Some(t) = self.tabs.get(self.active) {
-                    self.modal = Some(Modal::ConfirmDeletePage {
-                        tab: self.active,
-                        page: t.page,
-                    });
+                    self.delete_page(t.page);
                 }
             }
             CloseProject => self.request_close(self.active),
@@ -1097,6 +1011,8 @@ impl SketchApp {
         if point && !redo {
             return;
         }
+        // A notice about the undone action is not correct any more.
+        self.ribbon.notice = None;
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.step(redo);
         }
@@ -1566,7 +1482,7 @@ impl eframe::App for SketchApp {
             };
         });
         if ask == properties::Ask::RemoveProjection {
-            self.modal = remove_request(tab, index).or(self.modal.take());
+            delete_items = true;
         }
         if let properties::Ask::Refused(why) = &ask {
             self.ribbon.notice = Some(why.clone());
@@ -1630,7 +1546,7 @@ impl eframe::App for SketchApp {
             delete_page = page_strip::show(ui, tab, blocked);
         });
         if let Some(page) = delete_page {
-            self.modal = Some(Modal::ConfirmDeletePage { tab: index, page });
+            self.delete_page(page);
         }
         if delete_items {
             self.request_delete();
@@ -1784,11 +1700,12 @@ impl SketchApp {
         self.about_open || self.settings_open || self.modal.is_some()
     }
 
-    /// Deletes the selected items, or asks first (spec 021, FR-012 to FR-017). One selected
-    /// projected element gets the window that removes its projection.
+    /// Deletes the selected items as one change (spec 021, FR-012 to FR-017). One selected
+    /// projected element loses its projection. Undo is the way back, so no question is necessary
+    /// (spec 022, FR-019).
     fn request_delete(&mut self) {
-        let (index, blocked) = (self.active, self.blocked());
-        let Some(tab) = self.tabs.get_mut(index) else {
+        let blocked = self.blocked();
+        let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
         if tab.selection.is_empty() && tab.selected_nodes.is_empty() {
@@ -1798,63 +1715,47 @@ impl SketchApp {
             self.ribbon.notice = Some(why.to_owned());
             return;
         }
-        if let Some(modal) = remove_request(tab, index) {
-            let page = tab.project.pages.get(tab.page);
-            let refused = tab.selection.first().zip(page);
-            match refused.and_then(|(r, page)| page.check_node(r.layer).err()) {
-                Some(why) => self.ribbon.notice = Some(why.to_string()),
-                None => self.modal = Some(modal),
-            }
-            return;
-        }
         tab.cancel_control_drag();
-        let Some(page) = tab.project.pages.get(tab.page) else {
+        let projection = selected_projection(tab);
+        let Some(page) = tab.project.pages.get_mut(tab.page) else {
             return;
         };
-        match page.without(&tab.selected_nodes, &tab.selection) {
+        let result = match projection {
+            Some((layer, id)) => {
+                let mut after = page.clone();
+                after.remove_projection(layer, id).map(|()| {
+                    after.refresh_projections();
+                    after
+                })
+            }
+            None => page.without(&tab.selected_nodes, &tab.selection),
+        };
+        match result {
             Ok(after) => {
-                let text = delete_warning(page, &after, &tab.selected_nodes, &tab.selection);
-                let page = page.id;
-                let (nodes, elements) = (tab.selected_nodes.clone(), tab.selection.clone());
-                match text {
-                    Some(text) => {
-                        self.modal = Some(Modal::ConfirmDelete {
-                            tab: index,
-                            page,
-                            nodes,
-                            elements,
-                            text,
-                        });
-                    }
-                    None => self.delete_items(index, page, &nodes, &elements),
-                }
+                self.ribbon.notice = lost_notice(page, &after);
+                *page = after;
+                tab.step_name = Some(match projection {
+                    Some(_) => "Remove Projection",
+                    None => "Delete",
+                });
+                tab.selection.clear();
+                tab.selected_nodes.clear();
+                tab.anchor = None;
             }
             Err(why) => self.ribbon.notice = Some(why.to_string()),
         }
     }
 
-    /// Deletes the items of the page `page` of tab `index` as one change.
-    fn delete_items(
-        &mut self,
-        index: usize,
-        page: Id,
-        nodes: &BTreeSet<Id>,
-        elements: &[ElementRef],
-    ) {
-        let Some(tab) = self.tabs.get_mut(index) else {
+    /// Deletes page `index` of the active project (spec 004, FR-040).
+    fn delete_page(&mut self, index: usize) {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        let Some(page) = tab.project.pages.iter_mut().find(|p| p.id == page) else {
-            return;
-        };
-        match page.without(nodes, elements) {
-            Ok(after) => {
-                *page = after;
-                tab.step_name = Some("Delete");
-                tab.selection.clear();
-                tab.selected_nodes.clear();
-                tab.anchor = None;
-            }
+        // The drag keeps the index of its page.
+        tab.cancel_control_drag();
+        let len = tab.project.pages.len();
+        match tab.project.delete_page(index) {
+            Ok(()) => tab.show_page(page_after_delete(tab.page, index, len)),
             Err(e) => self.modal = Some(Modal::Error(e.to_string())),
         }
     }
@@ -2077,12 +1978,6 @@ impl SketchApp {
                 (text, &["Cancel", "Show"])
             }
 
-            Modal::ConfirmRemoveProjection { name, .. } => (
-                format!(
-                    "Remove the projection of \"{name}\"? Its constraints in this sketch go away too."
-                ),
-                &["Cancel", "Remove"],
-            ),
             Modal::ConfirmClose { tab } => (
                 format!("Save the changes to \"{}\"?", name(*tab)),
                 &["Save", "Discard", "Cancel"],
@@ -2111,18 +2006,6 @@ impl SketchApp {
                 ),
                 &["Cancel", "Save"],
             ),
-            Modal::ConfirmDelete { text, .. } => (text.clone(), &["Cancel", "Delete"]),
-            Modal::ConfirmDeletePage { tab, page } => (
-                format!(
-                    "Delete the page \"{}\"? The page, all its layers and all its sketches go \
-                     away. You cannot undo this.",
-                    self.tabs
-                        .get(*tab)
-                        .and_then(|t| t.project.pages.get(*page))
-                        .map_or("", |p| p.name.as_str())
-                ),
-                &["Cancel", "Delete"],
-            ),
             Modal::Info(text) | Modal::Error(text) => (text.clone(), &["OK"]),
         };
         let response = egui::Modal::new(egui::Id::unique("modal")).show(ctx, |ui| {
@@ -2133,9 +2016,7 @@ impl SketchApp {
                 let mut choice = None;
                 for &b in buttons {
                     let response = match b {
-                        "Remove" | "Delete" | "Discard" | "Discard All" => {
-                            controls::danger_button(ui, b)
-                        }
+                        "Discard" | "Discard All" => controls::danger_button(ui, b),
                         "Cancel" => {
                             let response = ui.button(b);
                             theme::decorate(ui, &response, false);
@@ -2163,29 +2044,6 @@ impl SketchApp {
         };
         match (modal, choice) {
             (Modal::ShowLayer(target), "Show") => self.show_line_target(target),
-            (
-                Modal::ConfirmRemoveProjection {
-                    tab,
-                    page,
-                    layer,
-                    projection,
-                    ..
-                },
-                "Remove",
-            ) => {
-                if let Some(t) = self.tabs.get_mut(tab) {
-                    t.step_name = Some("Remove Projection");
-                    let result = t
-                        .project
-                        .pages
-                        .get_mut(page)
-                        .map(|p| p.remove_projection(layer, projection));
-                    t.selection.clear();
-                    if let Some(Err(e)) = result {
-                        self.modal = Some(Modal::Error(e.to_string()));
-                    }
-                }
-            }
             (Modal::ConfirmClose { tab }, "Save") => {
                 if self.save_or_report(tab, false) {
                     self.close_project(tab);
@@ -2202,28 +2060,6 @@ impl SketchApp {
                 }
             }
             (Modal::ConfirmQuit, "Discard All") => self.quit(ctx),
-            (
-                Modal::ConfirmDelete {
-                    tab,
-                    page,
-                    nodes,
-                    elements,
-                    ..
-                },
-                "Delete",
-            ) => self.delete_items(tab, page, &nodes, &elements),
-            (Modal::ConfirmDeletePage { tab, page }, "Delete") => {
-                if let Some(t) = self.tabs.get_mut(tab) {
-                    let len = t.project.pages.len();
-                    match t.project.delete_page(page) {
-                        Ok(()) => {
-                            let current = page_after_delete(t.page, page, len);
-                            t.show_page(current);
-                        }
-                        Err(e) => self.modal = Some(Modal::Error(e.to_string())),
-                    }
-                }
-            }
             (Modal::ConfirmUpgrade { tab }, "Save") => {
                 self.write_or_report(tab, false);
             }
@@ -3236,8 +3072,7 @@ mod tests {
         assert_eq!(app.tabs[0].project, start);
 
         let layer = start.pages[0].layers()[1].layer.id;
-        let page = start.pages[0].id;
-        app.delete_items(0, page, &BTreeSet::from([layer]), &[]);
+        delete(&mut app, &BTreeSet::from([layer]), &[]);
         app_frame(&mut app, &ctx, None);
         let deleted = app.tabs[0].project.clone();
         assert!(app.tabs[0].changed());
@@ -3491,7 +3326,7 @@ mod tests {
         app.tabs[0].active_layers.insert(ids[0], layer);
         app.tabs[0].selection = edges[..3].to_vec();
         app_frame(&mut app, &ctx, None);
-        app.delete_items(0, ids[0], &BTreeSet::new(), &edges[..3]);
+        delete(&mut app, &BTreeSet::new(), &edges[..3]);
         app_frame(&mut app, &ctx, None);
 
         // The same page keeps the view.
@@ -3518,7 +3353,7 @@ mod tests {
         app.tabs[0].selection.clear();
         app.tabs[0].selected_nodes = BTreeSet::from([layer]);
         app_frame(&mut app, &ctx, None);
-        app.delete_items(0, ids[0], &BTreeSet::from([layer]), &[]);
+        delete(&mut app, &BTreeSet::from([layer]), &[]);
         app_frame(&mut app, &ctx, None);
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([layer]));
@@ -3556,10 +3391,9 @@ mod tests {
     fn the_line_tool_continues_on_the_page_that_undo_shows() {
         let ctx = egui::Context::default();
         let (mut app, layer, edges) = outline_app(&ctx);
-        let page = app.tabs[0].project.pages[0].id;
         app.tabs[0].selection = vec![edges[0]];
         app_frame(&mut app, &ctx, None);
-        app.delete_items(0, page, &BTreeSet::new(), &edges[..1]);
+        delete(&mut app, &BTreeSet::new(), &edges[..1]);
         app_frame(&mut app, &ctx, None);
         let new = app.tabs[0].project.add_page();
         app.tabs[0].show_page(new);
@@ -3869,16 +3703,19 @@ mod tests {
         assert_eq!(text_count(&output, "2 items selected"), 1);
     }
 
-    /// Deletes the selection of the first tab without the warning.
+    /// Deletes the selection of the first tab. No question opens (spec 022, FR-019).
     fn delete_now(app: &mut SketchApp) {
-        let tab = &app.tabs[0];
-        let page = tab.project.pages[tab.page].id;
-        let (nodes, elements) = (tab.selected_nodes.clone(), tab.selection.clone());
-        app.delete_items(0, page, &nodes, &elements);
+        app.request_delete();
+        assert!(app.modal.is_none());
     }
 
-    /// The findings of the review of specification 021: the key must not delete behind a new
-    /// name field, the search or a window, and not during a drag of a row.
+    /// Selects the items and deletes them.
+    fn delete(app: &mut SketchApp, nodes: &BTreeSet<Id>, elements: &[ElementRef]) {
+        app.tabs[0].selected_nodes = nodes.clone();
+        app.tabs[0].selection = elements.to_vec();
+        delete_now(app);
+    }
+
     #[test]
     fn the_delete_key_waits_for_other_input() {
         for case in ["rename", "search", "settings", "drag"] {
@@ -3991,19 +3828,16 @@ mod tests {
         time("actions", &mut || drop(actions(page, &all)));
     }
 
-    /// The warning deletes the items that it names, and a drag of a row stops behind it.
     #[test]
-    fn the_warning_keeps_its_items() {
+    fn a_drag_of_a_row_stops_behind_a_window() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         let holes = layer_id(&app.tabs[0], 0, "Holes");
         let page = app.tabs[0].project.pages[0].id;
-        app.tabs[0].selected_nodes = BTreeSet::from([holes]);
         // The button stays down, so the drag does not end by itself.
         let canvas = egui::pos2(640.0, 700.0);
         frame_events(&mut app, &ctx, click_events(canvas, true));
-        app.request_delete();
-        assert!(matches!(app.modal, Some(Modal::ConfirmDelete { .. })));
+        app.modal = Some(Modal::Info("Test".into()));
         app.tabs[0].layer_drag = Some(layers::LayerDrag {
             page,
             item: layers::DragItem::Layer(holes),
@@ -4013,14 +3847,6 @@ mod tests {
         });
         frame_events(&mut app, &ctx, vec![]);
         assert!(app.tabs[0].layer_drag.is_none());
-        frame_events(&mut app, &ctx, click_events(canvas, false));
-        assert!(app.modal.is_some());
-        // The current selection is not the list of the items.
-        app.tabs[0].selected_nodes.clear();
-        let output = frame_events(&mut app, &ctx, vec![]);
-        click_at(&mut app, &ctx, text_pos(&output, "Delete").unwrap());
-        assert!(app.modal.is_none());
-        assert!(app.tabs[0].project.pages[0].layer(holes).is_none());
     }
 
     #[test]
@@ -4041,14 +3867,85 @@ mod tests {
         app.request_delete();
         assert!(app.modal.is_none());
         assert!(app.ribbon.notice.as_deref().unwrap().contains("is locked"));
-        // Without the lock, the window opens as before.
+        // Without the lock, the projection goes away and Undo brings it back.
         let page = &mut app.tabs[0].project.pages[0];
         page.layer_mut(r.layer).unwrap().locked = false;
-        app.request_delete();
-        assert!(matches!(
-            app.modal,
-            Some(Modal::ConfirmRemoveProjection { .. })
-        ));
+        app.tabs[0] = Tab::new(app.tabs[0].project.clone());
+        let start = app.tabs[0].project.pages.clone();
+        app.tabs[0].selection = vec![r];
+        app_frame(&mut app, &ctx, None);
+        delete_now(&mut app);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.tabs[0].project.pages[0].element(r).is_none());
+        assert_eq!(name_of_step(&app), Some("Remove Projection"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start);
+        assert_eq!(app.tabs[0].selection, [r]);
+    }
+
+    /// Spec 022, FR-009, FR-019 and FR-020: the lost projections are a part of the step.
+    #[test]
+    fn a_deletion_reports_lost_projections_and_undo_restores_them() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let project = Project::showcase("Lost");
+        let page = &project.pages[0];
+        // The sample already has a lost projection. The notice counts only the new ones.
+        let old = page.lost_projections();
+        app.tabs[0] = Tab::new(project.clone());
+        let base = layer_id(&app.tabs[0], 0, "Base");
+        app_frame(&mut app, &ctx, None);
+        delete(&mut app, &BTreeSet::from([base]), &[]);
+        app_frame(&mut app, &ctx, None);
+        let lost = app.tabs[0].project.pages[0].lost_projections();
+        let lost = lost.difference(&old).count();
+        assert!(lost > 0);
+        let text = match lost {
+            1 => "1 projection lost its source.".to_owned(),
+            n => format!("{n} projections lost their source."),
+        };
+        assert_eq!(app.ribbon.notice, Some(text));
+        assert_eq!(name_of_step(&app), Some("Delete"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, project.pages);
+        assert_eq!(app.ribbon.notice, None);
+        assert_eq!(name_of_step(&app), None);
+
+        // A deletion without lost projections gives no notice.
+        let page = &project.pages[0];
+        let free = page.layers().iter().find_map(|v| {
+            let layer = v.layer.id;
+            v.layer.sketch.elements.iter().find_map(|e| {
+                let r = ElementRef {
+                    layer,
+                    element: e.id,
+                };
+                let after = page.without(&BTreeSet::new(), &[r]).ok()?;
+                (after.lost_projections() == old).then_some(r)
+            })
+        });
+        delete(&mut app, &BTreeSet::new(), &[free.unwrap()]);
+        assert_eq!(app.ribbon.notice, None);
+    }
+
+    /// Spec 022, Story 4, scenario 3.
+    #[test]
+    fn a_page_goes_away_without_a_question_and_comes_back() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::sample("Test");
+        project.add_page();
+        let len = project.pages.len();
+        app.tabs[0] = Tab::new(project.clone());
+        app_frame(&mut app, &ctx, None);
+        app.apply(menu_bar::MenuAction::DeletePage, &ctx);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].project.pages.len(), len - 1);
+        assert_eq!(name_of_step(&app), Some("Delete Page"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, project.pages);
+        assert_eq!(app.tabs[0].page, 0);
     }
 
     #[test]
@@ -4063,9 +3960,9 @@ mod tests {
         assert!(tab.selected_nodes.is_empty());
     }
 
-    /// Spec 021, FR-015 to FR-017.
+    /// Spec 021, FR-016 and FR-017. Spec 022, FR-019.
     #[test]
-    fn the_delete_key_deletes_the_selection_and_asks_for_larger_deletions() {
+    fn the_delete_key_deletes_the_selection_at_once() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         frame_events(&mut app, &ctx, vec![]);
@@ -4074,7 +3971,11 @@ mod tests {
             frame_events(app, &ctx, vec![key_event(key, true)]);
             frame_events(app, &ctx, vec![key_event(key, false)])
         };
-        let elements = |app: &SketchApp| app.tabs[0].project.pages[0].elements_and_lost().0;
+        let elements = |app: &SketchApp| {
+            let layers = app.tabs[0].project.pages[0].layers();
+            let all = layers.iter().flat_map(|v| &v.layer.sketch.elements);
+            all.filter(|e| !e.is_profile()).count()
+        };
         let start = elements(&app);
         let start_project = app.tabs[0].project.clone();
         // No selection: nothing occurs.
@@ -4096,22 +3997,9 @@ mod tests {
         assert_eq!(elements(&app), start - 1);
         assert!(app.tabs[0].selection.is_empty());
 
-        // Two elements need the warning. Esc and Cancel change nothing.
+        // Two elements also go away at once, as one step.
         app.tabs[0].selection = vec![of(1), of(2)];
-        let before = app.tabs[0].project.clone();
         key(&mut app, egui::Key::Delete);
-        assert!(matches!(&app.modal, Some(Modal::ConfirmDelete { text, .. })
-            if text.starts_with("Delete 2 items? 2 elements go away.")
-                && text.ends_with("You cannot undo this.")));
-        key(&mut app, egui::Key::Escape);
-        assert!(app.modal.is_none());
-        assert_eq!(app.tabs[0].project, before);
-        assert_eq!(app.tabs[0].selection.len(), 2);
-        key(&mut app, egui::Key::Delete);
-        let output = frame_events(&mut app, &ctx, vec![]);
-        let button = text_pos(&output, "Delete").expect("The warning has a Delete button");
-        frame_events(&mut app, &ctx, click_events(button, true));
-        frame_events(&mut app, &ctx, click_events(button, false));
         assert!(app.modal.is_none());
         assert_eq!(elements(&app), start - 3);
         assert!(app.tabs[0].selection.is_empty());
@@ -4148,69 +4036,6 @@ mod tests {
         assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([holes]));
     }
 
-    #[test]
-    fn the_warning_names_the_item_and_its_effects() {
-        let project = Project::showcase("Warning");
-        let page = &project.pages[0];
-        let warning = |nodes: &[Id], elements: &[ElementRef]| {
-            let nodes = nodes.iter().copied().collect();
-            let after = page.without(&nodes, elements).unwrap();
-            delete_warning(page, &after, &nodes, elements)
-        };
-        let tab = Tab::new(project.clone());
-        let base = layer_id(&tab, 0, "Base");
-        let count = page.layer(base).unwrap().sketch.elements.len();
-        let text = warning(&[base], &[]).unwrap();
-        assert!(text.starts_with(&format!("Delete \"Base\"? Its {count} elements go away.")));
-        // The showcase projects geometry of Base into other layers.
-        assert!(text.contains("in other layers lose"), "{text}");
-        // One element needs no warning, also if it is a source.
-        let element = page.layer(base).unwrap().sketch.elements[0].id;
-        let one = ElementRef {
-            layer: base,
-            element,
-        };
-        assert_eq!(warning(&[], &[one]), None);
-
-        // An empty layer and an empty group need no warning. A profile does.
-        let mut project = Project::sample("Empty");
-        let Project { pages, ids, .. } = &mut project;
-        let page = &mut pages[0];
-        let empty = sketchanova_doc::Layer::new(ids, "Empty");
-        let id = empty.id;
-        page.layers.push(LayerNode::Layer(empty));
-        let nodes = BTreeSet::from([id]);
-        let after = page.without(&nodes, &[]).unwrap();
-        assert_eq!(delete_warning(page, &after, &nodes, &[]), None);
-        let outline = layer_id(&Tab::new(project.clone()), 0, "Outline");
-        let Project { pages, ids, .. } = &mut project;
-        let page = &mut pages[0];
-        let members: Vec<Id> = {
-            let sketch = &page.layer(outline).unwrap().sketch;
-            let free = sketch.elements.iter().filter(|e| !e.is_profile());
-            free.map(|e| e.id).collect()
-        };
-        let profile = match page
-            .layer(outline)
-            .unwrap()
-            .sketch
-            .elements
-            .iter()
-            .find(|e| e.is_profile())
-        {
-            Some(e) => e.id,
-            None => page.create_profile(ids, outline, &members).unwrap(),
-        };
-        let r = [ElementRef {
-            layer: outline,
-            element: profile,
-        }];
-        let after = page.without(&BTreeSet::new(), &r).unwrap();
-        let text = delete_warning(page, &after, &BTreeSet::new(), &r).unwrap();
-        assert!(text.starts_with("Delete the profile \""), "{text}");
-    }
-
-    /// The Line tool stops if its layer goes away.
     #[test]
     fn a_deleted_layer_stops_its_line() {
         let ctx = egui::Context::default();
@@ -4967,7 +4792,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_request_only_for_one_projected_element() {
+    fn a_projection_goes_away_only_for_one_projected_element() {
         let mut tab = Tab::new(Project::sample("t"));
         let page = &tab.project.pages[0];
         let refs: Vec<ElementRef> = page
@@ -4986,18 +4811,12 @@ mod tests {
             .unwrap();
         let plain = refs[0];
         tab.selection = vec![projected];
-        assert!(matches!(
-            remove_request(&tab, 3),
-            Some(Modal::ConfirmRemoveProjection {
-                tab: 3,
-                page: 0,
-                ..
-            })
-        ));
+        let link = page.element(projected).and_then(|(_, e)| e.link).unwrap();
+        assert_eq!(selected_projection(&tab), Some((projected.layer, link)));
         tab.selection = vec![plain];
-        assert!(remove_request(&tab, 3).is_none());
+        assert!(selected_projection(&tab).is_none());
         tab.selection = vec![projected, plain];
-        assert!(remove_request(&tab, 3).is_none());
+        assert!(selected_projection(&tab).is_none());
     }
 
     #[test]

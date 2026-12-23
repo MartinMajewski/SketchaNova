@@ -248,17 +248,11 @@ impl Page {
         out
     }
 
-    /// The number of the elements on the page without the profiles, and the lost projections.
-    /// The difference between two pages gives the numbers for the warning (spec 021, FR-015).
-    pub fn elements_and_lost(&self) -> (usize, BTreeSet<Id>) {
+    /// The projections that lost their source.
+    pub fn lost_projections(&self) -> BTreeSet<Id> {
         let layers = self.layers();
-        let sketches = || layers.iter().map(|v| &v.layer.sketch);
-        let elements = sketches().flat_map(|s| &s.elements);
-        let lost = sketches().flat_map(|s| &s.projections).filter(|p| p.lost);
-        (
-            elements.filter(|e| !e.is_profile()).count(),
-            lost.map(|p| p.id).collect(),
-        )
+        let all = layers.iter().flat_map(|v| &v.layer.sketch.projections);
+        all.filter(|p| p.lost).map(|p| p.id).collect()
     }
 }
 
@@ -342,13 +336,17 @@ mod tests {
         let shared = [find(page, a, "P"), find(page, a, "ab")];
         let after = check(&project, page.without(&none, &shared).unwrap());
         assert_eq!(names(&after, a), ["bd", "da", "Q", "free"]);
-        assert_eq!(page.elements_and_lost().0, 7);
-        assert_eq!(after.elements_and_lost().0, 4);
+        assert_eq!(counts(page).0, 7);
+        assert_eq!(counts(&after).0, 4);
     }
 
     fn counts(page: &Page) -> (usize, usize) {
-        let (elements, lost) = page.elements_and_lost();
-        (elements, lost.len())
+        let layers = page.layers();
+        let elements = layers.iter().flat_map(|v| &v.layer.sketch.elements);
+        (
+            elements.filter(|e| !e.is_profile()).count(),
+            page.lost_projections().len(),
+        )
     }
 
     #[test]
