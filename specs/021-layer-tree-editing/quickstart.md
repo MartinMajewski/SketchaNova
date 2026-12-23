@@ -28,7 +28,7 @@ Run `cargo run -p sketchanova`. Do not save the samples. Use a copy of Flange 01
 
 ## 4. Card
 
-1. Drag the right edge of the Layers card. The canvas does not move.
+1. Drag the right edge of the Layers card. Nothing on the canvas is selected or moved. If the sheet is fitted, it adapts to the new space.
 2. Start the application again. The width is the same.
 3. Make the window 960 points wide. The canvas stays visible.
 4. The two title rows have no grip mark.

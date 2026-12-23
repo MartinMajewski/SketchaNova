@@ -165,7 +165,7 @@ The user does not want a grip that does nothing.
 
 - **FR-022**: The user MUST be able to drag the right edge of the Layers card. The minimum width is 240 points. The maximum is 560 points or the width that leaves 240 points for the canvas, whichever is smaller.
 - **FR-023**: The width MUST be an application preference and not a part of the project. An invalid saved value MUST give the standard width of 272 points.
-- **FR-024**: A drag of the edge MUST NOT select, move or draw on the canvas.
+- **FR-024**: A drag of the edge MUST NOT select, move or draw on the canvas. The hit area of the edge MUST have a width of 12 points, because the gap has no space for more. This is an exception to specification 017, FR-009.
 
 **Title row**
 
@@ -180,6 +180,7 @@ The user does not want a grip that does nothing.
 | 010 | Command-click keeps the geometry selection | FR-004 clears it |
 | 012 | Shift on the canvas | FR-007 adds the command key |
 | 015 | FR-014, a group selection excludes layers | FR-005 permits both |
+| 017 | FR-009, hit areas of 28 points | FR-024 adds an exception for the card edge |
 
 ## Success Criteria
 

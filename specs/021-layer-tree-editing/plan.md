@@ -39,7 +39,7 @@ The [research](research.md) contains the reasons.
 3. **Deletion**: `Page::without` gives a copy of the page without the items, or the reason for the refusal. The warning compares both pages to get its numbers. Delete then replaces the page.
 4. **Name**: `controls::name_field` keeps the old name while it has the focus. It applies the rules for Enter, Esc, spaces and an empty name.
 5. **Properties**: a new view for one selected group or layer, and "N items selected" for more.
-6. **Width**: a hit area of 8 points on the right card edge. `card_layout` gets the width that the window permits.
+6. **Width**: a hit area of 12 points on the right card edge. `card_layout` gets the width that the window permits.
 
 ## Project Structure
 

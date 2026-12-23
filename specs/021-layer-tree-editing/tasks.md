@@ -31,10 +31,10 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 4: Stories 4 and 5 - Card (P2, P3)
 
-- [ ] T017 [US4] Add the edge handle, the limits and the saved width (FR-022 to FR-024).
-- [ ] T018 [US5] Remove the grip mark from the title rows (FR-025).
-- [ ] T019 [US4] Test the limits, an invalid saved value, the canvas input and the minimum window size.
-- [ ] T020 [US4] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T017 [US4] Add the edge handle, the limits and the saved width (FR-022 to FR-024).
+- [x] T018 [US5] Remove the grip mark from the title rows (FR-025).
+- [x] T019 [US4] Test the limits, an invalid saved value, the canvas input and the minimum window size.
+- [x] T020 [US4] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 5: Completion
 

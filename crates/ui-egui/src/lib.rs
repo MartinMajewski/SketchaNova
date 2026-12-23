@@ -35,6 +35,7 @@ use theme::DARK as T;
 const PREFS_KEY: &str = "ribbon";
 const INTERFACE_SIZE_KEY: &str = "interface_size";
 const SETTINGS_KEY: &str = "settings";
+const LAYERS_WIDTH_KEY: &str = "layers_width";
 /// The two embedded samples. Their files are the only source (spec 018, FR-021).
 const FLANGE_SAMPLE: &str = include_str!("../../../assets/samples/Flange 01.sketchanova");
 const MARK_SAMPLE: &str = include_str!("../../../assets/samples/Application mark.sketchanova");
@@ -659,6 +660,8 @@ pub struct SketchApp {
     ribbon: ribbon::RibbonState,
     /// The interface size that the user selected. A small window can show a smaller one.
     interface_size: f32,
+    /// The width of the Layers card that the user selected. A small window can show a smaller one.
+    layers_width: f32,
     /// The interface size of the current minimum window size.
     min_window_size: Option<f32>,
     untitled: u32,
@@ -706,6 +709,8 @@ impl SketchApp {
         let interface_size = interface_size::from_saved(
             storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
         );
+        let layers_width =
+            cards::saved_layers_width(storage.and_then(|s| eframe::get_value(s, LAYERS_WIDTH_KEY)));
         let settings = storage
             .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
             .unwrap_or_default();
@@ -717,6 +722,7 @@ impl SketchApp {
             active: 0,
             ribbon: ribbon::RibbonState::from_prefs(prefs),
             interface_size,
+            layers_width,
             min_window_size: None,
             untitled: 0,
             ribbon_height: 90.0,
@@ -1131,6 +1137,7 @@ impl eframe::App for SketchApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, INTERFACE_SIZE_KEY, &self.interface_size);
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+        eframe::set_value(storage, LAYERS_WIDTH_KEY, &self.layers_width);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
     }
 
@@ -1266,12 +1273,14 @@ impl eframe::App for SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
+        let screen = ui.available_rect_before_wrap();
+        let layers_width = cards::used_layers_width(self.layers_width, screen.width());
         let c = cards::card_layout(
-            ui.available_rect_before_wrap(),
+            screen,
             self.ribbon_height,
             STRIP_HEIGHT,
             WORKSPACE_WIDTH,
-            SIDE_WIDTHS,
+            [layers_width, cards::PROPERTIES_WIDTH],
             T.card_gap,
         );
         let line_was_active = self.line_tool.is_some();
@@ -1321,6 +1330,10 @@ impl eframe::App for SketchApp {
         let layers = card(&ctx, "layers", c.layers, false, |ui| {
             delete_items |= layers::show(ui, tab, tool, blocked);
         });
+        if let Some(width) = cards::layers_edge(&ctx, layers) {
+            self.layers_width = cards::used_layers_width(width, screen.width());
+            ctx.request_repaint();
+        }
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.layer_tool {
@@ -1959,7 +1972,6 @@ const MENU_HEIGHT: f32 = 32.0;
 const TABS_HEIGHT: f32 = 40.0;
 const STRIP_HEIGHT: f32 = 48.0;
 const WORKSPACE_WIDTH: f32 = 120.0;
-const SIDE_WIDTHS: [f32; 2] = [272.0, 292.0];
 
 /// One card at the position and the width of `outer`. If `fixed_height` is false, the content
 /// sets the height, with the height of `outer` as the maximum. The result is the outer rectangle.
@@ -2922,6 +2934,67 @@ mod tests {
         frame_events(app, ctx, vec![])
     }
 
+    /// Spec 021, FR-022 to FR-024.
+    #[test]
+    fn a_drag_of_the_card_edge_sets_the_width_and_leaves_the_canvas() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        for _ in 0..3 {
+            frame_events(&mut app, &ctx, vec![]);
+        }
+        let before = app.tabs[0].project.clone();
+        let center = app.tabs[0].view.center;
+        // The gap of 12 points is at the left side. The title row is in the card.
+        let edge = |app: &SketchApp| 12.0 + app.layers_width;
+        let y = 280.0;
+        // Also after a click in the card, which brings the card to the front.
+        click_at(&mut app, &ctx, egui::pos2(60.0, 262.0));
+        let start = egui::pos2(edge(&app) + 1.0, y);
+        let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(start)]);
+        let output2 = frame_events(&mut app, &ctx, vec![]);
+        let cursor = egui::CursorIcon::ResizeHorizontal;
+        assert!(
+            [output, output2]
+                .iter()
+                .any(|o| o.platform_output.cursor_icon == cursor)
+        );
+        frame_events(&mut app, &ctx, click_events(start, true));
+        for (to, width) in [
+            (100.0, 372.0),
+            (2_000.0, 560.0),
+            (-900.0, 240.0),
+            (50.0, 322.0),
+        ] {
+            let to = start + egui::vec2(to, 30.0);
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(to)]);
+            frame_events(&mut app, &ctx, vec![]);
+            assert!(
+                (app.layers_width - width).abs() < 0.5,
+                "{}",
+                app.layers_width
+            );
+        }
+        let end = start + egui::vec2(50.0, 30.0);
+        frame_events(&mut app, &ctx, click_events(end, false));
+        frame_events(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(end + egui::vec2(90.0, 0.0))],
+        );
+        assert!((app.layers_width - 322.0).abs() < 0.5);
+        assert_eq!(app.tabs[0].project, before);
+        assert_eq!(app.tabs[0].view.center, center);
+        assert!(app.tabs[0].selection.is_empty());
+        // The width returns after a restart.
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = plate_app(&egui::Context::default(), Some(&storage));
+        assert_eq!(again.layers_width, app.layers_width);
+        storage.0.insert(LAYERS_WIDTH_KEY.into(), "\"wide\"".into());
+        let broken = plate_app(&egui::Context::default(), Some(&storage));
+        assert_eq!(broken.layers_width, cards::LAYERS_WIDTH);
+    }
+
     /// Spec 021, FR-018, FR-020 and FR-021.
     #[test]
     fn rename_in_the_tree_changes_both_places_and_esc_restores() {
@@ -3349,9 +3422,10 @@ mod tests {
                 for layer in rects {
                     for (i, (full, a)) in layer.iter().enumerate() {
                         // The count pill and the row grip have one side of 22 points (FR-009).
-                        // The scroll bar is an exception.
+                        // The scroll bar and the edge of the Layers card are exceptions.
                         let side = full.width().min(full.height());
-                        if side == ctx.global_style().spacing.scroll.bar_width {
+                        let edge = (side - T.card_gap).abs() < 0.1 && full.height() > 100.0;
+                        if edge || side == ctx.global_style().spacing.scroll.bar_width {
                             continue;
                         }
                         assert!(
@@ -3703,7 +3777,8 @@ mod tests {
         let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
         let card = egui::pos2(70.0, 270.0);
-        let gap = egui::pos2(290.0, 270.0);
+        // To the right of the hit area of the card edge.
+        let gap = egui::pos2(297.0, 270.0);
         app.tabs[0].view.snap_grid = false;
         app.ribbon.start_command(LINE);
         let pos = egui::pos2(300.0, 270.0);

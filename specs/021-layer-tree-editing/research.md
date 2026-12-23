@@ -39,6 +39,6 @@
 
 ## R7. Width of the card
 
-- **Decision**: The edge handle is a separate egui area above the canvas, 8 points wide. The saved width stays the same if the window is too small, as for the interface size.
+- **Decision**: The edge handle is a separate egui area above the canvas, 12 points wide: 2 points inside the card and 10 points in the gap. The saved width stays the same if the window is too small, as for the interface size.
 - **Reason**: The canvas gets the input in the gaps between the cards. An area above it takes the input first (FR-024).
 - **Limits**: 240 to 560 points. At 960 points, the maximum is 960 − 292 (Properties) − 24 (outer gaps) − 240 (canvas) = 404 points.
