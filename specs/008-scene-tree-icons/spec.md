@@ -6,6 +6,8 @@
 
 **Status**: Implemented
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: Add icons that distinguish groups, layers and geometry components in the scene tree.
 
 ## User Scenarios & Testing

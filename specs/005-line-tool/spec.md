@@ -8,6 +8,8 @@
 
 **Changed by [specification 019](../019-sketch-profiles/spec.md)**, FR-002 and FR-003: with Snap points on, a click near an end point uses this end point again. It has priority over Snap grid. This changes FR-006, FR-009 and the assumptions about Snap points and geometry snap.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Changed after the user test on 2026-12-22**: Line stays active after each line. It stops if the user presses Escape, clicks the right mouse button, starts another tool or clicks the active draw tool again. This changes story 1, FR-009, FR-011, FR-013 and the first assumption.
 
 **Input**: "a Line tool that creates geometry in the active sketch and uses the existing grid snap"

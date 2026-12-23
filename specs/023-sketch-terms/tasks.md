@@ -28,6 +28,6 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 ## Step 4: Completion
 
 - [ ] T013 Get the independent review of the migration from an Orca worker. Correct the findings.
-- [ ] T014 [P] Update `docs/architecture.md`, `README.md`, the sample description and the notes in earlier specifications.
+- [x] T014 [P] Update `docs/architecture.md`, `README.md`, the sample description and the notes in earlier specifications.
 - [ ] T015 Do the quickstart. Record the results and the screenshots in `verification.md`.
 - [ ] T016 Set the specification status and ask the user for the merge approval.

@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification and the merge on 2026-12-23.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: User description (2026-12-23): "Start with undo and redo as the next feature."
 
 ## Clarifications

@@ -14,6 +14,8 @@
 
 **Changed by [specification 022](../022-undo-redo/spec.md)**, FR-008: a drag of a control point is one step for Undo.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 ## Clarifications
 
 ### Session 2026-12-17 (amendment after the implementation)

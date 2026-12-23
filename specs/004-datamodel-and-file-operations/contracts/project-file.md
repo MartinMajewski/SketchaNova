@@ -1,5 +1,7 @@
 # Contract: Project file, format version 1
 
+**Changed by [specification 023](../../023-sketch-terms/contracts/project-file.md)**: format 3 changes three names.
+
 **Changed by specification 019**: the [contract for format 2](../../019-sketch-profiles/contracts/project-file.md) adds the profile, the migration step 1 → 2 and the rules 7 and 8. The example below is format 1.
 
 **Source of truth**: `crates/io/src/lib.rs` and the serde derives in `sketch` and `doc`. If this file and the code disagree, fix this file first (constitution, principle II). The fixture `crates/io/tests/fixtures/format-1-sample.json` is an example of this format.

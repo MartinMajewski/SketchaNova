@@ -8,6 +8,8 @@
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-004: a click on an element clears the selection of its layer. The open and close rules stay the same.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: User description (2026-12-23):
 
 > 1. Make layer tree indents clearer by introducing a glowing vertical line left to the children outgoing from their parent. lines can run in parallel if needed.

@@ -12,6 +12,8 @@
 
 **Changed by [specification 022](../022-undo-redo/spec.md)**, FR-001: Undo is the way back for each profile command, Join and Separate.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: User description (2026-12-22):
 
 > In this feature we need to think a bit more about the data structure of the sketches. E.g. lines can have a fill but they do not have an area. Multiple line elements form a profile but are not interconnected. How can multiple loose geometrical elements be modeled and semantically connected to a closed profile without the need to constraint each element with an adjacent constraint to another? We need a datatype and method to append single events to a profile defining "group". Is grouping in the layer tree a feasible way or do we need a "curve" or "shape" datatype? Can we still preserve certain base event properties, like radius, centerpoints, control points but still connect them semantically to other elements?

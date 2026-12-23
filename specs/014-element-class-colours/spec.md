@@ -6,6 +6,8 @@
 
 **Status**: Implemented after plan approval on 2026-12-22. The owner selected option A, Oxanium and the soft glow in preview 01.2.
 
+**Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
+
 **Input**: The owner wants one corporate design for all projects. The owner prefers the present Vitrine interface to the SketchCraft interface. Each element class must have a distinct colour.
 
 ## User Scenarios & Testing
