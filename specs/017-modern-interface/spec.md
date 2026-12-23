@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification with the interface size on 2026-12-22.
 
+**Changed by [specification 020](../020-layer-tree-guides/spec.md)**, FR-005 to FR-008 and FR-011: each level of the layer tree has an indent of 12 points. The count is plain text beside the eye. The count pill does not exist. This changes FR-009 and FR-012.
+
 **Input**: User description (2026-12-22), with two screenshots of the Exporting workspace:
 
 > We need to work on the overall look and feel of SketchCraft

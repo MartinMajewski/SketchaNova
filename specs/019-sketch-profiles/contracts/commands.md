@@ -1,5 +1,7 @@
 # Contract: commands, panels and settings
 
+For the layer tree, the [contract of specification 020](../../020-layer-tree-guides/contracts/layers-panel.md) replaces the conflicting rows.
+
 ## Ribbon: Sketching → Sketch → Modify, heading "Profile"
 
 The [command catalogue](../../002-ribbon-structure/contracts/command-catalogue.md) and `catalogue.rs` change in the same commit.

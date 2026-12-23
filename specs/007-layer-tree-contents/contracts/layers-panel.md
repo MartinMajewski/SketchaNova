@@ -1,5 +1,7 @@
 # Layers panel interface contract
 
+For the layer tree, the [contract of specification 020](../../020-layer-tree-guides/contracts/layers-panel.md) replaces the conflicting rows.
+
 | Surface or action | Required result |
 |---|---|
 | Layer header | Show a disclosure control, visibility control, lock control, bold name and listed item count. An empty layer shows zero. |

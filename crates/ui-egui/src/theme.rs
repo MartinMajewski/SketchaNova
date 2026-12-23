@@ -240,6 +240,22 @@ fn glow_shapes(rect: egui::Rect, tab: bool, radius: f32) -> Vec<egui::Shape> {
     bands
 }
 
+/// A vertical line with a steady glow of 4 points on each side (spec 020, FR-004).
+pub fn line_glow(line: egui::Rect, colour: Color32) -> Vec<egui::Shape> {
+    const BANDS: u8 = 4;
+    let mut shapes = vec![egui::Shape::rect_filled(line, 0, colour)];
+    for i in 0..BANDS {
+        let d = f32::from(i);
+        let colour = colour.gamma_multiply(0.4 * (1. - d / f32::from(BANDS)).powi(2));
+        for x in [line.left() - d - 1., line.right() + d] {
+            let band =
+                egui::Rect::from_min_size(egui::pos2(x, line.top()), egui::vec2(1., line.height()));
+            shapes.push(egui::Shape::rect_filled(band, 0, colour));
+        }
+    }
+    shapes
+}
+
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
     let mut v = Visuals::dark();
     v.panel_fill = t.panel;
@@ -434,6 +450,10 @@ mod tests {
         let t = &DARK;
         for fill in [t.card, t.row_hover_fill] {
             assert!(contrast(t.reference_edge, fill) >= 4.5);
+        }
+        // The guide lines of the layer tree (spec 020, SC-006).
+        for colour in [t.group_icon, t.layer_icon, t.modify_icon] {
+            assert!(contrast(colour, t.card) >= 3.0);
         }
         for colour in [t.constraint_icon, t.utility_icon, t.geometry_icon] {
             for fill in [t.card, t.panel_raised] {

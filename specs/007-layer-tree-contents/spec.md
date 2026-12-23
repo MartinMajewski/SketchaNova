@@ -6,6 +6,8 @@
 
 **Status**: Implemented
 
+**Changed by [specification 020](../020-layer-tree-guides/spec.md)**, FR-013 to FR-015: a click on the row of a layer selects and opens it. A second click closes it. There is no separate disclosure control. This changes FR-004.
+
 **Specification approval**: The user approved this specification on 2026-12-14.
 
 **Input**: Make layers easy to distinguish from their geometry and other features. Collapse each layer's contents by default.

@@ -6,6 +6,8 @@
 
 **Status**: Implemented and verified on macOS. The owner approved revision 01.4 on 2026-12-22, including group selection. See Corporate Design 01.3 and 01.4 in the Second Brain.
 
+**Changed by [specification 020](../020-layer-tree-guides/spec.md)**, FR-004, FR-005 and FR-013: the guide lines of the layer tree have a glow. Each level has an indent of 12 points. A click on the row replaces the disclosure button and the double-click. This changes FR-007, FR-012 and FR-013.
+
 **Input**: “I like it. Can we use Oxanium and the glow for the entire UI?”
 
 ## User scenarios and tests

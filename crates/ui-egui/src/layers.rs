@@ -8,14 +8,15 @@ use sketchanova_doc::{ElementRef, Id, Layer, LayerNode};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THIN_BORDER: f32 = 1.0;
-const DEPTH_STEP: f32 = 4.0;
-const DEPTH_X_STEP: f32 = 24.0;
+/// The indentation of a root row.
+const ROOT_INSET: f32 = 4.0;
+/// The indentation of each level, and the horizontal movement that changes the drop depth by one
+/// level (spec 020, FR-005 and FR-010).
+const DEPTH_STEP: f32 = 12.0;
 const GRAB_WIDTH: f32 = 22.0;
 const DRAG_START_DISTANCE: f32 = 6.0;
 const BOX_PAD_X: f32 = 6.0;
 const BOX_PAD_Y: f32 = 1.0;
-/// The count pill is smaller than the other hit areas (spec 017, FR-009).
-const PILL_HEIGHT: f32 = 22.0;
 const ROW_RADIUS: f32 = 7.0;
 const PREVIEW_BAR_HALF: f32 = 1.5;
 const LOCKED_SKETCH_TIP: &str = "The layer is locked. Unlock it first.";
@@ -47,6 +48,10 @@ pub(crate) enum DropTarget {
 pub(crate) struct LayerDrag {
     pub(crate) page: Id,
     pub(crate) item: DragItem,
+    /// The depth of the row at the start of the drag.
+    pub(crate) depth: usize,
+    /// The horizontal press position. egui clears its own value in the frame of the release.
+    pub(crate) start_x: f32,
     pub(crate) target: Option<DropTarget>,
 }
 
@@ -84,58 +89,40 @@ struct RowHit {
     bottom_exits: Vec<ExitSlot>,
 }
 
-/// The indentation of a row box: 4 points for the root and 4 points more for each depth (FR-013).
+/// The indentation of a row box.
 fn left_inset(depth: usize) -> f32 {
-    (depth + 1) as f32 * DEPTH_STEP
+    ROOT_INSET + depth as f32 * DEPTH_STEP
 }
 
-/// Renders the bordered `[+N]` or `[−]` disclosure pill for a non-empty group or layer.
-fn disclosure_pill(
-    ui: &mut egui::Ui,
-    open: bool,
-    count: usize,
-    reserved: &mut Vec<egui::Rect>,
-) -> bool {
-    if count == 0 {
-        return false;
+/// Paints the guide line of an open parent, from its row to the lower edge `bottom` of its last
+/// visible descendant. The line is in the middle of the indentation of the children (spec 020).
+fn guide_line(ui: &egui::Ui, row: egui::Rect, depth: usize, bottom: f32, colour: egui::Color32) {
+    let line = egui::Rect::from_x_y_ranges(
+        egui::Rangef::point(row.left() + left_inset(depth) + DEPTH_STEP / 2.0).expand(1.0),
+        egui::Rangef::new(row.bottom(), bottom),
+    );
+    ui.painter().extend(crate::theme::line_glow(line, colour));
+}
+
+/// The number of direct children of a parent. It is a part of the row body (spec 020, FR-011).
+fn child_count(ui: &mut egui::Ui, count: usize) {
+    ui.add_space(BOX_PAD_X);
+    ui.label(RichText::new(count.to_string()).small().color(T.text_dim));
+}
+
+/// The open state of a parent after a click: only a click on a selected and open parent closes
+/// it (spec 020, FR-013).
+fn open_after_click(selected: bool, open: bool) -> bool {
+    !(selected && open)
+}
+
+/// Adds `id` to the set or removes it.
+fn set_member(set: &mut BTreeSet<Id>, id: Id, member: bool) {
+    if member {
+        set.insert(id);
+    } else {
+        set.remove(&id);
     }
-    let size = egui::TextStyle::Small.resolve(ui.style()).size;
-    let mark = |text: &str| {
-        RichText::new(text)
-            .font(crate::theme::display(size))
-            .color(T.text)
-    };
-    let button = if open {
-        egui::Button::new(mark("−"))
-    } else {
-        let mut atoms = egui::Atoms::new(mark("+"));
-        atoms.push_right(RichText::new(count.to_string()).small().color(T.text));
-        egui::Button::new(atoms)
-    };
-    let tip = if open {
-        format!("Hide contents ({count})")
-    } else {
-        "Show contents".to_owned()
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(6.0, 1.0);
-        ui.spacing_mut().interact_size.y = PILL_HEIGHT;
-        ui.spacing_mut().icon_spacing = 1.0;
-        let response = ui.add(
-            button
-                .frame(true)
-                .fill(T.panel_raised)
-                .stroke(egui::Stroke::new(THIN_BORDER, T.border_control))
-                .min_size(egui::Vec2::splat(PILL_HEIGHT)),
-        );
-        reserved.push(response.rect);
-        crate::theme::decorate(ui, &response, false);
-        response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(tip)
-            .clicked()
-    })
-    .inner
 }
 
 /// The highlight of a box (spec 013). The row hover wins over the reference highlight.
@@ -162,6 +149,8 @@ struct BoxSpec {
     highlight: Highlight,
     /// The row is selected: the whole box gets the selection fill and glow (FR-010).
     selected: bool,
+    /// The open state of a parent with children, for assistive technology (spec 020, FR-018).
+    open: Option<bool>,
     depth: usize,
     body_id: egui::Id,
     /// The accessible name of the row body.
@@ -185,17 +174,13 @@ impl BoxOutcome {
         self.body.clicked() && (self.clean || !self.body.clicked_by(egui::PointerButton::Primary))
     }
 
-    fn double_clicked(&self) -> bool {
-        self.clean && self.body.double_clicked()
-    }
-
     fn secondary_clicked(&self) -> bool {
         self.clean && self.body.secondary_clicked()
     }
 }
 
 /// Draws one indented box with the selection fill behind all controls, a body that senses
-/// clicks, and a trailing procedural grab area. `add_contents` reports the rectangle of each
+/// clicks, and a leading grab area. `add_contents` reports the rectangle of each
 /// control, also a disabled one, so that the body ignores them (FR-010, FR-011, FR-013).
 fn row_box(
     ui: &mut egui::Ui,
@@ -216,11 +201,11 @@ fn row_box(
     let fill_slot = ui.painter().add(egui::Shape::Noop);
     let glow_slot = ui.painter().add(egui::Shape::Noop);
 
-    let content_width = (full_width - inset - GRAB_WIDTH - 2.0 * BOX_PAD_X).max(0.0);
+    let content_width = (full_width - inset - GRAB_WIDTH - BOX_PAD_X).max(0.0);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(egui::Rect::from_min_size(
-                egui::pos2(box_left + BOX_PAD_X, start_pos.y + BOX_PAD_Y),
+                egui::pos2(box_left + GRAB_WIDTH, start_pos.y + BOX_PAD_Y),
                 egui::vec2(content_width, ui.available_height().max(0.0)),
             ))
             .layout(egui::Layout::top_down(egui::Align::Min)),
@@ -236,10 +221,8 @@ fn row_box(
         ui.allocate_exact_size(egui::vec2(full_width, total_height), egui::Sense::empty());
     let box_rect = egui::Rect::from_min_max(egui::pos2(box_left, row_rect.top()), row_rect.max);
 
-    let grab_rect = egui::Rect::from_min_max(
-        egui::pos2(box_rect.right() - GRAB_WIDTH, box_rect.top()),
-        box_rect.max,
-    );
+    let grab_rect =
+        egui::Rect::from_min_size(box_rect.min, egui::vec2(GRAB_WIDTH, box_rect.height()));
     reserved.push(grab_rect);
     let accepts_pointer = |pos| box_rect.contains(pos) && !reserved.iter().any(|r| r.contains(pos));
     let body = ui.interact(box_rect, spec.body_id, egui::Sense::click());
@@ -251,6 +234,10 @@ fn row_box(
             spec.name.clone(),
         )
     });
+    if let Some(open) = spec.open {
+        ui.ctx()
+            .accesskit_node_builder(spec.body_id, |node| node.set_expanded(open));
+    }
     // A press in a control, also a disabled one, never makes a body action.
     let pressed = ui.input(|input| input.pointer.any_pressed());
     if pressed {
@@ -421,8 +408,8 @@ fn row_label(
         .response
 }
 
-/// The part of a row after its toggles: the name, and `trailing` at the right end beside the
-/// grip (spec 017, FR-012). A long name becomes shorter, so that `trailing` stays visible.
+/// The part of a row after its lock: the name, and `trailing` at the right end, from the right to
+/// the left (spec 017, FR-012). A long name becomes shorter, so that `trailing` stays visible.
 fn name_and_trailing(
     ui: &mut egui::Ui,
     name: impl FnOnce(&mut egui::Ui),
@@ -469,7 +456,8 @@ struct Clicks {
     group: Option<Id>,
     /// The layer chosen for the layer tool.
     choose: Option<Id>,
-    drag_start: Option<DragItem>,
+    /// The item and its depth.
+    drag_start: Option<(DragItem, usize)>,
 }
 
 pub(super) struct LayerMenu {
@@ -516,9 +504,10 @@ fn layer_ui(
         (Some(_), Some(why)) => why.as_str(),
         (Some(_), None) => rows.choose_tip,
         (None, _) if rows.tool_active => "Stop the active tool first.",
-        (None, _) if count > 0 => {
-            "Make this the active sketch. Double-click to show or hide contents."
+        (None, _) if count > 0 && is_open => {
+            "Make this the active sketch. Click it again to hide the contents."
         }
+        (None, _) if count > 0 => "Make this the active sketch and show the contents.",
         (None, _) => "Make this the active sketch",
     };
     let layer_box = row_box(
@@ -530,6 +519,7 @@ fn layer_ui(
                 Highlight::None
             },
             selected: rows.selected_layers.contains(&layer.id),
+            open: (count > 0).then_some(is_open),
             depth,
             body_id: ui.make_persistent_id(("layer_body", layer.id)),
             name: layer.name.clone(),
@@ -538,15 +528,6 @@ fn layer_ui(
             grab_lock: rows.lock,
         },
         |ui, reserved| {
-            toggle(
-                ui,
-                &mut layer.visible,
-                Role::Show,
-                Role::Hide,
-                "Show / hide layer",
-                None,
-                reserved,
-            );
             toggle(
                 ui,
                 &mut layer.locked,
@@ -582,16 +563,16 @@ fn layer_ui(
                     row_label(ui, Role::Layer, name, tint);
                 },
                 |ui| {
-                    if count == 0 {
-                        ui.add_space(BOX_PAD_X);
-                        ui.label(RichText::new("0").small().color(T.text_dim));
-                    } else if disclosure_pill(ui, is_open, count, reserved) {
-                        if is_open {
-                            expanded_layers.remove(&layer.id);
-                        } else {
-                            expanded_layers.insert(layer.id);
-                        }
-                    }
+                    toggle(
+                        ui,
+                        &mut layer.visible,
+                        Role::Show,
+                        Role::Hide,
+                        "Show / hide layer",
+                        None,
+                        reserved,
+                    );
+                    child_count(ui, count);
                 },
             );
         },
@@ -607,24 +588,25 @@ fn layer_ui(
         clicks.menu_row = Some((layer.id, layer_box.body.clone()));
     }
     let command = ui.input(|input| input.modifiers.command);
-    if layer_box.double_clicked()
-        && !command
-        && rows.choose.is_none()
-        && !expanded_layers.remove(&layer.id)
-    {
-        expanded_layers.insert(layer.id);
-    }
     if layer_box.clicked() {
         match (&rows.choose, refused, rows.tool_active) {
             (Some(_), None, _) => clicks.choose = Some(layer.id),
             (None, _, false) => {
                 clicks.layer = Some((layer.id, command));
+                // With more than one selected layer, the click makes a new selection.
+                let selected = rows.selected_layers.iter().eq([&layer.id]);
+                if !command && count > 0 {
+                    let open = open_after_click(selected, is_open);
+                    set_member(expanded_layers, layer.id, open);
+                }
             }
+            // The tool keeps the selection. The click only opens or closes the layer.
+            (None, _, true) if count > 0 => set_member(expanded_layers, layer.id, !is_open),
             _ => {}
         }
     }
     if layer_box.drag_started {
-        clicks.drag_start = Some(DragItem::Layer(layer.id));
+        clicks.drag_start = Some((DragItem::Layer(layer.id), depth));
     }
     let layer_rect = layer_box.rect;
     let show_children = expanded_layers.contains(&layer.id) && count > 0;
@@ -673,10 +655,13 @@ fn layer_ui(
             };
             let elem_box = geometry_row(ui, e, row, rows, clicks, expanded_layers);
             if elem_box.drag_started {
-                clicks.drag_start = Some(DragItem::Element(ElementRef {
-                    layer: layer.id,
-                    element: id,
-                }));
+                clicks.drag_start = Some((
+                    DragItem::Element(ElementRef {
+                        layer: layer.id,
+                        element: id,
+                    }),
+                    depth + 1,
+                ));
             }
             let mut rect = elem_box.rect;
             let shown = shown && e.visible;
@@ -697,6 +682,7 @@ fn layer_ui(
                     // A drop goes beside the full profile, not between its elements.
                     rect = rect.union(child_box.rect);
                 }
+                guide_line(ui, elem_box.rect, depth + 1, rect.bottom(), T.modify_icon);
             }
             hits.push(RowHit {
                 rect,
@@ -711,6 +697,9 @@ fn layer_ui(
                     Vec::new()
                 },
             });
+        }
+        if let Some(last) = hits.last() {
+            guide_line(ui, layer_rect, depth, last.rect.bottom(), T.layer_icon);
         }
     }
 }
@@ -753,6 +742,7 @@ fn geometry_row(
         BoxSpec {
             highlight: Highlight::None,
             selected: rows.selection.contains(&elem_ref),
+            open: row.profile.map(|p| p.expanded),
             depth: row.depth,
             body_id: ui.make_persistent_id(("element_body", key)),
             name: e.name.clone(),
@@ -761,15 +751,6 @@ fn geometry_row(
             grab_lock: row.grab_lock,
         },
         |ui, reserved| {
-            toggle(
-                ui,
-                &mut e.visible,
-                Role::Show,
-                Role::Hide,
-                "Show / hide",
-                None,
-                reserved,
-            );
             if row.profile.is_some() {
                 toggle(
                     ui,
@@ -785,14 +766,20 @@ fn geometry_row(
             let label = |ui: &mut egui::Ui| {
                 row_label(ui, Role::for_kind(kind), RichText::new(&e.name), tint);
             };
-            let Some(p) = row.profile else {
-                label(ui);
-                return;
-            };
             name_and_trailing(ui, label, |ui| {
-                if disclosure_pill(ui, p.expanded, p.count, reserved) && !expanded.remove(&e.id) {
-                    expanded.insert(e.id);
-                }
+                toggle(
+                    ui,
+                    &mut e.visible,
+                    Role::Show,
+                    Role::Hide,
+                    "Show / hide",
+                    None,
+                    reserved,
+                );
+                let Some(p) = row.profile else {
+                    return;
+                };
+                child_count(ui, p.count);
                 if p.open {
                     ui.add_space(BOX_PAD_X);
                     ui.label(RichText::new("Open").small().color(T.contextual));
@@ -800,10 +787,27 @@ fn geometry_row(
             });
         },
     );
-    elem_box.body.clone().on_hover_text(kind);
-    if elem_box.clicked() && !rows.tool_active {
+    elem_box
+        .body
+        .clone()
+        .on_hover_text(match row.profile.map(|p| p.expanded) {
+            Some(true) => "Profile. Click it again to hide the elements.",
+            Some(false) => "Profile. Click to show the elements.",
+            None => kind,
+        });
+    if elem_box.clicked() {
         let shift = ui.input(|i| i.modifiers.shift);
-        clicks.element = Some((elem_ref, shift));
+        if !rows.tool_active {
+            clicks.element = Some((elem_ref, shift));
+        }
+        if let Some(p) = row.profile {
+            if rows.tool_active {
+                set_member(expanded, e.id, !p.expanded);
+            } else if !shift {
+                let open = open_after_click(rows.selection == [elem_ref], p.expanded);
+                set_member(expanded, e.id, open);
+            }
+        }
     }
     elem_box
 }
@@ -852,7 +856,7 @@ fn nodes_ui(
             }
             LayerNode::Group(g) => {
                 let is_open = !closed_groups.contains(&g.id);
-                let child_count = g.children.len();
+                let count = g.children.len();
                 // The outermost visible collapsed group takes the highlight of a layer inside.
                 let reference = !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
                 let group_box = row_box(
@@ -864,6 +868,7 @@ fn nodes_ui(
                             Highlight::None
                         },
                         selected: rows.selected_group == Some(g.id),
+                        open: (count > 0).then_some(is_open),
                         depth,
                         body_id: ui.make_persistent_id(("group_body", g.id)),
                         name: g.name.clone(),
@@ -872,15 +877,6 @@ fn nodes_ui(
                         grab_lock: rows.lock,
                     },
                     |ui, reserved| {
-                        toggle(
-                            ui,
-                            &mut g.visible,
-                            Role::Show,
-                            Role::Hide,
-                            "Show / hide group",
-                            None,
-                            reserved,
-                        );
                         toggle(
                             ui,
                             &mut g.locked,
@@ -898,34 +894,42 @@ fn nodes_ui(
                                 row_label(ui, Role::Group, name, None);
                             },
                             |ui| {
-                                if disclosure_pill(ui, is_open, child_count, reserved) {
-                                    if is_open {
-                                        closed_groups.insert(g.id);
-                                    } else {
-                                        closed_groups.remove(&g.id);
-                                    }
-                                }
+                                toggle(
+                                    ui,
+                                    &mut g.visible,
+                                    Role::Show,
+                                    Role::Hide,
+                                    "Show / hide group",
+                                    None,
+                                    reserved,
+                                );
+                                child_count(ui, count);
                             },
                         );
                     },
                 );
-                if child_count > 0 && rows.choose.is_none() {
+                if count > 0 {
                     group_box.body.clone().on_hover_text(if is_open {
-                        "Double-click to hide contents"
+                        "Click the selected group to hide the contents."
                     } else {
-                        "Double-click to show contents"
+                        "Click to show the contents."
                     });
                 }
-                let command = ui.input(|input| input.modifiers.command);
-                if group_box.double_clicked() {
-                    if !command && rows.choose.is_none() && !closed_groups.remove(&g.id) {
-                        closed_groups.insert(g.id);
+                if group_box.clicked() {
+                    // A tool keeps the selection. The click then only opens or closes the group,
+                    // so that the user can reach a source layer in it (spec 020, FR-017).
+                    let blocked = rows.tool_active || rows.choose.is_some();
+                    if !blocked {
+                        clicks.group = Some(g.id);
                     }
-                } else if group_box.clicked() && rows.choose.is_none() && !rows.tool_active {
-                    clicks.group = Some(g.id);
+                    if count > 0 && (blocked || !ui.input(|input| input.modifiers.command)) {
+                        let selected = blocked || rows.selected_group == Some(g.id);
+                        let open = open_after_click(selected, is_open);
+                        set_member(closed_groups, g.id, !open);
+                    }
                 }
                 if group_box.drag_started {
-                    clicks.drag_start = Some(DragItem::Group(g.id));
+                    clicks.drag_start = Some((DragItem::Group(g.id), depth));
                 }
                 let group_rect = group_box.rect;
                 let open_now = !closed_groups.contains(&g.id);
@@ -961,6 +965,9 @@ fn nodes_ui(
                         &combined_exits,
                         hits,
                     );
+                    if let Some(last) = hits.last() {
+                        guide_line(ui, group_rect, depth, last.rect.bottom(), T.group_icon);
+                    }
                 }
             }
         }
@@ -984,12 +991,17 @@ fn tree_target(
         })
 }
 
+/// The depth that a drag asks for. Each full step to the right or to the left changes it by one
+/// level, so a vertical drag keeps the depth (spec 020, FR-010).
+fn drop_depth(start: usize, moved: f32) -> usize {
+    start.saturating_add_signed((moved / DEPTH_STEP).trunc() as isize)
+}
+
 fn pick_exit_target(
     page: &sketchanova_doc::Page,
     drag_id: Id,
     exits: &[ExitSlot],
-    pointer_x: f32,
-    panel_left: f32,
+    desired: usize,
     preview_y: f32,
 ) -> Option<DropTarget> {
     let valid: Vec<&ExitSlot> = exits
@@ -1002,7 +1014,6 @@ fn pick_exit_target(
     let chosen = if valid.len() == 1 {
         valid[0]
     } else {
-        let desired = ((pointer_x - panel_left) / DEPTH_X_STEP).floor().max(0.0) as usize;
         valid
             .into_iter()
             .min_by_key(|exit| exit.depth.abs_diff(desired))?
@@ -1020,10 +1031,10 @@ fn resolve_tree_drop(
     hits: &[RowHit],
     drag_id: Id,
     pointer: egui::Pos2,
+    desired: usize,
 ) -> Option<DropTarget> {
     let first = hits.first()?;
     let last = hits.last()?;
-    let panel_left = first.rect.left();
     if pointer.y <= first.rect.top() {
         return tree_target(page, drag_id, None, page.layers.len(), 0, first.rect.top());
     }
@@ -1032,8 +1043,7 @@ fn resolve_tree_drop(
             page,
             drag_id,
             &last.bottom_exits,
-            pointer.x,
-            panel_left,
+            desired,
             last.rect.bottom(),
         );
     }
@@ -1076,8 +1086,7 @@ fn resolve_tree_drop(
                             page,
                             drag_id,
                             &hit.bottom_exits,
-                            pointer.x,
-                            panel_left,
+                            desired,
                             hit.rect.bottom(),
                         )
                     }
@@ -1100,8 +1109,7 @@ fn resolve_tree_drop(
                             page,
                             drag_id,
                             &hit.bottom_exits,
-                            pointer.x,
-                            panel_left,
+                            desired,
                             hit.rect.bottom(),
                         )
                     } else {
@@ -1114,8 +1122,7 @@ fn resolve_tree_drop(
                             page,
                             drag_id,
                             &hit.bottom_exits,
-                            pointer.x,
-                            panel_left,
+                            desired,
                             hit.rect.bottom(),
                         )
                     } else {
@@ -1135,8 +1142,7 @@ fn resolve_tree_drop(
                         page,
                         drag_id,
                         &hit.bottom_exits,
-                        pointer.x,
-                        panel_left,
+                        desired,
                         hit.rect.bottom(),
                     );
                 }
@@ -1249,9 +1255,12 @@ fn resolve_drop_target(
     hits: &[RowHit],
     item: DragItem,
     pointer: egui::Pos2,
+    desired: usize,
 ) -> Option<DropTarget> {
     match item {
-        DragItem::Group(id) | DragItem::Layer(id) => resolve_tree_drop(page, hits, id, pointer),
+        DragItem::Group(id) | DragItem::Layer(id) => {
+            resolve_tree_drop(page, hits, id, pointer, desired)
+        }
         DragItem::Element(r) => resolve_sketch_drop(hits, r.layer, pointer),
     }
 }
@@ -1270,7 +1279,7 @@ fn paint_preview_bar(
             depth, preview_y, ..
         } => (depth, preview_y),
     };
-    let left = (panel_left + (depth + 1) as f32 * DEPTH_STEP).min(panel_right - 8.0);
+    let left = (panel_left + left_inset(depth)).min(panel_right - 8.0);
     let bar = egui::Rect::from_min_max(
         egui::pos2(left, preview_y - PREVIEW_BAR_HALF),
         egui::pos2(panel_right, preview_y + PREVIEW_BAR_HALF),
@@ -1410,13 +1419,17 @@ pub fn show(
                 &mut hits,
             )
         });
-    if let Some(item) = clicks.drag_start
+    if let Some((item, depth)) = clicks.drag_start
         && lock.is_none()
         && layer_drag.is_none()
     {
         *layer_drag = Some(LayerDrag {
             page: page.id,
             item,
+            depth,
+            start_x: ui
+                .input(|input| input.pointer.press_origin())
+                .map_or(0.0, |pos| pos.x),
             target: None,
         });
     }
@@ -1434,7 +1447,10 @@ pub fn show(
             selected_layers.clear();
         }
         let pointer = ui.input(|input| input.pointer.latest_pos().or(input.pointer.interact_pos()));
-        drag.target = pointer.and_then(|pos| resolve_drop_target(page, &hits, drag.item, pos));
+        drag.target = pointer.and_then(|pos| {
+            let desired = drop_depth(drag.depth, pos.x - drag.start_x);
+            resolve_drop_target(page, &hits, drag.item, pos, desired)
+        });
         if let Some(target) = drag.target
             && let Some(first) = hits.first()
         {
@@ -1633,24 +1649,15 @@ mod tests {
             self.frame(vec![], egui::Modifiers::NONE);
         }
 
-        fn double_click(&mut self, pos: egui::Pos2) {
-            let modifiers = egui::Modifiers::NONE;
-            self.frame_dt(vec![egui::Event::PointerMoved(pos)], modifiers, 0.25);
-            for _ in 0..2 {
-                for pressed in [true, false] {
-                    self.frame_dt(
-                        vec![egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers,
-                        }],
-                        modifiers,
-                        0.04,
-                    );
-                }
+        /// Clicks a parent until it opens or closes: one click, or two if the first only selects.
+        fn toggle(&mut self, pos: egui::Pos2) {
+            let state = |tab: &Tab| (tab.expanded_layers.clone(), tab.closed_groups.clone());
+            let before = state(&self.tab);
+            self.press(pos);
+            if state(&self.tab) == before {
+                self.press(pos);
             }
-            self.refresh();
+            assert_ne!(state(&self.tab), before);
         }
 
         fn row_box_rect(&self, label: &str) -> egui::Rect {
@@ -1667,6 +1674,28 @@ mod tests {
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("Missing box container for {label}"))
+        }
+
+        /// True if the group, layer or profile with this name is open.
+        fn is_open(&self, name: &str) -> bool {
+            fn find(nodes: &[LayerNode], tab: &Tab, name: &str) -> Option<bool> {
+                nodes.iter().find_map(|node| match node {
+                    LayerNode::Group(g) if g.name == name => {
+                        Some(!tab.closed_groups.contains(&g.id))
+                    }
+                    LayerNode::Group(g) => find(&g.children, tab, name),
+                    LayerNode::Layer(l) if l.name == name => {
+                        Some(tab.expanded_layers.contains(&l.id))
+                    }
+                    LayerNode::Layer(l) => l
+                        .sketch
+                        .elements
+                        .iter()
+                        .find(|e| e.name == name)
+                        .map(|e| tab.expanded_layers.contains(&e.id)),
+                })
+            }
+            find(&self.tab.project.pages[0].layers, &self.tab, name).unwrap()
         }
 
         /// The fill of the box of a row.
@@ -1712,12 +1741,12 @@ mod tests {
                     _ => None,
                 })
                 .fold(f32::MAX, f32::min)
-                - DEPTH_STEP
+                - ROOT_INSET
         }
 
         fn grab_pos(&self, label: &str) -> egui::Pos2 {
             let box_rect = self.row_box_rect(label);
-            egui::pos2(box_rect.right() - GRAB_WIDTH / 2.0, box_rect.center().y)
+            egui::pos2(box_rect.left() + GRAB_WIDTH / 2.0, box_rect.center().y)
         }
 
         fn drag_start(&mut self, pos: egui::Pos2) {
@@ -1939,7 +1968,6 @@ mod tests {
         let construction = panel.layer("Construction");
         panel.press(panel.icon_pos("Outline"));
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
-        panel.double_click(panel.pos("Outline"));
         panel.press(panel.pos("Left edge"));
         let geometry = panel.tab.selection.clone();
         let before = panel.tab.project.clone();
@@ -2013,8 +2041,10 @@ mod tests {
         let mut panel = Panel::new(project.clone());
         let a = panel.layer("A");
         let c = panel.layer("C");
-        panel.double_click(panel.pos("C"));
+        panel.tab.expanded_layers.insert(c);
+        // An empty layer only becomes selected (spec 020, FR-014).
         panel.press(panel.pos("A"));
+        assert!(!panel.is_open("A"));
         panel.click(panel.icon_pos("C"), egui::Modifiers::COMMAND);
         panel.secondary(panel.pos("C"));
         panel.press(panel.pos("Group Layers"));
@@ -2214,9 +2244,9 @@ mod tests {
         assert_ne!(folder.texture_id, sheet);
         assert_eq!(panel.labels("Axis X").count(), 0);
 
-        panel.double_click(panel.pos("Centre lines"));
+        panel.toggle(panel.pos("Centre lines"));
         assert_ne!(panel.image("Axis X").texture_id, sheet);
-        panel.double_click(panel.pos("Centre lines"));
+        panel.toggle(panel.pos("Centre lines"));
         assert_eq!(panel.labels("Axis X").count(), 0);
         assert_eq!(panel.image("Centre lines").texture_id, sheet);
 
@@ -2267,10 +2297,7 @@ mod tests {
         assert_eq!(panel.labels("Left edge").count(), 0);
         panel.press(panel.icon_pos("Holes"));
         assert_eq!(panel.tab.active_layer(), Some(holes));
-        assert!(panel.tab.expanded_layers.is_empty());
-        panel.press(panel.pos("Outline"));
-
-        panel.double_click(panel.pos("Holes"));
+        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([holes]));
         assert_eq!(panel.tab.active_layer(), Some(holes));
         assert_eq!(panel.tab.expanded_layers, BTreeSet::from([holes]));
         assert!(!panel.tab.changed());
@@ -2306,7 +2333,7 @@ mod tests {
         assert_eq!(panel.tab.expanded_layers, BTreeSet::from([holes]));
         let project = panel.tab.project.clone();
         let selection = panel.tab.selection.clone();
-        panel.double_click(panel.pos("Holes"));
+        panel.toggle(panel.pos("Holes"));
         assert_eq!(panel.labels("Hole A").count(), 0);
         assert_eq!(panel.tab.selection, selection);
         assert_eq!(panel.tab.active_layer(), Some(holes));
@@ -2317,7 +2344,7 @@ mod tests {
     fn disclosure_uses_the_current_tab_even_for_equal_layer_ids() {
         let project = sketchanova_doc::Project::sample("Panel");
         let mut panel = Panel::new(project.clone());
-        panel.double_click(panel.pos("Holes"));
+        panel.toggle(panel.pos("Holes"));
         assert_eq!(panel.labels("Hole A").count(), 1);
         let first = std::mem::replace(&mut panel.tab, Tab::new(project));
         panel.refresh();
@@ -2333,23 +2360,22 @@ mod tests {
         let centre = panel.layer("Centre lines");
         panel.tab.hover_layer = Some(centre);
         let folder = panel.image("Reference").texture_id;
-        panel.double_click(panel.pos("Centre lines"));
+        panel.toggle(panel.pos("Centre lines"));
         let active = panel.tab.active_layer();
         assert_eq!(panel.labels("Axis X").count(), 1);
-        for target in [panel.icon_pos("Reference"), panel.pos("Reference")] {
-            panel.press(target);
-            assert_eq!(panel.labels("Axis X").count(), 1);
-            assert_eq!(panel.tab.active_layer(), active);
-        }
+        // The first click only selects the open group.
+        panel.press(panel.icon_pos("Reference"));
+        assert_eq!(panel.labels("Axis X").count(), 1);
+        assert_eq!(panel.tab.active_layer(), active);
         assert_eq!(panel.icon_tint("Axis X"), T.text_dim);
         // The layer is hidden at first: it gets no highlight.
         panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.box_fill("Centre lines"), T.panel);
-        panel.double_click(panel.pos("Reference"));
+        panel.toggle(panel.pos("Reference"));
         assert_eq!(panel.labels("Centre lines").count(), 0);
         assert_eq!(panel.image("Reference").texture_id, folder);
         assert!(panel.tab.expanded_layers.contains(&centre));
-        panel.double_click(panel.icon_pos("Reference"));
+        panel.toggle(panel.icon_pos("Reference"));
         assert_eq!(panel.labels("Axis X").count(), 1);
 
         let effective = |panel: &Panel| {
@@ -2370,7 +2396,7 @@ mod tests {
         // Now the layer is visible: its box has the highlight, and then the collapsed group.
         panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.box_fill("Centre lines"), T.reference_fill);
-        panel.double_click(panel.pos("Reference"));
+        panel.toggle(panel.pos("Reference"));
         panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.labels("Centre lines").count(), 0);
         // The group is selected: it keeps the selection fill and shows the reference edge.
@@ -2384,7 +2410,7 @@ mod tests {
     fn only_a_layer_name_can_choose_a_source_during_a_layer_tool() {
         for (kind, use_icon) in [(ToolKind::Project, true), (ToolKind::Insert, false)] {
             let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-            panel.double_click(panel.pos("Outline"));
+            panel.toggle(panel.pos("Outline"));
             panel.press(panel.pos("Holes"));
             let target = panel.layer("Holes");
             let source = panel.layer("Outline");
@@ -2441,6 +2467,7 @@ mod tests {
                 LayerTool::Insert(tool) => assert_eq!(tool.chosen, Some((page_id, source))),
             }
             assert_eq!(panel.icon_tint("Outline"), T.candidate);
+            assert!(panel.is_open("Outline"));
             panel.press(panel.pos("Construction"));
             assert_eq!(panel.tab.active_layer(), Some(target));
         }
@@ -2456,7 +2483,7 @@ mod tests {
             panel.icon_tint("Holes"),
             egui::Color32::from_rgb(255, 189, 133)
         );
-        panel.double_click(panel.pos("Holes"));
+        panel.toggle(panel.pos("Holes"));
         let circle = Role::Circle.texture(&panel.ctx).unwrap();
         assert_eq!(panel.image("Hole A").texture_id, circle.id());
         panel.press(panel.icon_pos("Hole A"));
@@ -2504,18 +2531,22 @@ mod tests {
         add_line(&mut panel, 40.0, first);
         panel.control("Outline", &(count + 1).to_string());
         assert_eq!(panel.labels(first).count(), 0);
-        panel.double_click(panel.pos("Outline"));
+        panel.toggle(panel.pos("Outline"));
         assert_eq!(panel.labels(first).count(), 1);
         let second = "Second added line";
         add_line(&mut panel, 50.0, second);
         assert_eq!(panel.labels(second).count(), 1);
-        panel.double_click(panel.pos("Outline"));
+        panel.toggle(panel.pos("Outline"));
         panel.control("Outline", &(count + 2).to_string());
-        panel.double_click(panel.pos("Outline"));
+        panel.toggle(panel.pos("Outline"));
         panel.control("Holes", "4");
         assert_eq!(panel.labels("Hole A").count(), 0);
-        assert!(panel.control(second, "👁").x > panel.control("Outline", "👁").x);
-        assert_eq!(panel.row_inset(second), 8.0);
+        // All eyes are in one column (spec 020, FR-007).
+        assert_eq!(
+            panel.control(second, "👁").x,
+            panel.control("Outline", "👁").x
+        );
+        assert_eq!(panel.row_inset(second), 16.0);
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
 
         let previous_count = panel.tab.project.pages[0].layers().len();
@@ -2534,33 +2565,35 @@ mod tests {
         assert!(!panel.tab.expanded_layers.contains(&holes));
     }
 
-    /// The pills are in one column beside the grip, also with a long name (spec 017, FR-012).
+    /// The counts are in one column at the right end, also with a long name (spec 017, FR-012).
     #[test]
-    fn pills_are_at_the_right_end_of_the_row() {
+    fn counts_are_at_the_right_end_of_the_row() {
         let mut project = sketchanova_doc::Project::sample("Panel");
         let id = project.pages[0].layers()[0].layer.id;
         project.pages[0].layer_mut(id).unwrap().name = "A very long layer name ".repeat(4);
         let mut panel = Panel::new(project);
         panel.width = 248.0;
         panel.refresh();
-        let pills: Vec<_> = panel
-            .output
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.fill == T.panel_raised && r.stroke.color == T.border_control =>
-                {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
+        let rights: Vec<_> = ["5", "4", "2"]
+            .into_iter()
+            .flat_map(|count| panel.labels(count))
+            .map(|text| text.pos.x + text.galley.size().x)
             .collect();
-        assert_eq!(pills.len(), 3);
-        let grip = panel.panel_left() + panel.width - GRAB_WIDTH;
-        for pill in pills {
-            assert!((grip - BOX_PAD_X - pill.right()).abs() < 1.0, "{pill}");
+        assert_eq!(rights.len(), 3);
+        for right in &rights {
+            assert!((rights[0] - right).abs() < 0.01, "{right}");
         }
+        // The count is directly before the eye, and the eye is inside the narrow row.
+        for name in ["Outline", "Holes", "Construction"] {
+            let Some(row) = panel.labels(name).next().map(|_| panel.row_box_rect(name)) else {
+                continue;
+            };
+            let eye = panel.role_pos(Role::Show, Some(row.center().y)).unwrap();
+            assert!(eye.x > rights[0] && eye.x + 8.0 < row.right(), "{name}");
+        }
+        // The count is text: no box in the row has a control edge (spec 020, FR-011).
+        assert!(!panel.output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.stroke.color == T.border_control)));
     }
 
     #[test]
@@ -2661,12 +2694,12 @@ mod tests {
 
         let rows = [
             ("Group D0", 4.0_f32),
-            ("Group D1", 8.0),
-            ("Group D2", 12.0),
-            ("Depth 3 Layer", 16.0),
-            ("Depth 4 Geom", 20.0),
+            ("Group D1", 16.0),
+            ("Group D2", 28.0),
+            ("Depth 3 Layer", 40.0),
+            ("Depth 4 Geom", 52.0),
             ("Root Layer", 4.0),
-            ("Root Geom", 8.0),
+            ("Root Geom", 16.0),
         ];
         let first_box = panel.row_box_rect("Group D0");
         assert!(first_box.width() > 340.0);
@@ -2755,20 +2788,21 @@ mod tests {
             assert_eq!(panel.row_box_rect(name).height(), height, "{name}");
         }
         assert_eq!(panel.row_box_rect("Layer 1").height(), height);
-        // The child count stays in the disclosure button.
+        // The row shows the child count.
         panel.control("Ten Children", "10");
 
-        // A click on the lower edge of the box selects the group and does not open it.
+        // The lower edge of the box is a part of the body: a click selects and opens the group.
         let lower = egui::pos2(
             panel.row_box_rect("Three Children").center().x,
             panel.row_box_rect("Three Children").bottom() - 1.0,
         );
         panel.press(lower);
-        assert!(panel.tab.closed_groups.len() == group_ids.len());
-        assert_eq!(panel.tab.selected_group, Some(group_ids[2].1));
-        // The row body keeps the double-click action.
-        panel.double_click(panel.pos("Three Children"));
         assert!(!panel.tab.closed_groups.contains(&group_ids[2].1));
+        assert_eq!(panel.tab.selected_group, Some(group_ids[2].1));
+        // An empty group only becomes selected (spec 020, FR-014).
+        panel.press(panel.pos("Empty Group"));
+        assert!(panel.tab.closed_groups.contains(&group_ids[0].1));
+        assert_eq!(panel.tab.selected_group, Some(group_ids[0].1));
     }
 
     #[test]
@@ -2805,7 +2839,7 @@ mod tests {
         assert_eq!(panel.tab.active_layer(), Some(layer_id));
         assert!(panel.tab.expanded_layers.is_empty());
 
-        panel.double_click(panel.pos("Sketch A"));
+        panel.toggle(panel.pos("Sketch A"));
         assert!(panel.pos("Front").y < panel.pos("Middle").y);
         assert!(panel.pos("Middle").y < panel.pos("Back").y);
 
@@ -2868,7 +2902,7 @@ mod tests {
 
         let mut panel = Panel::new(project);
         // Collapse Inner and verify it moves with its entire subtree without expanding.
-        panel.double_click(panel.pos("Inner"));
+        panel.toggle(panel.pos("Inner"));
         assert_eq!(panel.labels("Leaf").count(), 0);
         // Select Base first; starting a grab drag must clear multi-layer selection.
         panel.tab.selected_layers.insert(base_id);
@@ -2910,27 +2944,27 @@ mod tests {
         );
         panel.drag_move(root_top);
         let bar = panel.preview_bar().unwrap();
-        assert!((bar.left() - (panel.panel_left() + DEPTH_STEP)).abs() < 0.01);
+        assert!((bar.left() - (panel.panel_left() + ROOT_INSET)).abs() < 0.01);
         panel.drag_end(root_top);
         assert_eq!(panel.row_inset("Inner"), 4.0);
         assert!(panel.pos("Inner").y < panel.pos("Group A").y);
         // Group A stays as an empty group.
         assert_eq!(panel.labels("Group A").count(), 1);
         // Expand Inner to confirm its Leaf child moved with it.
-        panel.double_click(panel.pos("Inner"));
+        panel.toggle(panel.pos("Inner"));
         assert_eq!(panel.labels("Leaf").count(), 1);
-        assert_eq!(panel.row_inset("Leaf"), 8.0);
+        assert_eq!(panel.row_inset("Leaf"), 16.0);
 
         // Drag Inner into empty Group B (middle zone).
         let group_b_center = panel.row_box_rect("Group B").center();
         panel.drag_start(panel.grab_pos("Inner"));
         panel.drag_move(group_b_center);
         let bar = panel.preview_bar().unwrap();
-        let expected_left = panel.panel_left() + 2.0 * DEPTH_STEP;
+        let expected_left = panel.panel_left() + left_inset(1);
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.drag_end(group_b_center);
-        assert_eq!(panel.row_inset("Inner"), 8.0);
-        assert_eq!(panel.row_inset("Leaf"), 12.0);
+        assert_eq!(panel.row_inset("Inner"), 16.0);
+        assert_eq!(panel.row_inset("Leaf"), 28.0);
 
         // Descendant cycle refusal: dragging Group B over its descendant Inner shows no preview.
         let inner_mid = panel.row_box_rect("Inner").center();
@@ -2946,15 +2980,18 @@ mod tests {
         // vs rightward X -> inside Inner (depth 2).
         let leaf_bottom = panel.row_box_rect("Leaf").bottom() - 1.0;
         let panel_left = panel.panel_left();
-        panel.drag_start(panel.grab_pos("Group A"));
-        panel.drag_move(egui::pos2(panel_left + 4.0, leaf_bottom));
+        let grip = panel.grab_pos("Group A");
+        panel.drag_start(grip);
+        // A vertical drag keeps the root depth, also with a small horizontal movement.
+        panel.drag_move(egui::pos2(grip.x + DEPTH_STEP - 1.0, leaf_bottom));
         let root_bar = panel.preview_bar().unwrap();
-        assert!((root_bar.left() - (panel_left + DEPTH_STEP)).abs() < 0.01);
-        panel.drag_move(egui::pos2(panel_left + 80.0, leaf_bottom));
+        assert!((root_bar.left() - (panel_left + ROOT_INSET)).abs() < 0.01);
+        let deep = egui::pos2(grip.x + 2.0 * DEPTH_STEP + 1.0, leaf_bottom);
+        panel.drag_move(deep);
         let deep_bar = panel.preview_bar().unwrap();
-        assert!((deep_bar.left() - (panel_left + 3.0 * DEPTH_STEP)).abs() < 0.01);
-        panel.drag_end(egui::pos2(panel_left + 80.0, leaf_bottom));
-        assert_eq!(panel.row_inset("Group A"), 12.0);
+        assert!((deep_bar.left() - (panel_left + left_inset(2))).abs() < 0.01);
+        panel.drag_end(deep);
+        assert_eq!(panel.row_inset("Group A"), 28.0);
 
         // Active layer tool disables grab areas and refuses drag start.
         panel.blocked = Some(ToolKind::Project);
@@ -3011,7 +3048,7 @@ mod tests {
         assert!(panel.tab.active_layers.is_empty());
         assert_eq!(panel.tab.active_layer(), Some(source_id));
 
-        panel.double_click(panel.pos("Closed Group"));
+        panel.toggle(panel.pos("Closed Group"));
 
         // Drag Source into Closed Group (middle zone) while drifting horizontally past panel edge.
         let group_y = panel.row_box_rect("Closed Group").center().y;
@@ -3037,8 +3074,8 @@ mod tests {
         );
 
         // Open Closed Group and extract Source to the very top of the page root.
-        panel.double_click(panel.pos("Closed Group"));
-        assert_eq!(panel.row_inset("Source"), 8.0);
+        panel.toggle(panel.pos("Closed Group"));
+        assert_eq!(panel.row_inset("Source"), 16.0);
         let top_y = panel.row_box_rect("Closed Group").top() + 1.0;
         let drop_top = egui::pos2(panel.panel_left() + 6.0, top_y);
         panel.drag_start(panel.grab_pos("Source"));
@@ -3122,7 +3159,7 @@ mod tests {
         .unwrap();
 
         let mut panel = Panel::new(project);
-        panel.double_click(panel.pos("Main Sketch"));
+        panel.toggle(panel.pos("Main Sketch"));
         // Select Back before dragging to confirm selection stays intact across reorder.
         panel.press(panel.pos("Back"));
         let selected_ref = ElementRef {
@@ -3150,7 +3187,7 @@ mod tests {
         panel.drag_start(panel.grab_pos("Back"));
         panel.drag_move(top_of_front);
         let bar = panel.preview_bar().unwrap();
-        let expected_left = panel.panel_left() + 2.0 * DEPTH_STEP;
+        let expected_left = panel.panel_left() + left_inset(1);
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.press_escape();
         assert!(panel.tab.layer_drag.is_none());
@@ -3219,78 +3256,356 @@ mod tests {
         panel.tab.project.validate().unwrap();
     }
 
+    /// The sequence of each row type and the column of the eyes (spec 020, FR-007 and FR-008).
     #[test]
-    fn collapsed_layers_pills_toggle_disclosure_and_the_lower_edge_selects() {
-        let mut panel = Panel::new(sketchanova_doc::Project::sample("Mounting plate"));
+    fn the_grip_is_first_and_the_eye_is_last() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        let layers: Vec<Id> = project.pages[0]
+            .layers()
+            .iter()
+            .map(|v| v.layer.id)
+            .collect();
+        let mut names = Vec::new();
+        for id in layers {
+            let layer = project.pages[0].layer_mut(id).unwrap();
+            for e in &mut layer.sketch.elements {
+                if e.is_profile() && names.is_empty() {
+                    e.name = "One profile".into();
+                    names = vec![layer.name.clone(), e.name.clone()];
+                }
+            }
+        }
+        let mut panel = Panel::new(project);
+        panel.toggle(panel.pos("Centre lines"));
+        panel.press(panel.pos(&names[0]));
+        let eye_x = panel.role_pos(Role::Show, None).unwrap().x;
+        let mut rows = vec![
+            ("Reference", true),
+            ("Centre lines", true),
+            ("Axis X", false),
+        ];
+        rows.extend(names.iter().map(|name| (name.as_str(), true)));
+        for (name, has_lock) in rows {
+            let y = Some(panel.pos(name).y);
+            let x = |role: Role| panel.role_pos(role, y).map(|pos| pos.x);
+            let lock = x(Role::Lock).or(x(Role::Unlock));
+            let eye = x(Role::Show).or(x(Role::Hide)).unwrap();
+            let grip = x(Role::Grip).unwrap();
+            assert_eq!(lock.is_some(), has_lock, "{name}");
+            assert!(grip < lock.unwrap_or(f32::MAX), "{name}");
+            assert!(lock.unwrap_or(grip) < panel.icon_pos(name).x, "{name}");
+            assert!(panel.pos(name).x < eye, "{name}");
+            assert_eq!(eye, eye_x, "{name}");
+        }
+    }
+
+    /// The guide lines of a tree with four levels: a group, a layer, a profile and its elements
+    /// (spec 020, FR-001 to FR-005 and SC-001).
+    #[test]
+    fn each_open_parent_has_one_guide_line_in_its_class_colour() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        // Put the layers of the sample into one group.
+        let mut children = std::mem::take(&mut project.pages[0].layers);
+        let mut names = None;
+        for node in &mut children {
+            if let LayerNode::Layer(layer) = node
+                && names.is_none()
+            {
+                let layer_name = layer.name.clone();
+                names = layer
+                    .sketch
+                    .elements
+                    .iter_mut()
+                    .find(|e| e.is_profile())
+                    .map(|e| {
+                        e.name = "One profile".into();
+                        layer_name
+                    });
+            }
+        }
+        let layer = names.expect("The sample has a layer with a profile");
+        let top = group(&mut project.ids, "Top", children);
+        project.pages[0].layers.push(top);
+
+        let mut panel = Panel::new(project);
+        panel.press(panel.pos(&layer));
+        panel.press(panel.pos("One profile"));
+        panel.hover(AWAY);
+        let lines = |panel: &Panel, colour: egui::Color32| -> Vec<egui::Rect> {
+            let shapes = panel.output.shapes.iter();
+            shapes
+                .filter_map(|entry| match &entry.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == colour && (r.rect.width() - 2.0).abs() < 0.01 =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let boxes: Vec<egui::Rect> = panel
+            .output
+            .shapes
+            .iter()
+            .filter_map(|entry| match &entry.shape {
+                egui::Shape::Rect(r) if BOX_FILLS.contains(&r.fill) => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let last = boxes.iter().map(|r| r.bottom()).fold(0.0, f32::max);
+
+        fn open_groups(nodes: &[LayerNode]) -> usize {
+            nodes
+                .iter()
+                .map(|node| match node {
+                    LayerNode::Group(g) if !g.children.is_empty() => 1 + open_groups(&g.children),
+                    _ => 0,
+                })
+                .sum()
+        }
+        let groups = lines(&panel, T.group_icon);
+        assert_eq!(
+            groups.len(),
+            open_groups(&panel.tab.project.pages[0].layers)
+        );
+        let top = groups
+            .iter()
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .unwrap();
+        assert_eq!(top.top(), panel.row_box_rect("Top").bottom());
+        assert_eq!(top.bottom(), last);
+        let layers = lines(&panel, T.layer_icon);
+        let profiles = lines(&panel, T.modify_icon);
+        assert_eq!((layers.len(), profiles.len()), (1, 1));
+        assert_eq!(layers[0].top(), panel.row_box_rect(&layer).bottom());
+        assert_eq!(
+            profiles[0].top(),
+            panel.row_box_rect("One profile").bottom()
+        );
+        assert_eq!(layers[0].center().x - top.center().x, DEPTH_STEP);
+        assert_eq!(profiles[0].center().x - layers[0].center().x, DEPTH_STEP);
+        assert!(top.bottom() >= layers[0].bottom() && layers[0].bottom() >= profiles[0].bottom());
+        // The line and its glow of 4 points touch no row and no other line.
+        for line in groups.iter().chain(&layers).chain(&profiles) {
+            let glow = line.expand2(egui::vec2(4.0, 0.0));
+            assert!(glow.width() < DEPTH_STEP);
+            for row in &boxes {
+                let gap = row.left() >= glow.right()
+                    || row.bottom() <= glow.top()
+                    || row.top() >= glow.bottom();
+                assert!(gap, "{glow} touches {row}");
+            }
+        }
+
+        // A closed parent has no line, and it hides the lines of its children.
+        panel.press(panel.pos("One profile"));
+        panel.hover(AWAY);
+        assert_eq!(lines(&panel, T.modify_icon).len(), 0);
+        assert_eq!(lines(&panel, T.layer_icon).len(), 1);
+        panel.toggle(panel.pos("Top"));
+        panel.hover(AWAY);
+        assert_eq!(lines(&panel, T.group_icon).len(), 0);
+        assert_eq!(lines(&panel, T.layer_icon).len(), 0);
+    }
+
+    #[test]
+    fn each_full_step_changes_the_drop_depth_by_one_level() {
+        for (start, moved, depth) in [
+            (2, 0.0, 2),
+            (2, 11.9, 2),
+            (2, -11.9, 2),
+            (2, 12.0, 3),
+            (2, -12.0, 1),
+            (2, -500.0, 0),
+        ] {
+            assert_eq!(drop_depth(start, moved), depth, "{start} {moved}");
+        }
+    }
+
+    /// A row at the end of a group keeps its depth in a vertical drag. A movement to the left
+    /// puts it at the outer level.
+    #[test]
+    fn a_vertical_drag_keeps_the_depth_and_a_left_drag_leaves_the_group() {
+        let mut project = sketchanova_doc::Project::new("Depth");
+        let children = ["Low", "High"]
+            .map(|name| LayerNode::Layer(Layer::new(&mut project.ids, name)))
+            .into();
+        let node = group(&mut project.ids, "Holder", children);
+        project.pages[0].layers.push(node);
+        for (left, inset) in [(0.0, 16.0), (DEPTH_STEP + 1.0, 4.0)] {
+            let mut panel = Panel::new(project.clone());
+            let grip = panel.grab_pos("High");
+            let end = egui::pos2(grip.x - left, panel.row_box_rect("Low").bottom() - 1.0);
+            panel.drag_start(grip);
+            panel.drag_move(end);
+            panel.drag_end(end);
+            assert!(panel.pos("Low").y < panel.pos("High").y);
+            assert_eq!(panel.row_inset("High"), inset);
+        }
+    }
+
+    /// The four cases of spec 020, FR-013, for each type of parent.
+    #[test]
+    fn a_click_selects_and_opens_and_a_second_click_closes() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        let layer = project.pages[0]
+            .layers()
+            .iter()
+            .find(|v| v.layer.sketch.elements.iter().any(|e| e.is_profile()))
+            .map(|v| v.layer.id);
+        let layer = layer.expect("The sample has a profile");
+        let view = project.pages[0].layer_mut(layer).unwrap();
+        view.name = "Parent layer".into();
+        for e in &mut view.sketch.elements {
+            if e.is_profile() {
+                e.name = "Parent profile".into();
+                break;
+            }
+        }
+        project.pages[0].layers.push(LayerNode::Group(Group {
+            id: project.ids.fresh(),
+            name: "Parent group".into(),
+            visible: true,
+            locked: false,
+            children: vec![LayerNode::Layer(Layer::new(&mut project.ids, "Child"))],
+        }));
+        let mut panel = Panel::new(project);
+        panel.press(panel.pos("Parent layer"));
+        for (name, first_open) in [
+            ("Parent group", true),
+            ("Parent layer", true),
+            ("Parent profile", false),
+        ] {
+            let state =
+                |panel: &Panel| (panel.box_fill(name) == T.accent_soft, panel.is_open(name));
+            // Clear the selection, but keep the open state.
+            panel.tab.selected_layers.clear();
+            panel.tab.selected_group = None;
+            panel.tab.selection.clear();
+            panel.hover(AWAY);
+            assert_eq!(state(&panel), (false, first_open), "{name}");
+            panel.press(panel.pos(name));
+            assert_eq!(state(&panel), (true, true), "{name}: select and open");
+            panel.press(panel.pos(name));
+            assert_eq!(state(&panel), (true, false), "{name}: close");
+            panel.press(panel.pos(name));
+            assert_eq!(state(&panel), (true, true), "{name}: open again");
+            // Not selected and closed.
+            panel.press(panel.pos(name));
+            panel.tab.selected_layers.clear();
+            panel.tab.selected_group = None;
+            panel.tab.selection.clear();
+            panel.press(panel.pos(name));
+            assert_eq!(state(&panel), (true, true), "{name}: open from closed");
+        }
+        assert!(!panel.tab.changed());
+    }
+
+    #[test]
+    fn a_modifier_click_does_not_open_or_close() {
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
+        let open = |panel: &Panel| {
+            (
+                panel.tab.expanded_layers.clone(),
+                panel.tab.closed_groups.clone(),
+            )
+        };
+        let before = open(&panel);
+        for name in ["Centre lines", "Reference", "Reference"] {
+            panel.click(panel.pos(name), egui::Modifiers::COMMAND);
+            assert_eq!(open(&panel), before, "{name}");
+        }
+        // A click on one of two selected layers makes a new selection and does not close it.
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let outline = panel.layer("Outline");
-        let construction = panel.layer("Construction");
-
-        // Zero chevrons anywhere.
-        assert_eq!(panel.labels("▸").count(), 0);
-        assert_eq!(panel.labels("▾").count(), 0);
-
-        // Collapsed non-empty layers show [+N] pills and the same row height as an open one.
-        let height = panel.row_box_rect("Holes").height();
-        assert_eq!(panel.row_box_rect("Construction").height(), height);
-        assert_eq!(panel.row_box_rect("Outline").height(), height);
-        panel.control("Construction", "+");
-        panel.control("Construction", "2");
-        panel.control("Holes", "+");
-        panel.control("Holes", "4");
-        panel.control("Outline", "+");
-        panel.control("Outline", "5");
-
-        // Preserve active sketch and multi-layer selection across pill and bottom-border clicks.
         panel.press(panel.pos("Outline"));
-        panel.click(panel.pos("Construction"), egui::Modifiers::COMMAND);
-        let expected_selected = BTreeSet::from([outline, construction]);
-        assert_eq!(panel.tab.active_layer(), Some(outline));
-        assert_eq!(panel.tab.selected_layers, expected_selected);
+        panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
+        panel.press(panel.pos("Outline"));
+        assert_eq!(panel.tab.selected_layers, BTreeSet::from([outline]));
+        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([outline]));
+    }
 
-        // Single-click [+4] pill opens Holes without changing active layer or selection.
-        panel.press(panel.control("Holes", "+"));
-        assert_eq!(panel.labels("Hole A").count(), 1);
-        panel.hover(egui::pos2(390.0, 590.0));
-        panel.control("Holes", "−");
-        assert_eq!(panel.tab.active_layer(), Some(outline));
-        assert_eq!(panel.tab.selected_layers, expected_selected);
-
-        // Single-click [−] pill collapses Holes again.
-        panel.press(panel.control("Holes", "−"));
-        assert_eq!(panel.labels("Hole A").count(), 0);
-        assert_eq!(panel.tab.active_layer(), Some(outline));
-        assert_eq!(panel.tab.selected_layers, expected_selected);
-
-        // The lower edge of a collapsed row is body: it selects the layer and does not open it.
+    #[test]
+    fn the_count_and_the_lower_edge_are_parts_of_the_row_body() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         let holes = panel.layer("Holes");
+        for sign in ["+", "−"] {
+            assert_eq!(panel.labels(sign).count(), 0);
+        }
+        panel.press(panel.control("Holes", "4"));
+        assert_eq!(panel.tab.selected_layers, BTreeSet::from([holes]));
+        assert_eq!(panel.labels("Hole A").count(), 1);
+        panel.control("Holes", "4");
         let rect = panel.row_box_rect("Holes");
         panel.press(egui::pos2(rect.center().x, rect.bottom() - 1.0));
         assert_eq!(panel.labels("Hole A").count(), 0);
-        assert_eq!(panel.tab.active_layer(), Some(holes));
         assert_eq!(panel.tab.selected_layers, BTreeSet::from([holes]));
-        panel.press(panel.pos("Outline"));
+    }
 
-        // Test the group pill and the lower edge on the Structure sample.
-        let mut showcase = Panel::new(sketchanova_doc::Project::showcase("Structure sample"));
-        let active = showcase.tab.active_layer();
-        assert_eq!(showcase.labels("Centre lines").count(), 1);
-        showcase.press(showcase.control("Reference", "−"));
-        assert_eq!(showcase.labels("Centre lines").count(), 0);
-        showcase.control("Reference", "+");
-        showcase.control("Reference", "1");
-        assert_eq!(showcase.tab.active_layer(), active);
+    #[test]
+    fn a_blocked_selection_still_opens_groups_and_layers() {
+        let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
+        panel.blocked = Some(ToolKind::Project);
+        panel.refresh();
+        let active = panel.tab.active_layer();
+        for (name, child) in [("Centre lines", "Axis X"), ("Reference", "Centre lines")] {
+            let before = panel.labels(child).count();
+            panel.press(panel.pos(name));
+            assert_ne!(panel.labels(child).count(), before, "{name}");
+            panel.press(panel.pos(name));
+            assert_eq!(panel.labels(child).count(), before, "{name}");
+        }
+        assert_eq!(panel.tab.active_layer(), active);
+        assert!(panel.tab.selected_layers.is_empty());
+        assert_eq!(panel.tab.selected_group, None);
+    }
 
-        // The lower edge selects the group. It does not open the group.
-        let rect = showcase.row_box_rect("Reference");
-        showcase.press(egui::pos2(rect.center().x, rect.bottom() - 1.0));
-        assert_eq!(showcase.labels("Centre lines").count(), 0);
-        assert!(showcase.tab.selected_group.is_some());
-        assert_eq!(showcase.tab.active_layer(), active);
-
-        // Open the group with the [+1] pill.
-        showcase.press(showcase.control("Reference", "+"));
-        assert_eq!(showcase.labels("Centre lines").count(), 1);
-        assert_eq!(showcase.tab.active_layer(), active);
+    #[test]
+    fn the_keyboard_opens_and_closes_and_the_row_reports_its_state() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        panel.ctx.enable_accesskit();
+        let holes = panel.layer("Holes");
+        panel.press(panel.pos("Holes"));
+        let node = |panel: &Panel| {
+            let update = panel.output.platform_output.accesskit_update.as_ref();
+            update
+                .unwrap()
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some("Holes"))
+                .map(|(_, node)| node.is_expanded())
+                .unwrap()
+        };
+        assert_eq!(node(&panel), Some(true));
+        let id = panel
+            .ctx
+            .viewport(|v| {
+                v.prev_pass
+                    .widgets
+                    .get_layer(egui::LayerId::background())
+                    .find(|w| w.sense.senses_click() && w.rect == panel.row_box_rect("Holes"))
+                    .map(|w| w.id)
+            })
+            .unwrap();
+        panel.ctx.memory_mut(|m| m.request_focus(id));
+        panel.refresh();
+        for pressed in [true, false] {
+            panel.frame(
+                vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                egui::Modifiers::NONE,
+            );
+        }
+        panel.refresh();
+        assert!(!panel.tab.expanded_layers.contains(&holes));
+        assert_eq!(panel.tab.selected_layers, BTreeSet::from([holes]));
+        assert_eq!(node(&panel), Some(false));
     }
 
     fn group(ids: &mut Ids, name: &str, children: Vec<LayerNode>) -> LayerNode {
@@ -3317,7 +3632,7 @@ mod tests {
         for label in ["Layer 1", "Root Group"] {
             assert_eq!(panel.row_inset(label), 4.0, "{label}");
         }
-        assert_eq!(panel.row_inset("Inner Layer"), 8.0);
+        assert_eq!(panel.row_inset("Inner Layer"), 16.0);
     }
 
     #[test]
@@ -3331,7 +3646,7 @@ mod tests {
         let mut panel = Panel::new(project);
         panel.width = 240.0;
         panel.refresh();
-        assert_eq!(panel.row_inset("Deep Layer"), 36.0);
+        assert_eq!(panel.row_inset("Deep Layer"), 100.0);
         let rect = panel.row_box_rect("Deep Layer");
         for glyph in ["👁", "·"] {
             let at = panel.control("Deep Layer", glyph);
@@ -3357,7 +3672,7 @@ mod tests {
         let middle = panel.row_box_rect("Target").center();
         panel.drag_move(middle);
         let bar = panel.preview_bar().unwrap();
-        assert!((bar.left() - (panel_left + 8.0)).abs() < 0.01);
+        assert!((bar.left() - (panel_left + left_inset(1))).abs() < 0.01);
         panel.press_escape();
     }
 
@@ -3481,7 +3796,7 @@ mod tests {
     #[test]
     fn row_hover_highlights_group_layer_and_geometry_rows() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
-        panel.double_click(panel.pos("Centre lines"));
+        panel.toggle(panel.pos("Centre lines"));
         panel.tab.selected_layers.clear();
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.row_hover_fill), 0);
@@ -3574,8 +3889,8 @@ mod tests {
         let points = [
             panel.icon_pos("Holes"),
             panel.pos("Holes"),
-            egui::pos2(rect.left() + 1.0, rect.center().y),
-            egui::pos2(rect.right() - GRAB_WIDTH - 1.0, rect.center().y),
+            panel.control("Holes", "4"),
+            egui::pos2(rect.right() - 1.0, rect.center().y),
             egui::pos2(rect.center().x, rect.top() + 1.0),
             egui::pos2(rect.center().x, rect.bottom() - 1.0),
         ];
@@ -3614,7 +3929,7 @@ mod tests {
         let layers = panel.tab.selected_layers.clone();
         assert_eq!(layers.len(), 1);
         let rect = panel.row_box_rect("Reference");
-        panel.press(egui::pos2(rect.right() - GRAB_WIDTH - 1.0, rect.center().y));
+        panel.press(egui::pos2(rect.right() - 1.0, rect.center().y));
         let group = panel.tab.selected_group.unwrap();
         assert!(panel.tab.selected_layers.is_empty());
         assert!(panel.tab.selection.is_empty());
@@ -3634,10 +3949,9 @@ mod tests {
         assert_eq!(panel.tab.selected_group, Some(group));
         assert!(panel.tab.selected_layers.is_empty());
         assert_eq!(panel.tab.active_layer(), before);
-        // A double-click opens or closes the group and keeps one selection.
-        let open = !panel.tab.closed_groups.contains(&group);
-        panel.double_click(panel.pos("Reference"));
-        assert_eq!(panel.tab.closed_groups.contains(&group), open);
+        // A second click closes the group and keeps its selection.
+        panel.press(panel.pos("Reference"));
+        assert!(panel.tab.closed_groups.contains(&group));
         assert_eq!(panel.tab.selected_group, Some(group));
         // A page change and a group removal clear the group.
         panel.tab.show_page(0);
@@ -3650,9 +3964,6 @@ mod tests {
     #[test]
     fn controls_never_make_row_selection() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        panel.press(panel.control("Outline", "+"));
-        assert!(panel.tab.selected_layers.is_empty());
-        panel.press(panel.control("Outline", "−"));
         panel.press(panel.control("Outline", "👁"));
         panel.press(panel.control("Outline", "·"));
         assert!(panel.tab.selected_layers.is_empty());
@@ -3662,6 +3973,7 @@ mod tests {
         panel.refresh();
         panel.press(panel.control("Holes", "·"));
         assert!(panel.tab.selected_layers.is_empty());
+        assert!(panel.tab.expanded_layers.is_empty());
         panel.blocked = None;
         panel.refresh();
         // A press on a control and a release on the body, and the reverse, do nothing.
@@ -3700,10 +4012,21 @@ mod tests {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
-        panel.press(panel.control("Reference", "−"));
+        let LayerNode::Group(group) = panel.tab.project.pages[0]
+            .layers
+            .iter()
+            .find(|n| matches!(n, LayerNode::Group(g) if g.name == "Reference"))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let group = group.id;
+        panel.tab.closed_groups.insert(group);
+        panel.refresh();
         assert_eq!(panel.boxes_with(T.accent_soft), 0);
         assert_eq!(panel.tab.selected_group, None);
-        panel.press(panel.control("Reference", "+"));
+        panel.tab.closed_groups.remove(&group);
+        panel.refresh();
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
     }
 }
