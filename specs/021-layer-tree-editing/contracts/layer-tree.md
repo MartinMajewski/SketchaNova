@@ -8,7 +8,7 @@
 | Plain, on a layer | Only the layer | The layer | Spec 020, FR-013 | The layer |
 | Plain, on a sketch item | Only the item | The item | Spec 020, FR-013 | Its layer |
 | Command key | Add or remove. A different kind or layer starts a new selection | The item | No change | Its layer for a sketch item. Else no change |
-| Shift | Range from the anchor | No change | No change | As for the command key |
+| Shift | Range from the anchor. The items outside the last range stay, and gaps stay | No change | No change | As for the command key |
 | Right-click on a selected item | No change | No change | No change | No change |
 | Right-click on a different item | Only the item | The item | No change | Its layer for a sketch item. Else no change |
 

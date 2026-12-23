@@ -463,6 +463,41 @@ impl Pick {
     }
 }
 
+/// The selected elements, and the selected groups and layers.
+type Selected = (Vec<ElementRef>, BTreeSet<Id>);
+
+/// The start of a Shift range.
+#[derive(Clone, Debug)]
+pub(crate) struct Anchor {
+    row: Item,
+    /// The command key removed the row, so the range must not contain it.
+    gap: bool,
+    /// The selection without the range. A new range from this anchor keeps it.
+    base: Selected,
+    /// The last result. If the selection is different, something else changed it.
+    result: Selected,
+}
+
+impl Anchor {
+    /// The index in `order` where the range to `to` starts. After a gap, this is the selected row
+    /// nearest to the click, so that all gaps stay, or the row beside the gap.
+    fn start(&self, order: &[Item], to: usize) -> Option<usize> {
+        let at = order.iter().position(|&row| row == self.row)?;
+        if !self.gap || at == to {
+            return Some(at);
+        }
+        let selected = |&i: &usize| match order[i] {
+            Item::Node(id) => self.base.1.contains(&id),
+            Item::Element { r, .. } => self.base.0.contains(&r),
+        };
+        Some(if to > at {
+            (at + 1..=to).rev().find(selected).unwrap_or(at + 1)
+        } else {
+            (to..at).find(selected).unwrap_or(at - 1)
+        })
+    }
+}
+
 /// Applies a click to the selection of the tree (spec 021, FR-001 to FR-005). `order` has the
 /// visible rows from the top to the bottom.
 fn pick(
@@ -471,32 +506,49 @@ fn pick(
     order: &[Item],
     selection: &mut Vec<ElementRef>,
     nodes: &mut BTreeSet<Id>,
-    anchor: &mut Option<Item>,
+    anchor: &mut Option<Anchor>,
 ) {
-    let at = |item: Item| order.iter().position(|&row| row == item);
-    let range = anchor
-        .filter(|a| pick == Pick::Range && a.fits(item))
-        .and_then(at)
-        .zip(at(item));
-    if let Some((a, b)) = range {
-        selection.clear();
-        nodes.clear();
-        for row in &order[a.min(b)..=a.max(b)] {
-            match *row {
-                Item::Node(id) if row.fits(item) => {
-                    nodes.insert(id);
+    if pick == Pick::Range {
+        let known = anchor
+            .take()
+            .filter(|a| (&a.result.0, &a.result.1) == (&*selection, &*nodes))
+            // The canvas selected one element: the range starts there.
+            .or_else(|| {
+                let [only] = selection[..] else { return None };
+                let row = order
+                    .iter()
+                    .find(|row| matches!(row, Item::Element { r, .. } if *r == only))?;
+                Some(Anchor {
+                    row: *row,
+                    gap: false,
+                    base: Selected::default(),
+                    result: Selected::default(),
+                })
+            })
+            .filter(|a| a.row.fits(item));
+        if let Some(mut a) = known
+            && let Some(to) = order.iter().position(|&row| row == item)
+            && let Some(from) = a.start(order, to)
+        {
+            (*selection, *nodes) = a.base.clone();
+            for row in &order[from.min(to)..=from.max(to)] {
+                match *row {
+                    Item::Node(id) if row.fits(item) => {
+                        nodes.insert(id);
+                    }
+                    Item::Element { r, .. } if row.fits(item) && !selection.contains(&r) => {
+                        selection.push(r);
+                    }
+                    _ => {}
                 }
-                Item::Element { r, .. } if row.fits(item) && !selection.contains(&r) => {
-                    selection.push(r);
-                }
-                _ => {}
             }
+            a.result = (selection.clone(), nodes.clone());
+            *anchor = Some(a);
+            return;
         }
-        return;
     }
-    *anchor = Some(item);
     let add = pick == Pick::Toggle;
-    match item {
+    let selected = match item {
         Item::Node(id) => {
             selection.clear();
             if !add {
@@ -505,13 +557,27 @@ fn pick(
             if !nodes.remove(&id) {
                 nodes.insert(id);
             }
+            nodes.contains(&id)
         }
         Item::Element { r, .. } => {
             nodes.clear();
             selection.retain(|s| s.layer == r.layer);
             crate::select(selection, Some(r), add);
+            selection.contains(&r)
         }
-    }
+    };
+    let result = (selection.clone(), nodes.clone());
+    *anchor = Some(Anchor {
+        row: item,
+        gap: !selected,
+        // A plain click starts a new selection, so its range has no other items.
+        base: if add {
+            result.clone()
+        } else {
+            Selected::default()
+        },
+        result,
+    });
 }
 
 /// The state that each row needs.
@@ -3445,6 +3511,86 @@ mod tests {
         // An anchor that is not visible gives a new selection.
         assert_eq!(go(row(77, None), Pick::Only).0, [element(77)]);
         assert_eq!(go(order[0], Pick::Range).0, [element(10)]);
+    }
+
+    /// A Shift-click keeps the items outside its range and the gaps (spec 021, FR-003).
+    #[test]
+    fn a_range_keeps_the_gaps_of_the_selection() {
+        let order: Vec<Item> = (0..9).map(|i| Item::Node(Id(i))).collect();
+        // A click: its key (n: none, c: command, s: Shift), its row and the expected selection.
+        let run = |clicks: &[(char, usize, &[u64])]| {
+            let (mut selection, mut nodes, mut anchor) = (vec![], BTreeSet::new(), None);
+            for &(key, row, expected) in clicks {
+                let how = match key {
+                    'c' => Pick::Toggle,
+                    's' => Pick::Range,
+                    _ => Pick::Only,
+                };
+                pick(
+                    order[row],
+                    how,
+                    &order,
+                    &mut selection,
+                    &mut nodes,
+                    &mut anchor,
+                );
+                let found: Vec<u64> = nodes.iter().map(|id| id.0).collect();
+                assert_eq!(found, expected, "{key} {row} in {clicks:?}");
+            }
+        };
+        // A removed row stays a gap, in both directions, also after a second Shift-click.
+        run(&[
+            ('n', 1, &[1]),
+            ('s', 4, &[1, 2, 3, 4]),
+            ('c', 2, &[1, 3, 4]),
+            ('s', 6, &[1, 3, 4, 5, 6]),
+            ('s', 5, &[1, 3, 4, 5]),
+            ('s', 0, &[0, 1, 3, 4]),
+        ]);
+        // An added row starts a second range. The first part stays.
+        run(&[
+            ('n', 1, &[1]),
+            ('c', 3, &[1, 3]),
+            ('s', 5, &[1, 3, 4, 5]),
+            ('s', 4, &[1, 3, 4]),
+            ('c', 7, &[1, 3, 4, 7]),
+            ('s', 8, &[1, 3, 4, 7, 8]),
+        ]);
+        // Many gaps, and a gap with no selected row in the direction of the click.
+        run(&[
+            ('n', 1, &[1]),
+            ('s', 5, &[1, 2, 3, 4, 5]),
+            ('c', 2, &[1, 3, 4, 5]),
+            ('c', 3, &[1, 4, 5]),
+            ('c', 5, &[1, 4]),
+            ('s', 7, &[1, 4, 6, 7]),
+            ('s', 0, &[0, 1, 4]),
+        ]);
+        // A Shift-click on the gap selects it. A plain click starts again.
+        run(&[
+            ('n', 1, &[1]),
+            ('s', 3, &[1, 2, 3]),
+            ('c', 2, &[1, 3]),
+            ('s', 2, &[1, 2, 3]),
+            ('n', 6, &[6]),
+            ('s', 7, &[6, 7]),
+        ]);
+    }
+
+    /// After a selection on the canvas, the old anchor is not valid.
+    #[test]
+    fn a_range_starts_at_the_element_that_the_canvas_selected() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        panel.press(panel.pos("Holes"));
+        let mut names = ["Hole A", "Hole B", "Hole C", "Center bore"];
+        names.sort_by(|a, b| panel.pos(a).y.total_cmp(&panel.pos(b).y));
+        panel.press(panel.pos(names[0]));
+        let first = panel.tab.selection.clone();
+        panel.press(panel.pos(names[3]));
+        // The canvas changes only the selection.
+        panel.tab.selection = first;
+        panel.click(panel.pos(names[1]), egui::Modifiers::SHIFT);
+        assert_eq!(panel.elements(), names[0..=1]);
     }
 
     /// The sequence of each row type and the column of the eyes (spec 020, FR-007 and FR-008).

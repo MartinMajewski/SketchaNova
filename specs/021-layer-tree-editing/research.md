@@ -10,6 +10,7 @@
 
 - **Decision**: The anchor is the item of the last click without Shift. The panel makes a list of the visible rows, in the sequence of the screen. A range is the part of this list between the anchor and the clicked row, with only the same kind.
 - **Reason**: The list agrees with what the user sees, also with closed parents.
+- **Gaps** (added after the first user test): The anchor keeps the selection from before the range. Each Shift-click gives this selection plus the new range. The anchor also keeps the last result. If the canvas or a command changed the selection after that, the old anchor is not valid.
 - **Detail**: An element can have two rows in two profiles. The anchor thus also contains the profile of the row.
 
 ## R3. Deletion on a copy

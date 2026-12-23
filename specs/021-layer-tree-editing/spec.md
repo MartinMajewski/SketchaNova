@@ -21,6 +21,7 @@
 - Q: Undo does not exist. When must a warning appear before a deletion? → A: For groups and layers with contents, for profiles, and for two or more items.
 - Q: What must Delete do with a profile? → A: It also deletes the elements of the profile. Elements that a different profile uses stay.
 - Q: Must the grip mark of the Properties card go away too? → A: Yes. Both cards have the same title row.
+- After the first user test: a Shift-click must keep the gaps in the selection, as in macOS. This changes FR-002 and FR-003.
 
 ## Terms
 
@@ -43,9 +44,11 @@ The user wants to select single items in any sequence, or all items between two 
 
 1. **Given** a selected item, **When** the user clicks a second item with the command key, **Then** both items are selected. A second such click removes the item from the selection.
 2. **Given** a selected element, **When** the user Shift-clicks another element of the same layer, **Then** all visible sketch items between the two rows are selected, with both ends.
-3. **Given** a range, **When** the user Shift-clicks a different row, **Then** the new range starts at the same anchor and replaces the old range.
+3. **Given** a range, **When** the user Shift-clicks a different row, **Then** the new range starts at the same anchor and replaces the old range. All items outside the old range stay selected.
 4. **Given** a selected layer, **When** the user Shift-clicks a group or a different layer, **Then** all visible groups and layers between the two rows are selected. Geometry rows between them are not selected.
 5. **Given** a selected element, **When** the user clicks a layer or a group, **Then** the element is not selected.
+6. **Given** the selected rows 1 to 4, **When** the user removes row 2 with the command key and then Shift-clicks row 6, **Then** the rows 1, 3, 4, 5 and 6 are selected.
+7. **Given** the selected row 1, **When** the user adds row 3 with the command key and then Shift-clicks row 5, **Then** the rows 1, 3, 4 and 5 are selected.
 
 ### User Story 2 - Delete items (Priority: P1)
 
@@ -129,7 +132,7 @@ The user does not want a grip that does nothing.
 
 - **FR-001**: A click without a modifier MUST select only the clicked item and set the anchor. The open and close rules of specification 020, FR-013, stay the same.
 - **FR-002**: A click with the command key MUST add the item to the selection or remove it. It MUST set the anchor.
-- **FR-003**: A Shift-click MUST select all visible items of the same kind from the anchor to the clicked item, with both ends. It MUST replace the selection and keep the anchor.
+- **FR-003**: A Shift-click MUST select all visible items of the same kind from the anchor to the clicked item, with both ends. It MUST replace only the range of the last Shift-click from this anchor. All other selected items and all gaps between them MUST stay. If the command key removed the anchor item, the range MUST start at the selected item between the gap and the click that is nearest to the click. If there is none, it MUST start at the row beside the gap. All gaps thus stay.
 - **FR-004**: A selection MUST contain only tree nodes or only sketch items of one layer. Selection of one kind MUST clear the other kind.
 - **FR-005**: The user MUST be able to select more than one group, also together with layers.
 - **FR-006**: A click on a sketch item MUST make its layer active. A selected layer that is not alone in the selection MUST NOT change the active layer.
@@ -190,7 +193,7 @@ The user does not want a grip that does nothing.
 ## Assumptions
 
 - "Components" means all items of the tree: groups, layers, profiles and geometry elements.
-- "First selection" means the anchor: the last item that the user clicked without Shift.
+- "First selection" means the anchor: the last item that the user clicked without Shift. If the canvas selected one element, this element is the anchor.
 - The Delete key and the canvas menu are included, because they use the same function and the user expects the same result.
 - Undo does not exist. A later specification for layer L4 adds it. The warning can then become unnecessary.
 - These items are out of scope: undo, rename with a double-click or a key, selection across layers, constraints in the tree, and a resizable Properties card.

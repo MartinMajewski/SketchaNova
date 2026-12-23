@@ -8,7 +8,7 @@ The project file does not change. All new values are UI state.
 |---|---|---|
 | `selection` | list of element references | Sketch items of one layer (no change) |
 | `selected_nodes` | set of ids | Groups and layers. Replaces `selected_layers` and `selected_group` |
-| `anchor` | optional row | The start of a Shift range |
+| `anchor` | optional | The start row of a Shift range, the selection without this range, and if the start row is a gap |
 | `name_edit` | optional | The item, its old name, and if the field is in the tree |
 
 Rules:

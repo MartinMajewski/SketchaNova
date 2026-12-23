@@ -91,8 +91,8 @@ pub struct Tab {
     /// The selected groups and layers of the current page. If `selection` has an element, this
     /// set is empty (spec 021, FR-004).
     selected_nodes: BTreeSet<Id>,
-    /// The row from which Shift selects a range.
-    anchor: Option<layers::Item>,
+    /// The start of a Shift range.
+    anchor: Option<layers::Anchor>,
     closed_groups: BTreeSet<Id>,
     layer_menu: Option<layers::LayerMenu>,
     pub(crate) layer_drag: Option<layers::LayerDrag>,
