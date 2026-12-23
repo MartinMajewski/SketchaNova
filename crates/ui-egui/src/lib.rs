@@ -75,12 +75,22 @@ impl Default for View {
     }
 }
 
+/// What Undo and Redo show again: the page and the selection (spec 022, FR-016 and FR-017).
+#[derive(Clone, Default)]
+struct Shown {
+    page: Option<Id>,
+    selection: Vec<ElementRef>,
+    nodes: BTreeSet<Id>,
+}
+
 pub struct Tab {
     pub project: Project,
     /// A copy of the project at the last save or open (research D7).
     pub saved: Project,
     /// The steps for Undo and Redo (spec 022).
-    history: History<()>,
+    history: History<Shown>,
+    /// The page and the selection before the next change.
+    shown: Shown,
     /// The name of the command that changes the project now. `None`: the difference gives it.
     step_name: Option<&'static str>,
     /// The text field with the focus and the project at the frame start, if the field changed
@@ -123,6 +133,7 @@ impl Tab {
         Self {
             saved: project.clone(),
             history: History::new(project.clone()),
+            shown: Shown::default(),
             step_name: None,
             text_edit: None,
             project,
@@ -151,10 +162,24 @@ impl Tab {
         !same_content(&self.project, &self.saved)
     }
 
+    fn page_id(&self) -> Option<Id> {
+        self.project.pages.get(self.page).map(|p| p.id)
+    }
+
+    fn shown_now(&self) -> Shown {
+        Shown {
+            page: self.page_id(),
+            selection: self.selection.clone(),
+            nodes: self.selected_nodes.clone(),
+        }
+    }
+
     /// Makes a step of the changes since the last one.
     fn record(&mut self) {
         let name = self.step_name.take();
-        self.history.record(&self.project, name, (), ());
+        let now = self.shown_now();
+        let before = std::mem::replace(&mut self.shown, now.clone());
+        self.history.record(&self.project, name, before, now);
     }
 
     /// Keeps the project before a click or a key can end the edit of a text field. The same click
@@ -182,7 +207,9 @@ impl Tab {
         if let Some((id, project)) = self.text_edit.take()
             && ctx.memory(egui::Memory::focused) != Some(id)
         {
-            self.history.record(&project, None, (), ());
+            // The same click can change the selection. That is not a part of the text edit.
+            let shown = self.shown.clone();
+            self.history.record(&project, None, shown.clone(), shown);
         }
     }
 
@@ -195,21 +222,43 @@ impl Tab {
         } else {
             self.history.undo()
         };
-        let Some((project, ())) = step else {
+        let Some((project, shown)) = step else {
             return;
         };
-        self.project = project.clone();
+        let (project, shown) = (project.clone(), shown.clone());
+        let current = self.page_id();
+        let old = std::mem::replace(&mut self.project, project);
         self.layer_menu = None;
         self.anchor = None;
-        if self.page >= self.project.pages.len() {
-            self.show_page(self.project.pages.len().saturating_sub(1));
+        // The user can change a page that is not on the screen, for example delete it.
+        let changed = |p: &&Page| !old.pages.contains(p);
+        let pages = &self.project.pages;
+        let kept = pages.iter().find(|p| Some(p.id) == shown.page);
+        let page = kept
+            .filter(changed)
+            .or_else(|| pages.iter().find(changed))
+            .or(kept)
+            .map(|p| p.id);
+        let index = pages.iter().position(|p| Some(p.id) == page);
+        let index = index.unwrap_or_else(|| self.page.min(pages.len().saturating_sub(1)));
+        // The same page keeps its zoom and its position.
+        if page == current {
+            self.page = index;
+        } else {
+            self.show_page(index);
         }
-        let Some(page) = self.project.pages.get(self.page) else {
-            return;
-        };
-        self.selection.retain(|&r| page.element(r).is_some());
-        self.selected_nodes
-            .retain(|&id| page.layer(id).is_some() || page.group_len(id).is_some());
+        if page == shown.page {
+            self.selection = shown.selection;
+            self.selected_nodes = shown.nodes;
+        } else {
+            self.selection.clear();
+            self.selected_nodes.clear();
+        }
+        // The canvas shows the control points only in the active layer (spec 021, FR-006).
+        if let (Some(page), Some(r)) = (page, self.selection.first()) {
+            self.active_layers.insert(page, r.layer);
+        }
+        self.shown = self.shown_now();
     }
 
     /// Ends a control point drag and writes the page of the press back.
@@ -1051,6 +1100,13 @@ impl SketchApp {
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.step(redo);
         }
+        // The Line tool continues on the page and the layer that show now.
+        if let Some(target) = self.line_target()
+            && self.line_tool.as_ref().is_some_and(|t| t.target != target)
+            && self.line_access(target) == Access::Editable
+        {
+            self.line_tool = Some(LineTool::new(target));
+        }
     }
 
     /// The size after a View command, or why the command is disabled. `None`: a different command.
@@ -1633,11 +1689,12 @@ impl eframe::App for SketchApp {
         }
         // One place makes the steps: the action is complete if no button is down and no text field
         // has the focus (spec 022, FR-008).
-        if !ctx.input(|i| i.pointer.any_down()) && !ctx.text_edit_focused() {
-            for tab in &mut self.tabs {
-                if tab.control_drag.is_none() && tab.name_edit.is_none() {
-                    tab.record();
-                }
+        let complete = !ctx.input(|i| i.pointer.any_down()) && !ctx.text_edit_focused();
+        for tab in &mut self.tabs {
+            if complete && tab.control_drag.is_none() && tab.name_edit.is_none() {
+                tab.record();
+            } else if !tab.history.is_open(&tab.project) {
+                tab.shown = tab.shown_now();
             }
         }
         // A hand cursor is painted, not drawn by the system (FR-029).
@@ -3419,6 +3476,101 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, start);
         assert_eq!(name_of_step(&app), None);
+    }
+
+    /// Spec 022, FR-016 and FR-017.
+    #[test]
+    fn undo_and_redo_show_the_page_and_the_selection_of_the_change() {
+        let ctx = egui::Context::default();
+        let (mut app, layer, edges) = outline_app(&ctx);
+        app.tabs[0].project.add_page();
+        app.tabs[0] = Tab::new(app.tabs[0].project.clone());
+        let ids = app.tabs[0].project.pages.iter().map(|p| p.id);
+        let ids: Vec<Id> = ids.collect();
+        let last = ids.len() - 1;
+        app.tabs[0].active_layers.insert(ids[0], layer);
+        app.tabs[0].selection = edges[..3].to_vec();
+        app_frame(&mut app, &ctx, None);
+        app.delete_items(0, ids[0], &BTreeSet::new(), &edges[..3]);
+        app_frame(&mut app, &ctx, None);
+
+        // The same page keeps the view.
+        app.tabs[0].view.zoom = 3.5;
+        app.tabs[0].view.fit_pending = false;
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].selection, edges[..3]);
+        assert_eq!(app.tabs[0].view.zoom, 3.5);
+        redo_key(&mut app, &ctx);
+        assert!(app.tabs[0].selection.is_empty());
+
+        // A different page and a different active layer.
+        let other = app.tabs[0].project.pages[0].layers();
+        let other = other.iter().map(|v| v.layer.id).find(|&id| id != layer);
+        app.tabs[0].active_layers.insert(ids[0], other.unwrap());
+        app.tabs[0].show_page(last);
+        app_frame(&mut app, &ctx, None);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].page, 0);
+        assert_eq!(app.tabs[0].selection, edges[..3]);
+        assert_eq!(app.tabs[0].active_layer(), Some(layer));
+
+        // Groups and layers are also a selection.
+        app.tabs[0].selection.clear();
+        app.tabs[0].selected_nodes = BTreeSet::from([layer]);
+        app_frame(&mut app, &ctx, None);
+        app.delete_items(0, ids[0], &BTreeSet::from([layer]), &[]);
+        app_frame(&mut app, &ctx, None);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([layer]));
+    }
+
+    #[test]
+    fn undo_shows_a_page_that_was_deleted_from_a_different_page() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Test");
+        project.add_page();
+        project.add_page();
+        app.tabs[0] = Tab::new(project);
+        app.tabs[0].page = 2;
+        app_frame(&mut app, &ctx, None);
+        // Page 3 stays on the screen, but its index changes.
+        app.tabs[0].project.delete_page(0).unwrap();
+        app.tabs[0].page = 1;
+        app_frame(&mut app, &ctx, None);
+        undo_key(&mut app, &ctx);
+        assert_eq!((app.tabs[0].page, app.tabs[0].project.pages.len()), (0, 3));
+        redo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].page, 1);
+        assert_eq!(app.tabs[0].project.pages[1].name, "Page 3");
+
+        // Undo of a new page goes back to the page from before.
+        app.tabs[0].project.add_page();
+        app.tabs[0].show_page(2);
+        app_frame(&mut app, &ctx, None);
+        undo_key(&mut app, &ctx);
+        assert_eq!((app.tabs[0].page, app.tabs[0].project.pages.len()), (1, 2));
+    }
+
+    #[test]
+    fn the_line_tool_continues_on_the_page_that_undo_shows() {
+        let ctx = egui::Context::default();
+        let (mut app, layer, edges) = outline_app(&ctx);
+        let page = app.tabs[0].project.pages[0].id;
+        app.tabs[0].selection = vec![edges[0]];
+        app_frame(&mut app, &ctx, None);
+        app.delete_items(0, page, &BTreeSet::new(), &edges[..1]);
+        app_frame(&mut app, &ctx, None);
+        let new = app.tabs[0].project.add_page();
+        app.tabs[0].show_page(new);
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.line_tool.is_some());
+        undo_key(&mut app, &ctx);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].selection, edges[..1]);
+        assert_eq!(app.ribbon.tool, Some(LINE));
+        assert_eq!(app.line_tool.as_ref().unwrap().target.layer_id, layer);
     }
 
     /// Spec 022, FR-010, FR-013 and FR-015.

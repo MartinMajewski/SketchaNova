@@ -21,8 +21,8 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 3: Story 3 - See the place of the change (P2)
 
-- [ ] T010 [US3] Keep the page and the selection of each step, and restore them (FR-016, FR-017).
-- [ ] T011 [US3] Test a change on a different page, a deleted page, the selection and the view. Do the workspace checks, commit and build. Stop for the user test.
+- [x] T010 [US3] Keep the page and the selection of each step, and restore them (FR-016, FR-017).
+- [x] T011 [US3] Test a change on a different page, a deleted page, the selection and the view. Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 4: Story 4 - Delete without a question (P2)
 

@@ -50,3 +50,7 @@ The first rule that applies gives the name.
 ## Notice after a deletion
 
 If projections become lost, the notice is "1 projection lost its source." or "N projections lost their source."
+
+## Line tool after Undo or Redo
+
+If the page or the active layer changes, the Line tool stays active and continues on the layer that shows now. If this layer is hidden or locked, the tool stops, as before.
