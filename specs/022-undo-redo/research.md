@@ -63,4 +63,8 @@
 - **Problem**: egui gives all events of a frame together. A text, a key and a click in one frame lose their sequence. The independent review found lost characters, wrong steps and an invalid page index with such input.
 - **Decision**: A queue in `input.rs` divides the input before egui gets it. A frame contains one action (a button event, a command key, Enter, Tab, Esc, Delete, Backspace, Copy, Cut or Paste) or the text before the next action. The application then requests the next frame at once.
 - **Reason**: One place corrects all these cases. Each action sees the result of the action before it.
+- **Time**: Each event keeps the time of its arrival. A click thus stays a click, and a double-click stays a double-click, also if the frames are slow.
+- **Held keys**: If the same key waits already, a repeated key is dropped. Undo and Delete thus stop when the user releases the key.
+- **Hidden window**: eframe does not show the interface and gives the same events again. The queue puts them back at the front, so the sequence stays.
+- **Save**: A save first makes a step of the open text edit. Esc then cannot remove a value that is in the file.
 - **Cost**: an action that arrives together with a different action waits for one frame. Normal typing has no delay.

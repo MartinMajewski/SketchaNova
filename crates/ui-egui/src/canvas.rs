@@ -792,7 +792,9 @@ pub fn show(
     // A release commits the drag. The page keeps its last state: one project change, or no
     // change if the geometry is back at its start (FR-021).
     if !primary_down {
-        tab.control_drag = None;
+        if tab.control_drag.take().is_some_and(|d| d.started) {
+            tab.step_name = Some("Move Point");
+        }
         tab.control_press = false;
     }
     (

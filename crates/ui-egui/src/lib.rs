@@ -745,6 +745,8 @@ pub struct SketchApp {
     line_tool: Option<LineTool>,
     /// The events for the next frames.
     input: input::InputQueue,
+    /// The press of a click refused a change. The release must not remove the notice.
+    new_notice: bool,
     /// The text field with the focus at the end of the last frame.
     text_focus: Option<egui::Id>,
     /// The tab and the page of the last frame.
@@ -810,6 +812,7 @@ impl SketchApp {
             layer_tool: None,
             line_tool: None,
             input: input::InputQueue::default(),
+            new_notice: false,
             text_focus: None,
             text_view: None,
             export: export::SvgExport::default(),
@@ -1071,21 +1074,7 @@ impl SketchApp {
             }
         }
         let down = pointer_busy(ctx);
-        // Esc cancels the drag of a number or a colour. The drags of the canvas and of the tree
-        // use the key before this point.
-        if down
-            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
-            && let Some(tab) = self.tabs.get_mut(self.active)
-            && tab.history.is_open(&tab.project)
-        {
-            tab.project = tab.history.current().clone();
-            ctx.stop_dragging();
-            ctx.request_repaint();
-        }
         for tab in &mut self.tabs {
-            if tab.control_drag.as_ref().is_some_and(|d| d.started) {
-                tab.step_name = Some("Move Point");
-            }
             if tab.control_drag.is_some() || tab.name_edit.is_some() {
                 continue;
             }
@@ -1093,10 +1082,16 @@ impl SketchApp {
             if tab.edit_ended || (!down && focus.is_none()) {
                 let open = tab.history.is_open(&tab.project);
                 let refused = tab.record();
-                // The notice about a refused change is old after the next step.
-                let old = self.ribbon.notice.as_ref();
-                if refused.is_some() || (open && old.is_some_and(|n| n.starts_with(REFUSED))) {
+                // The notice about a refused change is old after the next step, but not after the
+                // step of the same click.
+                let notice = self.ribbon.notice.as_ref();
+                let old = notice.is_some_and(|n| n.starts_with(REFUSED));
+                if refused.is_some() {
+                    self.new_notice = down;
                     self.ribbon.notice = refused;
+                    ctx.request_repaint();
+                } else if open && old && !std::mem::take(&mut self.new_notice) {
+                    self.ribbon.notice = None;
                     ctx.request_repaint();
                 }
             } else if !down && !tab.history.is_open(&tab.project) {
@@ -1256,6 +1251,11 @@ impl SketchApp {
         let Some(tab) = self.tabs.get_mut(i) else {
             return Ok(false);
         };
+        // The file gets the open text edit, so the edit is a step. Esc cannot remove it later.
+        tab.end_name_edit();
+        if let Some(why) = tab.record() {
+            return Err(sketchanova_io::FileError::Invalid(why));
+        }
         let path = match (&tab.path, ask) {
             (Some(p), false) => p.clone(),
             _ => {
@@ -1333,12 +1333,8 @@ fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
 }
 
 impl eframe::App for SketchApp {
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        self.input.extend(raw_input.events.drain(..));
-        raw_input.events = self.input.next_frame();
-        if !self.input.is_empty() {
-            ctx.request_repaint();
-        }
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.input.divide(raw_input);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1350,6 +1346,10 @@ impl eframe::App for SketchApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.input.read();
+        if !self.input.is_empty() {
+            ctx.request_repaint();
+        }
         // An edit whose field was not visible in the last frame is complete.
         for tab in &mut self.tabs {
             match &mut tab.name_edit {
@@ -1380,20 +1380,27 @@ impl eframe::App for SketchApp {
             self.apply(action, &ctx);
         }
         let search_open = self.ribbon.search_open();
-        let drag_cancelled = self
-            .tabs
-            .get_mut(self.active)
-            .filter(|tab| tab.layer_drag.is_some() || tab.control_drag.is_some())
-            .is_some_and(|tab| {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                    tab.layer_drag = None;
-                    tab.cancel_control_drag();
-                    ctx.request_repaint();
-                    true
-                } else {
-                    false
-                }
-            });
+        // Esc cancels only the drag, not also the active tool (FR-010).
+        let dragging = ctx.input(|i| i.pointer.primary_down());
+        let drag_cancelled = self.tabs.get_mut(self.active).is_some_and(|tab| {
+            let value = dragging && tab.history.is_open(&tab.project);
+            let drag = tab.layer_drag.is_some() || tab.control_drag.is_some();
+            if !(drag || value)
+                || !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                return false;
+            }
+            tab.layer_drag = None;
+            if tab.control_drag.is_some() {
+                tab.cancel_control_drag();
+            } else if value {
+                // A number or a colour.
+                tab.project = tab.history.current().clone();
+                ctx.stop_dragging();
+            }
+            ctx.request_repaint();
+            true
+        });
         if !drag_cancelled
             && !menu_open
             && !search_open
@@ -3046,9 +3053,10 @@ mod tests {
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
         use eframe::App;
-        app.input.extend(events);
+        let mut events = Some(events);
         loop {
             let mut input = egui::RawInput {
+                events: events.take().unwrap_or_default(),
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(1280.0, 800.0),
@@ -4029,6 +4037,107 @@ mod tests {
         frame_events(&mut app, &ctx, vec![key_event(egui::Key::Enter, true)]);
         app_frame(&mut app, &ctx, None);
         assert!((app.tabs[0].view.zoom / zoom - 1.0).abs() > 0.5);
+    }
+
+    /// Finding N1: a save makes a step of the open edit.
+    #[test]
+    fn esc_after_a_save_keeps_the_saved_value() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let folder = std::env::temp_dir().join(format!("sketchanova-n1-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("n1.sketchanova");
+        app.tabs[0].path = Some(path.clone());
+        let pos = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, pos);
+        type_text(&mut app, &ctx, "123");
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::S, false)]);
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        app_frame(&mut app, &ctx, None);
+        let file = sketchanova_io::open(&path).unwrap().project;
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((width(&app), file.pages[0].width_mm), (123.0, 123.0));
+        assert!(!app.tabs[0].changed());
+        assert_eq!(name_of_step(&app), Some("Change Page Size"));
+    }
+
+    /// Finding N4: a click stays a click if the next frame is late.
+    #[test]
+    fn a_click_operates_with_slow_frames() {
+        use eframe::App;
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let add = add_page_pos(&mut app, &ctx);
+        let mut events = click_events(add, true);
+        events.extend(click_events(add, false));
+        let mut frame = eframe::Frame::_new_kittest();
+        for (time, events) in [(5.0, vec![]), (6.0, events), (8.0, vec![]), (10.0, vec![])] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            app.raw_input_hook(&ctx, &mut input);
+            let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+            output.textures_delta.clear();
+        }
+        assert_eq!(app.tabs[0].project.pages.len(), 2);
+    }
+
+    /// Finding N5.
+    #[test]
+    fn esc_cancels_a_zoom_drag() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let zoom = app.tabs[0].view.zoom;
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let pos = text_pos(&output, " %").unwrap() - egui::vec2(12.0, 0.0);
+        let to = |x: f32| vec![egui::Event::PointerMoved(pos + egui::vec2(x, 0.0))];
+        frame_events(&mut app, &ctx, click_events(pos, true));
+        frame_events(&mut app, &ctx, to(60.0));
+        assert_ne!(app.tabs[0].view.zoom, zoom);
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        frame_events(&mut app, &ctx, to(90.0));
+        assert_eq!(app.tabs[0].view.zoom, zoom);
+    }
+
+    /// Finding N9: Esc stops the drag of the number, but not the Line tool.
+    #[test]
+    fn esc_in_a_number_drag_keeps_the_tool() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.ribbon.start_command(LINE);
+        let pos = width_pos(&mut app, &ctx);
+        frame_events(&mut app, &ctx, click_events(pos, true));
+        let at = pos + egui::vec2(60.0, 0.0);
+        frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        assert_ne!(width(&app), 297.0);
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        frame_events(&mut app, &ctx, click_events(at, false));
+        assert_eq!((width(&app), app.ribbon.tool), (297.0, Some(LINE)));
+        assert_eq!(name_of_step(&app), None);
+    }
+
+    /// Finding N10: the notice stays visible after the click that caused it.
+    #[test]
+    fn the_notice_of_a_refused_change_stays_until_the_next_step() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let add = add_page_pos(&mut app, &ctx);
+        let pos = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, pos);
+        type_text(&mut app, &ctx, "0");
+        click_at(&mut app, &ctx, add);
+        assert_eq!(name_of_step(&app), Some("Add Page"));
+        assert!(app.ribbon.notice.as_ref().unwrap().starts_with(REFUSED));
+        let add = add_page_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, add);
+        assert_eq!(app.tabs[0].project.pages.len(), 3);
+        assert_eq!(app.ribbon.notice, None);
     }
 
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
