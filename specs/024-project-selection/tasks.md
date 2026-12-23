@@ -14,9 +14,9 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 2: Story 3 - Display (P2)
 
-- [ ] T006 [US3] Show the state of parent rows, dim the refused rows and give the reasons (FR-016, FR-018).
-- [ ] T007 [US3] Show the target and the number of parts for each source in the panel (FR-017).
-- [ ] T008 [US3] Test the states and the texts. Measure SC-005. Do the workspace checks, commit and build. Stop for the user test.
+- [x] T006 [US3] Show the state of parent rows, dim the refused rows and give the reasons (FR-016, FR-018).
+- [x] T007 [US3] Show the target and the number of parts for each source in the panel (FR-017).
+- [x] T008 [US3] Test the states and the texts. Measure SC-005. Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 3: Completion
 

@@ -4348,6 +4348,76 @@ mod tests {
         assert_eq!(opened.project, app.tabs[i].project);
     }
 
+    /// Spec 024, SC-005: run with `--release --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints times"]
+    fn project_tool_time() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Time");
+        let Project { pages, ids, .. } = &mut project;
+        let source = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(source).unwrap().geometry;
+        for i in 0..10_000 {
+            let (x, y) = (f64::from(i % 100) * 2.0, f64::from(i / 100) * 2.0);
+            geometry
+                .add_line(ids, Point::new(x, y), Point::new(x + 1.0, y + 1.0))
+                .unwrap();
+        }
+        let sketch = sketchanova_doc::Sketch::new(ids, "Target");
+        let target = sketch.id;
+        pages[0]
+            .layers
+            .push(sketchanova_doc::TreeNode::Sketch(sketch));
+        app.tabs = vec![Tab::new(project)];
+        let page = app.tabs[0].project.pages[0].id;
+        app.tabs[0].active_sketches.insert(page, target);
+        let name = app.tabs[0].project.pages[0]
+            .sketch(source)
+            .unwrap()
+            .name
+            .clone();
+        for open in [false, true] {
+            if open {
+                app.tabs[0].expanded_sketches.insert(source);
+            }
+            for _ in 0..3 {
+                app_frame(&mut app, &ctx, None);
+            }
+            let start = std::time::Instant::now();
+            app_frame(&mut app, &ctx, None);
+            println!(
+                "open: {open}, no tool: {:.1} ms",
+                start.elapsed().as_secs_f64() * 1e3
+            );
+            app.ribbon.start_command("Project");
+            app_frame(&mut app, &ctx, None);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            let sheet = output.shapes.iter().find_map(|entry| match &entry.shape {
+                egui::Shape::Rect(r) if r.fill == T.sheet => Some(r.rect.left_bottom()),
+                _ => None,
+            });
+            // The middle of a line. The canvas can select its line or an end point.
+            let line = sheet.unwrap() + egui::vec2(100.5, -100.5) * app.tabs[0].view.zoom;
+            let row = text_pos(&output, &name).unwrap();
+            for (place, pos) in [("canvas", line), ("tree", row), ("canvas", line)] {
+                frame_events(&mut app, &ctx, click_events(pos, true));
+                // The release changes the choice, and the next frame shows it in the tree.
+                let start = std::time::Instant::now();
+                frame_events(&mut app, &ctx, click_events(pos, false));
+                frame_events(&mut app, &ctx, vec![]);
+                let ms = start.elapsed().as_secs_f64() * 1e3;
+                let Some((_, TreeTool::Project(t))) = &app.tree_tool else {
+                    unreachable!()
+                };
+                let parts = t.picked.len();
+                println!("open: {open}, click in the {place}, {parts} parts: {ms:.1} ms");
+            }
+            // The click on the sketch opened it.
+            app.tabs[0].expanded_sketches.clear();
+        }
+    }
+
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
     #[test]
     #[ignore = "prints times"]

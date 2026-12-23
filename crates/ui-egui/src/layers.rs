@@ -106,9 +106,21 @@ fn guide_line(ui: &egui::Ui, row: egui::Rect, depth: usize, bottom: f32, colour:
 }
 
 /// The number of direct children of a parent. It is a part of the row body (spec 020, FR-011).
-fn child_count(ui: &mut egui::Ui, count: usize) {
+/// If the Project tool has some of the candidates, it shows their number (spec 024, FR-016).
+fn child_count(ui: &mut egui::Ui, count: usize, state: Option<RowState>) {
+    let (text, colour) = match state {
+        Some(RowState::Part { chosen, of }) if chosen > 0 && chosen < of => {
+            (format!("{chosen} of {of}"), T.candidate)
+        }
+        _ => (count.to_string(), T.text_dim),
+    };
     ui.add_space(BOX_PAD_X);
-    ui.label(RichText::new(count.to_string()).small().color(T.text_dim));
+    ui.label(RichText::new(text).small().color(colour));
+}
+
+/// The name and the icon of a row that a tree tool cannot use.
+fn refused_colour() -> egui::Color32 {
+    T.text_dim.gamma_multiply(0.6)
 }
 
 /// The open state of a parent after a click: only a click on a selected and open parent closes
@@ -150,8 +162,9 @@ struct BoxSpec {
     highlight: Highlight,
     /// The row is selected: the whole box gets the selection fill and glow (FR-010).
     selected: bool,
-    /// The row is in the choice of the Project tool: a check mark and the candidate colour.
-    chosen: bool,
+    /// The state in the Project tool. A row in the choice has a check mark, and the candidate
+    /// colour. A parent with a part of the choice has only the edge.
+    state: Option<RowState>,
     /// The open state of a parent with children, for assistive technology (spec 020, FR-018).
     open: Option<bool>,
     depth: usize,
@@ -161,6 +174,8 @@ struct BoxSpec {
     dragging: bool,
     grab_id: egui::Id,
     grab_lock: Option<&'static str>,
+    /// Draw the contents also outside the visible area.
+    draw_all: bool,
 }
 
 struct BoxOutcome {
@@ -191,11 +206,18 @@ fn row_box(
     add_contents: impl FnOnce(&mut egui::Ui, &mut Vec<egui::Rect>),
 ) -> BoxOutcome {
     let inset = left_inset(spec.depth);
+    let chosen = spec.state.is_some_and(RowState::is_all);
+    let partly = matches!(spec.state, Some(RowState::Part { chosen: 1.., .. }));
     let full_width = ui.available_width().max(inset + GRAB_WIDTH);
     let start_pos = ui.cursor().min;
     let box_left = start_pos.x + inset;
     // The body lies under the controls: register it first with a minimum height, then widen it.
-    let min_height = ui.spacing().interact_size.y + 2.0 * BOX_PAD_Y;
+    let min_content = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(crate::scene_tree_icons::TARGET);
+    let min_height = min_content + 2.0 * BOX_PAD_Y;
     let provisional = egui::Rect::from_min_size(
         egui::pos2(box_left, start_pos.y),
         egui::vec2(full_width - inset, min_height),
@@ -214,11 +236,15 @@ fn row_box(
             .layout(egui::Layout::top_down(egui::Align::Min)),
     );
     let mut reserved = Vec::new();
-    child.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        add_contents(ui, &mut reserved);
-    });
-    let content_height = child.min_rect().height().max(ui.spacing().interact_size.y);
+    // The contents are never higher than the minimum, so a row that is not visible keeps its
+    // height without them. This makes a tree with 10 000 rows fast (spec 024, SC-005).
+    if spec.draw_all || ui.is_rect_visible(provisional) {
+        child.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            add_contents(ui, &mut reserved);
+        });
+    }
+    let content_height = child.min_rect().height().max(min_content);
     let total_height = BOX_PAD_Y + content_height + BOX_PAD_Y;
     let (row_rect, _) =
         ui.allocate_exact_size(egui::vec2(full_width, total_height), egui::Sense::empty());
@@ -233,7 +259,7 @@ fn row_box(
         egui::WidgetInfo::selected(
             egui::Role::Button,
             ui.is_enabled(),
-            spec.selected || spec.chosen,
+            spec.selected || chosen,
             spec.name.clone(),
         )
     });
@@ -262,7 +288,7 @@ fn row_box(
         spec.highlight
     };
     let colours = highlight.colours();
-    let fill = if spec.chosen {
+    let fill = if chosen {
         T.candidate_fill
     } else if spec.selected {
         T.accent_soft
@@ -287,7 +313,7 @@ fn row_box(
             egui::StrokeKind::Inside,
         );
     }
-    let edge = if spec.chosen {
+    let edge = if partly {
         Some(T.candidate)
     } else {
         colours.map(|c| c.1)
@@ -329,7 +355,7 @@ fn row_box(
         T.text_dim
     };
     // The grip has no function while the tool is active, so its place shows the check mark.
-    let (role, grip_color) = if spec.chosen {
+    let (role, grip_color) = if chosen {
         (Role::Current, T.candidate)
     } else {
         (Role::Grip, grip_color)
@@ -652,6 +678,9 @@ struct Rows<'a> {
     tool_active: bool,
     /// True while a grab-area drag is active so collapsed bottom borders do not intercept drops.
     dragging: bool,
+    /// The keyboard, a Rename field and assistive technology need all controls, also outside the
+    /// visible area.
+    draw_all: bool,
 }
 
 /// What a click or grab in the tree asks for.
@@ -672,16 +701,39 @@ struct Clicks {
 }
 
 impl Rows<'_> {
+    /// The state of the row in the Project tool, if the tool is active.
+    fn state(&self, id: Id) -> Option<RowState> {
+        self.states.as_ref()?.get(&id).copied()
+    }
+
     /// The Project tool has the row in its choice.
     fn chosen(&self, id: Id) -> bool {
-        let state = self.states.as_ref().and_then(|s| s.get(&id));
-        state.is_some_and(|s| s.is_all())
+        self.state(id).is_some_and(RowState::is_all)
     }
 
     /// True if the Project tool accepts a click on the row.
     fn accepts(&self, id: Id) -> bool {
-        let state = self.states.as_ref().and_then(|s| s.get(&id));
-        matches!(state, Some(RowState::Part { .. }))
+        matches!(self.state(id), Some(RowState::Part { .. }))
+    }
+
+    /// The colour of a row that the Project tool refuses.
+    fn refused_tint(&self, id: Id) -> Option<egui::Color32> {
+        matches!(self.state(id), Some(RowState::Refused(_))).then_some(refused_colour())
+    }
+
+    /// The tooltip of a row: `project` or the reason of the Project tool, or `normal`.
+    fn tip<'t>(&self, id: Id, project: &'t str, normal: &'t str) -> &'t str {
+        match self.state(id) {
+            Some(RowState::Refused(why)) => why,
+            Some(RowState::Part { .. }) => project,
+            None => normal,
+        }
+    }
+
+    /// True if the row has the look of the normal selection. The Project tool shows only its
+    /// own choice (spec 024, FR-015).
+    fn node_selected(&self, id: Id) -> bool {
+        self.states.is_none() && self.selected_nodes.contains(&id)
     }
 }
 
@@ -756,8 +808,8 @@ fn sketch_ui(
             } else {
                 Highlight::None
             },
-            selected: rows.selected_nodes.contains(&sketch.id),
-            chosen: rows.chosen(sketch.id),
+            selected: rows.node_selected(sketch.id),
+            state: rows.state(sketch.id),
             open: (count > 0).then_some(is_open),
             depth,
             body_id: ui.make_persistent_id(("sketch_body", sketch.id)),
@@ -765,6 +817,7 @@ fn sketch_ui(
             dragging: rows.dragging,
             grab_id: ui.make_persistent_id(("sketch_grab", sketch.id)),
             grab_lock: rows.lock,
+            draw_all: rows.draw_all,
         },
         |ui, reserved| {
             toggle(
@@ -779,16 +832,16 @@ fn sketch_ui(
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             let name = RichText::new(&sketch.name).font(crate::theme::display(size + 1.0));
             let tint = if refused.is_some() {
-                Some(T.text_dim.gamma_multiply(0.6))
+                Some(refused_colour())
             } else if rows.source == Some(sketch.id) {
                 Some(T.candidate)
             } else {
-                None
+                rows.refused_tint(sketch.id)
             };
             // The active sketch has a blue name. Its icon keeps the class colour.
             let name = if tint.is_none() && rows.active == Some(sketch.id) {
                 // The accent has a contrast of only 3.6:1 on the selection fill.
-                name.color(if rows.selected_nodes.contains(&sketch.id) {
+                name.color(if rows.node_selected(sketch.id) {
                     T.selection_edge
                 } else {
                     T.accent
@@ -815,11 +868,13 @@ fn sketch_ui(
                         None,
                         reserved,
                     );
-                    child_count(ui, count);
+                    child_count(ui, count, rows.state(sketch.id));
                 },
             );
         },
     );
+    let project = "Project all geometry of this sketch";
+    let tip = rows.tip(sketch.id, project, tip);
     sketch_box.body.clone().on_hover_text(tip);
     clicks.menu(rows, Item::Node(sketch.id), &sketch_box);
     clicks.order.push(Item::Node(sketch.id));
@@ -992,8 +1047,8 @@ fn geometry_row(
         ui,
         BoxSpec {
             highlight: Highlight::None,
-            selected: rows.selection.contains(&elem_ref),
-            chosen: rows.chosen(e.id),
+            selected: rows.states.is_none() && rows.selection.contains(&elem_ref),
+            state: rows.state(e.id),
             open: row.profile.map(|p| p.expanded),
             depth: row.depth,
             body_id: ui.make_persistent_id(("element_body", key)),
@@ -1001,6 +1056,7 @@ fn geometry_row(
             dragging: rows.dragging,
             grab_id: ui.make_persistent_id(("element_grab", key)),
             grab_lock: row.grab_lock,
+            draw_all: rows.draw_all,
         },
         |ui, reserved| {
             if row.profile.is_some() {
@@ -1014,7 +1070,8 @@ fn geometry_row(
                     reserved,
                 );
             }
-            let tint = (!(row.shown && e.visible)).then_some(T.text_dim);
+            let hidden = (!(row.shown && e.visible)).then_some(T.text_dim);
+            let tint = rows.refused_tint(e.id).or(hidden);
             let role = Role::for_kind(kind);
             let label = |ui: &mut egui::Ui, reserved: &mut Vec<egui::Rect>| {
                 if !rename_field(ui, role, item, &mut e.name, &mut clicks.edit, reserved) {
@@ -1034,7 +1091,7 @@ fn geometry_row(
                 let Some(p) = row.profile else {
                     return;
                 };
-                child_count(ui, p.count);
+                child_count(ui, p.count, rows.state(e.id));
                 if p.open {
                     ui.add_space(BOX_PAD_X);
                     ui.label(RichText::new("Open").small().color(T.contextual));
@@ -1042,14 +1099,19 @@ fn geometry_row(
             });
         },
     );
-    elem_box
-        .body
-        .clone()
-        .on_hover_text(match row.profile.map(|p| p.expanded) {
-            Some(true) => "Profile. Click it again to hide the elements.",
-            Some(false) => "Profile. Click to show the elements.",
-            None => kind,
-        });
+    let (project, normal) = match row.profile.map(|p| p.expanded) {
+        Some(true) => (
+            "Project all elements of this profile",
+            "Profile. Click it again to hide the elements.",
+        ),
+        Some(false) => (
+            "Project all elements of this profile",
+            "Profile. Click to show the elements.",
+        ),
+        None => ("Project this element", kind),
+    };
+    let tip = rows.tip(e.id, project, normal);
+    elem_box.body.clone().on_hover_text(tip);
     clicks.order.push(item);
     clicks.menu(rows, item, &elem_box);
     if elem_box.clicked() {
@@ -1133,8 +1195,8 @@ fn nodes_ui(
                         } else {
                             Highlight::None
                         },
-                        selected: rows.selected_nodes.contains(&g.id),
-                        chosen: rows.chosen(g.id),
+                        selected: rows.node_selected(g.id),
+                        state: rows.state(g.id),
                         open: (count > 0).then_some(is_open),
                         depth,
                         body_id: ui.make_persistent_id(("group_body", g.id)),
@@ -1142,6 +1204,7 @@ fn nodes_ui(
                         dragging: rows.dragging,
                         grab_id: ui.make_persistent_id(("group_grab", g.id)),
                         grab_lock: rows.lock,
+                        draw_all: rows.draw_all,
                     },
                     |ui, reserved| {
                         toggle(
@@ -1162,7 +1225,7 @@ fn nodes_ui(
                                 let (item, edit) = (Item::Node(g.id), &mut clicks.edit);
                                 if !rename_field(ui, Role::Group, item, &mut g.name, edit, reserved)
                                 {
-                                    row_label(ui, Role::Group, name, None);
+                                    row_label(ui, Role::Group, name, rows.refused_tint(g.id));
                                 }
                             },
                             |ui, reserved| {
@@ -1175,17 +1238,19 @@ fn nodes_ui(
                                     None,
                                     reserved,
                                 );
-                                child_count(ui, count);
+                                child_count(ui, count, rows.state(g.id));
                             },
                         );
                     },
                 );
-                if count > 0 {
-                    group_box.body.clone().on_hover_text(if is_open {
-                        "Click the selected group to hide the contents."
-                    } else {
-                        "Click to show the contents."
-                    });
+                let tip = match (count, is_open) {
+                    (0, _) => "",
+                    (_, true) => "Click the selected group to hide the contents.",
+                    (_, false) => "Click to show the contents.",
+                };
+                let tip = rows.tip(g.id, "Project all geometry of this group", tip);
+                if !tip.is_empty() {
+                    group_box.body.clone().on_hover_text(tip);
                 }
                 clicks.order.push(Item::Node(g.id));
                 clicks.menu(rows, Item::Node(g.id), &group_box);
@@ -1680,6 +1745,12 @@ pub fn show(
         lock,
         tool_active: blocked.is_some(),
         dragging: tree_drag.is_some(),
+        draw_all: name_edit.is_some()
+            || ui.memory(|m| m.focused().is_some())
+            || ui
+                .ctx()
+                .accesskit_node_builder(ui.scope_id(), |_| ())
+                .is_some(),
     };
     let mut clicks = Clicks {
         edit: name_edit.take(),
@@ -2826,6 +2897,17 @@ mod tests {
         assert_eq!(panel.tab.active_sketch(), Some(target));
     }
 
+    /// A row outside the visible area has no contents, but it must have the same height.
+    #[test]
+    fn the_contents_never_change_the_height_of_a_row() {
+        let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
+        panel.toggle(panel.pos("Outline"));
+        let height = crate::scene_tree_icons::TARGET + 2.0 * BOX_PAD_Y;
+        for row in ["Outline", "Top edge", "Holes"] {
+            assert_eq!(panel.row_box_rect(row).height(), height, "{row}");
+        }
+    }
+
     /// Spec 024, Story 1: the clicks change only the choice of the tool.
     #[test]
     fn clicks_choose_geometry_for_the_project_tool() {
@@ -2872,6 +2954,25 @@ mod tests {
         panel.press(panel.pos("Construction"));
         assert_eq!(count(&panel), 2);
         assert!(!panel.is_open("Construction"));
+
+        // Story 3: the state of a parent, and the reason of a refused row.
+        assert_eq!(panel.labels("1 of 4").count(), 0);
+        panel.press(panel.pos("Top edge"));
+        panel.refresh();
+        assert_eq!(panel.labels("1 of 4").count(), 1);
+        assert_ne!(panel.box_fill("Outline"), T.candidate_fill);
+        assert_eq!(panel.boxes_with(T.accent_soft), 0);
+        for (row, tip) in [
+            ("Outline", "Project all geometry of this sketch"),
+            ("Top edge", "Project this element"),
+            ("Left edge", "Already projected into this sketch."),
+            ("Holes", "This is the target of the projection."),
+        ] {
+            panel.hover(panel.icon_pos(row));
+            assert_eq!(panel.labels(tip).count(), 1, "{row}");
+            let refused = tip.starts_with("Already") || tip.starts_with("This");
+            assert_eq!(panel.icon_tint(row) == refused_colour(), refused, "{row}");
+        }
 
         assert_eq!(panel.tab.active_sketch(), Some(target));
         assert_eq!(

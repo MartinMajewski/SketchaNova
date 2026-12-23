@@ -30,6 +30,7 @@ Total                            3
 | Row | Tooltip |
 |---|---|
 | Permitted element | Project this element |
+| Permitted profile | Project all elements of this profile |
 | Permitted sketch or group | Project all geometry of this sketch / of this group |
 | Target | This is the target of the projection. |
 | Sketch that would make a loop | This sketch projects from the target. |
