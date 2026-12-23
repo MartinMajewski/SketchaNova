@@ -84,6 +84,10 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "A linked copy of geometry from a different sketch of the same page. It follows its source.",
             ),
             term(
+                "Target",
+                "The sketch that gets the projections while the Project tool is active.",
+            ),
+            term(
                 "Control point",
                 "A point of a selected element that you can drag.",
             ),
@@ -182,7 +186,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 12);
+        assert_eq!(count, 13);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

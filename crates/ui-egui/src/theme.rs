@@ -46,9 +46,10 @@ pub struct Tokens {
     pub lost: Color32,
     /// Project tool candidates (research D20).
     pub candidate: Color32,
-    /// Destructive actions and warning marks only (spec 013, FR-023).
-    #[allow(dead_code)]
-    // No control uses `danger` yet (spec 013, FR-023).
+    /// The row of a chosen candidate (spec 024).
+    pub candidate_fill: Color32,
+    /// Destructive actions and warning marks only (spec 013, FR-023), and the X that removes a
+    /// row from the choice of the Project tool (spec 024, FR-019).
     pub danger: Color32,
     /// The fill and the edge of the reference highlight of a Layers panel box.
     pub reference_fill: Color32,
@@ -97,6 +98,7 @@ pub const DARK: Tokens = Tokens {
     projected: Color32::from_rgb(142, 98, 214),
     lost: Color32::from_rgb(255, 51, 51),
     candidate: Color32::from_rgb(79, 213, 138),
+    candidate_fill: Color32::from_rgb(18, 58, 39),
     danger: Color32::from_rgb(255, 51, 51),
     reference_fill: Color32::from_rgb(11, 51, 70),
     reference_edge: Color32::from_rgb(199, 238, 255),
@@ -492,6 +494,8 @@ mod tests {
         }
         assert!(contrast(t.border_control, t.card) >= 4.5);
         assert!(contrast(t.danger, t.card) >= 4.5);
+        // An icon needs 3:1.
+        assert!(contrast(t.danger, t.candidate_fill) >= 3.0);
         assert!(contrast(t.chrome, t.selection_edge) >= 4.5);
         for class in [t.modify_icon, t.arrange_icon, t.insert_icon] {
             assert!(contrast(class, t.card) >= 4.5);

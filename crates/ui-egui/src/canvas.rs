@@ -3,7 +3,7 @@
 use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
 use crate::line_tool::{LineTool, Spot};
-use crate::project_tool::{ProjectTool, State};
+use crate::project_tool::{Hit, Part, ProjectTool, Shown};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
 use crate::{Tab, View, theme::DARK as T};
@@ -230,47 +230,58 @@ fn dimension_label(
     painter.galley(bg.min + vec2(5.0, 2.0), galley, Color32::WHITE);
 }
 
-/// The candidate preview of the Project tool in place of the source sketch (FR-063).
-fn draw_candidates(painter: &egui::Painter, cam: &Camera, page: &Page, tool: &ProjectTool) {
-    let Some(geometry) = tool
-        .source
-        .and_then(|id| page.sketch(id))
-        .map(|l| &l.geometry)
-    else {
-        return;
-    };
-    for c in tool.candidates(page) {
-        let (color, opacity, picked) = match c.state {
-            State::Free => (T.candidate, 0.6, false),
-            State::Picked => (T.candidate, 1.0, true),
-            State::Done => (T.projected, 1.0, false),
+/// The candidates of the Project tool in place of their sketches (spec 024, FR-014). `hover` is
+/// the candidate under the pointer.
+fn draw_candidates(
+    painter: &egui::Painter,
+    cam: &Camera,
+    page: &Page,
+    tool: &ProjectTool,
+    shown: &[Shown],
+    hover: Option<Part>,
+) {
+    for s in shown {
+        let Some(entity) = s.sketch.geometry.resolve(s.element) else {
+            continue;
         };
-        match c.source {
-            Ref::Element(id) => {
-                let Some(entity) = geometry.element(id).and_then(|e| geometry.resolve(e)) else {
-                    continue;
-                };
-                let style = Style {
-                    // 0 mm gives the minimum width of 1 point; picked is 2.5 points.
-                    stroke_mm: if picked { 2.5 / cam.zoom } else { 0.0 },
-                    stroke: color.to_array(),
-                    construction: false,
-                };
-                draw_item(
-                    painter,
-                    cam,
-                    &entity,
-                    &style,
-                    picked.then_some(color),
-                    opacity,
+        let hovered = s.pointed || hover == Some((s.sketch.id, Ref::Element(s.element.id)));
+        let (color, opacity) = match (s.done, s.chosen || hovered) {
+            (true, _) => (T.projected, 1.0),
+            (false, true) => (T.candidate, 1.0),
+            (false, false) => (T.candidate, 0.6),
+        };
+        let style = Style {
+            // 0 mm gives the minimum width of 1 point; chosen is 2.5 points.
+            stroke_mm: if s.chosen { 2.5 / cam.zoom } else { 0.0 },
+            stroke: color.to_array(),
+            construction: false,
+        };
+        // Blue as the row in the tree. The grey of the normal hover is weaker than the choice.
+        let glow = if hovered {
+            Some(T.selection)
+        } else {
+            s.chosen.then_some(color)
+        };
+        draw_item(painter, cam, &entity, &style, glow, opacity);
+    }
+    for part in tool.picked.iter().chain(&hover) {
+        if let (sketch, Ref::Point(id)) = *part
+            && let Some(p) = page.sketch(sketch).and_then(|s| s.geometry.point(id))
+        {
+            let (r, opacity) = if tool.picked.contains(part) {
+                (4.0, 1.0)
+            } else {
+                (3.0, 0.8)
+            };
+            if hover == Some(*part) {
+                painter.circle_filled(
+                    cam.to_screen(p.pos),
+                    r + 3.0,
+                    T.selection.gamma_multiply(0.45),
                 );
             }
-            Ref::Point(id) => {
-                if let Some(p) = geometry.point(id) {
-                    let r = if picked { 4.0 } else { 2.5 };
-                    painter.circle_filled(cam.to_screen(p.pos), r, color.gamma_multiply(opacity));
-                }
-            }
+            let color = T.candidate.gamma_multiply(opacity);
+            painter.circle_filled(cam.to_screen(p.pos), r, color);
         }
     }
 }
@@ -512,24 +523,54 @@ pub fn show(
     let reference = at
         .filter(|_| hovered.is_none())
         .and_then(|(p, tol, a)| page.hit(p, tol, a));
+    let mut candidate = None;
+    if let Some(tool) = project.as_deref_mut() {
+        if hover.is_some() {
+            tool.in_tree = None;
+        }
+        candidate = cursor.filter(|_| !menu_open).and_then(|c| {
+            let at = Point::new(f64::from(c.x), f64::from(c.y));
+            ProjectTool::candidate_at(&tool.shown(page), at, f64::from(6.0 / cam.zoom))
+        });
+        // Below the layers card, the open tree would grow under the pointer and close again.
+        let reveal = candidate.filter(|_| hover.is_some_and(|h| h.x >= clear.left()));
+        if tool.reveal != reveal {
+            tool.reveal = reveal;
+            tool.kept = false;
+        }
+    }
+    // The candidate gives the names, not a different element in front of it (spec 024, FR-020).
+    let reference = candidate
+        .and_then(|Hit { part, element }| {
+            let point = if matches!(part.1, Ref::Point(_)) {
+                "point of "
+            } else {
+                ""
+            };
+            let source = page.sketch(part.0)?;
+            let (sketch, e) = (&source.name, source.geometry.element(element)?);
+            Some((part.0, format!("{sketch}: {point}{}", e.name)))
+        })
+        .or(reference);
     tab.hover_sketch = reference.as_ref().map(|(id, _)| *id);
     if let Some((_, name)) = &reference {
         response.clone().on_hover_text_at_pointer(name);
     }
     // The Project tool: a click picks or clears a candidate (FR-064); Enter finishes (FR-068).
     let mut finish = false;
-    if let Some(tool) = project.as_deref_mut().filter(|t| t.source.is_some()) {
+    if let Some(tool) = project.as_deref_mut() {
         if response.clicked()
-            && !menu_open
-            && let Some(r) = cursor.and_then(|c| {
-                tool.candidate_at(
-                    page,
-                    Point::new(f64::from(c.x), f64::from(c.y)),
-                    f64::from(6.0 / cam.zoom),
-                )
-            })
+            && let Some(hit) = candidate
         {
-            tool.toggle(page, r);
+            tool.toggle(page, hit.part);
+            // The tree is open to the candidate only for the pointer. A selection keeps it open.
+            if tool.picked.contains(&hit.part) && tool.reveal.is_some() {
+                let parents = crate::project_tool::parents(page, hit);
+                tab.closed_groups.retain(|id| !parents.groups.contains(id));
+                tab.expanded_sketches.extend(parents.sketches);
+                tool.kept = true;
+            }
+            ui.ctx().request_repaint();
         }
         finish = !menu_open
             && !tool.picked.is_empty()
@@ -537,7 +578,7 @@ pub fn show(
             && ui.input(|i| i.key_pressed(egui::Key::Enter));
     }
     // A press on an editable control point starts a control point drag (FR-013).
-    let tool_input = line.is_some() || project.as_deref().is_some_and(|t| t.source.is_some());
+    let tool_input = line.is_some() || project.is_some();
     let was_press = tab.control_press;
     let mut hot = None;
     let mut hover_editable = false;
@@ -619,11 +660,12 @@ pub fn show(
                 });
         });
     }
-    let preview = project.as_deref().and_then(|t| t.source);
+    let shown = project.as_deref().map(|t| t.shown(page));
+    let preview = |id: Id| project.as_deref().is_some_and(|t| t.is_source(page, id));
     for v in page
         .sketches()
         .into_iter()
-        .filter(|v| v.visible && Some(v.sketch.id) != preview)
+        .filter(|v| v.visible && !preview(v.sketch.id))
     {
         let geometry = &v.sketch.geometry;
         let opacity = if Some(v.sketch.id) == active {
@@ -678,8 +720,9 @@ pub fn show(
             );
         }
     }
-    if let Some(tool) = project.as_deref() {
-        draw_candidates(&painter, &cam, page, tool);
+    if let (Some(tool), Some(shown)) = (project.as_deref(), &shown) {
+        let candidate = candidate.map(|h| h.part);
+        draw_candidates(&painter, &cam, page, tool, shown, candidate);
     }
     if let [r] = tab.selection[..]
         && let Some((sketch, e)) = page.element(r)
@@ -768,11 +811,10 @@ pub fn show(
 
     let hint = match (tool, project.as_deref(), line) {
         (_, _, Some(line)) => line.prompt().to_owned(),
-        (_, Some(p), None) if p.source.is_some() => {
-            "Project: click geometry to select it, then push Enter. Esc cancels.".to_owned()
-        }
         (_, Some(_), None) => {
-            "Project: click Choose Sketch, then a sketch in the layers panel.".to_owned()
+            "Project: click geometry in the layer tree or on the canvas, then press Enter. Esc \
+             cancels."
+                .to_owned()
         }
         (Some(crate::INSERT), None, None) => {
             "Insert from Sketch: click Choose Page and Sketch, go to a page, then click a sketch. \
@@ -1199,15 +1241,7 @@ pub(crate) mod tests {
             .unwrap()
             .sketch
             .id;
-        let outline = page
-            .sketches()
-            .into_iter()
-            .find(|view| view.sketch.name == "Outline")
-            .unwrap()
-            .sketch
-            .id;
-        let mut project = ProjectTool::start(page, holes).unwrap();
-        project.choose(page, outline).unwrap();
+        let project = ProjectTool::start(page, holes).unwrap();
         fixture.project = Some(project);
         fixture.frame(vec![], false);
         let cam = Camera {
@@ -1215,19 +1249,17 @@ pub(crate) mod tests {
             center: fixture.tab.view.center,
             zoom: fixture.tab.view.zoom,
         };
-        let pos = cam.to_screen(Point::new(148.5, 45.5));
+        let pos = cam.to_screen(Point::new(100.0, 45.5));
         fixture.press(pos, PointerButton::Primary, false);
         fixture.frame(vec![button(pos, PointerButton::Primary, false)], false);
         assert_eq!(fixture.hover, Some(pos));
         assert_ne!(fixture.line_anchor, Some(pos));
         let project = fixture.project.unwrap();
         assert_eq!(project.picked.len(), 1);
+        let shown = project.shown(&fixture.tab.project.pages[0]);
+        let at = Point::new(100.0, 45.5);
         assert_eq!(
-            project.candidate_at(
-                &fixture.tab.project.pages[0],
-                Point::new(148.5, 45.5),
-                6.0 / f64::from(cam.zoom)
-            ),
+            ProjectTool::candidate_at(&shown, at, 6.0 / f64::from(cam.zoom)).map(|h| h.part),
             project.picked.first().copied()
         );
     }

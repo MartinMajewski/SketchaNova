@@ -175,7 +175,7 @@ pub struct Element {
 }
 
 /// A reference from a constraint or a projection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Ref {
     Point(Id),
     Element(Id),

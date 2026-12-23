@@ -31,6 +31,7 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Profile** | A sketch element that connects other elements to one area. A closed profile can have a fill. | — |
 | **Construction geometry** | Elements that help you to draw. The canvas shows them with dashed lines. | — |
 | **Projection** | A linked copy of geometry from a different sketch of the same page. It follows its source. | — |
+| **Target** | The sketch that gets the projections while the Project tool is active. | — |
 | **Control point** | A point of a selected element that you can drag. | — |
 
 ### Changes
