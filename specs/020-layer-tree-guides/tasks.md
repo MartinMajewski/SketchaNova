@@ -31,4 +31,4 @@ All code tasks are sequential, because they change `crates/ui-egui/src/layers.rs
 
 - [x] T015 [P] Add the notes to specifications 007, 011, 015, 017 and 019. Update `docs/architecture.md`.
 - [x] T016 Do the quickstart. Record the results and the screenshots in `verification.md`.
-- [ ] T017 Set the specification status and ask the user for the merge approval.
+- [x] T017 Set the specification status and ask the user for the merge approval.
