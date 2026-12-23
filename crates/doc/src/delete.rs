@@ -1,19 +1,19 @@
-//! The deletion of groups, layers and elements as one change (spec 021, FR-012 to FR-014), and
+//! The deletion of groups, sketches and elements as one change (spec 021, FR-012 to FR-014), and
 //! the lock check that the deletion and a new name have in common.
-use crate::{ElementRef, Id, LayerNode, Page, SketchError};
+use crate::{ElementRef, Id, Page, SketchError, TreeNode};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn locked(name: &str) -> SketchError {
     SketchError::Refused(format!("\"{name}\" is locked. Unlock it first."))
 }
 
-/// The names of the locked groups and layers on the path to `id`, from the outside. `None` if
+/// The names of the locked groups and sketches on the path to `id`, from the outside. `None` if
 /// the nodes do not hold `id`.
-fn locks(nodes: &[LayerNode], id: Id) -> Option<Vec<&str>> {
+fn locks(nodes: &[TreeNode], id: Id) -> Option<Vec<&str>> {
     nodes.iter().find_map(|node| {
         let (own, name, lock, inside) = match node {
-            LayerNode::Group(g) => (g.id, &g.name, g.locked, locks(&g.children, id)),
-            LayerNode::Layer(l) => (l.id, &l.name, l.locked, None),
+            TreeNode::Group(g) => (g.id, &g.name, g.locked, locks(&g.children, id)),
+            TreeNode::Sketch(l) => (l.id, &l.name, l.locked, None),
         };
         let mut names = inside.or_else(|| (own == id).then(Vec::new))?;
         if lock {
@@ -23,14 +23,14 @@ fn locks(nodes: &[LayerNode], id: Id) -> Option<Vec<&str>> {
     })
 }
 
-/// The name of the first locked part of a node: the node, a group or a layer in it, or a profile.
-fn locked_part(node: &LayerNode) -> Option<&str> {
+/// The name of the first locked part of a node: the node, a group or a sketch in it, or a profile.
+fn locked_part(node: &TreeNode) -> Option<&str> {
     match node {
-        LayerNode::Group(g) if g.locked => Some(&g.name),
-        LayerNode::Group(g) => g.children.iter().find_map(locked_part),
-        LayerNode::Layer(l) if l.locked => Some(&l.name),
-        LayerNode::Layer(l) => l
-            .sketch
+        TreeNode::Group(g) if g.locked => Some(&g.name),
+        TreeNode::Group(g) => g.children.iter().find_map(locked_part),
+        TreeNode::Sketch(l) if l.locked => Some(&l.name),
+        TreeNode::Sketch(l) => l
+            .geometry
             .elements
             .iter()
             .find(|e| e.locked)
@@ -39,28 +39,28 @@ fn locked_part(node: &LayerNode) -> Option<&str> {
 }
 
 /// The id of a node and the children of a group.
-fn parts(node: &LayerNode) -> (Id, &[LayerNode]) {
+fn parts(node: &TreeNode) -> (Id, &[TreeNode]) {
     match node {
-        LayerNode::Group(g) => (g.id, &g.children),
-        LayerNode::Layer(l) => (l.id, &[]),
+        TreeNode::Group(g) => (g.id, &g.children),
+        TreeNode::Sketch(l) => (l.id, &[]),
     }
 }
 
 /// Removes the nodes `ids` from the tree. [`check_nodes`] comes first.
-fn remove_nodes(nodes: &mut Vec<LayerNode>, ids: &BTreeSet<Id>) {
+fn remove_nodes(nodes: &mut Vec<TreeNode>, ids: &BTreeSet<Id>) {
     nodes.retain(|node| !ids.contains(&parts(node).0));
     for node in nodes {
-        if let LayerNode::Group(g) = node {
+        if let TreeNode::Group(g) = node {
             remove_nodes(&mut g.children, ids);
         }
     }
 }
 
 /// Removes the nodes that the deletion of `ids` finds from `ids`, and gives the number of the
-/// layers that stay. A locked node, a locked parent (`lock` is its name) or a locked part of a
+/// sketches that stay. A locked node, a locked parent (`lock` is its name) or a locked part of a
 /// node refuses the deletion.
 fn check_nodes(
-    nodes: &[LayerNode],
+    nodes: &[TreeNode],
     ids: &mut BTreeSet<Id>,
     lock: Option<&str>,
 ) -> Result<usize, SketchError> {
@@ -75,17 +75,15 @@ fn check_nodes(
             continue;
         }
         left += match node {
-            LayerNode::Layer(_) => 1,
-            LayerNode::Group(g) => {
-                check_nodes(children, ids, lock.or(g.locked.then_some(&g.name)))?
-            }
+            TreeNode::Sketch(_) => 1,
+            TreeNode::Group(g) => check_nodes(children, ids, lock.or(g.locked.then_some(&g.name)))?,
         };
     }
     Ok(left)
 }
 
 /// Removes the nodes inside a deleted group from the set. They go away with the group.
-fn forget(nodes: &[LayerNode], ids: &mut BTreeSet<Id>) {
+fn forget(nodes: &[TreeNode], ids: &mut BTreeSet<Id>) {
     for node in nodes {
         let (id, children) = parts(node);
         ids.remove(&id);
@@ -94,17 +92,17 @@ fn forget(nodes: &[LayerNode], ids: &mut BTreeSet<Id>) {
 }
 
 impl Page {
-    /// Refuses a group or a layer that is locked or in a locked group.
+    /// Refuses a group or a sketch that is locked or in a locked group.
     pub fn check_node(&self, id: Id) -> Result<(), SketchError> {
         let locks = locks(&self.layers, id).ok_or(SketchError::NotFound(id))?;
         locks.first().map_or(Ok(()), |name| Err(locked(name)))
     }
 
-    /// Refuses an element that is locked, in a locked profile or in a locked layer.
+    /// Refuses an element that is locked, in a locked profile or in a locked sketch.
     pub fn check_element(&self, r: ElementRef) -> Result<(), SketchError> {
-        self.check_node(r.layer)?;
-        let (layer, e) = self.element(r).ok_or(SketchError::NotFound(r.element))?;
-        let profile = || layer.sketch.profiles_of(e.id).find(|p| p.locked);
+        self.check_node(r.sketch)?;
+        let (sketch, e) = self.element(r).ok_or(SketchError::NotFound(r.element))?;
+        let profile = || sketch.geometry.profiles_of(e.id).find(|p| p.locked);
         match e.locked.then_some(e).or_else(profile) {
             Some(e) => Err(locked(&e.name)),
             None => Ok(()),
@@ -113,51 +111,51 @@ impl Page {
 
     /// The number of the direct children of a group.
     pub fn group_len(&self, id: Id) -> Option<usize> {
-        fn find(nodes: &[LayerNode], id: Id) -> Option<usize> {
+        fn find(nodes: &[TreeNode], id: Id) -> Option<usize> {
             nodes.iter().find_map(|node| match node {
-                LayerNode::Group(g) if g.id == id => Some(g.children.len()),
-                LayerNode::Group(g) => find(&g.children, id),
-                LayerNode::Layer(_) => None,
+                TreeNode::Group(g) if g.id == id => Some(g.children.len()),
+                TreeNode::Group(g) => find(&g.children, id),
+                TreeNode::Sketch(_) => None,
             })
         }
         find(&self.layers, id)
     }
 
-    /// The name of a group or a layer.
+    /// The name of a group or a sketch.
     pub fn node_name_mut(&mut self, id: Id) -> Option<&mut String> {
-        fn find(nodes: &mut [LayerNode], id: Id) -> Option<&mut String> {
+        fn find(nodes: &mut [TreeNode], id: Id) -> Option<&mut String> {
             nodes.iter_mut().find_map(|node| match node {
-                LayerNode::Group(g) => {
+                TreeNode::Group(g) => {
                     if g.id == id {
                         Some(&mut g.name)
                     } else {
                         find(&mut g.children, id)
                     }
                 }
-                LayerNode::Layer(l) => (l.id == id).then_some(&mut l.name),
+                TreeNode::Sketch(l) => (l.id == id).then_some(&mut l.name),
             })
         }
         find(&mut self.layers, id)
     }
 
-    /// The elements to delete in each layer, or the reason why the deletion is not possible.
+    /// The elements to delete in each sketch, or the reason why the deletion is not possible.
     fn deletion(
         &self,
         nodes: &BTreeSet<Id>,
         elements: &[ElementRef],
     ) -> Result<BTreeMap<Id, BTreeSet<Id>>, SketchError> {
-        let mut by_layer: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+        let mut by_sketch: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
         for r in elements {
-            by_layer.entry(r.layer).or_default().insert(r.element);
+            by_sketch.entry(r.sketch).or_default().insert(r.element);
         }
-        for (&layer, ids) in &mut by_layer {
-            self.check_node(layer)?;
-            let sketch = &self
-                .layer(layer)
-                .ok_or(SketchError::NotFound(layer))?
-                .sketch;
+        for (&sketch, ids) in &mut by_sketch {
+            self.check_node(sketch)?;
+            let geometry = &self
+                .sketch(sketch)
+                .ok_or(SketchError::NotFound(sketch))?
+                .geometry;
             let mut missing = ids.clone();
-            for e in &sketch.elements {
+            for e in &geometry.elements {
                 if missing.remove(&e.id) && e.link.is_some() {
                     return Err(SketchError::BadValue(
                         "Use Remove Projection for projected geometry.",
@@ -168,7 +166,7 @@ impl Page {
                 return Err(SketchError::NotFound(id));
             }
             // The members of the deleted profiles that no other profile uses.
-            let (gone, stay): (Vec<_>, Vec<_>) = sketch
+            let (gone, stay): (Vec<_>, Vec<_>) = geometry
                 .elements
                 .iter()
                 .filter(|e| e.is_profile())
@@ -182,7 +180,7 @@ impl Page {
                     return Err(locked(&profile.name));
                 }
             }
-            for e in &sketch.elements {
+            for e in &geometry.elements {
                 if e.locked && ids.contains(&e.id) {
                     return Err(locked(&e.name));
                 }
@@ -198,7 +196,7 @@ impl Page {
                 "A page must have one or more layers.",
             ));
         }
-        Ok(by_layer)
+        Ok(by_sketch)
     }
 
     /// Tells why [`Page::without`] is not possible. It does not copy the page.
@@ -210,7 +208,7 @@ impl Page {
         self.deletion(nodes, elements).map(|_| ())
     }
 
-    /// A copy of the page without the groups and layers `nodes` and without `elements`. A group
+    /// A copy of the page without the groups and sketches `nodes` and without `elements`. A group
     /// goes away with its contents. A profile goes away with its elements, but an element that a
     /// different profile uses stays. The error tells why the deletion is not possible.
     pub fn without(
@@ -218,12 +216,12 @@ impl Page {
         nodes: &BTreeSet<Id>,
         elements: &[ElementRef],
     ) -> Result<Page, SketchError> {
-        let by_layer = self.deletion(nodes, elements)?;
+        let by_sketch = self.deletion(nodes, elements)?;
         let mut page = self.clone();
-        for (layer, ids) in by_layer {
-            page.layer_mut(layer)
-                .ok_or(SketchError::NotFound(layer))?
-                .sketch
+        for (sketch, ids) in by_sketch {
+            page.sketch_mut(sketch)
+                .ok_or(SketchError::NotFound(sketch))?
+                .geometry
                 .delete_elements(&ids)?;
         }
         remove_nodes(&mut page.layers, nodes);
@@ -233,7 +231,7 @@ impl Page {
 
     /// The `nodes` without those inside a different node of the set.
     pub fn outermost(&self, nodes: &BTreeSet<Id>) -> BTreeSet<Id> {
-        fn collect(tree: &[LayerNode], nodes: &BTreeSet<Id>, out: &mut BTreeSet<Id>) {
+        fn collect(tree: &[TreeNode], nodes: &BTreeSet<Id>, out: &mut BTreeSet<Id>) {
             for node in tree {
                 let (id, children) = parts(node);
                 if nodes.contains(&id) {
@@ -250,8 +248,8 @@ impl Page {
 
     /// The projections that lost their source.
     pub fn lost_projections(&self) -> BTreeSet<Id> {
-        let layers = self.layers();
-        let all = layers.iter().flat_map(|v| &v.layer.sketch.projections);
+        let sketches = self.sketches();
+        let all = sketches.iter().flat_map(|v| &v.sketch.geometry.projections);
         all.filter(|p| p.lost).map(|p| p.id).collect()
     }
 }
@@ -259,7 +257,7 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Group, Ids, Layer, Point, Project};
+    use crate::{Group, Ids, Point, Project, Sketch};
     use sketchanova_sketch::Ref;
 
     /// Layer A with a closed triangle in two profiles P and Q that share the edge "ab", and a
@@ -268,12 +266,12 @@ mod tests {
         let mut project = Project::new("Delete");
         let Project { pages, ids, .. } = &mut project;
         let page = &mut pages[0];
-        let a = page.layers()[0].layer.id;
-        let sketch = &mut page.layer_mut(a).unwrap().sketch;
+        let a = page.sketches()[0].sketch.id;
+        let geometry = &mut page.sketch_mut(a).unwrap().geometry;
         let mut line = |ids: &mut Ids, name: &str, from: (f64, f64), to: (f64, f64)| {
             let at = |p: (f64, f64)| Point::new(p.0, p.1);
-            let id = sketch.add_line(ids, at(from), at(to)).unwrap();
-            sketch.element_mut(id).unwrap().name = name.into();
+            let id = geometry.add_line(ids, at(from), at(to)).unwrap();
+            geometry.element_mut(id).unwrap().name = name.into();
             id
         };
         let ab = line(ids, "ab", (0., 0.), (10., 0.));
@@ -284,32 +282,42 @@ mod tests {
         let free = line(ids, "free", (20., 0.), (30., 0.));
         for (name, members) in [("P", vec![ab, bc, ca]), ("Q", vec![ab, bd, da])] {
             let id = page.create_profile(ids, a, &members).unwrap();
-            let e = page.layer_mut(a).unwrap().sketch.element_mut(id).unwrap();
+            let e = page
+                .sketch_mut(a)
+                .unwrap()
+                .geometry
+                .element_mut(id)
+                .unwrap();
             e.name = name.into();
         }
-        let b = Layer::new(ids, "B");
+        let b = Sketch::new(ids, "B");
         let (b_id, group) = (b.id, ids.fresh());
-        page.layers.push(LayerNode::Group(Group {
+        page.layers.push(TreeNode::Group(Group {
             id: group,
             name: "G".into(),
             visible: true,
             locked: false,
-            children: vec![LayerNode::Layer(b)],
+            children: vec![TreeNode::Sketch(b)],
         }));
         page.project(ids, b_id, a, Ref::Element(free)).unwrap();
         project.validate().unwrap();
         (project, a, b_id, group)
     }
 
-    fn find(page: &Page, layer: Id, name: &str) -> ElementRef {
-        let sketch = &page.layer(layer).unwrap().sketch;
-        let element = sketch.elements.iter().find(|e| e.name == name).unwrap().id;
-        ElementRef { layer, element }
+    fn find(page: &Page, sketch: Id, name: &str) -> ElementRef {
+        let geometry = &page.sketch(sketch).unwrap().geometry;
+        let element = geometry
+            .elements
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap()
+            .id;
+        ElementRef { sketch, element }
     }
 
-    fn names(page: &Page, layer: Id) -> Vec<String> {
-        let sketch = &page.layer(layer).unwrap().sketch;
-        sketch.elements.iter().map(|e| e.name.clone()).collect()
+    fn names(page: &Page, sketch: Id) -> Vec<String> {
+        let geometry = &page.sketch(sketch).unwrap().geometry;
+        geometry.elements.iter().map(|e| e.name.clone()).collect()
     }
 
     fn check(project: &Project, page: Page) -> Page {
@@ -341,8 +349,8 @@ mod tests {
     }
 
     fn counts(page: &Page) -> (usize, usize) {
-        let layers = page.layers();
-        let elements = layers.iter().flat_map(|v| &v.layer.sketch.elements);
+        let sketches = page.sketches();
+        let elements = sketches.iter().flat_map(|v| &v.sketch.geometry.elements);
         (
             elements.filter(|e| !e.is_profile()).count(),
             page.lost_projections().len(),
@@ -358,7 +366,7 @@ mod tests {
         assert_eq!(counts(&after), (6, 1));
         let after = check(&project, page.without(&BTreeSet::from([a]), &[]).unwrap());
         assert_eq!(counts(&after), (1, 1));
-        // A group and its child count one time, and the layer in the group goes away.
+        // A group and its child count one time, and the sketch in the group goes away.
         assert_eq!(page.outermost(&[group, b].into()), [group].into());
         assert_eq!(page.outermost(&[a, b].into()), [a, b].into());
         let after = check(&project, page.without(&[group, b].into(), &[]).unwrap());
@@ -379,9 +387,9 @@ mod tests {
         let last = "A page must have one or more layers.";
         assert_eq!(why(page, &[a, group], &[]), last);
         assert_eq!(why(page, &[a, b], &[]), last);
-        let link = page.layer(b).unwrap().sketch.elements[0].id;
+        let link = page.sketch(b).unwrap().geometry.elements[0].id;
         let projected = ElementRef {
-            layer: b,
+            sketch: b,
             element: link,
         };
         let use_remove = "Use Remove Projection for projected geometry.";
@@ -394,8 +402,8 @@ mod tests {
             find(page, a, "free"),
         );
         let lock = |page: &mut Page, r: ElementRef, on| {
-            let sketch = &mut page.layer_mut(r.layer).unwrap().sketch;
-            sketch.element_mut(r.element).unwrap().locked = on;
+            let geometry = &mut page.sketch_mut(r.sketch).unwrap().geometry;
+            geometry.element_mut(r.element).unwrap().locked = on;
         };
         let p_locked = "\"P\" is locked. Unlock it first.";
         lock(page, p, true);
@@ -405,7 +413,7 @@ mod tests {
         assert_eq!(why(page, &[a], &[]), p_locked);
         assert!(page.without(&BTreeSet::new(), &[free]).is_ok());
         lock(page, p, false);
-        page.layer_mut(a).unwrap().locked = true;
+        page.sketch_mut(a).unwrap().locked = true;
         assert_eq!(
             why(page, &[a], &[]),
             "\"Layer 1\" is locked. Unlock it first."
@@ -414,10 +422,10 @@ mod tests {
             why(page, &[], &[free]),
             "\"Layer 1\" is locked. Unlock it first."
         );
-        page.layer_mut(a).unwrap().locked = false;
+        page.sketch_mut(a).unwrap().locked = false;
         assert_eq!(page.check_element(free), Ok(()));
-        // A locked parent protects its layer, and a locked layer protects its group.
-        let LayerNode::Group(g) = &mut page.layers[1] else {
+        // A locked parent protects its sketch, and a locked sketch protects its group.
+        let TreeNode::Group(g) = &mut page.layers[1] else {
             panic!("The second node is the group")
         };
         g.locked = true;
@@ -432,15 +440,15 @@ mod tests {
         );
         assert_eq!(page.check_node(a), Ok(()));
         // The lock also protects a projection.
-        let projection = page.layer(b).unwrap().sketch.projections[0].id;
+        let projection = page.sketch(b).unwrap().geometry.projections[0].id;
         let before = page.clone();
         assert!(page.remove_projection(b, projection).is_err());
         assert_eq!(*page, before);
-        let LayerNode::Group(g) = &mut page.layers[1] else {
+        let TreeNode::Group(g) = &mut page.layers[1] else {
             panic!("The second node is the group")
         };
         g.locked = false;
-        page.layer_mut(b).unwrap().locked = true;
+        page.sketch_mut(b).unwrap().locked = true;
         assert_eq!(
             why(page, &[group], &[]),
             "\"B\" is locked. Unlock it first."

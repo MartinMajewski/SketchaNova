@@ -4,12 +4,13 @@ use crate::FileError;
 use serde_json::Value;
 
 pub(crate) mod profiles;
+mod sketches;
 
 /// Changes the raw file value of one format version to the next version.
 pub type Step = fn(&mut Value) -> Result<(), String>;
 
 /// Entry `i` changes format `i + 1` to format `i + 2`. Format 1 needs no step.
-pub const MIGRATIONS: &[Step] = &[profiles::fills_to_profiles];
+pub const MIGRATIONS: &[Step] = &[profiles::fills_to_profiles, sketches::layers_to_sketches];
 
 /// The format version that this application writes. It follows from the step list.
 pub const FORMAT_VERSION: u32 = MIGRATIONS.len() as u32 + 1;

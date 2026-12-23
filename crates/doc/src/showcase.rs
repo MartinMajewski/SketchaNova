@@ -1,30 +1,30 @@
 //! The structure sample: one project with each part of the model (pages, nested groups, hidden
-//! and locked groups and layers, all shape kinds, all constraint kinds, point, element, chained
+//! and locked groups and sketches, all shape kinds, all constraint kinds, point, element, chained
 //! and lost projections). It is for manual checks and tests of the UI.
 use crate::sample::{CONSTRUCTION, find, points};
-use crate::{Group, Layer, LayerNode, Page, Project};
+use crate::{Group, Page, Project, Sketch, TreeNode};
 use sketchanova_geom::{Point, Unit};
-use sketchanova_sketch::{ConstraintKind as K, Id, Ids, Ref, Shape, Sketch, SketchError};
+use sketchanova_sketch::{ConstraintKind as K, Geometry, Id, Ids, Ref, Shape, SketchError};
 
 type R<T> = Result<T, SketchError>;
 
-fn line(s: &mut Sketch, ids: &mut Ids, name: &str, a: Id, b: Id) -> R<Id> {
+fn line(s: &mut Geometry, ids: &mut Ids, name: &str, a: Id, b: Id) -> R<Id> {
     s.add_element(ids, name, Shape::Line { a, b })
 }
 
-fn circle(s: &mut Sketch, ids: &mut Ids, name: &str, center: Id, radius: f64) -> R<Id> {
+fn circle(s: &mut Geometry, ids: &mut Ids, name: &str, center: Id, radius: f64) -> R<Id> {
     s.add_element(ids, name, Shape::Circle { center, radius })
 }
 
-fn constrain(s: &mut Sketch, ids: &mut Ids, list: Vec<(K, Vec<Ref>)>) -> R<()> {
+fn constrain(s: &mut Geometry, ids: &mut Ids, list: Vec<(K, Vec<Ref>)>) -> R<()> {
     for (kind, refs) in list {
         s.add_constraint(ids, kind, refs)?;
     }
     Ok(())
 }
 
-fn group(ids: &mut Ids, name: &str, children: Vec<LayerNode>) -> LayerNode {
-    LayerNode::Group(Group {
+fn group(ids: &mut Ids, name: &str, children: Vec<TreeNode>) -> TreeNode {
+    TreeNode::Group(Group {
         id: ids.fresh(),
         name: name.into(),
         visible: true,
@@ -34,8 +34,8 @@ fn group(ids: &mut Ids, name: &str, children: Vec<LayerNode>) -> LayerNode {
 }
 
 /// A closed outline: two lines, a lug arc that is tangent to both, and a fixed left edge.
-fn base(ids: &mut Ids) -> R<Layer> {
-    let mut l = Layer::new(ids, "Base");
+fn base(ids: &mut Ids) -> R<Sketch> {
+    let mut l = Sketch::new(ids, "Base");
     let [a, b, c, d, m, s0, s1] = points(
         &mut l,
         ids,
@@ -49,7 +49,7 @@ fn base(ids: &mut Ids) -> R<Layer> {
             (80.0, 140.0),
         ],
     )?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let bottom = line(s, ids, "Bottom", a, b)?;
     let lug = s.add_element(
         ids,
@@ -83,10 +83,10 @@ fn base(ids: &mut Ids) -> R<Layer> {
     Ok(l)
 }
 
-fn holes(ids: &mut Ids) -> R<Layer> {
-    let mut l = Layer::new(ids, "Holes");
+fn holes(ids: &mut Ids) -> R<Sketch> {
+    let mut l = Sketch::new(ids, "Holes");
     let c = points(&mut l, ids, [(60.0, 60.0), (150.0, 60.0), (60.0, 90.0)])?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let h: Vec<Id> = ["Hole 1", "Hole 2", "Hole 3"]
         .iter()
         .zip(c)
@@ -106,8 +106,8 @@ fn holes(ids: &mut Ids) -> R<Layer> {
 }
 
 /// A slot of two lines and two arcs, tangent at all four joints.
-fn slots(ids: &mut Ids) -> R<Layer> {
-    let mut l = Layer::new(ids, "Slots");
+fn slots(ids: &mut Ids) -> R<Sketch> {
+    let mut l = Sketch::new(ids, "Slots");
     let [c1, c2, p1, p2, p3, p4] = points(
         &mut l,
         ids,
@@ -120,10 +120,10 @@ fn slots(ids: &mut Ids) -> R<Layer> {
             (100.0, 90.0),
         ],
     )?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let top = line(s, ids, "Slot top", p1, p2)?;
     let bottom = line(s, ids, "Slot bottom", p3, p4)?;
-    let arc = |s: &mut Sketch, ids: &mut Ids, name, center, start, end| {
+    let arc = |s: &mut Geometry, ids: &mut Ids, name, center, start, end| {
         s.add_element(ids, name, Shape::Arc { center, start, end })
     };
     let right = arc(s, ids, "Slot right", c2, p3, p2)?;
@@ -145,8 +145,8 @@ fn slots(ids: &mut Ids) -> R<Layer> {
 }
 
 /// Construction centre lines with a datum point and two symmetric marks.
-fn centre_lines(ids: &mut Ids) -> R<Layer> {
-    let mut l = Layer::new(ids, "Centre lines");
+fn centre_lines(ids: &mut Ids) -> R<Sketch> {
+    let mut l = Sketch::new(ids, "Centre lines");
     let [a, b, c, d, datum, m1, m2] = points(
         &mut l,
         ids,
@@ -160,7 +160,7 @@ fn centre_lines(ids: &mut Ids) -> R<Layer> {
             (120.0, 75.0),
         ],
     )?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let x = line(s, ids, "Axis X", a, b)?;
     let y = line(s, ids, "Axis Y", c, d)?;
     for id in [x, y] {
@@ -188,8 +188,8 @@ fn centre_lines(ids: &mut Ids) -> R<Layer> {
 }
 
 /// A filled hexagon, an angle between two lines, a hidden and a locked element.
-fn engraving(ids: &mut Ids) -> R<Layer> {
-    let mut l = Layer::new(ids, "Engraving");
+fn engraving(ids: &mut Ids) -> R<Sketch> {
+    let mut l = Sketch::new(ids, "Engraving");
     let [c, o, p, q, h] = points(
         &mut l,
         ids,
@@ -201,7 +201,7 @@ fn engraving(ids: &mut Ids) -> R<Layer> {
             (260.0, 120.0),
         ],
     )?;
-    let s = &mut l.sketch;
+    let s = &mut l.geometry;
     let hex = s.add_element(
         ids,
         "Badge",
@@ -253,12 +253,12 @@ fn bracket(ids: &mut Ids) -> R<Page> {
         find(&base, "Scrap")?,
         find(&holes, "Hole 1")?,
     );
-    let slot_centre = slots.sketch.points[0].id;
-    let hole_centre = holes.sketch.points[0].id;
-    let details = group(ids, "Details", vec![LayerNode::Layer(slots)]);
-    let features = group(ids, "Features", vec![LayerNode::Layer(holes), details]);
-    let mut reference = group(ids, "Reference", vec![LayerNode::Layer(centre)]);
-    if let LayerNode::Group(g) = &mut reference {
+    let slot_centre = slots.geometry.points[0].id;
+    let hole_centre = holes.geometry.points[0].id;
+    let details = group(ids, "Details", vec![TreeNode::Sketch(slots)]);
+    let features = group(ids, "Features", vec![TreeNode::Sketch(holes), details]);
+    let mut reference = group(ids, "Reference", vec![TreeNode::Sketch(centre)]);
+    if let TreeNode::Group(g) = &mut reference {
         g.visible = false;
         g.locked = true;
     }
@@ -268,21 +268,21 @@ fn bracket(ids: &mut Ids) -> R<Page> {
         width_mm: 297.0,
         height_mm: 210.0,
         layers: vec![
-            LayerNode::Layer(base),
+            TreeNode::Sketch(base),
             features,
             reference,
-            LayerNode::Layer(engraving),
+            TreeNode::Sketch(engraving),
         ],
     };
     // Holes ← Base (a line), Slots ← Holes (a circle, so a chain), Engraving ← Base (lost).
     let p_bottom = page.project(ids, hid, bid, Ref::Element(bottom))?;
     let p_hole = page.project(ids, sid, hid, Ref::Element(hole1))?;
     page.project(ids, eid, bid, Ref::Element(scrap))?;
-    let lookup = |page: &Page, layer: Id, pr: Id| -> R<(Id, Id)> {
+    let lookup = |page: &Page, sketch: Id, pr: Id| -> R<(Id, Id)> {
         let s = &page
-            .layer(layer)
-            .ok_or(SketchError::NotFound(layer))?
-            .sketch;
+            .sketch(sketch)
+            .ok_or(SketchError::NotFound(sketch))?
+            .geometry;
         let e = s
             .elements
             .iter()
@@ -292,25 +292,25 @@ fn bracket(ids: &mut Ids) -> R<Page> {
     };
     let (edge, _) = lookup(&page, hid, p_bottom)?;
     let (_, ring_centre) = lookup(&page, sid, p_hole)?;
-    if let Some(l) = page.layer_mut(hid) {
-        l.sketch.add_constraint(
+    if let Some(l) = page.sketch_mut(hid) {
+        l.geometry.add_constraint(
             ids,
             K::Distance(30.0),
             vec![Ref::Point(hole_centre), Ref::Element(edge)],
         )?;
     }
-    if let Some(l) = page.layer_mut(sid) {
-        l.sketch.add_constraint(
+    if let Some(l) = page.sketch_mut(sid) {
+        l.geometry.add_constraint(
             ids,
             K::Distance(52.2),
             vec![Ref::Point(slot_centre), Ref::Point(ring_centre)],
         )?;
     }
-    if let Some(l) = page.layer_mut(bid) {
-        l.sketch.delete_element(scrap)?;
+    if let Some(l) = page.sketch_mut(bid) {
+        l.geometry.delete_element(scrap)?;
     }
     page.refresh_projections();
-    if let Some(l) = page.layer_mut(eid) {
+    if let Some(l) = page.sketch_mut(eid) {
         l.locked = true;
     }
     Ok(page)
@@ -318,9 +318,9 @@ fn bracket(ids: &mut Ids) -> R<Page> {
 
 /// Six tangent petals in a ring, marks on the ring, and a point projection.
 fn pattern(ids: &mut Ids) -> R<Page> {
-    let mut mark = Layer::new(ids, "Mark");
+    let mut mark = Sketch::new(ids, "Mark");
     let [c, spark] = points(&mut mark, ids, [(100.0, 100.0), (160.0, 100.0)])?;
-    let s = &mut mark.sketch;
+    let s = &mut mark.geometry;
     let ring = circle(s, ids, "Ring", c, 60.0)?;
     let mut petals = Vec::new();
     for k in 0..6 {
@@ -344,21 +344,21 @@ fn pattern(ids: &mut Ids) -> R<Page> {
         list.push((K::Equal, vec![e(petals[0]), e(p)]));
     }
     constrain(s, ids, list)?;
-    let mut accents = Layer::new(ids, "Accents");
+    let mut accents = Sketch::new(ids, "Accents");
     let [dot] = points(&mut accents, ids, [(100.0, 100.0)])?;
-    circle(&mut accents.sketch, ids, "Hub", dot, 8.0)?;
+    circle(&mut accents.geometry, ids, "Hub", dot, 8.0)?;
     let (mid, aid) = (mark.id, accents.id);
     let mut page = Page {
         id: ids.fresh(),
         name: "Pattern".into(),
         width_mm: 200.0,
         height_mm: 200.0,
-        layers: vec![LayerNode::Layer(mark), LayerNode::Layer(accents)],
+        layers: vec![TreeNode::Sketch(mark), TreeNode::Sketch(accents)],
     };
     let pr = page.project(ids, aid, mid, Ref::Point(c))?;
-    if let Some(l) = page.layer_mut(aid) {
-        let projected = l.sketch.projection_points(pr)[0];
-        l.sketch.add_constraint(
+    if let Some(l) = page.sketch_mut(aid) {
+        let projected = l.geometry.projection_points(pr)[0];
+        l.geometry.add_constraint(
             ids,
             K::Coincident,
             vec![Ref::Point(dot), Ref::Point(projected)],
@@ -394,10 +394,10 @@ impl Project {
 mod tests {
     use super::*;
 
-    fn all_sketches(p: &Project) -> Vec<&Sketch> {
+    fn all_sketches(p: &Project) -> Vec<&Geometry> {
         p.pages
             .iter()
-            .flat_map(|pg| pg.layers().into_iter().map(|v| &v.layer.sketch))
+            .flat_map(|pg| pg.sketches().into_iter().map(|v| &v.sketch.geometry))
             .collect()
     }
 
@@ -430,22 +430,22 @@ mod tests {
                 .iter()
                 .any(|pr| matches!(pr.source, Ref::Point(_)))
         );
-        // A chain: some source layer projects itself.
+        // A chain: some source sketch projects itself.
         assert!(projections.iter().any(|pr| {
             p.pages[0]
-                .layer(pr.source_layer)
-                .is_some_and(|l| !l.sketch.projections.is_empty())
+                .sketch(pr.source_sketch)
+                .is_some_and(|l| !l.geometry.projections.is_empty())
         }));
-        // Nested groups, a hidden and locked group, a locked layer, hidden and locked elements.
-        let views = p.pages[0].layers();
-        let slots = views.iter().find(|v| v.layer.name == "Slots").unwrap();
+        // Nested groups, a hidden and locked group, a locked sketch, hidden and locked elements.
+        let views = p.pages[0].sketches();
+        let slots = views.iter().find(|v| v.sketch.name == "Slots").unwrap();
         assert!(slots.visible && !slots.locked);
         let centre = views
             .iter()
-            .find(|v| v.layer.name == "Centre lines")
+            .find(|v| v.sketch.name == "Centre lines")
             .unwrap();
-        assert!(!centre.visible && centre.locked && centre.layer.visible);
-        assert!(views.iter().any(|v| v.layer.locked));
+        assert!(!centre.visible && centre.locked && centre.sketch.visible);
+        assert!(views.iter().any(|v| v.sketch.locked));
         let elements: Vec<_> = sketches.iter().flat_map(|s| &s.elements).collect();
         assert!(elements.iter().any(|e| !e.visible));
         assert!(elements.iter().any(|e| e.locked));
@@ -455,7 +455,7 @@ mod tests {
                 .any(|e| matches!(e.shape, Shape::Profile { fill: Some(_), .. }))
         );
         assert!(elements.iter().any(|e| e.style.construction));
-        assert!(matches!(&p.pages[0].layers[1], LayerNode::Group(g)
-            if g.children.iter().any(|n| matches!(n, LayerNode::Group(_)))));
+        assert!(matches!(&p.pages[0].layers[1], TreeNode::Group(g)
+            if g.children.iter().any(|n| matches!(n, TreeNode::Group(_)))));
     }
 }

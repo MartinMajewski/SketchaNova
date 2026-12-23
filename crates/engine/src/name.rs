@@ -1,10 +1,10 @@
 //! The name of a step from the difference between two copies (spec 022, contract edit-menu.md).
 //! A command gives its own name. All other changes, for example a click on an eye, use this.
-use sketchanova_doc::{Id, LayerNode, Project};
+use sketchanova_doc::{Id, Project, TreeNode};
 use sketchanova_sketch::{Element, Shape, Style};
 use std::collections::BTreeMap;
 
-/// A group, a layer or an element, without its geometry.
+/// A group, a sketch or an element, without its geometry.
 #[derive(PartialEq)]
 struct Item<'a> {
     parent: Id,
@@ -35,7 +35,7 @@ impl Item<'_> {
 
 type Items<'a> = BTreeMap<Id, Item<'a>>;
 
-fn collect<'a>(nodes: &'a [LayerNode], parent: Id, out: &mut Items<'a>) {
+fn collect<'a>(nodes: &'a [TreeNode], parent: Id, out: &mut Items<'a>) {
     for node in nodes {
         let order = out.len();
         let mut add = |id, name, visible, locked| {
@@ -53,13 +53,13 @@ fn collect<'a>(nodes: &'a [LayerNode], parent: Id, out: &mut Items<'a>) {
             );
         };
         match node {
-            LayerNode::Group(g) => {
+            TreeNode::Group(g) => {
                 add(g.id, &g.name, g.visible, g.locked);
                 collect(&g.children, g.id, out);
             }
-            LayerNode::Layer(l) => {
+            TreeNode::Sketch(l) => {
                 add(l.id, &l.name, l.visible, l.locked);
-                for e in &l.sketch.elements {
+                for e in &l.geometry.elements {
                     let item = Item {
                         parent: l.id,
                         order: out.len(),
@@ -142,15 +142,15 @@ pub fn change_name(before: &Project, after: &Project) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sketchanova_doc::Layer;
+    use sketchanova_doc::Sketch;
     use sketchanova_geom::Unit;
 
     #[test]
     fn each_difference_has_its_name() {
         type Change = fn(&mut Project);
-        fn layer(p: &mut Project) -> &mut Layer {
-            let id = p.pages[0].layers()[0].layer.id;
-            p.pages[0].layer_mut(id).unwrap()
+        fn sketch(p: &mut Project) -> &mut Sketch {
+            let id = p.pages[0].sketches()[0].sketch.id;
+            p.pages[0].sketch_mut(id).unwrap()
         }
         let changes: [(&str, Change); 20] = [
             ("Add Page", |p| assert_eq!(p.add_page(), 2)),
@@ -158,29 +158,29 @@ mod tests {
             ("Change Unit", |p| p.unit = Unit::In),
             ("Change Page Size", |p| p.pages[1].width_mm += 1.0),
             ("Add Layer", |p| {
-                let layer = Layer::new(&mut p.ids, "New");
-                p.pages[0].layers.push(LayerNode::Layer(layer));
+                let sketch = Sketch::new(&mut p.ids, "New");
+                p.pages[0].layers.push(TreeNode::Sketch(sketch));
             }),
             ("Delete", |p| drop(p.pages[0].layers.pop())),
-            ("Delete", |p| drop(layer(p).sketch.elements.pop())),
+            ("Delete", |p| drop(sketch(p).geometry.elements.pop())),
             ("Add", |p| {
-                let mut e = layer(p).sketch.elements[0].clone();
+                let mut e = sketch(p).geometry.elements[0].clone();
                 e.id = p.ids.fresh();
-                layer(p).sketch.elements.push(e);
+                sketch(p).geometry.elements.push(e);
             }),
             ("Move", |p| p.pages[0].layers.swap(0, 1)),
-            ("Move", |p| layer(p).sketch.elements.swap(0, 1)),
+            ("Move", |p| sketch(p).geometry.elements.swap(0, 1)),
             ("Rename", |p| p.pages[0].name.push('x')),
-            ("Rename", |p| layer(p).name.push('x')),
-            ("Rename", |p| layer(p).sketch.elements[0].name.push('x')),
-            ("Hide", |p| layer(p).visible = false),
-            ("Hide", |p| layer(p).sketch.elements[0].visible = false),
-            ("Lock", |p| layer(p).locked = true),
+            ("Rename", |p| sketch(p).name.push('x')),
+            ("Rename", |p| sketch(p).geometry.elements[0].name.push('x')),
+            ("Hide", |p| sketch(p).visible = false),
+            ("Hide", |p| sketch(p).geometry.elements[0].visible = false),
+            ("Lock", |p| sketch(p).locked = true),
             ("Change Style", |p| {
-                layer(p).sketch.elements[0].style.stroke_mm += 1.0;
+                sketch(p).geometry.elements[0].style.stroke_mm += 1.0;
             }),
             ("Change Style", |p| {
-                let mut e = layer(p).sketch.elements[0].clone();
+                let mut e = sketch(p).geometry.elements[0].clone();
                 (e.id, e.shape) = (
                     p.ids.fresh(),
                     Shape::Profile {
@@ -188,15 +188,15 @@ mod tests {
                         fill: None,
                     },
                 );
-                layer(p).sketch.elements.push(e);
+                sketch(p).geometry.elements.push(e);
             }),
             ("Change Geometry", |p| {
-                layer(p).sketch.points[0].pos.x += 1.0;
+                sketch(p).geometry.points[0].pos.x += 1.0;
             }),
             // Two differences: the first rule wins.
             ("Rename", |p| {
-                layer(p).name.push('x');
-                layer(p).visible = false;
+                sketch(p).name.push('x');
+                sketch(p).visible = false;
             }),
         ];
         let mut before = Project::sample("Test");
@@ -209,10 +209,10 @@ mod tests {
             assert_eq!(change_name(&before, &after), name, "change {i}");
         }
         let mut hidden = before.clone();
-        layer(&mut hidden).visible = false;
+        sketch(&mut hidden).visible = false;
         assert_eq!(change_name(&hidden, &before), "Show");
-        layer(&mut hidden).visible = true;
-        layer(&mut hidden).locked = true;
+        sketch(&mut hidden).visible = true;
+        sketch(&mut hidden).locked = true;
         assert_eq!(change_name(&hidden, &before), "Unlock");
     }
 }

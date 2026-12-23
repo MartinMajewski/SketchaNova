@@ -19,5 +19,6 @@ Projection ── id, source_sketch, source, lost
 | `Projection.source_layer` | `Projection.source_sketch` |
 | `Page::layer`, `layer_mut`, `layers()` | `Page::sketch`, `sketch_mut`, `sketches()` |
 | `SketchError::LockedLayer` | `SketchError::LockedSketch` |
+| `LayerTool`, `LayerMenu`, `LayerDrag`, `LayerChange` (they apply to the full tree) | `TreeTool`, `TreeMenu`, `TreeDrag`, `TreeChange` |
 
 The rules of the model do not change. The preferences keep the key `layers_width`.

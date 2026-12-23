@@ -13,7 +13,7 @@ fn list<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>, String> {
         .ok_or_else(|| format!("The list \"{key}\" is missing."))
 }
 
-fn list_mut<'a>(v: &'a mut Value, key: &str) -> Result<&'a mut Vec<Value>, String> {
+pub fn list_mut<'a>(v: &'a mut Value, key: &str) -> Result<&'a mut Vec<Value>, String> {
     v.get_mut(key)
         .and_then(Value::as_array_mut)
         .ok_or_else(|| format!("The list \"{key}\" is missing."))
@@ -44,16 +44,16 @@ fn take_id(next: &mut u64) -> Result<u64, String> {
     Ok(id)
 }
 
-/// Calls `f` for the value of each layer in the tree.
-fn each_layer(
+/// Calls `f` for the value of each sketch in the tree.
+fn each_sketch(
     nodes: &mut [Value],
     f: &mut dyn FnMut(&mut Value) -> Result<(), String>,
 ) -> Result<(), String> {
     for node in nodes {
-        if let Some(layer) = node.get_mut("Layer") {
-            f(layer)?;
+        if let Some(sketch) = node.get_mut("Layer") {
+            f(sketch)?;
         } else if let Some(group) = node.get_mut("Group") {
-            each_layer(list_mut(group, "children")?, f)?;
+            each_sketch(list_mut(group, "children")?, f)?;
         } else {
             return Err("The layer tree has an unknown part.".into());
         }
@@ -73,18 +73,18 @@ pub fn fills_to_profiles(file: &mut Value) -> Result<(), String> {
     }
     for page in list_mut(project, "pages")? {
         let nodes = list_mut(page, "layers")?;
-        // The points that a projection of a different layer uses.
+        // The points that a projection of a different sketch uses.
         let mut sources = BTreeSet::new();
-        each_layer(nodes, &mut |layer| {
-            let sketch = layer.get("sketch").ok_or("A sketch is missing.")?;
-            for p in list(sketch, "projections")? {
+        each_sketch(nodes, &mut |sketch| {
+            let geometry = sketch.get("sketch").ok_or("A sketch is missing.")?;
+            for p in list(geometry, "projections")? {
                 sources.extend(p.pointer("/source/Point").and_then(Value::as_u64));
             }
             Ok(())
         })?;
-        each_layer(nodes, &mut |layer| {
-            let sketch = layer.get_mut("sketch").ok_or("A sketch is missing.")?;
-            sketch_to_2(sketch, &mut next, &sources)
+        each_sketch(nodes, &mut |sketch| {
+            let geometry = sketch.get_mut("sketch").ok_or("A sketch is missing.")?;
+            sketch_to_2(geometry, &mut next, &sources)
         })?;
     }
     project["ids"]["next"] = json!(next);
@@ -94,13 +94,13 @@ pub fn fills_to_profiles(file: &mut Value) -> Result<(), String> {
 /// The step for one sketch. `next` is above all ids of the file. `sources` has the points that
 /// other sketches use.
 pub fn sketch_to_2(
-    sketch: &mut Value,
+    geometry: &mut Value,
     next: &mut u64,
     sources: &BTreeSet<u64>,
 ) -> Result<(), String> {
-    arc_ends(sketch, next, sources)?;
-    let old = std::mem::take(list_mut(sketch, "elements")?);
-    let elements = list_mut(sketch, "elements")?;
+    arc_ends(geometry, next, sources)?;
+    let old = std::mem::take(list_mut(geometry, "elements")?);
+    let elements = list_mut(geometry, "elements")?;
     for mut e in old {
         let style = e
             .get_mut("style")
@@ -125,9 +125,9 @@ pub fn sketch_to_2(
 }
 
 /// Puts the end of each arc on its circle. The stored end of format 1 gives only the direction.
-fn arc_ends(sketch: &mut Value, next: &mut u64, sources: &BTreeSet<u64>) -> Result<(), String> {
-    let position = |sketch: &Value, id: u64| -> Result<[f64; 2], String> {
-        let points = list(sketch, "points")?;
+fn arc_ends(geometry: &mut Value, next: &mut u64, sources: &BTreeSet<u64>) -> Result<(), String> {
+    let position = |geometry: &Value, id: u64| -> Result<[f64; 2], String> {
+        let points = list(geometry, "points")?;
         let p = points
             .iter()
             .find(|p| p.get("id").and_then(Value::as_u64) == Some(id))
@@ -138,8 +138,8 @@ fn arc_ends(sketch: &mut Value, next: &mut u64, sources: &BTreeSet<u64>) -> Resu
             .map(|(x, y)| [x, y])
             .ok_or_else(|| "A position is missing.".into())
     };
-    for i in 0..list(sketch, "elements")?.len() {
-        let Some(arc) = sketch["elements"][i].pointer("/shape/Arc") else {
+    for i in 0..list(geometry, "elements")?.len() {
+        let Some(arc) = geometry["elements"][i].pointer("/shape/Arc") else {
             continue;
         };
         let part = |key: &str| arc.get(key).and_then(Value::as_u64);
@@ -148,9 +148,9 @@ fn arc_ends(sketch: &mut Value, next: &mut u64, sources: &BTreeSet<u64>) -> Resu
             return Err("An arc has a missing point.".into());
         };
         let (c, s, e) = (
-            position(sketch, center)?,
-            position(sketch, start)?,
-            position(sketch, end)?,
+            position(geometry, center)?,
+            position(geometry, start)?,
+            position(geometry, end)?,
         );
         let radius = (s[0] - c[0]).hypot(s[1] - c[1]);
         let d = [e[0] - c[0], e[1] - c[1]];
@@ -164,14 +164,14 @@ fn arc_ends(sketch: &mut Value, next: &mut u64, sources: &BTreeSet<u64>) -> Resu
         let k = radius / length;
         let pos = json!({ "x": c[0] + k * d[0], "y": c[1] + k * d[1] });
         // A projection owns exactly the points of its copy, so its end moves in place.
-        let link = sketch["elements"][i].get("link");
+        let link = geometry["elements"][i].get("link");
         let linked = link.is_some_and(|l| !l.is_null());
-        let used = !linked && (sources.contains(&end) || uses(sketch, i, end)?);
+        let used = !linked && (sources.contains(&end) || uses(geometry, i, end)?);
         if used {
             let id = take_id(next)?;
-            list_mut(sketch, "points")?.push(json!({ "id": id, "pos": pos }));
-            sketch["elements"][i]["shape"]["Arc"]["end"] = json!(id);
-        } else if let Some(p) = list_mut(sketch, "points")?
+            list_mut(geometry, "points")?.push(json!({ "id": id, "pos": pos }));
+            geometry["elements"][i]["shape"]["Arc"]["end"] = json!(id);
+        } else if let Some(p) = list_mut(geometry, "points")?
             .iter_mut()
             .find(|p| p.get("id").and_then(Value::as_u64) == Some(end))
         {
@@ -182,7 +182,7 @@ fn arc_ends(sketch: &mut Value, next: &mut u64, sources: &BTreeSet<u64>) -> Resu
 }
 
 /// True if an element other than number `except`, or a constraint, uses the point.
-fn uses(sketch: &Value, except: usize, point: u64) -> Result<bool, String> {
+fn uses(geometry: &Value, except: usize, point: u64) -> Result<bool, String> {
     let has = |shape: &Value| {
         shape
             .as_object()
@@ -194,11 +194,11 @@ fn uses(sketch: &Value, except: usize, point: u64) -> Result<bool, String> {
                     .any(|k| fields.get(*k).and_then(Value::as_u64) == Some(point))
             })
     };
-    let by_element = list(sketch, "elements")?
+    let by_element = list(geometry, "elements")?
         .iter()
         .enumerate()
         .any(|(i, e)| i != except && e.get("shape").is_some_and(has));
-    let by_constraint = list(sketch, "constraints")?.iter().any(|c| {
+    let by_constraint = list(geometry, "constraints")?.iter().any(|c| {
         c.get("refs").and_then(Value::as_array).is_some_and(|refs| {
             refs.iter()
                 .any(|r| r.get("Point").and_then(Value::as_u64) == Some(point))

@@ -157,11 +157,11 @@ mod tests {
     #[test]
     fn new_line_survives_a_format_one_save() {
         let mut project = Project::sample("Mounting plate");
-        let target = project.pages[0].layers()[1].layer.id;
+        let target = project.pages[0].sketches()[1].sketch.id;
         project.pages[0]
-            .layer_mut(target)
+            .sketch_mut(target)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(-1.25, 2.0),
@@ -170,7 +170,7 @@ mod tests {
             .unwrap();
         let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 2);
+        assert_eq!(FORMAT_VERSION, 3);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -179,7 +179,7 @@ mod tests {
 
     use super::*;
     use sketchanova_geom::Point;
-    use sketchanova_sketch::{Shape, Sketch};
+    use sketchanova_sketch::{Geometry, Shape};
     use std::time::Instant;
 
     fn dir(name: &str) -> PathBuf {
@@ -213,20 +213,20 @@ mod tests {
     fn save_and_open_preserve_nested_groups_with_a_projection() {
         let mut project = Project::new("Nested");
         let page = &mut project.pages[0];
-        let source = page.layers()[0].layer.id;
+        let source = page.sketches()[0].sketch.id;
         let line = page
-            .layer_mut(source)
+            .sketch_mut(source)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 0.0),
                 Point::new(10.0, 0.0),
             )
             .unwrap();
-        let target = sketchanova_doc::Layer::new(&mut project.ids, "Target");
+        let target = sketchanova_doc::Sketch::new(&mut project.ids, "Target");
         let target_id = target.id;
-        page.layers.push(sketchanova_doc::LayerNode::Layer(target));
+        page.layers.push(sketchanova_doc::TreeNode::Sketch(target));
         page.project(
             &mut project.ids,
             target_id,
@@ -234,9 +234,9 @@ mod tests {
             sketchanova_sketch::Ref::Element(line),
         )
         .unwrap();
-        page.group_layers(&[source, target_id], &mut project.ids)
+        page.group_sketches(&[source, target_id], &mut project.ids)
             .unwrap();
-        page.group_layers(&[target_id, source], &mut project.ids)
+        page.group_sketches(&[target_id, source], &mut project.ids)
             .unwrap();
 
         let directory = dir("nested-groups");
@@ -250,14 +250,14 @@ mod tests {
     }
 
     #[test]
-    fn save_and_open_preserve_moved_groups_layers_and_reordered_elements() {
+    fn save_and_open_preserve_moved_groups_sketches_and_reordered_elements() {
         let mut project = Project::new("Reordered");
         let page = &mut project.pages[0];
-        let source_id = page.layers()[0].layer.id;
+        let source_id = page.sketches()[0].sketch.id;
         let line_a = page
-            .layer_mut(source_id)
+            .sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 0.0),
@@ -265,9 +265,9 @@ mod tests {
             )
             .unwrap();
         let line_b = page
-            .layer_mut(source_id)
+            .sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 5.0),
@@ -275,9 +275,9 @@ mod tests {
             )
             .unwrap();
         let line_c = page
-            .layer_mut(source_id)
+            .sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 Point::new(0.0, 10.0),
@@ -285,41 +285,41 @@ mod tests {
             )
             .unwrap();
 
-        let target = sketchanova_doc::Layer::new(&mut project.ids, "Target");
+        let target = sketchanova_doc::Sketch::new(&mut project.ids, "Target");
         let target_id = target.id;
-        let sibling = sketchanova_doc::Layer::new(&mut project.ids, "Sibling");
+        let sibling = sketchanova_doc::Sketch::new(&mut project.ids, "Sibling");
         let sibling_id = sibling.id;
         let group_a = project.ids.fresh();
         let group_b = project.ids.fresh();
         let nested_group = project.ids.fresh();
         page.layers.extend([
-            sketchanova_doc::LayerNode::Group(sketchanova_doc::Group {
+            sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
                 id: group_a,
                 name: "Group A".into(),
                 visible: true,
                 locked: false,
-                children: vec![sketchanova_doc::LayerNode::Group(sketchanova_doc::Group {
+                children: vec![sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
                     id: nested_group,
                     name: "Nested".into(),
                     visible: true,
                     locked: false,
-                    children: vec![sketchanova_doc::LayerNode::Layer(target)],
+                    children: vec![sketchanova_doc::TreeNode::Sketch(target)],
                 })],
             }),
-            sketchanova_doc::LayerNode::Group(sketchanova_doc::Group {
+            sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
                 id: group_b,
                 name: "Group B".into(),
                 visible: true,
                 locked: false,
-                children: vec![sketchanova_doc::LayerNode::Layer(sibling)],
+                children: vec![sketchanova_doc::TreeNode::Sketch(sibling)],
             }),
         ]);
 
         // Add a cross-sketch projection and listed geometry to Target, then reorder elements.
         let target_line_1 = page
-            .layer_mut(target_id)
+            .sketch_mut(target_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(&mut project.ids, Point::new(1.0, 1.0), Point::new(4.0, 1.0))
             .unwrap();
         page.project(
@@ -330,28 +330,28 @@ mod tests {
         )
         .unwrap();
         let target_line_2 = page
-            .layer_mut(target_id)
+            .sketch_mut(target_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(&mut project.ids, Point::new(1.0, 2.0), Point::new(4.0, 2.0))
             .unwrap();
 
         assert_eq!(
-            page.layer_mut(source_id)
+            page.sketch_mut(source_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .reorder_element(line_a, 3),
             Ok(true)
         );
         assert_eq!(
-            page.layer_mut(target_id)
+            page.sketch_mut(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .reorder_element(target_line_1, 2),
             Ok(true)
         );
 
-        // Move the nested group into Group B and move the source layer into Nested.
+        // Move the nested group into Group B and move the source sketch into Nested.
         assert_eq!(page.move_node(nested_group, Some(group_b), 0), Ok(true));
         assert_eq!(page.move_node(source_id, Some(nested_group), 1), Ok(true));
         assert_eq!(page.move_node(sibling_id, None, 0), Ok(true));
@@ -361,7 +361,7 @@ mod tests {
         let directory = dir("reordered-tree");
         let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 2);
+        assert_eq!(FORMAT_VERSION, 3);
         let mut reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -370,18 +370,18 @@ mod tests {
         let reopened_page = &mut reopened.project.pages[0];
         reopened_page.refresh_projections();
         let source_elements: Vec<_> = reopened_page
-            .layer(source_id)
+            .sketch(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .elements
             .iter()
             .map(|e| e.id)
             .collect();
         assert_eq!(source_elements, vec![line_b, line_c, line_a]);
         let target_listed: Vec<_> = reopened_page
-            .layer(target_id)
+            .sketch(target_id)
             .unwrap()
-            .sketch
+            .geometry
             .elements
             .iter()
             .filter(|e| e.link.is_none())
@@ -390,9 +390,9 @@ mod tests {
         assert_eq!(target_listed, vec![target_line_2, target_line_1]);
         assert!(
             reopened_page
-                .layer(target_id)
+                .sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -403,8 +403,8 @@ mod tests {
     #[test]
     fn ten_thousand_elements_in_less_than_one_second() {
         let mut p = Project::new("big");
-        let layer = p.pages[0].layers()[0].layer.id;
-        let s = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
+        let sketch = p.pages[0].sketches()[0].sketch.id;
+        let s = &mut p.pages[0].sketch_mut(sketch).unwrap().geometry;
         for i in 0..10_000 {
             let y = f64::from(i) * 0.01;
             let a = s.add_point(&mut p.ids, Point::new(0.0, y)).unwrap();
@@ -424,10 +424,10 @@ mod tests {
         }
     }
 
-    fn sketch<'a>(p: &'a Project, layer: &str) -> &'a Sketch {
-        let layers = p.pages[0].layers();
-        let found = layers.iter().find(|v| v.layer.name == layer).unwrap();
-        &found.layer.sketch
+    fn geometry<'a>(p: &'a Project, sketch: &str) -> &'a Geometry {
+        let sketches = p.pages[0].sketches();
+        let found = sketches.iter().find(|v| v.sketch.name == sketch).unwrap();
+        &found.sketch.geometry
     }
 
     /// Spec 019, FR-035: fills become profiles, and each arc end is on its circle.
@@ -437,7 +437,7 @@ mod tests {
         let opened = from_json(text).unwrap();
         assert_eq!(opened.upgraded_from, Some(1));
         let p = opened.project;
-        let a = sketch(&p, "A");
+        let a = geometry(&p, "A");
         let order: Vec<_> = a
             .drawing()
             .iter()
@@ -463,12 +463,12 @@ mod tests {
             ]
         );
         // The states belong to the profile now.
-        let badge = a.geometry().find(|e| e.name == "Badge").unwrap();
+        let badge = a.shapes().find(|e| e.name == "Badge").unwrap();
         assert!(badge.visible && !badge.locked);
         // The projected copy has no fill, and the projection of the old arc end does not move.
-        let b = sketch(&p, "B");
+        let b = geometry(&p, "B");
         assert!(b.elements.iter().all(|e| !e.is_profile()));
-        let at = |s: &Sketch, id: u64| s.point(sketchanova_sketch::Id(id)).unwrap().pos;
+        let at = |s: &Geometry, id: u64| s.point(sketchanova_sketch::Id(id)).unwrap().pos;
         assert_eq!((at(a, 18).y, at(b, 51).y), (70.0, 70.0));
         assert_eq!(at(a, 21).y, 140.0, "the neighbour keeps its end");
         for name in ["Free arc", "Used arc"] {
@@ -486,7 +486,7 @@ mod tests {
         let text = include_str!("../tests/fixtures/format-2-sample.json");
         let opened = from_json(text).unwrap();
         assert_eq!(opened.upgraded_from, (FORMAT_VERSION > 2).then_some(2));
-        let s = sketch(&opened.project, "Layer 1");
+        let s = geometry(&opened.project, "Layer 1");
         let profile = |name: &str| s.elements.iter().find(|e| e.name == name).unwrap();
         let (plate, flap, open) = (profile("Plate"), profile("Flap"), profile("Open"));
         assert_eq!(
@@ -500,6 +500,89 @@ mod tests {
             .iter()
             .filter(|m| flap.members().contains(m));
         assert_eq!(shared.count(), 1);
+    }
+
+    /// The first files of format 3 must open in all later versions.
+    #[test]
+    fn format_3_fixture_opens() {
+        let text = include_str!("../tests/fixtures/format-3-sample.json");
+        let opened = from_json(text).unwrap();
+        assert_eq!(opened.upgraded_from, (FORMAT_VERSION > 3).then_some(3));
+        let old = from_json(include_str!("../tests/fixtures/format-2-sample.json")).unwrap();
+        assert_eq!(opened.project, old.project);
+    }
+
+    /// Spec 023, SC-002: the names of format 2 in the new file give the old file again.
+    #[test]
+    fn the_step_to_format_3_changes_only_three_names() {
+        fn old_names(v: &mut serde_json::Value) {
+            use serde_json::Value;
+            match v {
+                Value::Array(items) => items.iter_mut().for_each(old_names),
+                Value::Object(fields) => {
+                    for (new, old) in [
+                        ("Sketch", "Layer"),
+                        ("geometry", "sketch"),
+                        ("source_sketch", "source_layer"),
+                    ] {
+                        if let Some(value) = fields.remove(new) {
+                            fields.insert(old.into(), value);
+                        }
+                    }
+                    fields.values_mut().for_each(old_names);
+                }
+                _ => {}
+            }
+        }
+        // A user can give a sketch each name.
+        let user = include_str!("../tests/fixtures/format-2-sample.json")
+            .replace("\"Layer 1\"", "\"source_layer\"");
+        let with_projection = include_str!("../tests/fixtures/format-1-sample.json");
+        let mut with_projection: serde_json::Value = serde_json::from_str(with_projection).unwrap();
+        migrate(&mut with_projection, 1, &MIGRATIONS[..1]).unwrap();
+        assert!(with_projection.to_string().contains("source_layer"));
+        for old in [serde_json::from_str(&user).unwrap(), with_projection] {
+            let mut new: serde_json::Value = old.clone();
+            migrate(&mut new, 2, MIGRATIONS).unwrap();
+            assert_ne!(new, old);
+            assert!(!new.to_string().contains("\"Layer\""));
+            old_names(&mut new);
+            assert_eq!(new, old);
+        }
+    }
+
+    /// Mixed names and damaged parts give a reason.
+    #[test]
+    fn hostile_format_2_files_are_refused() {
+        let text = include_str!("../tests/fixtures/format-2-sample.json");
+        let good: serde_json::Value = serde_json::from_str(text).unwrap();
+        let sketch = "/project/pages/0/layers/0/Layer";
+        let empty = serde_json::json!({});
+        for (path, value) in [
+            ("/project".to_owned(), serde_json::json!(null)),
+            ("/project/pages/0/layers/0".to_owned(), empty.clone()),
+            (sketch.to_owned(), serde_json::json!(3)),
+            (format!("{sketch}/sketch"), empty.clone()),
+            (
+                format!("{sketch}/sketch/projections"),
+                serde_json::json!([3]),
+            ),
+            (
+                format!("{sketch}/sketch/projections"),
+                serde_json::json!([empty]),
+            ),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(&path).unwrap() = value;
+            assert!(from_json(&bad.to_string()).is_err(), "{path}");
+        }
+        let mut mixed = good.clone();
+        mixed.pointer_mut(sketch).unwrap()["geometry"] = serde_json::json!({});
+        assert!(from_json(&mixed.to_string()).is_err());
+        // The version number and the names must agree.
+        let mut wrong = good;
+        wrong["format"] = serde_json::json!(3);
+        assert!(from_json(&wrong.to_string()).is_err());
     }
 
     #[test]
@@ -544,12 +627,12 @@ mod tests {
         assert!(matches!(from_json(&wide), Err(FileError::Invalid(_))));
         let path = dir("width").join("p.sketchanova");
         save(&path, &p).unwrap();
-        let layer = p.pages[0].layers()[0].layer.id;
-        let sketch = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
-        let id = sketch.elements[0].id;
-        sketch.element_mut(id).unwrap().style.stroke_mm = f32::INFINITY;
-        let copy = sketch.extract(&[id]);
-        assert!(sketch.insert(&mut p.ids, &copy).is_err());
+        let sketch = p.pages[0].sketches()[0].sketch.id;
+        let geometry = &mut p.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let id = geometry.elements[0].id;
+        geometry.element_mut(id).unwrap().style.stroke_mm = f32::INFINITY;
+        let copy = geometry.extract(&[id]);
+        assert!(geometry.insert(&mut p.ids, &copy).is_err());
         assert!(save(&path, &p).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         // The largest id leaves no space for an edit.
@@ -562,13 +645,13 @@ mod tests {
     #[test]
     fn wrong_profiles_are_refused() {
         let mut p = Project::sample("t");
-        let outline = p.pages[0].layers()[0].layer.id;
-        let edge = p.pages[0].layer(outline).unwrap().sketch.elements[0].id;
+        let outline = p.pages[0].sketches()[0].sketch.id;
+        let edge = p.pages[0].sketch(outline).unwrap().geometry.elements[0].id;
         let Project { pages, ids, .. } = &mut p;
         let id = pages[0].create_profile(ids, outline, &[edge]).unwrap();
         let good: serde_json::Value = serde_json::from_str(&to_json(&p).unwrap()).unwrap();
         assert!(from_json(&good.to_string()).is_ok());
-        let members = "/project/pages/0/layers/0/Layer/sketch/elements/5/shape/Profile/elements";
+        let members = "/project/pages/0/layers/0/Sketch/geometry/elements/5/shape/Profile/elements";
         assert_eq!(good.pointer(members).unwrap().as_array().unwrap().len(), 5);
         for wrong in [
             serde_json::json!([]),
@@ -582,7 +665,7 @@ mod tests {
             assert!(error.contains("Rule 7"), "{error}");
         }
         // A projection of a profile.
-        let source = "/project/pages/0/layers/1/Layer/sketch/projections/0/source/Element";
+        let source = "/project/pages/0/layers/1/Sketch/geometry/projections/0/source/Element";
         let mut bad = good.clone();
         *bad.pointer_mut(source).unwrap() = serde_json::json!(id.0);
         assert!(from_json(&bad.to_string()).is_err());
@@ -687,10 +770,10 @@ mod tests {
     #[test]
     fn control_drag_round_trip_keeps_format_1() {
         let mut project = Project::new("Drag");
-        let layer = project.pages[0].layers()[0].layer.id;
+        let sketch = project.pages[0].sketches()[0].sketch.id;
         let ids = &mut project.ids;
-        let s = &mut project.pages[0].layer_mut(layer).unwrap().sketch;
-        let mut pt = |s: &mut Sketch, x, y| s.add_point(ids, Point::new(x, y)).unwrap();
+        let s = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let mut pt = |s: &mut Geometry, x, y| s.add_point(ids, Point::new(x, y)).unwrap();
         let (q, c, ac, st, en, pc) = (
             pt(s, 1.0, 1.0),
             pt(s, 20.0, 20.0),
@@ -734,7 +817,7 @@ mod tests {
         project.validate().unwrap();
         let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 2);
+        assert_eq!(FORMAT_VERSION, 3);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -752,11 +835,11 @@ mod tests {
             seed ^= seed << 17;
             (seed % n as u64) as usize
         };
-        fn node_ids(nodes: &[sketchanova_doc::LayerNode], out: &mut Vec<sketchanova_doc::Id>) {
+        fn node_ids(nodes: &[sketchanova_doc::TreeNode], out: &mut Vec<sketchanova_doc::Id>) {
             for node in nodes {
                 match node {
-                    sketchanova_doc::LayerNode::Layer(l) => out.push(l.id),
-                    sketchanova_doc::LayerNode::Group(g) => {
+                    sketchanova_doc::TreeNode::Sketch(l) => out.push(l.id),
+                    sketchanova_doc::TreeNode::Group(g) => {
                         out.push(g.id);
                         node_ids(&g.children, out);
                     }
@@ -782,15 +865,15 @@ mod tests {
                 node_ids(&page.layers, &mut ids);
                 nodes.extend((0..=rnd(2)).map(|_| ids[rnd(ids.len())]));
             } else {
-                let layers = page.layers();
-                let layer = layers[rnd(layers.len())].layer;
-                let count = layer.sketch.elements.len();
+                let sketches = page.sketches();
+                let sketch = sketches[rnd(sketches.len())].sketch;
+                let count = sketch.geometry.elements.len();
                 if count == 0 {
                     continue;
                 }
                 elements.extend((0..=rnd(3)).map(|_| ElementRef {
-                    layer: layer.id,
-                    element: layer.sketch.elements[rnd(count)].id,
+                    sketch: sketch.id,
+                    element: sketch.geometry.elements[rnd(count)].id,
                 }));
             }
             match page.without(&nodes, &elements) {

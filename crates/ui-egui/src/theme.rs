@@ -4,7 +4,7 @@ use egui::{Color32, CornerRadius, Stroke, Visuals};
 
 pub struct Tokens {
     pub group_icon: Color32,
-    pub layer_icon: Color32,
+    pub sketch_icon: Color32,
     pub constraint_icon: Color32,
     pub utility_icon: Color32,
     pub geometry_icon: Color32,
@@ -63,7 +63,7 @@ pub struct Tokens {
 /// The MartinMajewski.net brand values (design tokens v1.4.0), copied into the code (spec 014).
 pub const DARK: Tokens = Tokens {
     group_icon: Color32::from_rgb(190, 162, 255),
-    layer_icon: Color32::from_rgb(255, 189, 133),
+    sketch_icon: Color32::from_rgb(255, 189, 133),
     constraint_icon: Color32::from_rgb(255, 144, 207),
     utility_icon: Color32::from_rgb(86, 226, 206),
     geometry_icon: Color32::from_rgb(159, 224, 255),
@@ -405,7 +405,7 @@ mod tests {
 
     /// The highlights differ from each other and from the selection look (FR-010, FR-021).
     #[test]
-    fn layer_highlights_differ() {
+    fn sketch_highlights_differ() {
         let t = &DARK;
         all_differ(
             &[
@@ -452,7 +452,7 @@ mod tests {
             assert!(contrast(t.reference_edge, fill) >= 4.5);
         }
         // The guide lines of the layer tree (spec 020, SC-006).
-        for colour in [t.group_icon, t.layer_icon, t.modify_icon] {
+        for colour in [t.group_icon, t.sketch_icon, t.modify_icon] {
             assert!(contrast(colour, t.card) >= 3.0);
         }
         for colour in [t.constraint_icon, t.utility_icon, t.geometry_icon] {
@@ -460,7 +460,7 @@ mod tests {
                 assert!(contrast(colour, fill) >= 3.);
             }
         }
-        for colour in [t.group_icon, t.layer_icon, t.geometry_icon, t.modify_icon] {
+        for colour in [t.group_icon, t.sketch_icon, t.geometry_icon, t.modify_icon] {
             for fill in [
                 t.panel,
                 t.card,

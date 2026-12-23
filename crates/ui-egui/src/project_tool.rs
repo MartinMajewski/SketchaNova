@@ -21,14 +21,14 @@ pub struct Candidate {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectTool {
     pub target_page: Id,
-    pub target_layer: Id,
+    pub target_sketch: Id,
     pub source: Option<Id>,
     pub picked: Vec<Ref>,
-    /// True after Choose Sketch: the next click on a layer chooses the source.
+    /// True after Choose Sketch: the next click on a sketch chooses the source.
     pub choosing: bool,
 }
 
-/// The tooltip for a layer that cannot be the source (FR-062).
+/// The tooltip for a sketch that cannot be the source (FR-062).
 pub fn reason(e: &SketchError) -> String {
     match e {
         SketchError::SameSketch => "This is the active sketch.".into(),
@@ -38,59 +38,59 @@ pub fn reason(e: &SketchError) -> String {
 }
 
 impl ProjectTool {
-    /// Starts the tool for the active layer of `page`. Refuses a locked layer (FR-069).
-    pub fn start(page: &Page, target_layer: Id) -> Result<Self, SketchError> {
+    /// Starts the tool for the active sketch of `page`. Refuses a locked sketch (FR-069).
+    pub fn start(page: &Page, target_sketch: Id) -> Result<Self, SketchError> {
         let view = page
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|v| v.layer.id == target_layer)
-            .ok_or(SketchError::NotFound(target_layer))?;
+            .find(|v| v.sketch.id == target_sketch)
+            .ok_or(SketchError::NotFound(target_sketch))?;
         if view.locked {
-            return Err(SketchError::LockedLayer);
+            return Err(SketchError::LockedSketch);
         }
         Ok(Self {
             target_page: page.id,
-            target_layer,
+            target_sketch,
             source: None,
             picked: Vec::new(),
             choosing: false,
         })
     }
 
-    /// Can `layer` be the source? `Err` gives the reason (FR-062).
-    pub fn choosable(&self, page: &Page, layer: Id) -> Result<(), SketchError> {
-        page.can_project_from(self.target_layer, layer)
+    /// Can `sketch` be the source? `Err` gives the reason (FR-062).
+    pub fn choosable(&self, page: &Page, sketch: Id) -> Result<(), SketchError> {
+        page.can_project_from(self.target_sketch, sketch)
     }
 
-    /// Makes `layer` the source and clears the picked candidates.
-    pub fn choose(&mut self, page: &Page, layer: Id) -> Result<(), SketchError> {
-        self.choosable(page, layer)?;
-        self.source = Some(layer);
+    /// Makes `sketch` the source and clears the picked candidates.
+    pub fn choose(&mut self, page: &Page, sketch: Id) -> Result<(), SketchError> {
+        self.choosable(page, sketch)?;
+        self.source = Some(sketch);
         self.picked.clear();
         self.choosing = false;
         Ok(())
     }
 
     fn done(&self, page: &Page, r: Ref) -> bool {
-        page.layer(self.target_layer).is_some_and(|t| {
-            t.sketch
+        page.sketch(self.target_sketch).is_some_and(|t| {
+            t.geometry
                 .projections
                 .iter()
-                .any(|p| Some(p.source_layer) == self.source && p.source == r)
+                .any(|p| Some(p.source_sketch) == self.source && p.source == r)
         })
     }
 
     /// All points and elements of the source, with their state.
     pub fn candidates(&self, page: &Page) -> Vec<Candidate> {
-        let Some(s) = self.source.and_then(|id| page.layer(id)) else {
+        let Some(s) = self.source.and_then(|id| page.sketch(id)) else {
             return Vec::new();
         };
         let refs = s
-            .sketch
+            .geometry
             .points
             .iter()
             .map(|p| Ref::Point(p.id))
-            .chain(s.sketch.geometry().map(|e| Ref::Element(e.id)));
+            .chain(s.geometry.shapes().map(|e| Ref::Element(e.id)));
         refs.map(|r| Candidate {
             source: r,
             state: if self.done(page, r) {
@@ -118,11 +118,11 @@ impl ProjectTool {
 
     /// Picks all elements that are not done, and the points that belong to no element.
     pub fn select_all(&mut self, page: &Page) {
-        let Some(s) = self.source.and_then(|id| page.layer(id)) else {
+        let Some(s) = self.source.and_then(|id| page.sketch(id)) else {
             return;
         };
         let used = |p: Id| {
-            s.sketch
+            s.geometry
                 .elements
                 .iter()
                 .any(|e| e.shape.points().contains(&p))
@@ -142,7 +142,7 @@ impl ProjectTool {
 
     /// The candidate under `p`: a point within `tol` wins over a curve (FR-064).
     pub fn candidate_at(&self, page: &Page, p: Point, tol: f64) -> Option<Ref> {
-        let s = &page.layer(self.source?)?.sketch;
+        let s = &page.sketch(self.source?)?.geometry;
         let nearest = |it: &mut dyn Iterator<Item = (f64, Ref)>| {
             it.filter(|(d, _)| *d <= tol)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -157,7 +157,7 @@ impl ProjectTool {
         .or_else(|| {
             nearest(
                 &mut s
-                    .geometry()
+                    .shapes()
                     .filter_map(|e| Some((s.resolve(e)?.distance(p), Ref::Element(e.id)))),
             )
         })
@@ -170,9 +170,9 @@ impl ProjectTool {
             .source
             .ok_or(SketchError::BadValue("Choose a sketch first."))?;
         let s = &page
-            .layer(source)
+            .sketch(source)
             .ok_or(SketchError::NotFound(source))?
-            .sketch;
+            .geometry;
         let inside = |p: Id| {
             self.picked.iter().any(|r| match r {
                 Ref::Element(e) => s.element(*e).is_some_and(|e| e.shape.points().contains(&p)),
@@ -188,7 +188,7 @@ impl ProjectTool {
         let (mut new_page, mut new_ids) = (page.clone(), ids.clone());
         let made = todo
             .into_iter()
-            .map(|r| new_page.project(&mut new_ids, self.target_layer, source, r))
+            .map(|r| new_page.project(&mut new_ids, self.target_sketch, source, r))
             .collect::<Result<Vec<_>, _>>()?;
         *page = new_page;
         *ids = new_ids;
@@ -201,20 +201,20 @@ mod tests {
     use super::*;
     use sketchanova_doc::{ElementRef, Project};
 
-    fn layer(page: &Page, name: &str) -> Id {
-        page.layers()
+    fn sketch(page: &Page, name: &str) -> Id {
+        page.sketches()
             .iter()
-            .find(|v| v.layer.name == name)
+            .find(|v| v.sketch.name == name)
             .unwrap()
-            .layer
+            .sketch
             .id
     }
 
-    fn element(page: &Page, layer: Id, name: &str) -> Ref {
+    fn element(page: &Page, sketch: Id, name: &str) -> Ref {
         let e = page
-            .layer(layer)
+            .sketch(sketch)
             .unwrap()
-            .sketch
+            .geometry
             .elements
             .iter()
             .find(|e| e.name == name)
@@ -226,22 +226,22 @@ mod tests {
     fn setup() -> (Project, ProjectTool, Id, Id) {
         let p = Project::sample("t");
         let page = &p.pages[0];
-        let (outline, holes) = (layer(page, "Outline"), layer(page, "Holes"));
+        let (outline, holes) = (sketch(page, "Outline"), sketch(page, "Holes"));
         let mut tool = ProjectTool::start(page, holes).unwrap();
         tool.choose(page, outline).unwrap();
         (p, tool, outline, holes)
     }
 
     #[test]
-    fn start_and_choose_refuse_bad_layers() {
+    fn start_and_choose_refuse_bad_sketches() {
         let p = Project::sample("t");
         let page = &p.pages[0];
-        let construction = layer(page, "Construction");
+        let construction = sketch(page, "Construction");
         assert_eq!(
             ProjectTool::start(page, construction),
-            Err(SketchError::LockedLayer)
+            Err(SketchError::LockedSketch)
         );
-        let (outline, holes) = (layer(page, "Outline"), layer(page, "Holes"));
+        let (outline, holes) = (sketch(page, "Outline"), sketch(page, "Holes"));
         let mut tool = ProjectTool::start(page, outline).unwrap();
         assert_eq!(tool.choose(page, outline), Err(SketchError::SameSketch));
         // Holes projects from Outline, so Outline cannot project from Holes.
@@ -308,22 +308,22 @@ mod tests {
             unreachable!()
         };
         let inner = p.pages[0]
-            .layer(outline)
+            .sketch(outline)
             .unwrap()
-            .sketch
+            .geometry
             .element(fid)
             .unwrap()
             .shape
             .points()[1];
         tool.toggle(&p.pages[0], fillet);
         tool.toggle(&p.pages[0], Ref::Point(inner));
-        let before = p.pages[0].layer(holes).unwrap().sketch.projections.len();
+        let before = p.pages[0].sketch(holes).unwrap().geometry.projections.len();
         let made = tool.finish(&mut p.pages[0], &mut p.ids).unwrap();
         assert_eq!(made.len(), 1);
-        let holes_sketch = &p.pages[0].layer(holes).unwrap().sketch;
+        let holes_sketch = &p.pages[0].sketch(holes).unwrap().geometry;
         assert_eq!(holes_sketch.projections.len(), before + 1);
         let r = ElementRef {
-            layer: holes,
+            sketch: holes,
             element: holes_sketch.elements.last().unwrap().id,
         };
         assert_eq!(p.pages[0].element(r).unwrap().1.shape.kind(), "Arc");

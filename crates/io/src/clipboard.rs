@@ -3,7 +3,7 @@
 use crate::FileError;
 use crate::migrate::profiles::{largest_id, sketch_to_2};
 use serde::{Deserialize, Serialize};
-use sketchanova_sketch::Sketch;
+use sketchanova_sketch::Geometry;
 use std::collections::BTreeSet;
 
 /// The version of the clipboard text.
@@ -17,24 +17,26 @@ const OLD_KEY: &str = "sketchcraft_geometry";
 struct Clip {
     #[serde(alias = "sketchcraft_geometry")]
     sketchanova_geometry: u32,
-    sketch: Sketch,
+    /// The key stays, so that a copy operates between versions (spec 023, R4).
+    #[serde(rename = "sketch")]
+    geometry: Geometry,
 }
 
 /// The text for the system clipboard. Projected parts never come along.
-pub fn geometry_to_text(sketch: &Sketch) -> String {
-    let mut sketch = sketch.clone();
-    sketch.projections.clear();
-    sketch.elements.retain(|e| e.link.is_none());
-    sketch.points.retain(|p| p.link.is_none());
+pub fn geometry_to_text(geometry: &Geometry) -> String {
+    let mut geometry = geometry.clone();
+    geometry.projections.clear();
+    geometry.elements.retain(|e| e.link.is_none());
+    geometry.points.retain(|p| p.link.is_none());
     serde_json::to_string(&Clip {
         sketchanova_geometry: GEOMETRY_VERSION,
-        sketch,
+        geometry,
     })
     .unwrap_or_default()
 }
 
 /// `None`: the text is not SketchaNova geometry, so a paste does nothing.
-pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
+pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
     let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
     let version = match (value.get(KEY), value.get(OLD_KEY)) {
         (Some(_), Some(_)) => {
@@ -58,9 +60,9 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Sketch, FileError>> {
     })
 }
 
-fn read(value: serde_json::Value) -> Result<Sketch, FileError> {
+fn read(value: serde_json::Value) -> Result<Geometry, FileError> {
     serde_json::from_value::<Clip>(value)
-        .map(|c| c.sketch)
+        .map(|c| c.geometry)
         .map_err(|e| FileError::Damaged(e.to_string()))
 }
 
@@ -68,9 +70,9 @@ fn read(value: serde_json::Value) -> Result<Sketch, FileError> {
 /// ids start above the largest one. A paste gives new ids in each case.
 fn upgrade(value: &mut serde_json::Value) -> Result<(), FileError> {
     let damaged = || FileError::Damaged("The copied geometry has no sketch.".into());
-    let sketch = value.get_mut("sketch").ok_or_else(damaged)?;
-    let mut next = largest_id(sketch).saturating_add(1);
-    sketch_to_2(sketch, &mut next, &BTreeSet::new()).map_err(FileError::Damaged)
+    let geometry = value.get_mut("sketch").ok_or_else(damaged)?;
+    let mut next = largest_id(geometry).saturating_add(1);
+    sketch_to_2(geometry, &mut next, &BTreeSet::new()).map_err(FileError::Damaged)
 }
 
 #[cfg(test)]
@@ -78,15 +80,15 @@ mod tests {
     use super::*;
     use sketchanova_doc::Project;
 
-    fn outline() -> Sketch {
+    fn outline() -> Geometry {
         let p = Project::sample("t");
-        let v = p.pages[0].layers();
+        let v = p.pages[0].sketches();
         let s = &v
             .iter()
-            .find(|v| v.layer.name == "Outline")
+            .find(|v| v.sketch.name == "Outline")
             .unwrap()
-            .layer
-            .sketch;
+            .sketch
+            .geometry;
         let ids: Vec<_> = s.elements.iter().map(|e| e.id).collect();
         s.extract(&ids)
     }
@@ -105,7 +107,7 @@ mod tests {
             "style":{"stroke_mm":0.35,"stroke":[0,0,0,255],"fill":[1,2,3,4],"construction":false},
             "visible":true,"locked":false}],"constraints":[],"projections":[]}}"#;
         let copy = geometry_from_text(text).unwrap().unwrap();
-        let mut target = Sketch::default();
+        let mut target = Geometry::default();
         let mut ids = sketchanova_sketch::Ids::default();
         target.insert(&mut ids, &copy).unwrap();
         let kinds: Vec<_> = target
@@ -130,9 +132,9 @@ mod tests {
             "constraints":[],"projections":[]}}}}"#
         );
         let copy = geometry_from_text(&text).unwrap().unwrap();
-        let (mut target, mut ids) = (Sketch::default(), sketchanova_sketch::Ids::default());
+        let (mut target, mut ids) = (Geometry::default(), sketchanova_sketch::Ids::default());
         assert!(target.insert(&mut ids, &copy).is_err());
-        assert_eq!(target, Sketch::default());
+        assert_eq!(target, Geometry::default());
         // Version 1 text puts the end on the circle.
         let old = text.replace("geometry\":2", "geometry\":1");
         let copy = geometry_from_text(&old).unwrap().unwrap();

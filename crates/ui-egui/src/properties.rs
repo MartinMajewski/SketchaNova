@@ -8,7 +8,7 @@ use crate::export::SvgExport;
 use crate::insert_tool::InsertTool;
 use crate::layers::Item;
 use crate::project_tool::ProjectTool;
-use crate::{LayerTool, Tab, cards::side_header, heading, theme::DARK as T};
+use crate::{Tab, TreeTool, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
 use sketchanova_doc::{ElementRef, Page};
 use sketchanova_geom::{Point, Unit};
@@ -67,9 +67,9 @@ fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
     heading(ui, "Insert from Sketch");
     ui.label(RichText::new("Insert from Other Page and Sketch").color(T.text_dim));
     ui.add_space(6.0);
-    let chosen = tool.chosen.and_then(|(page, layer)| {
+    let chosen = tool.chosen.and_then(|(page, sketch)| {
         let page = tab.project.pages.iter().find(|p| p.id == page)?;
-        Some(format!("{} / {}", page.name, page.layer(layer)?.name))
+        Some(format!("{} / {}", page.name, page.sketch(sketch)?.name))
     });
     if tool.choosing {
         ui.label("Go to a page, then click a layer in the layers panel.");
@@ -121,7 +121,7 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
     let mut ask = Ask::Nothing;
     if tool.choosing {
         ui.label("Click a layer in the layers panel.");
-    } else if let Some(source) = tool.source.and_then(|id| page.layer(id)) {
+    } else if let Some(source) = tool.source.and_then(|id| page.sketch(id)) {
         let size = egui::TextStyle::Body.resolve(ui.style()).size;
         ui.label(
             RichText::new(&source.name)
@@ -176,17 +176,17 @@ pub fn export(ui: &mut egui::Ui, tab: &Tab, export: &mut SvgExport) -> Ask {
 }
 
 /// An active Analyse tool shows its content in place of the selection settings (FR-016).
-/// A layer tool shows its own content.
+/// A tree tool shows its own content.
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
     analyse_tool: Option<&Command>,
-    tool: Option<&mut LayerTool>,
+    tool: Option<&mut TreeTool>,
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
     match tool {
-        Some(LayerTool::Project(t)) => return project_tool(ui, tab, t),
-        Some(LayerTool::Insert(t)) => return insert_tool(ui, tab, t),
+        Some(TreeTool::Project(t)) => return project_tool(ui, tab, t),
+        Some(TreeTool::Insert(t)) => return insert_tool(ui, tab, t),
         None => {}
     }
     if let Some(cmd) = analyse_tool {
@@ -234,10 +234,10 @@ pub fn show(
     ask
 }
 
-/// The panel of one selected group or layer (spec 021, FR-019).
+/// The panel of one selected group or sketch (spec 021, FR-019).
 fn node_view(ui: &mut egui::Ui, page: &mut Page, id: Id, edit: &mut Option<NameEdit>) {
-    let (title, count) = match page.layer(id) {
-        Some(layer) => ("Layer", layer.sketch.rows().len()),
+    let (title, count) = match page.sketch(id) {
+        Some(sketch) => ("Layer", sketch.geometry.rows().len()),
         None => ("Group", page.group_len(id).unwrap_or_default()),
     };
     let refused = page.check_node(id).err().map(|e| e.to_string());
@@ -324,24 +324,25 @@ fn fill_controls(ui: &mut egui::Ui, fill: &mut Option<sketchanova_doc::Rgba>) {
 /// makes the profile.
 fn element_fill(
     ui: &mut egui::Ui,
-    sketch: &mut sketchanova_doc::Sketch,
+    geometry: &mut sketchanova_doc::Geometry,
     ids: &mut Ids,
     id: Id,
 ) -> Result<(), SketchError> {
-    let profiles: Vec<Id> = sketch.profiles_of(id).map(|p| p.id).collect();
+    let profiles: Vec<Id> = geometry.profiles_of(id).map(|p| p.id).collect();
     let own = match profiles[..] {
         [] => None,
-        [p] if sketch.element(p).is_some_and(|p| p.members().len() == 1) => Some(p),
+        [p] if geometry.element(p).is_some_and(|p| p.members().len() == 1) => Some(p),
         _ => {
-            let front = profiles.last().and_then(|&p| sketch.element(p));
+            let front = profiles.last().and_then(|&p| geometry.element(p));
             let name = front.map_or("", |p| p.name.as_str());
             ui.label(RichText::new(format!("In profile \"{name}\"")).color(T.text_dim));
             return Ok(());
         }
     };
     let mut fill = None;
-    if let Some(Shape::Profile { fill: f, .. }) =
-        own.and_then(|p| sketch.element(p)).map(|p| p.shape.clone())
+    if let Some(Shape::Profile { fill: f, .. }) = own
+        .and_then(|p| geometry.element(p))
+        .map(|p| p.shape.clone())
     {
         fill = f;
     }
@@ -353,15 +354,16 @@ fn element_fill(
     let profile = match own {
         Some(p) => p,
         None => {
-            let (p, _) = sketch.create_profile(ids, &[id])?;
-            let name = sketch.element(id).map(|e| e.name.clone());
-            if let (Some(p), Some(name)) = (sketch.element_mut(p), name) {
+            let (p, _) = geometry.create_profile(ids, &[id])?;
+            let name = geometry.element(id).map(|e| e.name.clone());
+            if let (Some(p), Some(name)) = (geometry.element_mut(p), name) {
                 p.name = name;
             }
             p
         }
     };
-    if let Some(Shape::Profile { fill: f, .. }) = sketch.element_mut(profile).map(|p| &mut p.shape)
+    if let Some(Shape::Profile { fill: f, .. }) =
+        geometry.element_mut(profile).map(|p| &mut p.shape)
     {
         *f = fill;
     }
@@ -372,13 +374,13 @@ fn element_fill(
 /// controls show the first element, or the mixed state.
 fn appearance(
     ui: &mut egui::Ui,
-    sketch: &mut sketchanova_doc::Sketch,
+    geometry: &mut sketchanova_doc::Geometry,
     profile: &sketchanova_doc::Element,
 ) {
     let members: Vec<_> = profile
         .members()
         .iter()
-        .filter_map(|&id| sketch.element(id))
+        .filter_map(|&id| geometry.element(id))
         .collect();
     let Some(first) = members.first().map(|e| e.style.clone()) else {
         return;
@@ -393,7 +395,7 @@ fn appearance(
     let mut styles = members.iter().map(|e| &e.style);
     let width = styles.clone().any(|s| s.stroke_mm != first.stroke_mm);
     let construction = styles.any(|s| s.construction != first.construction);
-    let locked = members.iter().any(|e| sketch.is_locked(e));
+    let locked = members.iter().any(|e| geometry.is_locked(e));
     let mut new = first;
     let mut changed = [false; 3];
     let mut fill = match profile.shape {
@@ -421,7 +423,7 @@ fn appearance(
             });
         });
     if let Some(Shape::Profile { fill: f, .. }) =
-        sketch.element_mut(profile.id).map(|p| &mut p.shape)
+        geometry.element_mut(profile.id).map(|p| &mut p.shape)
     {
         *f = fill;
     }
@@ -431,7 +433,7 @@ fn appearance(
     }
     if changed.contains(&true) && ui.is_enabled() {
         // The controls are disabled if an element is locked, so this has no other refusal.
-        let _ = sketch.set_profile_style(profile.id, |style| {
+        let _ = geometry.set_profile_style(profile.id, |style| {
             if changed[0] {
                 style.stroke = new.stroke;
             }
@@ -448,18 +450,18 @@ fn appearance(
 /// The panel of a selected profile (spec 019, contract commands.md).
 fn profile(
     ui: &mut egui::Ui,
-    sketch: &mut sketchanova_doc::Sketch,
+    geometry: &mut sketchanova_doc::Geometry,
     e: &sketchanova_doc::Element,
-    layer_locked: bool,
+    sketch_locked: bool,
     name: impl FnOnce(&mut egui::Ui, &mut String),
 ) {
     heading(ui, "Profile");
-    let closed = sketch.loops(e.members()).is_closed();
+    let closed = geometry.loops(e.members()).is_closed();
     ui.scope(|ui| {
-        if e.locked || layer_locked {
+        if e.locked || sketch_locked {
             ui.disable();
         }
-        let Some(el) = sketch.element_mut(e.id) else {
+        let Some(el) = geometry.element_mut(e.id) else {
             return;
         };
         // The name takes the full width, so it has its own grid.
@@ -479,7 +481,7 @@ fn profile(
             });
         });
         heading(ui, "Appearance");
-        appearance(ui, sketch, e);
+        appearance(ui, geometry, e);
     });
     if !closed {
         ui.add_space(4.0);
@@ -501,41 +503,43 @@ fn element(
         let item = Item::Element { r, profile: None };
         name_field(ui, name, page_id, item, false, edit);
     };
-    let state = page.element(r).and_then(|(layer, e)| {
-        let pr = layer
-            .sketch
+    let state = page.element(r).and_then(|(sketch, e)| {
+        let pr = sketch
+            .geometry
             .projections
             .iter()
             .find(|p| Some(p.id) == e.link)?;
         Some(if pr.lost {
             "Lost: the source is deleted".to_owned()
         } else {
-            let name = page.layer(pr.source_layer).map_or("?", |l| l.name.as_str());
+            let name = page
+                .sketch(pr.source_sketch)
+                .map_or("?", |l| l.name.as_str());
             format!("Projected from {name}")
         })
     });
-    let layer_locked = page
-        .layers()
+    let sketch_locked = page
+        .sketches()
         .iter()
-        .any(|v| v.layer.id == r.layer && v.locked);
-    let Some(layer) = page.layer_mut(r.layer) else {
+        .any(|v| v.sketch.id == r.sketch && v.locked);
+    let Some(sketch) = page.sketch_mut(r.sketch) else {
         return Ask::Nothing;
     };
-    let sketch = &mut layer.sketch;
-    let Some(e) = sketch.element(r.element).cloned() else {
+    let geometry = &mut sketch.geometry;
+    let Some(e) = geometry.element(r.element).cloned() else {
         return Ask::Nothing;
     };
     if e.is_profile() {
-        profile(ui, sketch, &e, layer_locked, name);
+        profile(ui, geometry, &e, sketch_locked, name);
         return Ask::Nothing;
     }
-    let entity = sketch.resolve(&e);
+    let entity = geometry.resolve(&e);
     heading(ui, e.shape.kind());
     let mut ask = Ask::Nothing;
     if let Some(state) = state {
         ui.label(RichText::new(state).color(T.text_dim));
         let button = ui
-            .add_enabled(!layer_locked, egui::Button::new("Remove Projection"))
+            .add_enabled(!sketch_locked, egui::Button::new("Remove Projection"))
             .on_hover_text("Remove the projected geometry and its constraints (Delete)")
             .on_disabled_hover_text("The layer is locked. Unlock it first.");
         crate::theme::decorate(ui, &button, false);
@@ -544,14 +548,14 @@ fn element(
         }
     }
     ui.scope(|ui| {
-        if e.link.is_some() || sketch.is_locked(&e) || layer_locked {
+        if e.link.is_some() || geometry.is_locked(&e) || sketch_locked {
             ui.disable();
         }
         Grid::new("item_props")
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                if let Some(el) = sketch.element_mut(e.id) {
+                if let Some(el) = geometry.element_mut(e.id) {
                     row(ui, "Name", |ui| name(ui, &mut el.name));
                 }
             });
@@ -573,12 +577,12 @@ fn element(
                     Shape::Profile { .. } => Vec::new(),
                 };
                 for (label, id) in points {
-                    if let Some(mut pos) = sketch.point(id).map(|p| p.pos) {
+                    if let Some(mut pos) = geometry.point(id).map(|p| p.pos) {
                         let before = pos;
                         point(ui, label, &mut pos, unit);
                         if pos != before {
                             // A refused move leaves the point where it is.
-                            if let Err(e) = sketch.move_point(id, pos) {
+                            if let Err(e) = geometry.move_point(id, pos) {
                                 ask = Ask::Refused(e.to_string());
                             }
                         }
@@ -626,7 +630,7 @@ fn element(
                 }
                 if shape != e.shape {
                     // A refused value (for example a radius of 0) does not apply.
-                    let _ = sketch.set_shape(e.id, shape);
+                    let _ = geometry.set_shape(e.id, shape);
                 }
             });
 
@@ -639,7 +643,7 @@ fn element(
             .show(ui, |ui| {
                 if area && e.link.is_none() {
                     row(ui, "Fill", |ui| {
-                        if let Err(e) = element_fill(ui, sketch, ids, e.id) {
+                        if let Err(e) = element_fill(ui, geometry, ids, e.id) {
                             ask = Ask::Refused(e.to_string());
                         }
                     });
@@ -654,7 +658,7 @@ fn element(
                     checkbox(ui, &mut style.construction, "");
                 });
             });
-        if let Some(el) = sketch.element_mut(e.id) {
+        if let Some(el) = geometry.element_mut(e.id) {
             el.style = style;
         }
     });
@@ -663,7 +667,7 @@ fn element(
     let own: Vec<Ref> = std::iter::once(Ref::Element(e.id))
         .chain(e.shape.points().into_iter().map(Ref::Point))
         .collect();
-    let constraints = sketch.constraints_of(e.id);
+    let constraints = geometry.constraints_of(e.id);
     if constraints.is_empty() {
         ui.label(RichText::new("None").color(T.text_dim));
     }
@@ -673,7 +677,7 @@ fn element(
             .refs
             .iter()
             .filter(|r| !own.contains(r))
-            .map(|&r| sketch.ref_name(r))
+            .map(|&r| geometry.ref_name(r))
             .collect();
         let mut line = format!("●  {}", c.kind.label());
         if !others.is_empty() {
@@ -699,7 +703,7 @@ mod tests {
         ctx: &egui::Context,
         events: Vec<egui::Event>,
         tab: &mut Tab,
-        mut tool: Option<&mut LayerTool>,
+        mut tool: Option<&mut TreeTool>,
     ) -> egui::FullOutput {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -725,8 +729,8 @@ mod tests {
 
     /// Goes through all fields with the Tab key and types a number into each one.
     #[test]
-    fn a_locked_layer_or_group_keeps_its_values() {
-        use sketchanova_doc::{Group, LayerNode, Project};
+    fn a_locked_sketch_or_group_keeps_its_values() {
+        use sketchanova_doc::{Group, Project, TreeNode};
         let key = |key| egui::Event::Key {
             key,
             physical_key: None,
@@ -734,27 +738,27 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         };
-        for (layer_locked, group_locked) in [(false, false), (true, false), (false, true)] {
+        for (sketch_locked, group_locked) in [(false, false), (true, false), (false, true)] {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::theme::fonts(&[]));
             let mut project = Project::sample("Props");
-            let mut layer = match project.pages[0].layers.remove(0) {
-                LayerNode::Layer(l) => l,
-                LayerNode::Group(_) => unreachable!(),
+            let mut sketch = match project.pages[0].layers.remove(0) {
+                TreeNode::Sketch(l) => l,
+                TreeNode::Group(_) => unreachable!(),
             };
-            layer.locked = layer_locked;
+            sketch.locked = sketch_locked;
             let selected = ElementRef {
-                layer: layer.id,
-                element: layer.sketch.elements[0].id,
+                sketch: sketch.id,
+                element: sketch.geometry.elements[0].id,
             };
             let group = Group {
                 id: project.ids.fresh(),
                 name: "G".into(),
                 visible: true,
                 locked: group_locked,
-                children: vec![LayerNode::Layer(layer)],
+                children: vec![TreeNode::Sketch(sketch)],
             };
-            project.pages[0].layers.insert(0, LayerNode::Group(group));
+            project.pages[0].layers.insert(0, TreeNode::Group(group));
             let mut tab = Tab::new(project.clone());
             tab.selection = vec![selected];
             props_frame(&ctx, vec![], &mut tab, None);
@@ -763,7 +767,7 @@ mod tests {
                 props_frame(&ctx, vec![egui::Event::Text("77".into())], &mut tab, None);
             }
             let same = tab.project == project;
-            assert_eq!(same, layer_locked || group_locked);
+            assert_eq!(same, sketch_locked || group_locked);
         }
     }
 
@@ -774,31 +778,31 @@ mod tests {
         crate::theme::apply(&ctx, &T);
         let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
         // A circle with a fill: the fill belongs to its profile.
-        let layer_id = tab.project.pages[0].layers()[1].layer.id;
+        let sketch_id = tab.project.pages[0].sketches()[1].sketch.id;
         let elem_id = tab.project.pages[0]
-            .layer(layer_id)
+            .sketch(sketch_id)
             .unwrap()
-            .sketch
+            .geometry
             .elements[0]
             .id;
         let selected = ElementRef {
-            layer: layer_id,
+            sketch: sketch_id,
             element: elem_id,
         };
         tab.selection = vec![selected];
         {
             let el = tab.project.pages[0]
-                .layer_mut(layer_id)
+                .sketch_mut(sketch_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .element_mut(elem_id)
                 .unwrap();
             el.style.construction = true;
         }
         let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
-        let profile = pages[0].create_profile(ids, layer_id, &[elem_id]).unwrap();
-        let sketch = &mut pages[0].layer_mut(layer_id).unwrap().sketch;
-        if let Shape::Profile { fill, .. } = &mut sketch.element_mut(profile).unwrap().shape {
+        let profile = pages[0].create_profile(ids, sketch_id, &[elem_id]).unwrap();
+        let geometry = &mut pages[0].sketch_mut(sketch_id).unwrap().geometry;
+        if let Shape::Profile { fill, .. } = &mut geometry.element_mut(profile).unwrap().shape {
             *fill = Some(FILL);
         }
 
@@ -815,9 +819,9 @@ mod tests {
 
         // Clear one checked control: only the remaining box keeps its fill.
         tab.project.pages[0]
-            .layer_mut(layer_id)
+            .sketch_mut(sketch_id)
             .unwrap()
-            .sketch
+            .geometry
             .element_mut(elem_id)
             .unwrap()
             .style
@@ -843,16 +847,16 @@ mod tests {
         let showcase = sketchanova_doc::Project::showcase("Projected");
         let mut proj_tab = Tab::new(showcase);
         let projected_ref = proj_tab.project.pages[0]
-            .layers()
+            .sketches()
             .into_iter()
             .find_map(|v| {
-                v.layer
-                    .sketch
+                v.sketch
+                    .geometry
                     .elements
                     .iter()
                     .find(|e| e.link.is_some())
                     .map(|e| ElementRef {
-                        layer: v.layer.id,
+                        sketch: v.sketch.id,
                         element: e.id,
                     })
             })
@@ -876,20 +880,20 @@ mod tests {
         );
         assert_eq!(count_strokes(&hovered_disabled, T.selection_edge), 0);
 
-        // Chosen source names in layer tools use Oxanium SemiBold.
-        let active = tab.active_layer().unwrap();
+        // Chosen source names in tree tools use Oxanium SemiBold.
+        let active = tab.active_sketch().unwrap();
         let source = tab.project.pages[0]
-            .layers()
+            .sketches()
             .into_iter()
-            .find(|v| v.layer.name == "Construction")
+            .find(|v| v.sketch.name == "Construction")
             .unwrap()
-            .layer
+            .sketch
             .id;
-        let source_name = tab.project.pages[0].layer(source).unwrap().name.clone();
+        let source_name = tab.project.pages[0].sketch(source).unwrap().name.clone();
         let mut pt = ProjectTool::start(&tab.project.pages[0], active).unwrap();
         pt.choose(&tab.project.pages[0], source).unwrap();
-        let mut layer_tool = LayerTool::Project(pt);
-        let tool_out = props_frame(&ctx, vec![], &mut tab, Some(&mut layer_tool));
+        let mut tree_tool = TreeTool::Project(pt);
+        let tool_out = props_frame(&ctx, vec![], &mut tab, Some(&mut tree_tool));
         let display_family = crate::theme::display(13.).family;
         assert!(tool_out.shapes.iter().any(|s| matches!(
             &s.shape,
@@ -907,14 +911,17 @@ mod tests {
         ctx.set_fonts(crate::theme::fonts(&[]));
         crate::theme::apply(&ctx, &T);
         let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
-        let layer = tab.project.pages[0].layers()[0].layer.id;
+        let sketch = tab.project.pages[0].sketches()[0].sketch.id;
         let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
-        let edges = pages[0].layer(layer).unwrap().sketch.rows();
-        let id = pages[0].create_profile(ids, layer, &edges).unwrap();
-        tab.selection = vec![ElementRef { layer, element: id }];
+        let edges = pages[0].sketch(sketch).unwrap().geometry.rows();
+        let id = pages[0].create_profile(ids, sketch, &edges).unwrap();
+        tab.selection = vec![ElementRef {
+            sketch,
+            element: id,
+        }];
         let styles = |tab: &Tab| -> Vec<Style> {
-            let sketch = &tab.project.pages[0].layer(layer).unwrap().sketch;
-            let all = edges.iter().map(|&e| sketch.element(e).unwrap());
+            let geometry = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            let all = edges.iter().map(|&e| geometry.element(e).unwrap());
             all.map(|e| e.style.clone()).collect()
         };
         let mixed = |out: &egui::FullOutput| {
@@ -923,8 +930,8 @@ mod tests {
         };
         assert!(!mixed(&props_frame(&ctx, vec![], &mut tab, None)));
 
-        let sketch = &mut tab.project.pages[0].layer_mut(layer).unwrap().sketch;
-        let one = &mut sketch.element_mut(edges[1]).unwrap().style;
+        let geometry = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let one = &mut geometry.element_mut(edges[1]).unwrap().style;
         (one.stroke_mm, one.construction) = (1.0, true);
         props_frame(&ctx, vec![], &mut tab, None);
         let before = styles(&tab);
@@ -971,13 +978,16 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::theme::fonts(&[]));
             let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
-            let layer = tab.project.pages[0].layers()[0].layer.id;
+            let sketch = tab.project.pages[0].sketches()[0].sketch.id;
             let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
-            let edges = pages[0].layer(layer).unwrap().sketch.rows();
-            let id = pages[0].create_profile(ids, layer, &edges).unwrap();
-            let sketch = &mut pages[0].layer_mut(layer).unwrap().sketch;
-            sketch.element_mut(edges[0]).unwrap().style.stroke_mm = first;
-            tab.selection = vec![ElementRef { layer, element: id }];
+            let edges = pages[0].sketch(sketch).unwrap().geometry.rows();
+            let id = pages[0].create_profile(ids, sketch, &edges).unwrap();
+            let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+            geometry.element_mut(edges[0]).unwrap().style.stroke_mm = first;
+            tab.selection = vec![ElementRef {
+                sketch,
+                element: id,
+            }];
             let before = tab.project.clone();
             for _ in 0..3 {
                 props_frame(&ctx, vec![], &mut tab, None);
@@ -1011,9 +1021,9 @@ mod tests {
             ] {
                 props_frame(&ctx, events, &mut tab, None);
             }
-            let sketch = &tab.project.pages[0].layer(layer).unwrap().sketch;
+            let geometry = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
             for e in &edges {
-                assert_eq!(sketch.element(*e).unwrap().style.stroke_mm, want);
+                assert_eq!(geometry.element(*e).unwrap().style.stroke_mm, want);
             }
         }
     }

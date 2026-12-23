@@ -6,12 +6,12 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 1: Story 2 - Code and project file (P1)
 
-- [ ] T001 [US2] Keep the SVG output and the file contents of the present version outside the repository for the comparison.
-- [ ] T002 [US2] Change the names in `crates/sketch`, `doc`, `engine`, `io` and `ui-egui` (data-model.md).
-- [ ] T003 [US2] Add the migration step 2 → 3 in `crates/io/src/migrate/sketches.rs` (FR-005 to FR-007). Add a format 3 fixture.
-- [ ] T004 [US2] Test each old fixture: open it, change the names back, and compare all values (SC-002).
-- [ ] T005 [US2] Save the two samples of the application in format 3 (FR-008). Compare the SVG output with T001.
-- [ ] T006 [US2] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T001 [US2] Keep the SVG output and the file contents of the present version outside the repository for the comparison.
+- [x] T002 [US2] Change the names in `crates/sketch`, `doc`, `engine`, `io` and `ui-egui` (data-model.md).
+- [x] T003 [US2] Add the migration step 2 → 3 in `crates/io/src/migrate/sketches.rs` (FR-005 to FR-007). Add a format 3 fixture.
+- [x] T004 [US2] Test each old fixture: open it, change the names back, and compare all values (SC-002).
+- [x] T005 [US2] Save the two samples of the application in format 3 (FR-008). Compare the SVG output with T001.
+- [x] T006 [US2] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 2: Story 1 - Texts (P1)
 

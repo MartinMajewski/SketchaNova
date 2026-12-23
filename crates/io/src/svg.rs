@@ -1,7 +1,7 @@
 //! The SVG export of one page (`specs/016-svg-export/contracts/svg-file.md`). One SVG unit is
-//! 1 mm. Layers and groups become `<g>` elements with the layer mark of Inkscape.
+//! 1 mm. Sketches and groups become `<g>` elements with the layer mark of Inkscape.
 use crate::{FileError, write_atomic};
-use sketchanova_doc::{Element, Id, Layer, LayerNode, Page, Rgba, Sketch};
+use sketchanova_doc::{Element, Geometry, Id, Page, Rgba, Sketch, TreeNode};
 use sketchanova_geom::{Point, Rect};
 use sketchanova_sketch::{Edge, Entity, Shape};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,7 @@ pub enum Area {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SvgOptions {
     pub construction: bool,
-    /// Hidden layers, groups and elements. They stay hidden in the file.
+    /// Hidden sketches, groups and elements. They stay hidden in the file.
     pub hidden: bool,
     pub projected: bool,
     pub fills: bool,
@@ -46,7 +46,7 @@ impl Default for SvgOptions {
 }
 
 impl SvgOptions {
-    /// The options that depend only on the element. `visible` includes its profiles; the layer
+    /// The options that depend only on the element. `visible` includes its profiles; the sketch
     /// tree is a different check.
     fn takes(&self, e: &Element, visible: bool) -> bool {
         !matches!(e.shape, Shape::Point { .. } | Shape::Profile { .. })
@@ -77,10 +77,10 @@ struct Item<'a> {
 }
 
 /// The shapes of one sketch, back to front.
-fn items<'a>(sketch: &'a Sketch, options: &SvgOptions) -> Vec<Item<'a>> {
-    let drawing = sketch.drawing();
+fn items<'a>(geometry: &'a Geometry, options: &SvgOptions) -> Vec<Item<'a>> {
+    let drawing = geometry.drawing();
     let mut shared = BTreeMap::new();
-    for id in sketch.elements.iter().flat_map(|e| e.members()) {
+    for id in geometry.elements.iter().flat_map(|e| e.members()) {
         *shared.entry(*id).or_insert(0_u32) += 1;
     }
     let states: BTreeMap<Id, bool> = drawing.iter().map(|d| (d.element.id, d.visible)).collect();
@@ -101,11 +101,14 @@ fn items<'a>(sketch: &'a Sketch, options: &SvgOptions) -> Vec<Item<'a>> {
             }
             continue;
         };
-        let loops = sketch.loops(elements);
+        let loops = geometry.loops(elements);
         if !loops.is_closed() || !(options.hidden || d.visible) {
             continue;
         }
-        let members: Vec<&Element> = elements.iter().filter_map(|&m| sketch.element(m)).collect();
+        let members: Vec<&Element> = elements
+            .iter()
+            .filter_map(|&m| geometry.element(m))
+            .collect();
         let construction = members.iter().any(|m| m.style.construction);
         let fill = fill.filter(|_| options.fills && (options.construction || !construction));
         let first = members.first().copied();
@@ -136,13 +139,15 @@ fn items<'a>(sketch: &'a Sketch, options: &SvgOptions) -> Vec<Item<'a>> {
     out
 }
 
-fn exported<'a>(page: &'a Page, options: &SvgOptions) -> Vec<(&'a Sketch, Item<'a>)> {
-    page.layers()
+fn exported<'a>(page: &'a Page, options: &SvgOptions) -> Vec<(&'a Geometry, Item<'a>)> {
+    page.sketches()
         .into_iter()
         .filter(|v| options.hidden || v.visible)
         .flat_map(|v| {
-            let sketch = &v.layer.sketch;
-            items(sketch, options).into_iter().map(move |i| (sketch, i))
+            let geometry = &v.sketch.geometry;
+            items(geometry, options)
+                .into_iter()
+                .map(move |i| (geometry, i))
         })
         .collect()
 }
@@ -219,11 +224,11 @@ impl<P: FnMut(f32)> Writer<'_, P> {
         (num(p.x - self.left), num(self.top - p.y))
     }
 
-    fn nodes(&mut self, nodes: &[LayerNode]) {
+    fn nodes(&mut self, nodes: &[TreeNode]) {
         for node in nodes {
             let (id, name, visible) = match node {
-                LayerNode::Layer(l) => (l.id, &l.name, l.visible),
-                LayerNode::Group(g) => (g.id, &g.name, g.visible),
+                TreeNode::Sketch(l) => (l.id, &l.name, l.visible),
+                TreeNode::Group(g) => (g.id, &g.name, g.visible),
             };
             if !visible && !self.options.hidden {
                 continue;
@@ -235,16 +240,16 @@ impl<P: FnMut(f32)> Writer<'_, P> {
                 hide(visible)
             ));
             match node {
-                LayerNode::Layer(l) => self.layer(l),
-                LayerNode::Group(g) => self.nodes(&g.children),
+                TreeNode::Sketch(l) => self.sketch(l),
+                TreeNode::Group(g) => self.nodes(&g.children),
             }
             self.out.push_str("</g>\n");
         }
     }
 
-    fn layer(&mut self, layer: &Layer) {
-        for item in items(&layer.sketch, self.options) {
-            self.item(&layer.sketch, &item);
+    fn sketch(&mut self, sketch: &Sketch) {
+        for item in items(&sketch.geometry, self.options) {
+            self.item(&sketch.geometry, &item);
             self.done += 1;
             (self.progress)(self.done as f32 / self.total as f32);
         }
@@ -285,10 +290,12 @@ impl<P: FnMut(f32)> Writer<'_, P> {
     }
 
     /// One closed part of a path.
-    fn loop_path(&self, sketch: &Sketch, edges: &[Edge]) -> String {
+    fn loop_path(&self, geometry: &Geometry, edges: &[Edge]) -> String {
         let mut d = String::new();
         for (i, edge) in edges.iter().enumerate() {
-            let entity = sketch.element(edge.element).and_then(|e| sketch.resolve(e));
+            let entity = geometry
+                .element(edge.element)
+                .and_then(|e| geometry.resolve(e));
             let Some(entity) = entity else { continue };
             let (start, rest) = match &entity {
                 Entity::Line { a, b } => {
@@ -373,16 +380,16 @@ impl<P: FnMut(f32)> Writer<'_, P> {
         })
     }
 
-    fn item(&mut self, sketch: &Sketch, item: &Item) {
+    fn item(&mut self, geometry: &Geometry, item: &Item) {
         let shape = match &item.loops[..] {
-            [] => sketch.resolve(item.element).and_then(|e| self.single(&e)),
+            [] => geometry.resolve(item.element).and_then(|e| self.single(&e)),
             // A circle or a polygon alone keeps its own shape.
             [one] if one.len() == 1 => one
                 .first()
-                .and_then(|edge| sketch.resolve(sketch.element(edge.element)?))
+                .and_then(|edge| geometry.resolve(geometry.element(edge.element)?))
                 .and_then(|e| self.single(&e)),
             loops => {
-                let parts: Vec<_> = loops.iter().map(|l| self.loop_path(sketch, l)).collect();
+                let parts: Vec<_> = loops.iter().map(|l| self.loop_path(geometry, l)).collect();
                 Some(format!(
                     "<path d=\"{}\" fill-rule=\"evenodd\"",
                     parts.join(" ")
@@ -431,13 +438,13 @@ fn drawing_area(page: &Page, options: &SvgOptions) -> Option<Rect> {
     };
     exported(page, options)
         .iter()
-        .flat_map(|(sketch, item)| {
+        .flat_map(|(geometry, item)| {
             let d = item.line.map_or(0.0, |e| options.width(e) / 2.0) + margin;
             let single = item.loops.is_empty().then_some(item.element.id);
             let edges = item.loops.iter().flatten().map(|edge| edge.element);
             edges
                 .chain(single)
-                .filter_map(|id| sketch.resolve(sketch.element(id)?)?.bounds())
+                .filter_map(|id| geometry.resolve(geometry.element(id)?)?.bounds())
                 .map(move |b| Rect {
                     min: Point::new(b.min.x - d, b.min.y - d),
                     max: Point::new(b.max.x + d, b.max.y + d),
@@ -504,21 +511,21 @@ mod tests {
         usvg::Tree::from_str(text, &usvg::Options::default()).unwrap()
     }
 
-    /// A project with one empty layer and its id.
+    /// A project with one empty sketch and its id.
     fn empty() -> (Project, Id) {
         let p = Project::new("Test");
-        let id = p.pages[0].layers()[0].layer.id;
+        let id = p.pages[0].sketches()[0].sketch.id;
         (p, id)
     }
 
     fn add(
         p: &mut Project,
-        layer: Id,
+        sketch: Id,
         points: &[(f64, f64)],
         shape: impl Fn(&[Id]) -> Shape,
     ) -> Id {
         let Project { ids, pages, .. } = p;
-        let s = &mut pages[0].layer_mut(layer).unwrap().sketch;
+        let s = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
         let points: Vec<_> = points
             .iter()
             .map(|&(x, y)| s.add_point(ids, Point::new(x, y)).unwrap())
@@ -526,27 +533,27 @@ mod tests {
         s.add_element(ids, "E", shape(&points)).unwrap()
     }
 
-    fn line(p: &mut Project, layer: Id, a: (f64, f64), b: (f64, f64)) -> Id {
-        add(p, layer, &[a, b], |i| Shape::Line { a: i[0], b: i[1] })
+    fn line(p: &mut Project, sketch: Id, a: (f64, f64), b: (f64, f64)) -> Id {
+        add(p, sketch, &[a, b], |i| Shape::Line { a: i[0], b: i[1] })
     }
 
-    fn element(p: &mut Project, layer: Id, id: Id) -> &mut Element {
-        let s = &mut p.pages[0].layer_mut(layer).unwrap().sketch;
+    fn element(p: &mut Project, sketch: Id, id: Id) -> &mut Element {
+        let s = &mut p.pages[0].sketch_mut(sketch).unwrap().geometry;
         s.element_mut(id).unwrap()
     }
 
-    fn profile(p: &mut Project, layer: Id, members: &[Id], color: Option<Rgba>) -> Id {
+    fn profile(p: &mut Project, sketch: Id, members: &[Id], color: Option<Rgba>) -> Id {
         let Project { ids, pages, .. } = p;
-        let id = pages[0].create_profile(ids, layer, members).unwrap();
-        if let Shape::Profile { fill, .. } = &mut element(p, layer, id).shape {
+        let id = pages[0].create_profile(ids, sketch, members).unwrap();
+        if let Shape::Profile { fill, .. } = &mut element(p, sketch, id).shape {
             *fill = color;
         }
         id
     }
 
-    fn polygon(p: &mut Project, layer: Id, q: &[(f64, f64)]) -> Vec<Id> {
+    fn polygon(p: &mut Project, sketch: Id, q: &[(f64, f64)]) -> Vec<Id> {
         (0..q.len())
-            .map(|i| line(p, layer, q[i], q[(i + 1) % q.len()]))
+            .map(|i| line(p, sketch, q[i], q[(i + 1) % q.len()]))
             .collect()
     }
 
@@ -570,17 +577,17 @@ mod tests {
     #[test]
     fn a_profile_with_a_hole_is_one_shape_with_the_exact_area() {
         let mut p = Project::sample("t");
-        let layer = p.pages[0].layers()[0].layer.id;
-        let mut all: Vec<_> = p.pages[0].layer(layer).unwrap().sketch.rows();
-        all.push(add(&mut p, layer, &[(148.5, 105.0)], |i| Shape::Circle {
+        let sketch = p.pages[0].sketches()[0].sketch.id;
+        let mut all: Vec<_> = p.pages[0].sketch(sketch).unwrap().geometry.rows();
+        all.push(add(&mut p, sketch, &[(148.5, 105.0)], |i| Shape::Circle {
             center: i[0],
             radius: 22.0,
         }));
         for &id in &all {
             // A thin line does not change the measured area.
-            element(&mut p, layer, id).style.stroke = [0, 0, 0, 0];
+            element(&mut p, sketch, id).style.stroke = [0, 0, 0, 0];
         }
-        profile(&mut p, layer, &all, Some([0, 0, 0, 255]));
+        profile(&mut p, sketch, &all, Some([0, 0, 0, 255]));
         p.pages[0].layers.truncate(1);
         let text = svg(&p.pages[0], &SvgOptions::default());
         assert_eq!((count(&text, "<path"), count(&text, "<line")), (1, 0));
@@ -707,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn samples_parse_with_the_page_size_and_all_layers() {
+    fn samples_parse_with_the_page_size_and_all_sketches() {
         let flange = include_str!("../../../assets/samples/Flange 01.sketchanova");
         for p in [
             Project::sample("Mounting plate"),
@@ -723,10 +730,10 @@ mod tests {
                 let size = parse(&text).size();
                 assert!((size.width() / PX_PER_MM - page.width_mm as f32).abs() < 0.001);
                 assert!((size.height() / PX_PER_MM - page.height_mm as f32).abs() < 0.001);
-                // Each layer has its label, in the drawing order.
+                // Each sketch has its label, in the drawing order.
                 let mut rest = text.as_str();
-                for v in page.layers() {
-                    let label = format!("inkscape:label=\"{}\"", escape(&v.layer.name));
+                for v in page.sketches() {
+                    let label = format!("inkscape:label=\"{}\"", escape(&v.sketch.name));
                     rest = &rest[rest.find(&label).unwrap()..];
                 }
             }
@@ -792,13 +799,13 @@ mod tests {
     fn names_from_a_file_give_valid_xml_and_unique_ids() {
         let (mut p, l) = empty();
         let name = "<a & \"b\">\u{0}\u{1b}\n\u{ffff}🙂";
-        p.pages[0].layer_mut(l).unwrap().name = name.into();
+        p.pages[0].sketch_mut(l).unwrap().name = name.into();
         line(&mut p, l, (0.0, 0.0), (1.0, 1.0));
-        let second = Layer {
+        let second = Sketch {
             name: name.into(),
-            ..Layer::new(&mut p.ids, "")
+            ..Sketch::new(&mut p.ids, "")
         };
-        p.pages[0].layers.push(LayerNode::Layer(second));
+        p.pages[0].layers.push(TreeNode::Sketch(second));
         let text = svg(&p.pages[0], &SvgOptions::default());
         parse(&text);
         assert!(text.contains("&lt;a &amp; &quot;b&quot;&gt;\u{fffd}\u{fffd} \u{fffd}🙂"));
@@ -829,7 +836,7 @@ mod tests {
     }
 
     /// A page with one line of each kind: normal (x 10), construction (x 20), hidden element
-    /// (x 30), hidden layer (x 40), a projection of the normal line, a point, a filled circle.
+    /// (x 30), hidden sketch (x 40), a projection of the normal line, a point, a filled circle.
     fn mixed() -> Project {
         let (mut p, l) = empty();
         let normal = line(&mut p, l, (10.0, 0.0), (10.0, 9.0));
@@ -843,20 +850,20 @@ mod tests {
             radius: 5.0,
         });
         profile(&mut p, l, &[id], Some([255, 0, 0, 51]));
-        let hidden = Layer::new(&mut p.ids, "Hidden");
+        let hidden = Sketch::new(&mut p.ids, "Hidden");
         let hidden_id = hidden.id;
-        let copies = Layer::new(&mut p.ids, "Copies");
+        let copies = Sketch::new(&mut p.ids, "Copies");
         let copies_id = copies.id;
         let group = Group {
             id: p.ids.fresh(),
             name: "Group".into(),
             visible: false,
             locked: false,
-            children: vec![LayerNode::Layer(hidden)],
+            children: vec![TreeNode::Sketch(hidden)],
         };
         p.pages[0]
             .layers
-            .extend([LayerNode::Group(group), LayerNode::Layer(copies)]);
+            .extend([TreeNode::Group(group), TreeNode::Sketch(copies)]);
         line(&mut p, hidden_id, (40.0, 0.0), (40.0, 9.0));
         let Project { ids, pages, .. } = &mut p;
         pages[0]
@@ -1063,10 +1070,10 @@ mod tests {
         assert_eq!(project.name, "Application mark");
         let page = &project.pages[0];
         assert_eq!((page.width_mm, page.height_mm), (96.0, 96.0));
-        let layers = page.layers();
-        let names: Vec<_> = layers.iter().map(|v| v.layer.name.as_str()).collect();
+        let sketches = page.sketches();
+        let names: Vec<_> = sketches.iter().map(|v| v.sketch.name.as_str()).collect();
         assert_eq!(names, ["Star", "Upper hook", "Lower hook", "Centre lines"]);
-        assert!(layers[3].locked);
+        assert!(sketches[3].locked);
 
         let drawing = |p: Point| (p.x, 96.0 - p.y);
         let near = |a: P, b: P, tolerance: f64| (a.0 - b.0).hypot(a.1 - b.1) <= tolerance;
@@ -1100,18 +1107,18 @@ mod tests {
         // 4 star arcs and 6 elements of each hook. Construction geometry stays out.
         assert_eq!(exported_ends.len(), 2 * 16);
 
-        for v in &layers {
-            let sketch = &v.layer.sketch;
-            let construction = v.layer.name == "Centre lines";
+        for v in &sketches {
+            let geometry = &v.sketch.geometry;
+            let construction = v.sketch.name == "Centre lines";
             let mut joints = std::collections::BTreeMap::new();
             for e @ Element {
                 name, shape, style, ..
-            } in &sketch.elements
+            } in &geometry.elements
             {
                 assert_eq!(style.construction, construction, "{name}");
-                let entity = sketch.resolve(e).unwrap();
+                let entity = geometry.resolve(e).unwrap();
                 let ids = shape.points();
-                let pos = |i: usize| drawing(sketch.point(ids[i]).unwrap().pos);
+                let pos = |i: usize| drawing(geometry.point(ids[i]).unwrap().pos);
                 let (first, last) = match entity {
                     Entity::Arc {
                         center,
@@ -1160,10 +1167,10 @@ mod tests {
             }
             if !construction {
                 // A closed contour: each shared point joins two elements.
-                assert!(joints.values().all(|&n| n == 2), "{}", v.layer.name);
+                assert!(joints.values().all(|&n| n == 2), "{}", v.sketch.name);
             }
         }
-        let count = |i: usize| layers[i].layer.sketch.elements.len();
+        let count = |i: usize| sketches[i].sketch.geometry.elements.len();
         assert_eq!([count(0), count(1), count(2), count(3)], [4, 6, 6, 7]);
     }
 }

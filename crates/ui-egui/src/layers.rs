@@ -1,11 +1,11 @@
 //! Left panel: the layer tree of the page and the elements of each sketch, with visibility and
-//! lock toggles. A click on a layer name makes its sketch the active sketch.
+//! lock toggles. A click on the name of a sketch makes it the active sketch.
 use crate::controls::NameEdit;
 use crate::project_tool::reason;
 use crate::scene_tree_icons::{Role, icon_button};
-use crate::{Guarded, LayerTool, Tab, ToolKind, cards::side_header, lock_reason, theme::DARK as T};
+use crate::{Guarded, Tab, ToolKind, TreeTool, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
-use sketchanova_doc::{ElementRef, Id, Layer, LayerNode};
+use sketchanova_doc::{ElementRef, Id, Sketch, TreeNode};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THIN_BORDER: f32 = 1.0;
@@ -25,7 +25,7 @@ const LOCKED_SKETCH_TIP: &str = "The layer is locked. Unlock it first.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DragItem {
     Group(Id),
-    Layer(Id),
+    Sketch(Id),
     Element(ElementRef),
 }
 
@@ -37,8 +37,8 @@ pub(crate) enum DropTarget {
         depth: usize,
         preview_y: f32,
     },
-    Sketch {
-        layer: Id,
+    Geometry {
+        sketch: Id,
         index: usize,
         depth: usize,
         preview_y: f32,
@@ -46,7 +46,7 @@ pub(crate) enum DropTarget {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LayerDrag {
+pub(crate) struct TreeDrag {
     pub(crate) page: Id,
     pub(crate) item: DragItem,
     /// The depth of the row at the start of the drag.
@@ -72,12 +72,12 @@ enum RowKind {
         child_count: usize,
         open: bool,
     },
-    Layer {
+    Sketch {
         parent: Option<Id>,
         storage_index: usize,
     },
     Element {
-        layer: Id,
+        sketch: Id,
         listed_index: usize,
     },
 }
@@ -130,7 +130,7 @@ fn set_member(set: &mut BTreeSet<Id>, id: Id, member: bool) {
 #[derive(Clone, Copy, PartialEq)]
 enum Highlight {
     None,
-    /// The reference layer under the pointer on the canvas, or the source of a projection.
+    /// The reference sketch under the pointer on the canvas, or the source of a projection.
     Reference,
     /// The row under the pointer in this panel.
     RowHover,
@@ -367,20 +367,20 @@ fn toggle(
     }
 }
 
-/// True if the page tree holds the group or the layer `id`.
-fn has_node(nodes: &[LayerNode], id: Id) -> bool {
+/// True if the page tree holds the group or the sketch `id`.
+fn has_node(nodes: &[TreeNode], id: Id) -> bool {
     nodes.iter().any(|n| match n {
-        LayerNode::Group(g) => g.id == id || has_node(&g.children, id),
-        LayerNode::Layer(l) => l.id == id,
+        TreeNode::Group(g) => g.id == id || has_node(&g.children, id),
+        TreeNode::Sketch(l) => l.id == id,
     })
 }
 
-/// True if `nodes` hold the layer `id`, also inside groups. A collapsed group that holds the
-/// reference layer gets the highlight in its place (FR-065, FR-067).
-fn holds(nodes: &[LayerNode], id: Id) -> bool {
+/// True if `nodes` hold the sketch `id`, also inside groups. A collapsed group that holds the
+/// reference sketch gets the highlight in its place (FR-065, FR-067).
+fn holds(nodes: &[TreeNode], id: Id) -> bool {
     nodes.iter().any(|n| match n {
-        LayerNode::Layer(l) => l.id == id,
-        LayerNode::Group(g) => holds(&g.children, id),
+        TreeNode::Sketch(l) => l.id == id,
+        TreeNode::Group(g) => holds(&g.children, id),
     })
 }
 
@@ -397,7 +397,7 @@ fn row_label(
     });
     let class = match role {
         Role::Group => T.group_icon,
-        Role::Layer => T.layer_icon,
+        Role::Sketch => T.sketch_icon,
         // As the commands that make it (spec 019, FR-030).
         Role::Profile => T.modify_icon,
         _ => T.geometry_icon,
@@ -453,7 +453,7 @@ fn rename_field(
 /// The identity of a row (spec 021).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Item {
-    /// A group or a layer.
+    /// A group or a sketch.
     Node(Id),
     /// An element or a profile. An element has a row in each of its profiles, so the profile
     /// above the row is a part of the identity.
@@ -461,11 +461,11 @@ pub(crate) enum Item {
 }
 
 impl Item {
-    /// One selection can contain both items: two nodes, or two elements of one layer (FR-004).
+    /// One selection can contain both items: two nodes, or two elements of one sketch (FR-004).
     fn fits(self, other: Item) -> bool {
         match (self, other) {
             (Item::Node(_), Item::Node(_)) => true,
-            (Item::Element { r: a, .. }, Item::Element { r: b, .. }) => a.layer == b.layer,
+            (Item::Element { r: a, .. }, Item::Element { r: b, .. }) => a.sketch == b.sketch,
             _ => false,
         }
     }
@@ -491,7 +491,7 @@ impl Pick {
     }
 }
 
-/// The selected elements, and the selected groups and layers.
+/// The selected elements, and the selected groups and sketches.
 type Selected = (Vec<ElementRef>, BTreeSet<Id>);
 
 /// The start of a Shift range.
@@ -590,7 +590,7 @@ fn pick(
         }
         Item::Element { r, .. } => {
             nodes.clear();
-            selection.retain(|s| s.layer == r.layer);
+            selection.retain(|s| s.sketch == r.sketch);
             crate::select(selection, Some(r), add);
             selection.contains(&r)
         }
@@ -614,22 +614,22 @@ struct Rows<'a> {
     active: Option<Id>,
     /// The selected elements, as a set for a fast test of each row.
     selection: BTreeSet<ElementRef>,
-    /// The selected groups and layers.
+    /// The selected groups and sketches.
     selected_nodes: &'a BTreeSet<Id>,
     menu_target: Option<Item>,
-    /// The layer with the reference highlight: the reference layer under the pointer, or the
+    /// The sketch with the reference highlight: the reference sketch under the pointer, or the
     /// source of a selected projected element. It is visible and on this page.
     reference: Option<Id>,
-    /// While a layer tool waits for a sketch: each layer, with the reason if it cannot be
+    /// While a tree tool waits for a sketch: each sketch, with the reason if it cannot be
     /// chosen (FR-035, FR-062).
     choose: Option<BTreeMap<Id, Option<String>>>,
-    /// The tooltip of a layer that can be chosen.
+    /// The tooltip of a sketch that can be chosen.
     choose_tip: &'static str,
-    /// The chosen sketch of the layer tool, shown in the candidate colour.
+    /// The chosen sketch of the tree tool, shown in the candidate colour.
     source: Option<Id>,
-    /// The reason why layer changes are disabled (FR-070).
+    /// The reason why sketch changes are disabled (FR-070).
     lock: Option<&'static str>,
-    /// A layer tool is active: the active layer and the selection stay as they are.
+    /// A tree tool is active: the active sketch and the selection stay as they are.
     tool_active: bool,
     /// True while a grab-area drag is active so collapsed bottom borders do not intercept drops.
     dragging: bool,
@@ -639,12 +639,12 @@ struct Rows<'a> {
 #[derive(Default)]
 struct Clicks {
     pick: Option<(Item, Pick)>,
-    /// The layer that a plain click makes active.
+    /// The sketch that a plain click makes active.
     activate: Option<Id>,
     /// All visible rows from the top to the bottom.
     order: Vec<Item>,
     menu_row: Option<(Item, egui::Response)>,
-    /// The layer chosen for the layer tool.
+    /// The sketch chosen for the tree tool.
     choose: Option<Id>,
     /// The item and its depth.
     drag_start: Option<(DragItem, usize)>,
@@ -666,7 +666,7 @@ impl Clicks {
 }
 
 /// The open context menu. It closes if the page, the selection or the lock changes.
-pub(super) struct LayerMenu {
+pub(super) struct TreeMenu {
     page: Id,
     target: Item,
     selected: Selected,
@@ -682,9 +682,9 @@ enum MenuCommand {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn layer_ui(
+fn sketch_ui(
     ui: &mut egui::Ui,
-    layer: &mut Layer,
+    sketch: &mut Sketch,
     parent: Option<Id>,
     storage_index: usize,
     depth: usize,
@@ -692,19 +692,19 @@ fn layer_ui(
     locked: bool,
     rows: &Rows,
     clicks: &mut Clicks,
-    expanded_layers: &mut BTreeSet<Id>,
+    expanded_sketches: &mut BTreeSet<Id>,
     bottom_exits: Vec<ExitSlot>,
     hits: &mut Vec<RowHit>,
 ) {
-    let shown = shown && layer.visible;
-    let path_locked = locked || layer.locked;
-    let order = layer.sketch.rows();
+    let shown = shown && sketch.visible;
+    let path_locked = locked || sketch.locked;
+    let order = sketch.geometry.rows();
     let count = order.len();
-    let is_open = expanded_layers.contains(&layer.id);
+    let is_open = expanded_sketches.contains(&sketch.id);
     let refused = rows
         .choose
         .as_ref()
-        .and_then(|m| m.get(&layer.id).cloned().flatten());
+        .and_then(|m| m.get(&sketch.id).cloned().flatten());
     let tip = match (&rows.choose, &refused) {
         (Some(_), Some(why)) => why.as_str(),
         (Some(_), None) => rows.choose_tip,
@@ -715,27 +715,27 @@ fn layer_ui(
         (None, _) if count > 0 => "Make this the active sketch and show the contents.",
         (None, _) => "Make this the active sketch",
     };
-    let layer_box = row_box(
+    let sketch_box = row_box(
         ui,
         BoxSpec {
-            highlight: if rows.reference == Some(layer.id) {
+            highlight: if rows.reference == Some(sketch.id) {
                 Highlight::Reference
             } else {
                 Highlight::None
             },
-            selected: rows.selected_nodes.contains(&layer.id),
+            selected: rows.selected_nodes.contains(&sketch.id),
             open: (count > 0).then_some(is_open),
             depth,
-            body_id: ui.make_persistent_id(("layer_body", layer.id)),
-            name: layer.name.clone(),
+            body_id: ui.make_persistent_id(("layer_body", sketch.id)),
+            name: sketch.name.clone(),
             dragging: rows.dragging,
-            grab_id: ui.make_persistent_id(("layer_grab", layer.id)),
+            grab_id: ui.make_persistent_id(("layer_grab", sketch.id)),
             grab_lock: rows.lock,
         },
         |ui, reserved| {
             toggle(
                 ui,
-                &mut layer.locked,
+                &mut sketch.locked,
                 Role::Lock,
                 Role::Unlock,
                 "Lock / unlock layer",
@@ -743,18 +743,18 @@ fn layer_ui(
                 reserved,
             );
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
-            let name = RichText::new(&layer.name).font(crate::theme::display(size + 1.0));
+            let name = RichText::new(&sketch.name).font(crate::theme::display(size + 1.0));
             let tint = if refused.is_some() {
                 Some(T.text_dim.gamma_multiply(0.6))
-            } else if rows.source == Some(layer.id) {
+            } else if rows.source == Some(sketch.id) {
                 Some(T.candidate)
             } else {
                 None
             };
-            // The active layer has a blue name. Its icon keeps the class colour.
-            let name = if tint.is_none() && rows.active == Some(layer.id) {
+            // The active sketch has a blue name. Its icon keeps the class colour.
+            let name = if tint.is_none() && rows.active == Some(sketch.id) {
                 // The accent has a contrast of only 3.6:1 on the selection fill.
-                name.color(if rows.selected_nodes.contains(&layer.id) {
+                name.color(if rows.selected_nodes.contains(&sketch.id) {
                     T.selection_edge
                 } else {
                     T.accent
@@ -766,15 +766,15 @@ fn layer_ui(
                 ui,
                 reserved,
                 |ui, reserved| {
-                    let (item, edit) = (Item::Node(layer.id), &mut clicks.edit);
-                    if !rename_field(ui, Role::Layer, item, &mut layer.name, edit, reserved) {
-                        row_label(ui, Role::Layer, name, tint);
+                    let (item, edit) = (Item::Node(sketch.id), &mut clicks.edit);
+                    if !rename_field(ui, Role::Sketch, item, &mut sketch.name, edit, reserved) {
+                        row_label(ui, Role::Sketch, name, tint);
                     }
                 },
                 |ui, reserved| {
                     toggle(
                         ui,
-                        &mut layer.visible,
+                        &mut sketch.visible,
                         Role::Show,
                         Role::Hide,
                         "Show / hide layer",
@@ -786,39 +786,39 @@ fn layer_ui(
             );
         },
     );
-    layer_box.body.clone().on_hover_text(tip);
-    clicks.menu(rows, Item::Node(layer.id), &layer_box);
-    clicks.order.push(Item::Node(layer.id));
-    if layer_box.clicked() {
+    sketch_box.body.clone().on_hover_text(tip);
+    clicks.menu(rows, Item::Node(sketch.id), &sketch_box);
+    clicks.order.push(Item::Node(sketch.id));
+    if sketch_box.clicked() {
         match (&rows.choose, refused, rows.tool_active) {
-            (Some(_), None, _) => clicks.choose = Some(layer.id),
+            (Some(_), None, _) => clicks.choose = Some(sketch.id),
             (None, _, false) => {
                 let pick = Pick::from(ui.input(|input| input.modifiers));
-                clicks.pick = Some((Item::Node(layer.id), pick));
+                clicks.pick = Some((Item::Node(sketch.id), pick));
                 if pick == Pick::Only {
-                    clicks.activate = Some(layer.id);
+                    clicks.activate = Some(sketch.id);
                     if count > 0 {
                         // With more than one selected item, the click makes a new selection.
-                        let selected = rows.selected_nodes.iter().eq([&layer.id]);
+                        let selected = rows.selected_nodes.iter().eq([&sketch.id]);
                         let open = open_after_click(selected, is_open);
-                        set_member(expanded_layers, layer.id, open);
+                        set_member(expanded_sketches, sketch.id, open);
                     }
                 }
             }
-            // The tool keeps the selection. The click only opens or closes the layer.
-            (None, _, true) if count > 0 => set_member(expanded_layers, layer.id, !is_open),
+            // The tool keeps the selection. The click only opens or closes the sketch.
+            (None, _, true) if count > 0 => set_member(expanded_sketches, sketch.id, !is_open),
             _ => {}
         }
     }
-    if layer_box.drag_started {
-        clicks.drag_start = Some((DragItem::Layer(layer.id), depth));
+    if sketch_box.drag_started {
+        clicks.drag_start = Some((DragItem::Sketch(sketch.id), depth));
     }
-    let layer_rect = layer_box.rect;
-    let show_children = expanded_layers.contains(&layer.id) && count > 0;
+    let sketch_rect = sketch_box.rect;
+    let show_children = expanded_sketches.contains(&sketch.id) && count > 0;
     hits.push(RowHit {
-        rect: layer_rect,
+        rect: sketch_rect,
         depth,
-        kind: RowKind::Layer {
+        kind: RowKind::Sketch {
             parent,
             storage_index,
         },
@@ -832,13 +832,13 @@ fn layer_ui(
         // List geometry in reverse storage order so the top row draws in front.
         for (listed_index, &id) in order.iter().enumerate().rev() {
             // The elements of a profile, in the sequence of its outline (spec 019, FR-030).
-            let e = layer.sketch.element(id);
+            let e = sketch.geometry.element(id);
             let loops = e
                 .filter(|e| e.is_profile())
-                .map(|e| layer.sketch.loops(e.members()));
+                .map(|e| sketch.geometry.loops(e.members()));
             let children: Vec<Id> = loops.iter().flat_map(|l| l.sequence()).collect();
             let open = loops.is_some_and(|l| !l.is_closed());
-            let Some(e) = layer.sketch.element_mut(id) else {
+            let Some(e) = sketch.geometry.element_mut(id) else {
                 continue;
             };
             let grab_lock = rows
@@ -848,21 +848,21 @@ fn layer_ui(
             let profile = (!children.is_empty()).then_some(ProfileRow {
                 count: children.len(),
                 open,
-                expanded: expanded_layers.contains(&id),
+                expanded: expanded_sketches.contains(&id),
             });
             let row = GeometryRow {
-                layer: layer.id,
+                sketch: sketch.id,
                 parent: None,
                 depth: depth + 1,
                 shown,
                 grab_lock,
                 profile,
             };
-            let elem_box = geometry_row(ui, e, row, rows, clicks, expanded_layers);
+            let elem_box = geometry_row(ui, e, row, rows, clicks, expanded_sketches);
             if elem_box.drag_started {
                 clicks.drag_start = Some((
                     DragItem::Element(ElementRef {
-                        layer: layer.id,
+                        sketch: sketch.id,
                         element: id,
                     }),
                     depth + 1,
@@ -870,20 +870,20 @@ fn layer_ui(
             }
             let mut rect = elem_box.rect;
             let shown = shown && e.visible;
-            if expanded_layers.contains(&id) {
+            if expanded_sketches.contains(&id) {
                 for child in children {
-                    let Some(e) = layer.sketch.element_mut(child) else {
+                    let Some(e) = sketch.geometry.element_mut(child) else {
                         continue;
                     };
                     let row = GeometryRow {
-                        layer: layer.id,
+                        sketch: sketch.id,
                         parent: Some(id),
                         depth: depth + 2,
                         shown,
                         grab_lock: Some("The profile gives the drawing order."),
                         profile: None,
                     };
-                    let child_box = geometry_row(ui, e, row, rows, clicks, expanded_layers);
+                    let child_box = geometry_row(ui, e, row, rows, clicks, expanded_sketches);
                     // A drop goes beside the full profile, not between its elements.
                     rect = rect.union(child_box.rect);
                 }
@@ -893,7 +893,7 @@ fn layer_ui(
                 rect,
                 depth: depth + 1,
                 kind: RowKind::Element {
-                    layer: layer.id,
+                    sketch: sketch.id,
                     listed_index,
                 },
                 bottom_exits: if listed_index == 0 {
@@ -904,7 +904,7 @@ fn layer_ui(
             });
         }
         if let Some(last) = hits.last() {
-            guide_line(ui, layer_rect, depth, last.rect.bottom(), T.layer_icon);
+            guide_line(ui, sketch_rect, depth, last.rect.bottom(), T.sketch_icon);
         }
     }
 }
@@ -917,11 +917,11 @@ struct ProfileRow {
 }
 
 struct GeometryRow {
-    layer: Id,
+    sketch: Id,
     /// The profile above the row. An element can have a row in two profiles.
     parent: Option<Id>,
     depth: usize,
-    /// The layer and the profile above are visible.
+    /// The sketch and the profile above are visible.
     shown: bool,
     grab_lock: Option<&'static str>,
     profile: Option<ProfileRow>,
@@ -937,7 +937,7 @@ fn geometry_row(
     expanded: &mut BTreeSet<Id>,
 ) -> BoxOutcome {
     let elem_ref = ElementRef {
-        layer: row.layer,
+        sketch: row.sketch,
         element: e.id,
     };
     let item = Item::Element {
@@ -945,7 +945,7 @@ fn geometry_row(
         profile: row.parent,
     };
     let kind = e.shape.kind();
-    let key = (row.layer, row.parent, e.id);
+    let key = (row.sketch, row.parent, e.id);
     let elem_box = row_box(
         ui,
         BoxSpec {
@@ -1013,7 +1013,7 @@ fn geometry_row(
         let pick = Pick::from(ui.input(|input| input.modifiers));
         if !rows.tool_active {
             clicks.pick = Some((item, pick));
-            clicks.activate = Some(row.layer);
+            clicks.activate = Some(row.sketch);
         }
         if let Some(p) = row.profile {
             if rows.tool_active {
@@ -1030,14 +1030,14 @@ fn geometry_row(
 #[allow(clippy::too_many_arguments)]
 fn nodes_ui(
     ui: &mut egui::Ui,
-    nodes: &mut [LayerNode],
+    nodes: &mut [TreeNode],
     parent: Option<Id>,
     depth: usize,
     shown: bool,
     locked: bool,
     rows: &Rows,
     clicks: &mut Clicks,
-    expanded_layers: &mut BTreeSet<Id>,
+    expanded_sketches: &mut BTreeSet<Id>,
     closed_groups: &mut BTreeSet<Id>,
     ancestor_exits: &[ExitSlot],
     hits: &mut Vec<RowHit>,
@@ -1053,10 +1053,10 @@ fn nodes_ui(
             combined_exits.extend(ancestor_exits.iter().cloned());
         }
         match node {
-            LayerNode::Layer(layer) => {
-                layer_ui(
+            TreeNode::Sketch(sketch) => {
+                sketch_ui(
                     ui,
-                    layer,
+                    sketch,
                     parent,
                     storage_index,
                     depth,
@@ -1064,15 +1064,15 @@ fn nodes_ui(
                     locked,
                     rows,
                     clicks,
-                    expanded_layers,
+                    expanded_sketches,
                     combined_exits,
                     hits,
                 );
             }
-            LayerNode::Group(g) => {
+            TreeNode::Group(g) => {
                 let is_open = !closed_groups.contains(&g.id);
                 let count = g.children.len();
-                // The outermost visible collapsed group takes the highlight of a layer inside.
+                // The outermost visible collapsed group takes the highlight of a sketch inside.
                 let reference = !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
                 let group_box = row_box(
                     ui,
@@ -1139,7 +1139,7 @@ fn nodes_ui(
                 clicks.menu(rows, Item::Node(g.id), &group_box);
                 if group_box.clicked() {
                     // A tool keeps the selection. The click then only opens or closes the group,
-                    // so that the user can reach a source layer in it (spec 020, FR-017).
+                    // so that the user can reach a source sketch in it (spec 020, FR-017).
                     let blocked = rows.tool_active || rows.choose.is_some();
                     let pick = Pick::from(ui.input(|input| input.modifiers));
                     if !blocked {
@@ -1183,7 +1183,7 @@ fn nodes_ui(
                         locked || g.locked,
                         rows,
                         clicks,
-                        expanded_layers,
+                        expanded_sketches,
                         closed_groups,
                         &combined_exits,
                         hits,
@@ -1314,7 +1314,7 @@ fn resolve_tree_drop(
                         )
                     }
                 }
-                RowKind::Layer {
+                RowKind::Sketch {
                     parent,
                     storage_index,
                 } => {
@@ -1393,7 +1393,7 @@ fn resolve_tree_drop(
                     storage_index,
                     ..
                 }
-                | RowKind::Layer {
+                | RowKind::Sketch {
                     parent,
                     storage_index,
                 } => tree_target(
@@ -1411,14 +1411,18 @@ fn resolve_tree_drop(
     None
 }
 
-fn resolve_sketch_drop(hits: &[RowHit], drag_layer: Id, pointer: egui::Pos2) -> Option<DropTarget> {
+fn resolve_sketch_drop(
+    hits: &[RowHit],
+    drag_sketch: Id,
+    pointer: egui::Pos2,
+) -> Option<DropTarget> {
     let elem_hits: Vec<(&RowHit, usize)> = hits
         .iter()
         .filter_map(|hit| match hit.kind {
             RowKind::Element {
-                layer,
+                sketch,
                 listed_index,
-            } if layer == drag_layer => Some((hit, listed_index)),
+            } if sketch == drag_sketch => Some((hit, listed_index)),
             _ => None,
         })
         .collect();
@@ -1428,16 +1432,16 @@ fn resolve_sketch_drop(hits: &[RowHit], drag_layer: Id, pointer: egui::Pos2) -> 
         return None;
     }
     if pointer.y <= first_hit.rect.top() {
-        return Some(DropTarget::Sketch {
-            layer: drag_layer,
+        return Some(DropTarget::Geometry {
+            sketch: drag_sketch,
             index: first_idx + 1,
             depth: first_hit.depth,
             preview_y: first_hit.rect.top(),
         });
     }
     if pointer.y >= last_hit.rect.bottom() {
-        return Some(DropTarget::Sketch {
-            layer: drag_layer,
+        return Some(DropTarget::Geometry {
+            sketch: drag_sketch,
             index: last_idx,
             depth: last_hit.depth,
             preview_y: last_hit.rect.bottom(),
@@ -1451,8 +1455,8 @@ fn resolve_sketch_drop(hits: &[RowHit], drag_layer: Id, pointer: egui::Pos2) -> 
             } else {
                 (listed_index, hit.rect.bottom())
             };
-            return Some(DropTarget::Sketch {
-                layer: drag_layer,
+            return Some(DropTarget::Geometry {
+                sketch: drag_sketch,
                 index,
                 depth: hit.depth,
                 preview_y,
@@ -1462,8 +1466,8 @@ fn resolve_sketch_drop(hits: &[RowHit], drag_layer: Id, pointer: egui::Pos2) -> 
             && pointer.y > hit.rect.bottom()
             && pointer.y < next_hit.rect.top()
         {
-            return Some(DropTarget::Sketch {
-                layer: drag_layer,
+            return Some(DropTarget::Geometry {
+                sketch: drag_sketch,
                 index: listed_index,
                 depth: hit.depth,
                 preview_y: hit.rect.bottom(),
@@ -1481,10 +1485,10 @@ fn resolve_drop_target(
     desired: usize,
 ) -> Option<DropTarget> {
     match item {
-        DragItem::Group(id) | DragItem::Layer(id) => {
+        DragItem::Group(id) | DragItem::Sketch(id) => {
             resolve_tree_drop(page, hits, id, pointer, desired)
         }
-        DragItem::Element(r) => resolve_sketch_drop(hits, r.layer, pointer),
+        DragItem::Element(r) => resolve_sketch_drop(hits, r.sketch, pointer),
     }
 }
 
@@ -1498,7 +1502,7 @@ fn paint_preview_bar(
         DropTarget::Tree {
             depth, preview_y, ..
         }
-        | DropTarget::Sketch {
+        | DropTarget::Geometry {
             depth, preview_y, ..
         } => (depth, preview_y),
     };
@@ -1510,33 +1514,33 @@ fn paint_preview_bar(
     painter.rect_filled(bar, 0.0, T.accent);
 }
 
-/// `tool` is the layer tool of this tab, if it is active. `blocked` is the kind of the active
-/// layer tool (FR-035, FR-062, FR-070). The result is true if the user selects Delete.
+/// `tool` is the tree tool of this tab, if it is active. `blocked` is the kind of the active
+/// tree tool (FR-035, FR-062, FR-070). The result is true if the user selects Delete.
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
-    tool: Option<&mut LayerTool>,
+    tool: Option<&mut TreeTool>,
     blocked: Option<ToolKind>,
 ) -> bool {
-    let active = tab.active_layer();
+    let active = tab.active_sketch();
     let Tab {
         project,
         page,
         selection,
-        active_layers,
-        expanded_layers,
+        active_sketches,
+        expanded_sketches,
         selected_nodes,
         anchor,
         name_edit,
         closed_groups,
-        layer_menu,
-        layer_drag,
-        hover_layer,
+        tree_menu,
+        tree_drag,
+        hover_sketch,
         step_name,
         ..
     } = tab;
     let Some(page) = project.pages.get_mut(*page) else {
-        *layer_drag = None;
+        *tree_drag = None;
         return false;
     };
     // A selection has only nodes or only elements (spec 021, FR-004). The canvas and the commands
@@ -1545,17 +1549,17 @@ pub fn show(
         selected_nodes.clear();
     }
     selected_nodes.retain(|&id| has_node(&page.layers, id));
-    let lock = lock_reason(blocked, false, Guarded::LayerChange);
-    if layer_drag
+    let lock = lock_reason(blocked, false, Guarded::TreeChange);
+    if tree_drag
         .as_ref()
         .is_some_and(|drag| drag.page != page.id || lock.is_some())
     {
-        *layer_drag = None;
+        *tree_drag = None;
     }
-    if layer_drag.is_some()
+    if tree_drag.is_some()
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
-        *layer_drag = None;
+        *tree_drag = None;
         ui.ctx().request_repaint();
     }
     side_header(ui, "Layers", |ui| {
@@ -1567,9 +1571,9 @@ pub fn show(
             })
             .inner;
         if add.clicked() {
-            let name = format!("Layer {}", page.layers().len() + 1);
+            let name = format!("Layer {}", page.sketches().len() + 1);
             page.layers
-                .push(LayerNode::Layer(Layer::new(&mut project.ids, name)));
+                .push(TreeNode::Sketch(Sketch::new(&mut project.ids, name)));
         }
     });
     ui.separator();
@@ -1577,22 +1581,22 @@ pub fn show(
     let source = match selection[..] {
         [r] => page.element(r).and_then(|(l, e)| {
             let link = e.link?;
-            l.sketch
+            l.geometry
                 .projections
                 .iter()
                 .find(|p| p.id == link)
-                .map(|p| p.source_layer)
+                .map(|p| p.source_sketch)
         }),
         _ => None,
     };
     let why = |id: Id| match tool.as_deref() {
-        Some(LayerTool::Project(t)) => t.choosable(page, id).err().map(|e| reason(&e)),
-        Some(LayerTool::Insert(t)) => t.refused(page.id, id).map(str::to_owned),
+        Some(TreeTool::Project(t)) => t.choosable(page, id).err().map(|e| reason(&e)),
+        Some(TreeTool::Insert(t)) => t.refused(page.id, id).map(str::to_owned),
         None => None,
     };
     let (choosing, choose_tip, chosen) = match tool.as_deref() {
-        Some(LayerTool::Project(t)) => (t.choosing, "Project from this sketch", t.source),
-        Some(LayerTool::Insert(t)) => (
+        Some(TreeTool::Project(t)) => (t.choosing, "Project from this sketch", t.source),
+        Some(TreeTool::Insert(t)) => (
             t.choosing,
             "Insert from this sketch",
             t.chosen.filter(|c| c.0 == page.id).map(|c| c.1),
@@ -1600,25 +1604,27 @@ pub fn show(
         None => (false, "", None),
     };
     let choose = choosing.then(|| {
-        page.layers()
+        page.sketches()
             .iter()
-            .map(|v| (v.layer.id, why(v.layer.id)))
+            .map(|v| (v.sketch.id, why(v.sketch.id)))
             .collect()
     });
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
         selected_nodes,
-        menu_target: layer_menu.as_ref().map(|menu| menu.target),
-        reference: hover_layer
-            .or(source)
-            .filter(|id| page.layers().iter().any(|v| v.layer.id == *id && v.visible)),
+        menu_target: tree_menu.as_ref().map(|menu| menu.target),
+        reference: hover_sketch.or(source).filter(|id| {
+            page.sketches()
+                .iter()
+                .any(|v| v.sketch.id == *id && v.visible)
+        }),
         choose,
         choose_tip,
         source: chosen,
         lock,
         tool_active: blocked.is_some(),
-        dragging: layer_drag.is_some(),
+        dragging: tree_drag.is_some(),
     };
     let mut clicks = Clicks {
         edit: name_edit.take(),
@@ -1639,7 +1645,7 @@ pub fn show(
                 false,
                 &rows,
                 &mut clicks,
-                expanded_layers,
+                expanded_sketches,
                 closed_groups,
                 &[],
                 &mut hits,
@@ -1647,9 +1653,9 @@ pub fn show(
         });
     if let Some((item, depth)) = clicks.drag_start
         && lock.is_none()
-        && layer_drag.is_none()
+        && tree_drag.is_none()
     {
-        *layer_drag = Some(LayerDrag {
+        *tree_drag = Some(TreeDrag {
             page: page.id,
             item,
             depth,
@@ -1659,9 +1665,9 @@ pub fn show(
             target: None,
         });
     }
-    if let Some(drag) = layer_drag.as_mut() {
+    if let Some(drag) = tree_drag.as_mut() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        // A press on a grip changes nothing. An actual move clears the layer selection.
+        // A press on a grip changes nothing. An actual move clears the sketch selection.
         let moved = ui.input(|input| {
             input
                 .pointer
@@ -1684,9 +1690,9 @@ pub fn show(
             paint_preview_bar(&painter, first.rect.left(), first.rect.right(), target);
         }
         if !ui.input(|input| input.pointer.primary_down()) {
-            let finished = layer_drag.take();
+            let finished = tree_drag.take();
             if lock.is_none()
-                && let Some(LayerDrag {
+                && let Some(TreeDrag {
                     item,
                     target: Some(target),
                     ..
@@ -1694,31 +1700,33 @@ pub fn show(
             {
                 match (item, target) {
                     (
-                        DragItem::Group(id) | DragItem::Layer(id),
+                        DragItem::Group(id) | DragItem::Sketch(id),
                         DropTarget::Tree { parent, index, .. },
                     ) => {
                         if page.move_node(id, parent, index) == Ok(true) {
                             if let Some(active_id) = active {
-                                active_layers.insert(page.id, active_id);
+                                active_sketches.insert(page.id, active_id);
                             }
                             ui.ctx().request_repaint();
                         }
                     }
-                    (DragItem::Element(elem_ref), DropTarget::Sketch { layer, index, .. })
-                        if elem_ref.layer == layer =>
+                    (DragItem::Element(elem_ref), DropTarget::Geometry { sketch, index, .. })
+                        if elem_ref.sketch == sketch =>
                     {
                         let path_locked = page
-                            .layers()
+                            .sketches()
                             .into_iter()
-                            .find(|v| v.layer.id == layer)
+                            .find(|v| v.sketch.id == sketch)
                             .is_none_or(|v| v.locked);
                         let elem_locked = page
                             .element(elem_ref)
-                            .is_none_or(|(l, e)| l.sketch.is_locked(e));
+                            .is_none_or(|(l, e)| l.geometry.is_locked(e));
                         if !path_locked
                             && !elem_locked
-                            && let Some(target_layer) = page.layer_mut(layer)
-                            && target_layer.sketch.reorder_element(elem_ref.element, index)
+                            && let Some(target_sketch) = page.sketch_mut(sketch)
+                            && target_sketch
+                                .geometry
+                                .reorder_element(elem_ref.element, index)
                                 == Ok(true)
                         {
                             ui.ctx().request_repaint();
@@ -1729,28 +1737,28 @@ pub fn show(
             }
         }
     }
-    // The rows offer only layers that the tool accepts.
+    // The rows offer only sketches that the tool accepts.
     match (clicks.choose, tool) {
-        (Some(layer), Some(LayerTool::Project(t))) => {
-            let _ = t.choose(page, layer);
+        (Some(sketch), Some(TreeTool::Project(t))) => {
+            let _ = t.choose(page, sketch);
         }
-        (Some(layer), Some(LayerTool::Insert(t))) => {
-            let _ = t.choose(page.id, layer);
+        (Some(sketch), Some(TreeTool::Insert(t))) => {
+            let _ = t.choose(page.id, sketch);
         }
         _ => {}
     }
     if let Some((item, how)) = clicks.pick {
         pick(item, how, &clicks.order, selection, selected_nodes, anchor);
     }
-    if let Some(layer) = clicks.activate {
-        active_layers.insert(page.id, layer);
+    if let Some(sketch) = clicks.activate {
+        active_sketches.insert(page.id, sketch);
     }
 
     *name_edit = clicks.edit;
 
     let popup_id = ui.make_persistent_id("layer context menu");
     let Some((target, response)) = clicks.menu_row else {
-        *layer_menu = None;
+        *tree_menu = None;
         egui::Popup::close_id(ui.ctx(), popup_id);
         return false;
     };
@@ -1770,10 +1778,10 @@ pub fn show(
                 anchor,
             );
             if let Item::Element { r, .. } = target {
-                active_layers.insert(page.id, r.layer);
+                active_sketches.insert(page.id, r.sketch);
             }
         }
-        *layer_menu = Some(LayerMenu {
+        *tree_menu = Some(TreeMenu {
             page: page.id,
             target,
             selected: (selection.clone(), selected_nodes.clone()),
@@ -1781,20 +1789,20 @@ pub fn show(
         });
     }
     let mut command = None;
-    if let Some(menu) = layer_menu.as_ref()
+    if let Some(menu) = tree_menu.as_ref()
         && menu.page == page.id
         && menu.target == target
         && menu.lock == lock
         && (&menu.selected.0, &menu.selected.1) == (&*selection, &*selected_nodes)
     {
-        let layers: Vec<Id> = selected_nodes.iter().copied().collect();
-        let only_layers = layers.iter().all(|&id| page.layer(id).is_some());
+        let sketches: Vec<Id> = selected_nodes.iter().copied().collect();
+        let only_sketches = sketches.iter().all(|&id| page.sketch(id).is_some());
         command = egui::Popup::context_menu(&response)
             .id(popup_id)
             .show(|ui| {
                 let mut command = None;
                 let why = lock.map(str::to_owned).or_else(|| {
-                    if layers.len() + selection.len() > 1 {
+                    if sketches.len() + selection.len() > 1 {
                         return Some("Select one item.".to_owned());
                     }
                     let refused = match target {
@@ -1809,9 +1817,9 @@ pub fn show(
                 if rename.clicked() {
                     command = Some(MenuCommand::Rename);
                 }
-                if layers.len() > 1 && only_layers {
+                if sketches.len() > 1 && only_sketches {
                     let why = lock.or_else(|| {
-                        let refused = !page.can_group_layers(&layers);
+                        let refused = !page.can_group_sketches(&sketches);
                         refused.then_some("Select layers with the same parent.")
                     });
                     let group = ui
@@ -1847,10 +1855,10 @@ pub fn show(
             });
         }
         if command == Some(MenuCommand::Group)
-            && let Ok(group) = page.group_layers(&layers, &mut project.ids)
+            && let Ok(group) = page.group_sketches(&sketches, &mut project.ids)
         {
-            if let Some(layer) = active {
-                active_layers.insert(page.id, layer);
+            if let Some(sketch) = active {
+                active_sketches.insert(page.id, sketch);
             }
             closed_groups.remove(&group);
             selected_nodes.clear();
@@ -1860,7 +1868,7 @@ pub fn show(
         egui::Popup::close_id(ui.ctx(), popup_id);
     }
     if !egui::Popup::is_id_open(ui.ctx(), popup_id) {
-        *layer_menu = None;
+        *tree_menu = None;
     }
     command == Some(MenuCommand::Delete)
 }
@@ -1877,7 +1885,7 @@ mod tests {
     struct Panel {
         ctx: egui::Context,
         tab: Tab,
-        tool: Option<LayerTool>,
+        tool: Option<TreeTool>,
         blocked: Option<ToolKind>,
         output: egui::FullOutput,
         /// The user selected Delete in the context menu.
@@ -1928,7 +1936,7 @@ mod tests {
 
         /// Clicks a parent until it opens or closes: one click, or two if the first only selects.
         fn toggle(&mut self, pos: egui::Pos2) {
-            let state = |tab: &Tab| (tab.expanded_layers.clone(), tab.closed_groups.clone());
+            let state = |tab: &Tab| (tab.expanded_sketches.clone(), tab.closed_groups.clone());
             let before = state(&self.tab);
             self.press(pos);
             if state(&self.tab) == before {
@@ -1953,23 +1961,23 @@ mod tests {
                 .unwrap_or_else(|| panic!("Missing box container for {label}"))
         }
 
-        /// True if the group, layer or profile with this name is open.
+        /// True if the group, sketch or profile with this name is open.
         fn is_open(&self, name: &str) -> bool {
-            fn find(nodes: &[LayerNode], tab: &Tab, name: &str) -> Option<bool> {
+            fn find(nodes: &[TreeNode], tab: &Tab, name: &str) -> Option<bool> {
                 nodes.iter().find_map(|node| match node {
-                    LayerNode::Group(g) if g.name == name => {
+                    TreeNode::Group(g) if g.name == name => {
                         Some(!tab.closed_groups.contains(&g.id))
                     }
-                    LayerNode::Group(g) => find(&g.children, tab, name),
-                    LayerNode::Layer(l) if l.name == name => {
-                        Some(tab.expanded_layers.contains(&l.id))
+                    TreeNode::Group(g) => find(&g.children, tab, name),
+                    TreeNode::Sketch(l) if l.name == name => {
+                        Some(tab.expanded_sketches.contains(&l.id))
                     }
-                    LayerNode::Layer(l) => l
-                        .sketch
+                    TreeNode::Sketch(l) => l
+                        .geometry
                         .elements
                         .iter()
                         .find(|e| e.name == name)
-                        .map(|e| tab.expanded_layers.contains(&e.id)),
+                        .map(|e| tab.expanded_sketches.contains(&e.id)),
                 })
             }
             find(&self.tab.project.pages[0].layers, &self.tab, name).unwrap()
@@ -1977,9 +1985,9 @@ mod tests {
 
         /// True if a group is in the selection.
         fn group_selected(&self) -> bool {
-            let layers = self.tab.project.pages[self.tab.page].layers();
-            let is_layer = |id: &Id| layers.iter().any(|v| v.layer.id == *id);
-            !self.tab.selected_nodes.iter().all(is_layer)
+            let sketches = self.tab.project.pages[self.tab.page].sketches();
+            let is_sketch = |id: &Id| sketches.iter().any(|v| v.sketch.id == *id);
+            !self.tab.selected_nodes.iter().all(is_sketch)
         }
 
         /// The names of the selected elements, in the sequence of the selection.
@@ -2148,10 +2156,10 @@ mod tests {
             text.galley.job.sections[0].format.color
         }
 
-        /// The active layer has a coloured name and the class colour on its icon.
+        /// The active sketch has a coloured name and the class colour on its icon.
         fn check_active(&self, label: &str, name: egui::Color32) {
             assert_eq!(self.name_colour(label), name);
-            assert_eq!(self.icon_tint(label), T.layer_icon);
+            assert_eq!(self.icon_tint(label), T.sketch_icon);
         }
 
         fn icon_tint(&self, label: &str) -> egui::Color32 {
@@ -2178,7 +2186,7 @@ mod tests {
             })
         }
 
-        /// The Add layer button in the panel header.
+        /// The Add sketch button in the panel header.
         fn add_pos(&self) -> egui::Pos2 {
             self.role_pos(Role::Add, None).expect("Missing Add icon")
         }
@@ -2238,28 +2246,28 @@ mod tests {
             self.click(pos, egui::Modifiers::NONE);
         }
 
-        fn layer(&self, name: &str) -> Id {
+        fn sketch(&self, name: &str) -> Id {
             self.tab.project.pages[self.tab.page]
-                .layers()
+                .sketches()
                 .iter()
-                .find(|view| view.layer.name == name)
+                .find(|view| view.sketch.name == name)
                 .unwrap()
-                .layer
+                .sketch
                 .id
         }
     }
 
     #[test]
-    fn layer_labels_select_and_retarget_the_context_menu() {
+    fn sketch_labels_select_and_retarget_the_context_menu() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
-        let outline = panel.layer("Outline");
-        let holes = panel.layer("Holes");
-        let construction = panel.layer("Construction");
+        let outline = panel.sketch("Outline");
+        let holes = panel.sketch("Holes");
+        let construction = panel.sketch("Construction");
         panel.press(panel.icon_pos("Outline"));
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline]));
-        // An element clears the layer, and the layer clears the element (spec 021, FR-004).
+        // An element clears the sketch, and the sketch clears the element (spec 021, FR-004).
         panel.press(panel.pos("Left edge"));
         assert!(panel.tab.selected_nodes.is_empty());
         panel.press(panel.pos("Outline"));
@@ -2269,7 +2277,7 @@ mod tests {
 
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline, holes]));
-        assert_eq!(panel.tab.active_layer(), Some(outline));
+        assert_eq!(panel.tab.active_sketch(), Some(outline));
         panel.check_active("Outline", T.selection_edge);
         assert_eq!(panel.tab.selection, geometry);
         for name in ["Outline", "Holes"] {
@@ -2305,7 +2313,7 @@ mod tests {
         panel.secondary(panel.pos("Construction"));
         assert_eq!(panel.labels("Group Layers").count(), 0);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([construction]));
-        assert_eq!(panel.tab.active_layer(), Some(outline));
+        assert_eq!(panel.tab.active_sketch(), Some(outline));
         assert_eq!(panel.tab.selection, geometry);
         assert_eq!(panel.tab.project, before);
         assert!(!panel.tab.changed());
@@ -2317,19 +2325,19 @@ mod tests {
     }
 
     #[test]
-    fn group_layers_from_the_menu_preserves_sketch_and_disclosure() {
+    fn group_sketches_from_the_menu_preserves_sketch_and_disclosure() {
         let mut project = sketchanova_doc::Project::new("Panel");
         for name in ["C", "B", "A"] {
             project.pages[0]
                 .layers
-                .push(LayerNode::Layer(Layer::new(&mut project.ids, name)));
+                .push(TreeNode::Sketch(Sketch::new(&mut project.ids, name)));
         }
-        let bottom = project.pages[0].layers()[0].layer.id;
-        project.pages[0].layer_mut(bottom).unwrap().name = "D".into();
+        let bottom = project.pages[0].sketches()[0].sketch.id;
+        project.pages[0].sketch_mut(bottom).unwrap().name = "D".into();
         let line = project.pages[0]
-            .layer_mut(bottom)
+            .sketch_mut(bottom)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 sketchanova_geom::Point::new(0.0, 0.0),
@@ -2337,10 +2345,10 @@ mod tests {
             )
             .unwrap();
         let mut panel = Panel::new(project.clone());
-        let a = panel.layer("A");
-        let c = panel.layer("C");
-        panel.tab.expanded_layers.insert(c);
-        // An empty layer only becomes selected (spec 020, FR-014).
+        let a = panel.sketch("A");
+        let c = panel.sketch("C");
+        panel.tab.expanded_sketches.insert(c);
+        // An empty sketch only becomes selected (spec 020, FR-014).
         panel.press(panel.pos("A"));
         assert!(!panel.is_open("A"));
         panel.click(panel.icon_pos("C"), egui::Modifiers::COMMAND);
@@ -2351,31 +2359,31 @@ mod tests {
         }
         assert!(panel.pos("C").x > panel.pos("B").x);
         assert!(panel.tab.changed());
-        assert_eq!(panel.tab.active_layer(), Some(a));
+        assert_eq!(panel.tab.active_sketch(), Some(a));
         panel.check_active("A", T.accent);
-        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([c]));
+        assert_eq!(panel.tab.expanded_sketches, BTreeSet::from([c]));
         assert!(panel.tab.selected_nodes.is_empty());
 
-        // Reuse the group ID in a tab with a different layer selection.
+        // Reuse the group ID in a tab with a different sketch selection.
         let id = Id(project.ids.next);
         panel.tab.closed_groups.insert(id);
         panel.refresh();
         assert_eq!(panel.labels("A").count(), 0);
         panel.tab = Tab::new(project);
         panel.refresh();
-        let d = panel.layer("D");
-        assert!(panel.tab.active_layers.is_empty());
-        assert_eq!(panel.tab.active_layer(), Some(d));
+        let d = panel.sketch("D");
+        assert!(panel.tab.active_sketches.is_empty());
+        assert_eq!(panel.tab.active_sketch(), Some(d));
         panel.tab.selection.push(ElementRef {
-            layer: d,
+            sketch: d,
             element: line,
         });
         panel.click(panel.pos("A"), egui::Modifiers::COMMAND);
         panel.click(panel.pos("D"), egui::Modifiers::COMMAND);
         panel.secondary(panel.icon_pos("D"));
         panel.press(panel.pos("Group Layers"));
-        assert_eq!(panel.tab.active_layer(), Some(d));
-        assert_eq!(panel.tab.project.pages[0].layers()[0].layer.id, c);
+        assert_eq!(panel.tab.active_sketch(), Some(d));
+        assert_eq!(panel.tab.project.pages[0].sketches()[0].sketch.id, c);
         // The selection of nodes cleared the geometry (spec 021, FR-004).
         assert!(panel.tab.selection.is_empty());
         assert_eq!(panel.labels("A").count(), 1);
@@ -2385,17 +2393,17 @@ mod tests {
     #[test]
     fn nested_menu_refuses_cross_parent_selection_and_stale_commands() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let outline = panel.layer("Outline");
-        let holes = panel.layer("Holes");
-        let construction = panel.layer("Construction");
+        let outline = panel.sketch("Outline");
+        let holes = panel.sketch("Holes");
+        let construction = panel.sketch("Construction");
         let crate::Project { pages, ids, .. } = &mut panel.tab.project;
-        pages[0].group_layers(&[outline, holes], ids).unwrap();
+        pages[0].group_sketches(&[outline, holes], ids).unwrap();
         panel.refresh();
         panel.press(panel.pos("Outline"));
         panel.click(panel.pos("Construction"), egui::Modifiers::COMMAND);
         let before = panel.tab.project.clone();
         panel.secondary(panel.pos("Outline"));
-        // The layers have different parents: the command shows the reason (spec 021, FR-011).
+        // The sketches have different parents: the command shows the reason (spec 021, FR-011).
         panel.hover(panel.pos("Group Layers"));
         assert_eq!(
             panel.labels("Select layers with the same parent.").count(),
@@ -2421,7 +2429,7 @@ mod tests {
                     panel.tab.selected_nodes.remove(&outline);
                 }
                 "target" => {
-                    panel.tab.project.pages[0].delete_layer(holes).unwrap();
+                    panel.tab.project.pages[0].delete_sketch(holes).unwrap();
                 }
                 "guard" => panel.blocked = Some(ToolKind::Project),
                 "dismiss" => panel.press(egui::pos2(360.0, 480.0)),
@@ -2432,7 +2440,7 @@ mod tests {
                 "tab" => {
                     let replacement = Tab::new(before.clone());
                     let mut original = std::mem::replace(&mut panel.tab, replacement);
-                    original.layer_menu = None;
+                    original.tree_menu = None;
                     panel.tab.selected_nodes = original.selected_nodes.clone();
                     original_tab = Some(original);
                 }
@@ -2456,29 +2464,29 @@ mod tests {
         panel.press(panel.pos("Group Layers"));
         assert_eq!(panel.labels("Group 1").count(), 2);
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
-        assert_eq!(panel.tab.active_layer(), Some(outline));
+        assert_eq!(panel.tab.active_sketch(), Some(outline));
         assert!(panel.tab.selected_nodes.is_empty());
     }
 
     #[test]
-    fn both_layer_tools_disable_group_layers_and_keep_source_choice() {
+    fn both_sketch_tools_disable_group_sketches_and_keep_source_choice() {
         for kind in [ToolKind::Project, ToolKind::Insert] {
             let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-            let target = panel.layer("Holes");
-            let source = panel.layer("Outline");
+            let target = panel.sketch("Holes");
+            let source = panel.sketch("Outline");
             let crate::Project { pages, ids, .. } = &mut panel.tab.project;
-            pages[0].group_layers(&[target, source], ids).unwrap();
+            pages[0].group_sketches(&[target, source], ids).unwrap();
             let page = &pages[0];
             panel.tool = Some(match kind {
                 ToolKind::Project => {
                     let mut tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
                     tool.choosing = true;
-                    LayerTool::Project(tool)
+                    TreeTool::Project(tool)
                 }
                 ToolKind::Insert => {
                     let mut tool = crate::insert_tool::InsertTool::start(page, target).unwrap();
                     tool.choosing = true;
-                    LayerTool::Insert(tool)
+                    TreeTool::Insert(tool)
                 }
             });
             panel.blocked = Some(kind);
@@ -2488,7 +2496,7 @@ mod tests {
             panel.secondary(panel.pos("Holes"));
             let command = panel.pos("Group Layers");
             panel.hover(command);
-            let why = lock_reason(Some(kind), false, Guarded::LayerChange).unwrap();
+            let why = lock_reason(Some(kind), false, Guarded::TreeChange).unwrap();
             assert_eq!(panel.labels(why).count(), 1);
             panel.press(command);
             assert_eq!(panel.tab.project, before);
@@ -2496,8 +2504,8 @@ mod tests {
             panel.press(egui::pos2(360.0, 480.0));
             panel.click(panel.icon_pos("Outline"), egui::Modifiers::COMMAND);
             match panel.tool.as_ref().unwrap() {
-                LayerTool::Project(tool) => assert_eq!(tool.source, Some(source)),
-                LayerTool::Insert(tool) => {
+                TreeTool::Project(tool) => assert_eq!(tool.source, Some(source)),
+                TreeTool::Insert(tool) => {
                     assert_eq!(tool.chosen, Some((before.pages[0].id, source)))
                 }
             }
@@ -2505,9 +2513,9 @@ mod tests {
             panel.press(panel.control("Group 1", "👁"));
             assert!(
                 panel.tab.project.pages[0]
-                    .layers()
+                    .sketches()
                     .iter()
-                    .filter(|view| [target, source].contains(&view.layer.id))
+                    .filter(|view| [target, source].contains(&view.sketch.id))
                     .all(|view| !view.visible)
             );
         }
@@ -2543,7 +2551,7 @@ mod tests {
             Role::Group.texture(&panel.ctx).unwrap().id()
         );
         let sheet = panel.image("Centre lines").texture_id;
-        assert_eq!(sheet, Role::Layer.texture(&panel.ctx).unwrap().id());
+        assert_eq!(sheet, Role::Sketch.texture(&panel.ctx).unwrap().id());
         assert_ne!(folder.texture_id, sheet);
         assert_eq!(panel.labels("Axis X").count(), 0);
 
@@ -2554,10 +2562,10 @@ mod tests {
         assert_eq!(panel.image("Centre lines").texture_id, sheet);
 
         panel.press(panel.add_pos());
-        let name = format!("Layer {}", panel.tab.project.pages[0].layers().len());
+        let name = format!("Layer {}", panel.tab.project.pages[0].sketches().len());
         panel.control(&name, "0");
-        let empty = panel.layer(&name);
-        panel.tab.project.pages[0].layer_mut(empty).unwrap().name = "Empty".into();
+        let empty = panel.sketch(&name);
+        panel.tab.project.pages[0].sketch_mut(empty).unwrap().name = "Empty".into();
         panel.refresh();
         assert_eq!(panel.image("Empty").texture_id, sheet);
     }
@@ -2590,26 +2598,26 @@ mod tests {
     }
 
     #[test]
-    fn layer_controls_and_child_selection_use_separate_targets() {
+    fn sketch_controls_and_child_selection_use_separate_targets() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let holes = panel.layer("Holes");
+        let holes = panel.sketch("Holes");
 
         assert_eq!(panel.labels("▸").count(), 0);
         assert_eq!(panel.labels("▾").count(), 0);
         assert_eq!(panel.labels("Hole A").count(), 0);
         assert_eq!(panel.labels("Left edge").count(), 0);
         panel.press(panel.icon_pos("Holes"));
-        assert_eq!(panel.tab.active_layer(), Some(holes));
-        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([holes]));
-        assert_eq!(panel.tab.active_layer(), Some(holes));
-        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([holes]));
+        assert_eq!(panel.tab.active_sketch(), Some(holes));
+        assert_eq!(panel.tab.expanded_sketches, BTreeSet::from([holes]));
+        assert_eq!(panel.tab.active_sketch(), Some(holes));
+        assert_eq!(panel.tab.expanded_sketches, BTreeSet::from([holes]));
         assert!(!panel.tab.changed());
         assert_eq!(panel.labels("Hole A").count(), 1);
         assert_eq!(panel.labels("Hole B").count(), 1);
         assert_eq!(panel.labels("Left edge").count(), 0);
 
         panel.press(panel.icon_pos("Hole A"));
-        assert_eq!(panel.tab.active_layer(), Some(holes));
+        assert_eq!(panel.tab.active_sketch(), Some(holes));
         assert_eq!(panel.tab.selection.len(), 1);
         panel.click(panel.pos("Hole B"), egui::Modifiers::COMMAND);
         assert_eq!(panel.tab.selection.len(), 2);
@@ -2619,10 +2627,10 @@ mod tests {
         assert_eq!(panel.tab.selection.len(), 2);
 
         panel.press(panel.control("Hole A", "👁"));
-        let layer = panel.tab.project.pages[0].layer(holes).unwrap();
+        let sketch = panel.tab.project.pages[0].sketch(holes).unwrap();
         assert!(
-            !layer
-                .sketch
+            !sketch
+                .geometry
                 .elements
                 .iter()
                 .find(|e| e.name == "Hole A")
@@ -2630,20 +2638,20 @@ mod tests {
                 .visible
         );
         panel.press(panel.control("Holes", "👁"));
-        assert!(!panel.tab.project.pages[0].layer(holes).unwrap().visible);
+        assert!(!panel.tab.project.pages[0].sketch(holes).unwrap().visible);
         panel.press(panel.control("Holes", "·"));
-        assert!(panel.tab.project.pages[0].layer(holes).unwrap().locked);
-        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([holes]));
+        assert!(panel.tab.project.pages[0].sketch(holes).unwrap().locked);
+        assert_eq!(panel.tab.expanded_sketches, BTreeSet::from([holes]));
         let project = panel.tab.project.clone();
         panel.toggle(panel.pos("Holes"));
         assert_eq!(panel.labels("Hole A").count(), 0);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([holes]));
-        assert_eq!(panel.tab.active_layer(), Some(holes));
+        assert_eq!(panel.tab.active_sketch(), Some(holes));
         assert_eq!(panel.tab.project, project);
     }
 
     #[test]
-    fn disclosure_uses_the_current_tab_even_for_equal_layer_ids() {
+    fn disclosure_uses_the_current_tab_even_for_equal_sketch_ids() {
         let project = sketchanova_doc::Project::sample("Panel");
         let mut panel = Panel::new(project.clone());
         panel.toggle(panel.pos("Holes"));
@@ -2659,32 +2667,32 @@ mod tests {
     #[test]
     fn a_group_preserves_child_disclosure_and_inherited_controls() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
-        let centre = panel.layer("Centre lines");
-        panel.tab.hover_layer = Some(centre);
+        let centre = panel.sketch("Centre lines");
+        panel.tab.hover_sketch = Some(centre);
         let folder = panel.image("Reference").texture_id;
         panel.toggle(panel.pos("Centre lines"));
-        let active = panel.tab.active_layer();
+        let active = panel.tab.active_sketch();
         assert_eq!(panel.labels("Axis X").count(), 1);
         // The first click only selects the open group.
         panel.press(panel.icon_pos("Reference"));
         assert_eq!(panel.labels("Axis X").count(), 1);
-        assert_eq!(panel.tab.active_layer(), active);
+        assert_eq!(panel.tab.active_sketch(), active);
         assert_eq!(panel.icon_tint("Axis X"), T.text_dim);
-        // The layer is hidden at first: it gets no highlight.
+        // The sketch is hidden at first: it gets no highlight.
         panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.box_fill("Centre lines"), T.panel);
         panel.toggle(panel.pos("Reference"));
         assert_eq!(panel.labels("Centre lines").count(), 0);
         assert_eq!(panel.image("Reference").texture_id, folder);
-        assert!(panel.tab.expanded_layers.contains(&centre));
+        assert!(panel.tab.expanded_sketches.contains(&centre));
         panel.toggle(panel.icon_pos("Reference"));
         assert_eq!(panel.labels("Axis X").count(), 1);
 
         let effective = |panel: &Panel| {
             let view = panel.tab.project.pages[0]
-                .layers()
+                .sketches()
                 .into_iter()
-                .find(|v| v.layer.id == centre)
+                .find(|v| v.sketch.id == centre)
                 .unwrap();
             (view.visible, view.locked)
         };
@@ -2694,8 +2702,8 @@ mod tests {
         panel.press(panel.control("Reference", "🔒"));
         assert_eq!(effective(&panel), (true, false));
         assert_eq!(panel.labels("Axis X").count(), 1);
-        assert_eq!(panel.tab.active_layer(), active);
-        // Now the layer is visible: its box has the highlight, and then the collapsed group.
+        assert_eq!(panel.tab.active_sketch(), active);
+        // Now the sketch is visible: its box has the highlight, and then the collapsed group.
         panel.hover(egui::pos2(390.0, 590.0));
         assert_eq!(panel.box_fill("Centre lines"), T.reference_fill);
         panel.toggle(panel.pos("Reference"));
@@ -2709,30 +2717,30 @@ mod tests {
     }
 
     #[test]
-    fn only_a_layer_name_can_choose_a_source_during_a_layer_tool() {
+    fn only_a_sketch_name_can_choose_a_source_during_a_tree_tool() {
         for (kind, use_icon) in [(ToolKind::Project, true), (ToolKind::Insert, false)] {
             let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
             panel.toggle(panel.pos("Outline"));
             panel.press(panel.pos("Holes"));
-            let target = panel.layer("Holes");
-            let source = panel.layer("Outline");
+            let target = panel.sketch("Holes");
+            let source = panel.sketch("Outline");
             let page = &panel.tab.project.pages[0];
             let page_id = page.id;
             panel.tool = Some(match kind {
                 ToolKind::Project => {
                     let mut tool = crate::project_tool::ProjectTool::start(page, target).unwrap();
                     tool.choosing = true;
-                    LayerTool::Project(tool)
+                    TreeTool::Project(tool)
                 }
                 ToolKind::Insert => {
                     let mut tool = crate::insert_tool::InsertTool::start(page, target).unwrap();
                     tool.choosing = true;
-                    LayerTool::Insert(tool)
+                    TreeTool::Insert(tool)
                 }
             });
             let refusal = match panel.tool.as_ref().unwrap() {
-                LayerTool::Project(tool) => reason(&tool.choosable(page, target).unwrap_err()),
-                LayerTool::Insert(tool) => tool.refused(page_id, target).unwrap().to_owned(),
+                TreeTool::Project(tool) => reason(&tool.choosable(page, target).unwrap_err()),
+                TreeTool::Insert(tool) => tool.refused(page_id, target).unwrap().to_owned(),
             };
             panel.blocked = Some(kind);
             panel.refresh();
@@ -2753,10 +2761,10 @@ mod tests {
             panel.press(panel.pos("Holes"));
             assert!(!panel.tab.changed());
             assert!(panel.tab.selection.is_empty());
-            assert!(panel.tab.expanded_layers.contains(&source));
+            assert!(panel.tab.expanded_sketches.contains(&source));
             match panel.tool.as_ref().unwrap() {
-                LayerTool::Project(tool) => assert!(tool.choosing && tool.source.is_none()),
-                LayerTool::Insert(tool) => assert!(tool.choosing && tool.chosen.is_none()),
+                TreeTool::Project(tool) => assert!(tool.choosing && tool.source.is_none()),
+                TreeTool::Insert(tool) => assert!(tool.choosing && tool.chosen.is_none()),
             }
             let eligible = if use_icon {
                 panel.icon_pos("Outline")
@@ -2765,13 +2773,13 @@ mod tests {
             };
             panel.press(eligible);
             match panel.tool.as_ref().unwrap() {
-                LayerTool::Project(tool) => assert_eq!(tool.source, Some(source)),
-                LayerTool::Insert(tool) => assert_eq!(tool.chosen, Some((page_id, source))),
+                TreeTool::Project(tool) => assert_eq!(tool.source, Some(source)),
+                TreeTool::Insert(tool) => assert_eq!(tool.chosen, Some((page_id, source))),
             }
             assert_eq!(panel.icon_tint("Outline"), T.candidate);
             assert!(panel.is_open("Outline"));
             panel.press(panel.pos("Construction"));
-            assert_eq!(panel.tab.active_layer(), Some(target));
+            assert_eq!(panel.tab.active_sketch(), Some(target));
         }
     }
 
@@ -2789,7 +2797,7 @@ mod tests {
         let circle = Role::Circle.texture(&panel.ctx).unwrap();
         assert_eq!(panel.image("Hole A").texture_id, circle.id());
         panel.press(panel.icon_pos("Hole A"));
-        // The element is selected, thus its layer is not (spec 021, FR-004).
+        // The element is selected, thus its sketch is not (spec 021, FR-004).
         panel.check_active("Holes", T.accent);
         assert_eq!(panel.name_colour("Hole A"), T.text);
         assert_eq!(
@@ -2803,30 +2811,30 @@ mod tests {
     }
 
     #[test]
-    fn counts_follow_sketch_edits_and_a_new_layer_starts_closed() {
+    fn counts_follow_sketch_edits_and_a_new_sketch_starts_closed() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let outline = panel.layer("Outline");
-        let holes = panel.layer("Holes");
+        let outline = panel.sketch("Outline");
+        let holes = panel.sketch("Holes");
         let count = panel.tab.project.pages[0]
-            .layer(outline)
+            .sketch(outline)
             .unwrap()
-            .sketch
+            .geometry
             .elements
             .len();
         panel.control("Outline", &count.to_string());
         panel.control("Holes", "4");
         let add_line = |panel: &mut Panel, y, name: &str| {
             let sketchanova_doc::Project { pages, ids, .. } = &mut panel.tab.project;
-            let layer = pages[0].layer_mut(outline).unwrap();
-            let id = layer
-                .sketch
+            let sketch = pages[0].sketch_mut(outline).unwrap();
+            let id = sketch
+                .geometry
                 .add_line(
                     ids,
                     sketchanova_geom::Point::new(0.0, y),
                     sketchanova_geom::Point::new(10.0, y),
                 )
                 .unwrap();
-            layer.sketch.element_mut(id).unwrap().name = name.into();
+            sketch.geometry.element_mut(id).unwrap().name = name.into();
             panel.refresh();
         };
 
@@ -2852,28 +2860,33 @@ mod tests {
         assert_eq!(panel.row_inset(second), 16.0);
         assert!(panel.pos("Holes").y < panel.pos("Outline").y);
 
-        let previous_count = panel.tab.project.pages[0].layers().len();
+        let previous_count = panel.tab.project.pages[0].sketches().len();
         panel.press(panel.add_pos());
         let new_name = format!("Layer {}", previous_count + 1);
         panel.control(&new_name, "0");
         assert_eq!(panel.labels("▸").count(), 0);
         assert_eq!(panel.labels("▾").count(), 0);
-        assert!(!panel.tab.expanded_layers.contains(&panel.layer(&new_name)));
+        assert!(
+            !panel
+                .tab
+                .expanded_sketches
+                .contains(&panel.sketch(&new_name))
+        );
         assert_eq!(
-            panel.tab.project.pages[0].layers().len(),
+            panel.tab.project.pages[0].sketches().len(),
             previous_count + 1
         );
-        assert_eq!(panel.tab.active_layer(), Some(outline));
-        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([outline]));
-        assert!(!panel.tab.expanded_layers.contains(&holes));
+        assert_eq!(panel.tab.active_sketch(), Some(outline));
+        assert_eq!(panel.tab.expanded_sketches, BTreeSet::from([outline]));
+        assert!(!panel.tab.expanded_sketches.contains(&holes));
     }
 
     /// The counts are in one column at the right end, also with a long name (spec 017, FR-012).
     #[test]
     fn counts_are_at_the_right_end_of_the_row() {
         let mut project = sketchanova_doc::Project::sample("Panel");
-        let id = project.pages[0].layers()[0].layer.id;
-        project.pages[0].layer_mut(id).unwrap().name = "A very long layer name ".repeat(4);
+        let id = project.pages[0].sketches()[0].sketch.id;
+        project.pages[0].sketch_mut(id).unwrap().name = "A very long layer name ".repeat(4);
         let mut panel = Panel::new(project);
         panel.width = 248.0;
         panel.refresh();
@@ -2900,29 +2913,29 @@ mod tests {
     }
 
     #[test]
-    fn a_group_holds_layers_in_nested_groups() {
+    fn a_group_holds_sketches_in_nested_groups() {
         let mut ids = Ids::default();
-        let inner = Layer::new(&mut ids, "inner");
-        let outer = Layer::new(&mut ids, "outer");
+        let inner = Sketch::new(&mut ids, "inner");
+        let outer = Sketch::new(&mut ids, "outer");
         let nodes = vec![
-            LayerNode::Layer(outer.clone()),
-            LayerNode::Group(Group {
+            TreeNode::Sketch(outer.clone()),
+            TreeNode::Group(Group {
                 id: ids.fresh(),
                 name: "g".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Group(Group {
+                children: vec![TreeNode::Group(Group {
                     id: ids.fresh(),
                     name: "h".into(),
                     visible: true,
                     locked: false,
-                    children: vec![LayerNode::Layer(inner.clone())],
+                    children: vec![TreeNode::Sketch(inner.clone())],
                 })],
             }),
         ];
         assert!(holds(&nodes, inner.id));
         assert!(holds(&nodes, outer.id));
-        let LayerNode::Group(g) = &nodes[1] else {
+        let TreeNode::Group(g) = &nodes[1] else {
             unreachable!()
         };
         assert!(holds(&g.children, inner.id));
@@ -2933,63 +2946,63 @@ mod tests {
     fn box_containers_span_full_width_with_depth_borders_and_zero_chevrons() {
         let mut project = sketchanova_doc::Project::new("Depths");
         let page = &mut project.pages[0];
-        let root_layer_id = page.layers()[0].layer.id;
-        page.layer_mut(root_layer_id).unwrap().name = "Root Layer".into();
+        let root_sketch_id = page.sketches()[0].sketch.id;
+        page.sketch_mut(root_sketch_id).unwrap().name = "Root Layer".into();
         let root_line = page
-            .layer_mut(root_layer_id)
+            .sketch_mut(root_sketch_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 sketchanova_geom::Point::new(0.0, 0.0),
                 sketchanova_geom::Point::new(5.0, 0.0),
             )
             .unwrap();
-        page.layer_mut(root_layer_id)
+        page.sketch_mut(root_sketch_id)
             .unwrap()
-            .sketch
+            .geometry
             .element_mut(root_line)
             .unwrap()
             .name = "Root Geom".into();
 
-        let mut deep_layer = Layer::new(&mut project.ids, "Depth 3 Layer");
-        let deep_line = deep_layer
-            .sketch
+        let mut deep_sketch = Sketch::new(&mut project.ids, "Depth 3 Layer");
+        let deep_line = deep_sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 sketchanova_geom::Point::new(0.0, 2.0),
                 sketchanova_geom::Point::new(5.0, 2.0),
             )
             .unwrap();
-        deep_layer.sketch.element_mut(deep_line).unwrap().name = "Depth 4 Geom".into();
-        let deep_layer_id = deep_layer.id;
+        deep_sketch.geometry.element_mut(deep_line).unwrap().name = "Depth 4 Geom".into();
+        let deep_sketch_id = deep_sketch.id;
 
         let g2 = Group {
             id: project.ids.fresh(),
             name: "Group D2".into(),
             visible: true,
             locked: false,
-            children: vec![LayerNode::Layer(deep_layer)],
+            children: vec![TreeNode::Sketch(deep_sketch)],
         };
         let g1 = Group {
             id: project.ids.fresh(),
             name: "Group D1".into(),
             visible: true,
             locked: false,
-            children: vec![LayerNode::Group(g2)],
+            children: vec![TreeNode::Group(g2)],
         };
         let g0 = Group {
             id: project.ids.fresh(),
             name: "Group D0".into(),
             visible: true,
             locked: false,
-            children: vec![LayerNode::Group(g1)],
+            children: vec![TreeNode::Group(g1)],
         };
-        page.layers.push(LayerNode::Group(g0));
+        page.layers.push(TreeNode::Group(g0));
 
         let mut panel = Panel::new(project);
-        panel.tab.expanded_layers.insert(root_layer_id);
-        panel.tab.expanded_layers.insert(deep_layer_id);
+        panel.tab.expanded_sketches.insert(root_sketch_id);
+        panel.tab.expanded_sketches.insert(deep_sketch_id);
         panel.refresh();
 
         assert_eq!(panel.labels("▸").count(), 0);
@@ -3021,11 +3034,11 @@ mod tests {
     fn collapsed_group_bottom_border_scales_with_direct_children_up_to_cap() {
         let mut project = sketchanova_doc::Project::new("Collapsed");
         let page = &mut project.pages[0];
-        let root_layer = page.layers()[0].layer.id;
+        let root_sketch = page.sketches()[0].sketch.id;
         for i in 0..4 {
-            page.layer_mut(root_layer)
+            page.sketch_mut(root_sketch)
                 .unwrap()
-                .sketch
+                .geometry
                 .add_line(
                     &mut project.ids,
                     sketchanova_geom::Point::new(0.0, f64::from(i)),
@@ -3047,9 +3060,11 @@ mod tests {
                 if add_nested && index == 0 {
                     // Deeper grandchildren must not add to the outer group's direct child count.
                     let nested_children = (0..5)
-                        .map(|n| LayerNode::Layer(Layer::new(&mut project.ids, format!("Sub {n}"))))
+                        .map(|n| {
+                            TreeNode::Sketch(Sketch::new(&mut project.ids, format!("Sub {n}")))
+                        })
                         .collect();
-                    children.push(LayerNode::Group(Group {
+                    children.push(TreeNode::Group(Group {
                         id: project.ids.fresh(),
                         name: "Nested".into(),
                         visible: true,
@@ -3057,7 +3072,7 @@ mod tests {
                         children: nested_children,
                     }));
                 } else {
-                    children.push(LayerNode::Layer(Layer::new(
+                    children.push(TreeNode::Sketch(Sketch::new(
                         &mut project.ids,
                         format!("{name} {index}"),
                     )));
@@ -3065,7 +3080,7 @@ mod tests {
             }
             let gid = project.ids.fresh();
             group_ids.push((name, gid));
-            page.layers.push(LayerNode::Group(Group {
+            page.layers.push(TreeNode::Group(Group {
                 id: gid,
                 name: name.into(),
                 visible: true,
@@ -3109,38 +3124,38 @@ mod tests {
     }
 
     #[test]
-    fn open_layer_lists_geometry_in_reverse_order_and_grab_area_enforces_locks() {
+    fn open_sketch_lists_geometry_in_reverse_order_and_grab_area_enforces_locks() {
         let mut project = sketchanova_doc::Project::new("Order");
         let page = &mut project.pages[0];
-        let layer_id = page.layers()[0].layer.id;
-        page.layer_mut(layer_id).unwrap().name = "Sketch A".into();
+        let sketch_id = page.sketches()[0].sketch.id;
+        page.sketch_mut(sketch_id).unwrap().name = "Sketch A".into();
         for (i, name) in ["Back", "Middle", "Front"].into_iter().enumerate() {
             let y = i as f64 * 5.0;
             let elem = page
-                .layer_mut(layer_id)
+                .sketch_mut(sketch_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .add_line(
                     &mut project.ids,
                     sketchanova_geom::Point::new(0.0, y),
                     sketchanova_geom::Point::new(10.0, y),
                 )
                 .unwrap();
-            page.layer_mut(layer_id)
+            page.sketch_mut(sketch_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .element_mut(elem)
                 .unwrap()
                 .name = name.into();
         }
-        let second = Layer::new(&mut project.ids, "Sketch B");
-        page.layers.push(LayerNode::Layer(second));
+        let second = Sketch::new(&mut project.ids, "Sketch B");
+        page.layers.push(TreeNode::Sketch(second));
 
         let mut panel = Panel::new(project);
         // Clicking the grab area must not activate or toggle disclosure.
         panel.press(panel.grab_pos("Sketch B"));
-        assert_eq!(panel.tab.active_layer(), Some(layer_id));
-        assert!(panel.tab.expanded_layers.is_empty());
+        assert_eq!(panel.tab.active_sketch(), Some(sketch_id));
+        assert!(panel.tab.expanded_sketches.is_empty());
 
         panel.toggle(panel.pos("Sketch A"));
         assert!(panel.pos("Front").y < panel.pos("Middle").y);
@@ -3153,7 +3168,7 @@ mod tests {
             egui::CursorIcon::Grab
         );
 
-        // Locking the layer keeps the layer grab area enabled and locks geometry grab areas.
+        // Locking the sketch keeps the sketch grab area enabled and locks geometry grab areas.
         panel.press(panel.control("Sketch A", "·"));
         panel.hover(panel.grab_pos("Sketch A"));
         assert_eq!(
@@ -3163,7 +3178,7 @@ mod tests {
         panel.hover(panel.grab_pos("Front"));
         assert_eq!(panel.labels(LOCKED_SKETCH_TIP).count(), 1);
 
-        // An active layer tool disables all grab areas with the active-tool tooltip.
+        // An active tree tool disables all grab areas with the active-tool tooltip.
         panel.blocked = Some(ToolKind::Project);
         panel.refresh();
         panel.hover(panel.grab_pos("Sketch A"));
@@ -3174,31 +3189,31 @@ mod tests {
     fn group_drag_moves_subtrees_respects_depth_x_cycles_escape_and_guards() {
         let mut project = sketchanova_doc::Project::new("Group Drag");
         let page = &mut project.pages[0];
-        let base_id = page.layers()[0].layer.id;
-        page.layer_mut(base_id).unwrap().name = "Base".into();
-        let leaf = Layer::new(&mut project.ids, "Leaf");
+        let base_id = page.sketches()[0].sketch.id;
+        page.sketch_mut(base_id).unwrap().name = "Base".into();
+        let leaf = Sketch::new(&mut project.ids, "Leaf");
         let inner_id = project.ids.fresh();
         let group_a_id = project.ids.fresh();
         let group_b_id = project.ids.fresh();
         page.layers.extend([
-            LayerNode::Group(Group {
+            TreeNode::Group(Group {
                 id: group_b_id,
                 name: "Group B".into(),
                 visible: true,
                 locked: false,
                 children: Vec::new(),
             }),
-            LayerNode::Group(Group {
+            TreeNode::Group(Group {
                 id: group_a_id,
                 name: "Group A".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Group(Group {
+                children: vec![TreeNode::Group(Group {
                     id: inner_id,
                     name: "Inner".into(),
                     visible: true,
                     locked: false,
-                    children: vec![LayerNode::Layer(leaf)],
+                    children: vec![TreeNode::Sketch(leaf)],
                 })],
             }),
         ]);
@@ -3207,7 +3222,7 @@ mod tests {
         // Collapse Inner and verify it moves with its entire subtree without expanding.
         panel.toggle(panel.pos("Inner"));
         assert_eq!(panel.labels("Leaf").count(), 0);
-        // Select Base first; starting a grab drag must clear multi-layer selection.
+        // Select Base first; starting a grab drag must clear multi-sketch selection.
         panel.tab.selected_nodes.insert(base_id);
 
         // Self-drop refusal: hovering over Inner itself shows no preview bar.
@@ -3233,7 +3248,7 @@ mod tests {
         panel.drag_move(top_of_group_a);
         assert!(panel.preview_bar().is_some());
         panel.press_escape();
-        assert!(panel.tab.layer_drag.is_none());
+        assert!(panel.tab.tree_drag.is_none());
         assert_eq!(panel.preview_bar(), None);
         panel.drag_end(top_of_group_a);
         assert_eq!(panel.tab.project, before_esc);
@@ -3296,46 +3311,46 @@ mod tests {
         panel.drag_end(deep);
         assert_eq!(panel.row_inset("Group A"), 28.0);
 
-        // Active layer tool disables grab areas and refuses drag start.
+        // Active tree tool disables grab areas and refuses drag start.
         panel.blocked = Some(ToolKind::Project);
         panel.refresh();
         let before_locked = panel.tab.project.clone();
         panel.drag_start(panel.grab_pos("Group A"));
-        assert!(panel.tab.layer_drag.is_none());
+        assert!(panel.tab.tree_drag.is_none());
         panel.drag_end(panel.row_box_rect("Base").center());
         assert_eq!(panel.tab.project, before_locked);
     }
 
     #[test]
-    fn layer_drag_enters_collapsed_group_extracts_to_root_and_survives_drift() {
+    fn tree_drag_enters_collapsed_group_extracts_to_root_and_survives_drift() {
         use sketchanova_sketch::Ref;
 
         let mut project = sketchanova_doc::Project::new("Layer Drag");
         let page = &mut project.pages[0];
-        let source_id = page.layers()[0].layer.id;
-        page.layer_mut(source_id).unwrap().name = "Source".into();
+        let source_id = page.sketches()[0].sketch.id;
+        page.sketch_mut(source_id).unwrap().name = "Source".into();
         let line_id = page
-            .layer_mut(source_id)
+            .sketch_mut(source_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_line(
                 &mut project.ids,
                 sketchanova_geom::Point::new(0.0, 0.0),
                 sketchanova_geom::Point::new(10.0, 0.0),
             )
             .unwrap();
-        let target = Layer::new(&mut project.ids, "Target");
+        let target = Sketch::new(&mut project.ids, "Target");
         let target_id = target.id;
-        let group_child = Layer::new(&mut project.ids, "Inside");
+        let group_child = Sketch::new(&mut project.ids, "Inside");
         let group_id = project.ids.fresh();
         page.layers.extend([
-            LayerNode::Layer(target),
-            LayerNode::Group(Group {
+            TreeNode::Sketch(target),
+            TreeNode::Group(Group {
                 id: group_id,
                 name: "Closed Group".into(),
                 visible: true,
                 locked: false,
-                children: vec![LayerNode::Layer(group_child)],
+                children: vec![TreeNode::Sketch(group_child)],
             }),
         ]);
         page.project(
@@ -3347,9 +3362,9 @@ mod tests {
         .unwrap();
 
         let mut panel = Panel::new(project);
-        // Active layer starts as fallback default (first layer = Source) with empty active_layers.
-        assert!(panel.tab.active_layers.is_empty());
-        assert_eq!(panel.tab.active_layer(), Some(source_id));
+        // Active sketch starts as fallback default (first sketch = Source) with empty active_sketches.
+        assert!(panel.tab.active_sketches.is_empty());
+        assert_eq!(panel.tab.active_sketch(), Some(source_id));
 
         panel.toggle(panel.pos("Closed Group"));
 
@@ -3364,13 +3379,13 @@ mod tests {
         // The collapsed group counts both children at once.
         panel.control("Closed Group", "2");
         // Fallback active sketch (Source) stays active even though root order changed.
-        assert_eq!(panel.tab.active_layer(), Some(source_id));
+        assert_eq!(panel.tab.active_sketch(), Some(source_id));
         panel.tab.project.pages[0].refresh_projections();
         assert!(
             panel.tab.project.pages[0]
-                .layer(target_id)
+                .sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -3387,13 +3402,13 @@ mod tests {
 
         assert_eq!(panel.row_inset("Source"), 4.0);
         assert!(panel.pos("Source").y < panel.pos("Closed Group").y);
-        assert_eq!(panel.tab.active_layer(), Some(source_id));
+        assert_eq!(panel.tab.active_sketch(), Some(source_id));
         panel.tab.project.pages[0].refresh_projections();
         assert!(
             panel.tab.project.pages[0]
-                .layer(target_id)
+                .sketch(target_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -3407,45 +3422,45 @@ mod tests {
 
         let mut project = sketchanova_doc::Project::new("Geom Drag");
         let page = &mut project.pages[0];
-        let sketch_id = page.layers()[0].layer.id;
-        page.layer_mut(sketch_id).unwrap().name = "Main Sketch".into();
+        let sketch_id = page.sketches()[0].sketch.id;
+        page.sketch_mut(sketch_id).unwrap().name = "Main Sketch".into();
         let mut elem_ids = Vec::new();
         for (i, name) in ["Back", "Middle", "Front"].into_iter().enumerate() {
             let y = i as f64 * 4.0;
             let id = page
-                .layer_mut(sketch_id)
+                .sketch_mut(sketch_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .add_line(
                     &mut project.ids,
                     sketchanova_geom::Point::new(0.0, y),
                     sketchanova_geom::Point::new(10.0, y),
                 )
                 .unwrap();
-            page.layer_mut(sketch_id)
+            page.sketch_mut(sketch_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .element_mut(id)
                 .unwrap()
                 .name = name.into();
             elem_ids.push(id);
         }
         let constraint_id = page
-            .layer_mut(sketch_id)
+            .sketch_mut(sketch_id)
             .unwrap()
-            .sketch
+            .geometry
             .add_constraint(
                 &mut project.ids,
                 ConstraintKind::Horizontal,
                 vec![Ref::Element(elem_ids[0])],
             )
             .unwrap();
-        let other_layer = Layer::new(&mut project.ids, "Other Layer");
-        let other_id = other_layer.id;
+        let other_sketch = Sketch::new(&mut project.ids, "Other Layer");
+        let other_id = other_sketch.id;
         let holder_group = project.ids.fresh();
         page.layers.extend([
-            LayerNode::Layer(other_layer),
-            LayerNode::Group(Group {
+            TreeNode::Sketch(other_sketch),
+            TreeNode::Group(Group {
                 id: holder_group,
                 name: "Holder".into(),
                 visible: true,
@@ -3466,7 +3481,7 @@ mod tests {
         // Select Back before dragging to confirm selection stays intact across reorder.
         panel.press(panel.pos("Back"));
         let selected_ref = ElementRef {
-            layer: sketch_id,
+            sketch: sketch_id,
             element: elem_ids[0],
         };
         assert_eq!(panel.tab.selection, vec![selected_ref]);
@@ -3493,7 +3508,7 @@ mod tests {
         let expected_left = panel.panel_left() + left_inset(1);
         assert!((bar.left() - expected_left).abs() < 0.01);
         panel.press_escape();
-        assert!(panel.tab.layer_drag.is_none());
+        assert!(panel.tab.tree_drag.is_none());
         panel.drag_end(top_of_front);
         assert_eq!(panel.tab.project, before_outside);
 
@@ -3504,9 +3519,9 @@ mod tests {
         assert!(panel.pos("Back").y < panel.pos("Front").y);
         assert!(panel.pos("Front").y < panel.pos("Middle").y);
         let storage_order: Vec<Id> = panel.tab.project.pages[0]
-            .layer(sketch_id)
+            .sketch(sketch_id)
             .unwrap()
-            .sketch
+            .geometry
             .elements
             .iter()
             .map(|e| e.id)
@@ -3514,9 +3529,9 @@ mod tests {
         assert_eq!(storage_order, vec![elem_ids[1], elem_ids[2], elem_ids[0]]);
         assert!(
             panel.tab.project.pages[0]
-                .layer(sketch_id)
+                .sketch(sketch_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .constraint(constraint_id)
                 .is_some()
         );
@@ -3524,9 +3539,9 @@ mod tests {
         panel.tab.project.pages[0].refresh_projections();
         assert!(
             panel.tab.project.pages[0]
-                .layer(other_id)
+                .sketch(other_id)
                 .unwrap()
-                .sketch
+                .geometry
                 .projections
                 .iter()
                 .all(|pr| !pr.lost)
@@ -3542,7 +3557,7 @@ mod tests {
         panel.press(panel.control("Holder", "·"));
         let before_locked_geom = panel.tab.project.clone();
         panel.drag_start(panel.grab_pos("Middle"));
-        assert!(panel.tab.layer_drag.is_none());
+        assert!(panel.tab.tree_drag.is_none());
         panel.drag_end(panel.row_box_rect("Back").left_top());
         assert_eq!(panel.tab.project, before_locked_geom);
 
@@ -3552,7 +3567,7 @@ mod tests {
             panel.row_box_rect("Holder").top() + 1.0,
         );
         panel.drag_start(panel.grab_pos("Main Sketch"));
-        assert!(panel.tab.layer_drag.is_some());
+        assert!(panel.tab.tree_drag.is_some());
         panel.drag_move(root_top);
         panel.drag_end(root_top);
         assert_eq!(panel.row_inset("Main Sketch"), 4.0);
@@ -3562,7 +3577,7 @@ mod tests {
     #[test]
     fn shift_selects_a_range_of_elements_from_the_anchor() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let holes = panel.layer("Holes");
+        let holes = panel.sketch("Holes");
         let shift = egui::Modifiers::SHIFT;
         panel.press(panel.pos("Holes"));
         // The rows have the reverse sequence of the storage.
@@ -3580,9 +3595,9 @@ mod tests {
         assert_eq!(panel.elements(), [names[0], names[1], names[3]]);
         panel.click(panel.pos(names[0]), egui::Modifiers::COMMAND);
         assert_eq!(panel.elements(), [names[1], names[3]]);
-        assert!(panel.tab.expanded_layers.contains(&holes));
-        assert_eq!(panel.tab.active_layer(), Some(holes));
-        // A range does not cross into a different layer: the click starts a new selection.
+        assert!(panel.tab.expanded_sketches.contains(&holes));
+        assert_eq!(panel.tab.active_sketch(), Some(holes));
+        // A range does not cross into a different sketch: the click starts a new selection.
         panel.press(panel.pos("Outline"));
         panel.press(panel.pos(names[0]));
         panel.click(panel.pos("Left edge"), shift);
@@ -3591,11 +3606,11 @@ mod tests {
     }
 
     #[test]
-    fn a_range_of_nodes_has_groups_and_layers_but_no_geometry() {
+    fn a_range_of_nodes_has_groups_and_sketches_but_no_geometry() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         let shift = egui::Modifiers::SHIFT;
         panel.press(panel.pos("Centre lines"));
-        let active = panel.tab.active_layer();
+        let active = panel.tab.active_sketch();
         // Without an anchor of the same kind, Shift selects only the row.
         panel.press(panel.pos("Axis X"));
         panel.click(panel.pos("Reference"), shift);
@@ -3606,7 +3621,7 @@ mod tests {
         assert_eq!(panel.tab.selected_nodes.len(), 3);
         assert!(panel.group_selected());
         assert!(panel.tab.selection.is_empty());
-        assert_eq!(panel.tab.active_layer(), active);
+        assert_eq!(panel.tab.active_sketch(), active);
         // The children of a closed parent are not in a range.
         panel.press(panel.pos("Reference"));
         panel.press(panel.pos("Reference"));
@@ -3623,9 +3638,9 @@ mod tests {
     /// row that the user clicked.
     #[test]
     fn a_shared_element_is_selected_one_time() {
-        let layer = Id(1);
+        let sketch = Id(1);
         let element = |id| ElementRef {
-            layer,
+            sketch,
             element: Id(id),
         };
         let row = |id, profile: Option<u64>| Item::Element {
@@ -3737,7 +3752,7 @@ mod tests {
     #[test]
     fn the_menu_deletes_the_selection_of_the_row() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let holes = panel.layer("Holes");
+        let holes = panel.sketch("Holes");
         panel.press(panel.pos("Holes"));
         panel.press(panel.pos("Hole A"));
         panel.click(panel.pos("Hole C"), egui::Modifiers::COMMAND);
@@ -3789,18 +3804,18 @@ mod tests {
     #[test]
     fn the_grip_is_first_and_the_eye_is_last() {
         let mut project = sketchanova_doc::Project::showcase("Panel");
-        let layers: Vec<Id> = project.pages[0]
-            .layers()
+        let sketches: Vec<Id> = project.pages[0]
+            .sketches()
             .iter()
-            .map(|v| v.layer.id)
+            .map(|v| v.sketch.id)
             .collect();
         let mut names = Vec::new();
-        for id in layers {
-            let layer = project.pages[0].layer_mut(id).unwrap();
-            for e in &mut layer.sketch.elements {
+        for id in sketches {
+            let sketch = project.pages[0].sketch_mut(id).unwrap();
+            for e in &mut sketch.geometry.elements {
                 if e.is_profile() && names.is_empty() {
                     e.name = "One profile".into();
-                    names = vec![layer.name.clone(), e.name.clone()];
+                    names = vec![sketch.name.clone(), e.name.clone()];
                 }
             }
         }
@@ -3828,36 +3843,36 @@ mod tests {
         }
     }
 
-    /// The guide lines of a tree with four levels: a group, a layer, a profile and its elements
+    /// The guide lines of a tree with four levels: a group, a sketch, a profile and its elements
     /// (spec 020, FR-001 to FR-005 and SC-001).
     #[test]
     fn each_open_parent_has_one_guide_line_in_its_class_colour() {
         let mut project = sketchanova_doc::Project::showcase("Panel");
-        // Put the layers of the sample into one group.
+        // Put the sketches of the sample into one group.
         let mut children = std::mem::take(&mut project.pages[0].layers);
         let mut names = None;
         for node in &mut children {
-            if let LayerNode::Layer(layer) = node
+            if let TreeNode::Sketch(sketch) = node
                 && names.is_none()
             {
-                let layer_name = layer.name.clone();
-                names = layer
-                    .sketch
+                let sketch_name = sketch.name.clone();
+                names = sketch
+                    .geometry
                     .elements
                     .iter_mut()
                     .find(|e| e.is_profile())
                     .map(|e| {
                         e.name = "One profile".into();
-                        layer_name
+                        sketch_name
                     });
             }
         }
-        let layer = names.expect("The sample has a layer with a profile");
+        let sketch = names.expect("The sample has a layer with a profile");
         let top = group(&mut project.ids, "Top", children);
         project.pages[0].layers.push(top);
 
         let mut panel = Panel::new(project);
-        panel.press(panel.pos(&layer));
+        panel.press(panel.pos(&sketch));
         panel.press(panel.pos("One profile"));
         panel.hover(AWAY);
         let lines = |panel: &Panel, colour: egui::Color32| -> Vec<egui::Rect> {
@@ -3884,11 +3899,11 @@ mod tests {
             .collect();
         let last = boxes.iter().map(|r| r.bottom()).fold(0.0, f32::max);
 
-        fn open_groups(nodes: &[LayerNode]) -> usize {
+        fn open_groups(nodes: &[TreeNode]) -> usize {
             nodes
                 .iter()
                 .map(|node| match node {
-                    LayerNode::Group(g) if !g.children.is_empty() => 1 + open_groups(&g.children),
+                    TreeNode::Group(g) if !g.children.is_empty() => 1 + open_groups(&g.children),
                     _ => 0,
                 })
                 .sum()
@@ -3904,19 +3919,21 @@ mod tests {
             .unwrap();
         assert_eq!(top.top(), panel.row_box_rect("Top").bottom());
         assert_eq!(top.bottom(), last);
-        let layers = lines(&panel, T.layer_icon);
+        let sketches = lines(&panel, T.sketch_icon);
         let profiles = lines(&panel, T.modify_icon);
-        assert_eq!((layers.len(), profiles.len()), (1, 1));
-        assert_eq!(layers[0].top(), panel.row_box_rect(&layer).bottom());
+        assert_eq!((sketches.len(), profiles.len()), (1, 1));
+        assert_eq!(sketches[0].top(), panel.row_box_rect(&sketch).bottom());
         assert_eq!(
             profiles[0].top(),
             panel.row_box_rect("One profile").bottom()
         );
-        assert_eq!(layers[0].center().x - top.center().x, DEPTH_STEP);
-        assert_eq!(profiles[0].center().x - layers[0].center().x, DEPTH_STEP);
-        assert!(top.bottom() >= layers[0].bottom() && layers[0].bottom() >= profiles[0].bottom());
+        assert_eq!(sketches[0].center().x - top.center().x, DEPTH_STEP);
+        assert_eq!(profiles[0].center().x - sketches[0].center().x, DEPTH_STEP);
+        assert!(
+            top.bottom() >= sketches[0].bottom() && sketches[0].bottom() >= profiles[0].bottom()
+        );
         // The line and its glow of 4 points touch no row and no other line.
-        for line in groups.iter().chain(&layers).chain(&profiles) {
+        for line in groups.iter().chain(&sketches).chain(&profiles) {
             let glow = line.expand2(egui::vec2(4.0, 0.0));
             assert!(glow.width() < DEPTH_STEP);
             for row in &boxes {
@@ -3931,11 +3948,11 @@ mod tests {
         panel.press(panel.pos("One profile"));
         panel.hover(AWAY);
         assert_eq!(lines(&panel, T.modify_icon).len(), 0);
-        assert_eq!(lines(&panel, T.layer_icon).len(), 1);
+        assert_eq!(lines(&panel, T.sketch_icon).len(), 1);
         panel.toggle(panel.pos("Top"));
         panel.hover(AWAY);
         assert_eq!(lines(&panel, T.group_icon).len(), 0);
-        assert_eq!(lines(&panel, T.layer_icon).len(), 0);
+        assert_eq!(lines(&panel, T.sketch_icon).len(), 0);
     }
 
     #[test]
@@ -3958,7 +3975,7 @@ mod tests {
     fn a_vertical_drag_keeps_the_depth_and_a_left_drag_leaves_the_group() {
         let mut project = sketchanova_doc::Project::new("Depth");
         let children = ["Low", "High"]
-            .map(|name| LayerNode::Layer(Layer::new(&mut project.ids, name)))
+            .map(|name| TreeNode::Sketch(Sketch::new(&mut project.ids, name)))
             .into();
         let node = group(&mut project.ids, "Holder", children);
         project.pages[0].layers.push(node);
@@ -3978,26 +3995,26 @@ mod tests {
     #[test]
     fn a_click_selects_and_opens_and_a_second_click_closes() {
         let mut project = sketchanova_doc::Project::showcase("Panel");
-        let layer = project.pages[0]
-            .layers()
+        let sketch = project.pages[0]
+            .sketches()
             .iter()
-            .find(|v| v.layer.sketch.elements.iter().any(|e| e.is_profile()))
-            .map(|v| v.layer.id);
-        let layer = layer.expect("The sample has a profile");
-        let view = project.pages[0].layer_mut(layer).unwrap();
+            .find(|v| v.sketch.geometry.elements.iter().any(|e| e.is_profile()))
+            .map(|v| v.sketch.id);
+        let sketch = sketch.expect("The sample has a profile");
+        let view = project.pages[0].sketch_mut(sketch).unwrap();
         view.name = "Parent layer".into();
-        for e in &mut view.sketch.elements {
+        for e in &mut view.geometry.elements {
             if e.is_profile() {
                 e.name = "Parent profile".into();
                 break;
             }
         }
-        project.pages[0].layers.push(LayerNode::Group(Group {
+        project.pages[0].layers.push(TreeNode::Group(Group {
             id: project.ids.fresh(),
             name: "Parent group".into(),
             visible: true,
             locked: false,
-            children: vec![LayerNode::Layer(Layer::new(&mut project.ids, "Child"))],
+            children: vec![TreeNode::Sketch(Sketch::new(&mut project.ids, "Child"))],
         }));
         let mut panel = Panel::new(project);
         panel.press(panel.pos("Parent layer"));
@@ -4034,7 +4051,7 @@ mod tests {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         let open = |panel: &Panel| {
             (
-                panel.tab.expanded_layers.clone(),
+                panel.tab.expanded_sketches.clone(),
                 panel.tab.closed_groups.clone(),
             )
         };
@@ -4043,20 +4060,20 @@ mod tests {
             panel.click(panel.pos(name), egui::Modifiers::COMMAND);
             assert_eq!(open(&panel), before, "{name}");
         }
-        // A click on one of two selected layers makes a new selection and does not close it.
+        // A click on one of two selected sketches makes a new selection and does not close it.
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let outline = panel.layer("Outline");
+        let outline = panel.sketch("Outline");
         panel.press(panel.pos("Outline"));
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         panel.press(panel.pos("Outline"));
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline]));
-        assert_eq!(panel.tab.expanded_layers, BTreeSet::from([outline]));
+        assert_eq!(panel.tab.expanded_sketches, BTreeSet::from([outline]));
     }
 
     #[test]
     fn the_count_and_the_lower_edge_are_parts_of_the_row_body() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let holes = panel.layer("Holes");
+        let holes = panel.sketch("Holes");
         for sign in ["+", "−"] {
             assert_eq!(panel.labels(sign).count(), 0);
         }
@@ -4071,11 +4088,11 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_selection_still_opens_groups_and_layers() {
+    fn a_blocked_selection_still_opens_groups_and_sketches() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.blocked = Some(ToolKind::Project);
         panel.refresh();
-        let active = panel.tab.active_layer();
+        let active = panel.tab.active_sketch();
         for (name, child) in [("Centre lines", "Axis X"), ("Reference", "Centre lines")] {
             let before = panel.labels(child).count();
             panel.press(panel.pos(name));
@@ -4083,7 +4100,7 @@ mod tests {
             panel.press(panel.pos(name));
             assert_eq!(panel.labels(child).count(), before, "{name}");
         }
-        assert_eq!(panel.tab.active_layer(), active);
+        assert_eq!(panel.tab.active_sketch(), active);
         assert!(panel.tab.selected_nodes.is_empty());
         assert!(!panel.group_selected());
     }
@@ -4092,7 +4109,7 @@ mod tests {
     fn the_keyboard_opens_and_closes_and_the_row_reports_its_state() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.ctx.enable_accesskit();
-        let holes = panel.layer("Holes");
+        let holes = panel.sketch("Holes");
         panel.press(panel.pos("Holes"));
         let node = |panel: &Panel| {
             let update = panel.output.platform_output.accesskit_update.as_ref();
@@ -4130,13 +4147,13 @@ mod tests {
             );
         }
         panel.refresh();
-        assert!(!panel.tab.expanded_layers.contains(&holes));
+        assert!(!panel.tab.expanded_sketches.contains(&holes));
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([holes]));
         assert_eq!(node(&panel), Some(false));
     }
 
-    fn group(ids: &mut Ids, name: &str, children: Vec<LayerNode>) -> LayerNode {
-        LayerNode::Group(Group {
+    fn group(ids: &mut Ids, name: &str, children: Vec<TreeNode>) -> TreeNode {
+        TreeNode::Group(Group {
             id: ids.fresh(),
             name: name.into(),
             visible: true,
@@ -4148,11 +4165,11 @@ mod tests {
     #[test]
     fn rows_use_depth_insets_without_a_strip() {
         let mut project = sketchanova_doc::Project::new("Root");
-        let inner = Layer::new(&mut project.ids, "Inner Layer");
+        let inner = Sketch::new(&mut project.ids, "Inner Layer");
         let root_group = group(
             &mut project.ids,
             "Root Group",
-            vec![LayerNode::Layer(inner)],
+            vec![TreeNode::Sketch(inner)],
         );
         project.pages[0].layers.push(root_group);
         let panel = Panel::new(project);
@@ -4165,7 +4182,7 @@ mod tests {
     #[test]
     fn deep_rows_keep_their_controls() {
         let mut project = sketchanova_doc::Project::new("Deep");
-        let mut node = LayerNode::Layer(Layer::new(&mut project.ids, "Deep Layer"));
+        let mut node = TreeNode::Sketch(Sketch::new(&mut project.ids, "Deep Layer"));
         for i in (0..8).rev() {
             node = group(&mut project.ids, &format!("G{i}"), vec![node]);
         }
@@ -4217,7 +4234,7 @@ mod tests {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.hover(AWAY);
         let before = panel.row_inset("Holes");
-        panel.tab.hover_layer = Some(panel.layer("Holes"));
+        panel.tab.hover_sketch = Some(panel.sketch("Holes"));
         panel.hover(AWAY);
         let rect = panel.row_box_rect("Holes");
         assert_eq!(panel.box_fill("Holes"), T.reference_fill);
@@ -4238,9 +4255,9 @@ mod tests {
     }
 
     #[test]
-    fn canvas_hover_highlights_the_reference_layer_box() {
+    fn canvas_hover_highlights_the_reference_sketch_box() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        panel.tab.hover_layer = Some(panel.layer("Holes"));
+        panel.tab.hover_sketch = Some(panel.sketch("Holes"));
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Holes"), T.reference_fill);
         assert_eq!(panel.box_fill("Outline"), T.panel);
@@ -4250,17 +4267,17 @@ mod tests {
     #[test]
     fn reference_highlight_moves_to_the_collapsed_group() {
         let mut project = sketchanova_doc::Project::new("Group");
-        let inner = Layer::new(&mut project.ids, "Inner Layer");
+        let inner = Sketch::new(&mut project.ids, "Inner Layer");
         let inner_id = inner.id;
-        let node = group(&mut project.ids, "Outer", vec![LayerNode::Layer(inner)]);
-        let LayerNode::Group(g) = &node else {
+        let node = group(&mut project.ids, "Outer", vec![TreeNode::Sketch(inner)]);
+        let TreeNode::Group(g) = &node else {
             unreachable!()
         };
         let group_id = g.id;
         project.pages[0].layers.push(node);
         let mut panel = Panel::new(project);
         panel.tab.closed_groups.insert(group_id);
-        panel.tab.hover_layer = Some(inner_id);
+        panel.tab.hover_sketch = Some(inner_id);
         panel.hover(AWAY);
         assert_eq!(
             panel.icon_tint("Outer"),
@@ -4270,7 +4287,7 @@ mod tests {
         assert_eq!(panel.labels("Inner Layer").count(), 0);
         assert_eq!(panel.boxes_with(T.reference_fill), 1);
         assert!(!underlined(&panel));
-        // When the group is open, the layer row takes it.
+        // When the group is open, the sketch row takes it.
         panel.tab.closed_groups.clear();
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Inner Layer"), T.reference_fill);
@@ -4280,16 +4297,16 @@ mod tests {
     #[test]
     fn projection_source_gets_the_reference_highlight() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let holes = panel.layer("Holes");
-        let sketch = &panel.tab.project.pages[0].layer(holes).unwrap().sketch;
-        let projected = sketch
+        let holes = panel.sketch("Holes");
+        let geometry = &panel.tab.project.pages[0].sketch(holes).unwrap().geometry;
+        let projected = geometry
             .elements
             .iter()
             .find(|e| e.link.is_some())
             .unwrap()
             .id;
         panel.tab.selection = vec![ElementRef {
-            layer: holes,
+            sketch: holes,
             element: projected,
         }];
         panel.hover(AWAY);
@@ -4304,24 +4321,24 @@ mod tests {
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
         for name in ["Outline", "Holes", "Construction"] {
-            panel.tab.hover_layer = Some(panel.layer(name));
+            panel.tab.hover_sketch = Some(panel.sketch(name));
             panel.hover(AWAY);
             assert_eq!(panel.boxes_with(T.reference_fill), 1, "{name}");
         }
-        // A hidden layer, and a layer of a different page, get no highlight.
-        let id = panel.layer("Holes");
-        panel.tab.project.pages[0].layer_mut(id).unwrap().visible = false;
-        panel.tab.hover_layer = Some(id);
+        // A hidden sketch, and a sketch of a different page, get no highlight.
+        let id = panel.sketch("Holes");
+        panel.tab.project.pages[0].sketch_mut(id).unwrap().visible = false;
+        panel.tab.hover_sketch = Some(id);
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
-        let other = panel.tab.project.pages[1].layers()[0].layer.id;
-        panel.tab.hover_layer = Some(other);
+        let other = panel.tab.project.pages[1].sketches()[0].sketch.id;
+        panel.tab.hover_sketch = Some(other);
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
     }
 
     #[test]
-    fn row_hover_highlights_group_layer_and_geometry_rows() {
+    fn row_hover_highlights_group_sketch_and_geometry_rows() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.toggle(panel.pos("Centre lines"));
         panel.tab.selected_nodes.clear();
@@ -4339,7 +4356,7 @@ mod tests {
     #[test]
     fn row_hover_wins_over_reference() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        panel.tab.hover_layer = Some(panel.layer("Holes"));
+        panel.tab.hover_sketch = Some(panel.sketch("Holes"));
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Holes"), T.reference_fill);
         panel.hover(panel.pos("Holes"));
@@ -4351,7 +4368,7 @@ mod tests {
     fn no_row_hover_during_a_drag() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         panel.drag_start(panel.grab_pos("Holes"));
-        assert!(panel.tab.layer_drag.is_some());
+        assert!(panel.tab.tree_drag.is_some());
         panel.drag_move(panel.row_box_rect("Outline").center());
         assert_eq!(panel.boxes_with(T.row_hover_fill), 0);
         panel.press_escape();
@@ -4362,10 +4379,10 @@ mod tests {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
         crate::theme::apply(&panel.ctx, &T);
         panel.refresh();
-        let outline = panel.layer("Outline");
+        let outline = panel.sketch("Outline");
         panel.press(panel.icon_pos("Outline"));
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline]));
-        panel.tab.hover_layer = Some(outline);
+        panel.tab.hover_sketch = Some(outline);
         for (hover, edge) in [
             (AWAY, T.reference_edge),
             (panel.pos("Outline"), T.row_hover_edge),
@@ -4410,8 +4427,8 @@ mod tests {
     #[test]
     fn the_whole_row_box_selects_and_the_indentation_does_not() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let outline = panel.layer("Outline");
-        let holes = panel.layer("Holes");
+        let outline = panel.sketch("Outline");
+        let holes = panel.sketch("Holes");
         let rect = panel.row_box_rect("Holes");
         let points = [
             panel.icon_pos("Holes"),
@@ -4430,7 +4447,7 @@ mod tests {
                 BTreeSet::from([holes]),
                 "{point:?}"
             );
-            assert_eq!(panel.tab.active_layer(), Some(holes));
+            assert_eq!(panel.tab.active_sketch(), Some(holes));
         }
         panel.press(panel.pos("Outline"));
         panel.press(egui::pos2(rect.left() - 1., rect.center().y));
@@ -4452,31 +4469,31 @@ mod tests {
     fn a_group_body_selects_only_the_group() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
-        let active = panel.tab.active_layer();
-        let layers = panel.tab.selected_nodes.clone();
-        assert_eq!(layers.len(), 1);
+        let active = panel.tab.active_sketch();
+        let sketches = panel.tab.selected_nodes.clone();
+        assert_eq!(sketches.len(), 1);
         let rect = panel.row_box_rect("Reference");
         panel.press(egui::pos2(rect.right() - 1.0, rect.center().y));
         let group = *panel.tab.selected_nodes.first().unwrap();
         assert_eq!(panel.tab.selected_nodes.len(), 1);
         assert!(panel.tab.selection.is_empty());
-        assert_eq!(panel.tab.active_layer(), active);
+        assert_eq!(panel.tab.active_sketch(), active);
         assert_eq!(panel.box_fill("Reference"), T.accent_soft);
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
         // The menu keeps the selection and does not close the group (spec 021, FR-009).
         panel.secondary(panel.pos("Reference"));
-        assert!(panel.tab.layer_menu.is_some());
+        assert!(panel.tab.tree_menu.is_some());
         assert!(!panel.tab.closed_groups.contains(&group));
         panel.press(egui::pos2(360.0, 480.0));
-        // A layer click replaces the group selection.
+        // A sketch click replaces the group selection.
         panel.press(panel.pos("Centre lines"));
         assert!(!panel.group_selected());
         assert_eq!(panel.tab.selected_nodes.len(), 1);
-        // A group click replaces the layers and keeps the active sketch.
-        let before = panel.tab.active_layer();
+        // A group click replaces the sketches and keeps the active sketch.
+        let before = panel.tab.active_sketch();
         panel.press(panel.pos("Reference"));
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([group]));
-        assert_eq!(panel.tab.active_layer(), before);
+        assert_eq!(panel.tab.active_sketch(), before);
         // A second click closes the group and keeps its selection.
         panel.press(panel.pos("Reference"));
         assert!(panel.tab.closed_groups.contains(&group));
@@ -4502,7 +4519,7 @@ mod tests {
         panel.refresh();
         panel.press(panel.control("Holes", "·"));
         assert!(panel.tab.selected_nodes.is_empty());
-        assert!(panel.tab.expanded_layers.is_empty());
+        assert!(panel.tab.expanded_sketches.is_empty());
         panel.blocked = None;
         panel.refresh();
         // A press on a control and a release on the body, and the reverse, do nothing.
@@ -4521,15 +4538,15 @@ mod tests {
     #[test]
     fn a_stationary_grip_keeps_the_selection_and_a_move_clears_it() {
         let mut panel = Panel::new(sketchanova_doc::Project::sample("Panel"));
-        let outline = panel.layer("Outline");
-        let holes = panel.layer("Holes");
+        let outline = panel.sketch("Outline");
+        let holes = panel.sketch("Holes");
         panel.press(panel.pos("Outline"));
         panel.click(panel.pos("Holes"), egui::Modifiers::COMMAND);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline, holes]));
         let grip = panel.grab_pos("Holes");
         press_release(&mut panel, grip, grip);
         assert_eq!(panel.tab.selected_nodes, BTreeSet::from([outline, holes]));
-        assert!(panel.tab.layer_drag.is_none());
+        assert!(panel.tab.tree_drag.is_none());
         panel.drag_start(grip);
         panel.drag_move(panel.row_box_rect("Outline").center());
         assert!(panel.tab.selected_nodes.is_empty());
@@ -4541,10 +4558,10 @@ mod tests {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
-        let LayerNode::Group(group) = panel.tab.project.pages[0]
+        let TreeNode::Group(group) = panel.tab.project.pages[0]
             .layers
             .iter()
-            .find(|n| matches!(n, LayerNode::Group(g) if g.name == "Reference"))
+            .find(|n| matches!(n, TreeNode::Group(g) if g.name == "Reference"))
             .unwrap()
         else {
             unreachable!()

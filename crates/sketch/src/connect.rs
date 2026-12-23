@@ -1,6 +1,6 @@
 //! Connections: elements that use the same end point (spec 019, FR-001 to FR-011). A move keeps
 //! each connected arc on its two ends (research R3).
-use crate::{ConstraintKind, Element, Id, Ids, Ref, Shape, Sketch, SketchError, check_refs};
+use crate::{ConstraintKind, Element, Geometry, Id, Ids, Ref, Shape, SketchError, check_refs};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -84,7 +84,7 @@ fn place(to: &mut BTreeMap<Id, Point>, id: Id, p: Point) -> Result<(), SketchErr
     }
 }
 
-impl Sketch {
+impl Geometry {
     fn sweep(&self, e: &Element) -> Option<f64> {
         match self.resolve(e)? {
             crate::Entity::Arc { sweep_deg, .. } => Some(sweep_deg),
@@ -167,7 +167,7 @@ impl Sketch {
         self.move_points_except(moves, None)
     }
 
-    /// As [`Sketch::move_points`], but the arc `free` follows the list (spec 012, FR-019).
+    /// As [`Geometry::move_points`], but the arc `free` follows the list (spec 012, FR-019).
     pub(crate) fn move_points_except(
         &mut self,
         moves: &[(Id, Point)],
@@ -339,7 +339,7 @@ impl Sketch {
     /// sketch before the command.
     pub(crate) fn connect(
         &mut self,
-        before: &Sketch,
+        before: &Geometry,
         members: &[Id],
     ) -> Result<Vec<(Id, Id)>, SketchError> {
         let ends: Vec<[Id; 2]> = members
@@ -359,7 +359,7 @@ impl Sketch {
                 .iter()
                 .find(|(gone, _)| *gone == id)
                 .map_or(id, |m| m.1);
-            let at = |s: &Sketch, id| s.point(id).map(|p| p.pos).ok_or(SketchError::NotFound(id));
+            let at = |s: &Geometry, id| s.point(id).map(|p| p.pos).ok_or(SketchError::NotFound(id));
             if at(before, id)?.distance(at(self, new)?) > SAME_MM {
                 return Err(SketchError::BadValue(
                     "The small gaps cannot close without a larger movement. Use Join first.",
@@ -429,7 +429,7 @@ impl Sketch {
     }
 
     /// The rules for the result of a join. `before` is the sketch before it (FR-006).
-    fn check_joined(&self, before: &Sketch, merged: &[(Id, Id)]) -> Result<(), SketchError> {
+    fn check_joined(&self, before: &Geometry, merged: &[(Id, Id)]) -> Result<(), SketchError> {
         let kept = |p: Id| merged.iter().any(|&(_, k)| k == p);
         for e in self
             .elements
@@ -447,7 +447,7 @@ impl Sketch {
             self.check_members(e.members())?;
         }
         // A constraint of an element with its own end has no meaning.
-        let own_end = |s: &Sketch, refs: &[Ref]| {
+        let own_end = |s: &Geometry, refs: &[Ref]| {
             refs.iter().any(|r| match *r {
                 Ref::Element(e) => s.element(e).is_some_and(|e| {
                     refs.iter()
@@ -482,7 +482,7 @@ impl Sketch {
             .map(|e| e.id)
     }
 
-    /// True if [`Sketch::separate`] has an effect on `ids`.
+    /// True if [`Geometry::separate`] has an effect on `ids`.
     pub fn can_separate(&self, ids: &[Id]) -> bool {
         ids.iter()
             .filter_map(|&id| self.element(id))
@@ -549,7 +549,7 @@ mod tests {
 
     #[derive(Default)]
     struct Fix {
-        s: Sketch,
+        s: Geometry,
         ids: Ids,
     }
 
@@ -788,7 +788,7 @@ mod tests {
         // The constraint stays with the element that is not selected.
         let mut one = f.s.clone();
         one.separate(&mut f.ids.clone(), &[a]).unwrap();
-        let ends = |s: &Sketch, e| s.element(e).unwrap().shape.ends().unwrap();
+        let ends = |s: &Geometry, e| s.element(e).unwrap().shape.ends().unwrap();
         assert_ne!(ends(&one, a)[0], o);
         assert_eq!(ends(&one, b)[0], o);
         assert_eq!(one.point(ends(&one, a)[0]).unwrap().pos, p(0.0, 0.0));
