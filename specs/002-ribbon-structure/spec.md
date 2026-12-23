@@ -6,6 +6,8 @@
 
 **Status**: Implemented (revision 8)
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-025: the side cards have no grip mark. This changes FR-023.
+
 **Input**: User description: "Ribbon menu structure and content rules", with these user decisions:
 1. A workspace button is at the far left, as in SolidCraft. The workspaces are **Sketching** and **Exporting**. A later **Engraving** workspace can control a laser engraver directly.
 2. The first ribbon tab is **Sketch**. It holds all tools to make and change a sketch: sketch tools (primitives), modifiers (cut, boolean operations, extend), constraints (dimensions, horizontal, vertical, perpendicular) and alignment (mirror, patterns, place next to).

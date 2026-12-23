@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification on 2026-12-16. The user approved nonadjacent siblings and placement at the topmost selected row.
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-004 and FR-010: a selection of layers clears the geometry selection. Group Layers stays visible for layers with different parents, and it is disabled with a reason.
+
 **Input**: Select more than one layer at the same level. Use a right-click menu to group the selected layers under a new parent node.
 
 ## User Scenarios & Testing

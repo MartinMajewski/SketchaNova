@@ -8,6 +8,8 @@
 
 **Changed by [specification 020](../020-layer-tree-guides/spec.md)**, FR-005 to FR-008 and FR-011: each level of the layer tree has an indent of 12 points. The count is plain text beside the eye. The count pill does not exist. This changes FR-009 and FR-012.
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-024: the edge of the Layers card has a hit area of 12 points. This is an exception to FR-009.
+
 **Input**: User description (2026-12-22), with two screenshots of the Exporting workspace:
 
 > We need to work on the overall look and feel of SketchCraft

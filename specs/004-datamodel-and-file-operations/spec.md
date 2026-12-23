@@ -6,6 +6,8 @@
 
 **Status**: Implemented
 
+**Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-002 to FR-007: in the layers panel, the command key adds one item and Shift selects a range. This changes the selection rules of FR-064 for the panel. FR-012 to FR-017 add the deletion of groups, layers and elements.
+
 **Input**: User description: "Implement the first version of the data model that will be used to represent the sketches drawn." Revision 2: "Hold one Sketch per Layer and one Layer-graph per page, and multiple pages per project. Constraint only within one sketch but project points and lines onto other sketches on demand. […] this feature includes opening, saving and closing a project […]. Moreover, a model versioning system is needed […]. Backward compatibility is a requirement. Forward compatibility is not supported." Revision 3: layer graph confirmed. No projection across pages; in its place, a copy of sketch geometry with the clipboard and an Insert tool. An older file is written over after a warning. Revision 4: delete a page; short label for the Insert tool; Move, Scale and Rotate can stay "Coming later". Revision 5: a Project tool in the Insert category; all geometry can be projected; only the active sketch and its projected geometry can be used for snapping and constraints; other layers are visual reference.
 
 ## Context

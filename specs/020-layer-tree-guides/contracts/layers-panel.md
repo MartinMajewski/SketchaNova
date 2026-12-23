@@ -1,5 +1,7 @@
 # Contract: Layers panel
 
+The [contract of specification 021](../../021-layer-tree-editing/contracts/layer-tree.md) replaces the conflicting rows for the selection and the context menu.
+
 This contract replaces the conflicting rows in the layers panel contracts of specifications 007, 011, 015, 017 and 019.
 
 ## Row sequence
