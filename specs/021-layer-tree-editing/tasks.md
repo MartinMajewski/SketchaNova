@@ -41,4 +41,4 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 - [x] T021 Get the independent review of the deletion from an Orca worker. Correct the findings.
 - [x] T022 [P] Add the notes to specifications 002, 004, 010, 012, 015 and 020. Update `docs/architecture.md`.
 - [x] T023 Do the quickstart. Record the results and the screenshots in `verification.md`.
-- [ ] T024 Set the specification status and ask the user for the merge approval.
+- [x] T024 Set the specification status and ask the user for the merge approval.
