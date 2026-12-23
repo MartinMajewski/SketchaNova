@@ -541,11 +541,30 @@ mod tests {
         let mut with_projection: serde_json::Value = serde_json::from_str(with_projection).unwrap();
         migrate(&mut with_projection, 1, &MIGRATIONS[..1]).unwrap();
         assert!(with_projection.to_string().contains("source_layer"));
-        for old in [serde_json::from_str(&user).unwrap(), with_projection] {
+        // Groups in groups, and a projection without a source.
+        let mut nested = with_projection.clone();
+        let layers = nested.pointer_mut("/project/pages/0/layers").unwrap();
+        for node in layers.as_array_mut().unwrap().iter_mut() {
+            let list = node.pointer_mut("/Layer/sketch/projections").unwrap();
+            for projection in list.as_array_mut().unwrap() {
+                projection["lost"] = serde_json::json!(true);
+            }
+        }
+        for id in [9001, 9002] {
+            *layers = serde_json::json!([{ "Group": {
+                "id": id, "name": "Layer", "visible": false, "locked": true,
+                "children": layers.take(),
+            } }]);
+        }
+        for old in [
+            serde_json::from_str(&user).unwrap(),
+            with_projection,
+            nested,
+        ] {
             let mut new: serde_json::Value = old.clone();
             migrate(&mut new, 2, MIGRATIONS).unwrap();
             assert_ne!(new, old);
-            assert!(!new.to_string().contains("\"Layer\""));
+            assert!(!new.to_string().contains("\"Layer\":"));
             old_names(&mut new);
             assert_eq!(new, old);
         }
@@ -579,6 +598,19 @@ mod tests {
         let mut mixed = good.clone();
         mixed.pointer_mut(sketch).unwrap()["geometry"] = serde_json::json!({});
         assert!(from_json(&mixed.to_string()).is_err());
+        // An old name beside the new one in format 3 would get lost with the next save.
+        let new = include_str!("../tests/fixtures/format-3-sample.json");
+        let mut new: serde_json::Value = serde_json::from_str(new).unwrap();
+        let part = new.pointer_mut("/project/pages/0/layers/0/Sketch").unwrap();
+        part["sketch"] = serde_json::json!({});
+        assert!(from_json(&new.to_string()).is_err());
+        let text = to_json(&Project::sample("t")).unwrap();
+        assert!(from_json(&text).is_ok());
+        let text = text.replace(
+            "\"source_sketch\"",
+            "\"source_layer\": 1, \"source_sketch\"",
+        );
+        assert!(text.contains("source_layer") && from_json(&text).is_err());
         // The version number and the names must agree.
         let mut wrong = good;
         wrong["format"] = serde_json::json!(3);

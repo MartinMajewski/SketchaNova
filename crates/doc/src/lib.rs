@@ -21,7 +21,9 @@ pub struct ElementRef {
     pub element: Id,
 }
 
+// A file with the old names beside the new ones must not lose a part (spec 023, R3).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Sketch {
     pub id: Id,
     pub name: String,

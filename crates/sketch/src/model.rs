@@ -178,6 +178,7 @@ pub enum Ref {
 
 /// Read-only geometry in this sketch that copies a point or a line of a different sketch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Projection {
     pub id: Id,
     pub source_sketch: Id,

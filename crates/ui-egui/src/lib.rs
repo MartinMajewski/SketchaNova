@@ -964,15 +964,8 @@ impl SketchApp {
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
-            Glossary => {
-                self.glossary_open = true;
-                ctx.memory_mut(egui::Memory::stop_text_input);
-            }
-            Settings => {
-                self.settings_open = true;
-                // A text field behind the window must not get more text.
-                ctx.memory_mut(egui::Memory::stop_text_input);
-            }
+            Glossary => self.glossary_open = true,
+            Settings => self.settings_open = true,
             NewProject => self.new_project(),
             Open => self.open(),
             Save => {
@@ -1505,8 +1498,14 @@ impl eframe::App for SketchApp {
         }
         // A drag of a row cannot continue behind a window.
         let window = self.window_open();
-        if window && let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.tree_drag = None;
+        if window {
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.tree_drag = None;
+            }
+            // A text field behind the window must not get more text.
+            if self.text_focus.is_some() {
+                ctx.memory_mut(egui::Memory::stop_text_input);
+            }
         }
         // A row or a button with the keyboard focus does not take the key, but a text field does.
         // The field of a new name edit gets the focus only after its first frame.
@@ -2107,13 +2106,13 @@ impl SketchApp {
             ),
             Modal::ConfirmUpgrade { tab } => (
                 format!(
-                    "This file has format version {v}. After the save, SketchaNova versions that \
-                     only open version {v} cannot open it.",
-                    v = self
-                        .tabs
+                    "This file has format version {}. The save changes it to version {}. \
+                     Older SketchaNova versions cannot open it after that.",
+                    self.tabs
                         .get(*tab)
                         .and_then(|t| t.upgraded_from)
-                        .unwrap_or(0)
+                        .unwrap_or(0),
+                    sketchanova_io::FORMAT_VERSION
                 ),
                 &["Cancel", "Save"],
             ),
@@ -4207,74 +4206,147 @@ mod tests {
     }
 
     /// The text literals of `code` without comments, up to its test module.
-    fn texts(code: &str) -> Vec<String> {
-        let code = code.split("#[cfg(test)]\nmod tests").next().unwrap();
+    fn texts(code: &str) -> Vec<&str> {
+        let mut rest = code.split("#[cfg(test)]\nmod tests").next().unwrap();
         let mut out = Vec::new();
-        let mut chars = code.chars().peekable();
-        while let Some(c) = chars.next() {
-            match c {
-                '/' if chars.peek() == Some(&'/') => drop(chars.by_ref().find(|&c| c == '\n')),
+        // The part of `s` before `end`, and the part after it.
+        fn cut<'a>(s: &'a str, end: &str) -> (&'a str, &'a str) {
+            s.split_once(end).unwrap_or((s, ""))
+        }
+        while let Some(i) = rest.find(['/', '"', '\'', 'r']) {
+            rest = &rest[i..];
+            let hashes = rest[1..].bytes().take_while(|&b| b == b'#').count();
+            if rest.starts_with("//") {
+                rest = cut(rest, "\n").1;
+            } else if rest.starts_with("/*") {
+                rest = cut(rest, "*/").1;
+            } else if rest.starts_with("'\"'") {
                 // The character '"' does not start a text.
-                '\'' if chars.peek() == Some(&'"') => drop(chars.next()),
-                '"' => {
-                    let mut text = String::new();
-                    while let Some(c) = chars.next().filter(|&c| c != '"') {
-                        text.push(c);
-                        if c == '\\' {
-                            text.extend(chars.next());
-                        }
-                    }
-                    out.push(text);
-                }
-                _ => {}
+                rest = &rest[3..];
+            } else if rest.starts_with('r') && rest[1 + hashes..].starts_with('"') {
+                let end = format!("\"{}", "#".repeat(hashes));
+                let (text, after) = cut(&rest[hashes + 2..], &end);
+                out.push(text);
+                rest = after;
+            } else if rest.starts_with('"') {
+                let mut escaped = false;
+                let end = rest[1..].find(|c| {
+                    let end = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    end
+                });
+                let end = end.map_or(rest.len(), |e| e + 1);
+                out.push(&rest[1..end]);
+                rest = rest.get(end + 1..).unwrap_or_default();
+            } else {
+                rest = &rest[1..];
             }
         }
         out
     }
 
+    /// The texts of all Rust files in `folder`, without the steps for old files.
+    fn all_texts(folder: &std::path::Path, found: &mut Vec<String>) {
+        for file in std::fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                // The migration steps need the old names.
+                if !path.ends_with("io/src/migrate") {
+                    all_texts(&path, found);
+                }
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let code = std::fs::read_to_string(&path).unwrap();
+                found.extend(texts(&code).into_iter().map(str::to_owned));
+            }
+        }
+    }
+
+    fn uses_old_name(text: &str) -> bool {
+        let permitted = [
+            "Layers",
+            // The keys of the panel do not show.
+            "layers",
+            "layers_width",
+            "layers_edge",
+            // The notes of the glossary about the names.
+            "Other names: layers panel, sketch layers, layers.",
+            "Earlier name: layer.",
+        ];
+        let rest = text
+            .replace("layers panel", "")
+            .replace("layer tree", "")
+            .replace("Layer tree", "")
+            .replace("groupmode=\\\"layer", "");
+        !permitted.contains(&text) && rest.to_lowercase().contains("layer")
+    }
+
     /// Spec 023, SC-001: "layer" is only a part of the name of the panel.
     #[test]
     fn no_text_uses_the_old_name_of_a_sketch() {
-        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut found = 0;
-        for name in ["sketch", "doc", "engine", "io", "ui-egui"] {
-            for file in std::fs::read_dir(crates.join(name).join("src")).unwrap() {
-                let path = file.unwrap().path();
-                // The steps for old files are in a folder. They need the old names.
-                if path.is_dir() {
-                    continue;
-                }
-                for text in texts(&std::fs::read_to_string(&path).unwrap()) {
-                    found += 1;
-                    // The keys of the panel do not show.
-                    if matches!(text.as_str(), "layers" | "layers_width" | "layers_edge") {
-                        continue;
-                    }
-                    // The notes of the glossary about the names.
-                    if text.starts_with("Other names: layers panel")
-                        || text == "Earlier name: layer."
-                    {
-                        continue;
-                    }
-                    let mut rest = text.clone();
-                    for permitted in [
-                        "Layers",
-                        "layers panel",
-                        "layer tree",
-                        "Layer tree",
-                        "groupmode=\\\"layer",
-                    ] {
-                        rest = rest.replace(permitted, "");
-                    }
-                    assert!(!rest.to_lowercase().contains("layer"), "{path:?}: {text}");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut found = Vec::new();
+        for folder in ["crates", "apps"] {
+            for part in std::fs::read_dir(root.join(folder)).unwrap() {
+                let source = part.unwrap().path().join("src");
+                if source.is_dir() {
+                    all_texts(&source, &mut found);
                 }
             }
         }
-        assert!(found > 500, "{found}");
-        assert_eq!(
-            texts("a(\"b\\\"c\"); // \"d\"\n'\"' \"e\""),
-            ["b\\\"c", "e"]
-        );
+        assert!(found.len() > 500, "{}", found.len());
+        let old: Vec<_> = found.iter().filter(|t| uses_old_name(t)).collect();
+        assert!(old.is_empty(), "{old:?}");
+
+        let code = "a(\"b\\\"c\"); // \"d\"\n'\"' /* \" */ \"e\\\\\" r#\"f \"g\" \"# r\"h\"";
+        assert_eq!(texts(code), ["b\\\"c", "e\\\\", "f \"g\" ", "h"]);
+        for text in ["Group Layers", "Other names: layers panel, bad layer."] {
+            assert!(uses_old_name(text), "{text}");
+        }
+    }
+
+    /// Spec 023, Story 2: an old file opens as unchanged, and the user confirms the new format.
+    #[test]
+    fn an_old_file_changes_only_after_the_question() {
+        let ctx = egui::Context::default();
+        let folder = std::env::temp_dir().join(format!("sketchanova-023-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("old.sketchanova");
+        let old = include_str!("../../io/tests/fixtures/format-2-sample.json");
+        std::fs::write(&path, old).unwrap();
+        let mut app = SketchApp::new(&ctx, None);
+        app.open_path(path.clone());
+        assert!(matches!(app.modal, Some(Modal::Info(_))));
+        app.modal = None;
+        let i = app.active;
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.tabs[i].changed() && app.step_names() == [None, None]);
+
+        let pos = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, pos);
+        type_text(&mut app, &ctx, "123");
+        let save = |app: &mut SketchApp| {
+            frame_events(app, &ctx, vec![command_key(egui::Key::S, false)]);
+            assert!(matches!(app.modal, Some(Modal::ConfirmUpgrade { .. })));
+        };
+        save(&mut app);
+        // The field behind the window gets no more text.
+        type_text(&mut app, &ctx, "9");
+        assert_eq!(width(&app), 123.0);
+        frame_events(&mut app, &ctx, vec![key_event(egui::Key::Escape, true)]);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.modal.is_none());
+        assert_eq!(width(&app), 123.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+
+        save(&mut app);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Save").unwrap());
+        assert!(app.tabs[i].upgraded_from.is_none() && !app.tabs[i].changed());
+        let opened = sketchanova_io::open(&path).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(opened.upgraded_from, None);
+        assert_eq!(opened.project, app.tabs[i].project);
     }
 
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.

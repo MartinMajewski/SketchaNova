@@ -108,7 +108,8 @@ pub(crate) fn window(ctx: &egui::Context, open: &mut bool) {
     }
     let screen = ctx.content_rect().size();
     let response = egui::Modal::new(egui::Id::unique("glossary")).show(ctx, |ui| {
-        ui.set_width(WIDTH.min(screen.x - 80.0));
+        // A minimized window can have no size.
+        ui.set_width((screen.x - 80.0).clamp(0.0, WIDTH));
         let size = egui::TextStyle::Heading.resolve(ui.style()).size;
         ui.label(
             RichText::new("Glossary")
@@ -211,6 +212,7 @@ mod tests {
                 .collect();
             (texts, open)
         };
+        run(egui::Vec2::ZERO, vec![]);
         for size in [egui::vec2(1280.0, 1200.0), egui::vec2(480.0, 300.0)] {
             // The window finds its size in the first frames.
             for _ in 0..8 {
