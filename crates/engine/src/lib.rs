@@ -41,6 +41,11 @@ impl<V> History<V> {
         }
     }
 
+    /// The project after the last step, Undo or Redo.
+    pub fn current(&self) -> &Project {
+        &self.now
+    }
+
     /// True if `project` has a change that is not a step yet.
     pub fn is_open(&self, project: &Project) -> bool {
         !same_content(&self.now, project)

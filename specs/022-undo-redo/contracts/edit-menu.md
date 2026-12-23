@@ -49,6 +49,8 @@ The first rule that applies gives the name.
 
 ## Notice after a deletion
 
+The notice also shows if Redo applies the deletion again.
+
 If projections become lost, the notice is "1 projection lost its source." or "N projections lost their source."
 
 ## Line tool after Undo or Redo

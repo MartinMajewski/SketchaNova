@@ -31,6 +31,7 @@ use sketchanova_engine::{History, same_content};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use theme::DARK as T;
 
 const PREFS_KEY: &str = "ribbon";
@@ -75,6 +76,17 @@ impl Default for View {
     }
 }
 
+static NEXT_TAB: AtomicU64 = AtomicU64::new(0);
+
+/// Copies the source positions into the projections of all pages. True on a change.
+fn refresh_all(project: &mut Project) -> bool {
+    let mut any = false;
+    for page in &mut project.pages {
+        any |= page.refresh_projections();
+    }
+    any
+}
+
 /// What Undo and Redo show again: the page and the selection (spec 022, FR-016 and FR-017).
 #[derive(Clone, Default)]
 struct Shown {
@@ -93,9 +105,10 @@ pub struct Tab {
     shown: Shown,
     /// The name of the command that changes the project now. `None`: the difference gives it.
     step_name: Option<&'static str>,
-    /// The text field with the focus and the project at the frame start, if the field changed
-    /// the project.
-    text_edit: Option<(egui::Id, Project)>,
+    /// A text edit ended, and its step is not made yet.
+    edit_ended: bool,
+    /// Different for each open tab, also for two tabs with the same content.
+    uid: u64,
     /// The file of the project. `None`: never saved.
     pub path: Option<PathBuf>,
     /// The format version of an older file that was opened. A save clears it.
@@ -129,13 +142,17 @@ pub struct Tab {
 }
 
 impl Tab {
-    fn new(project: Project) -> Self {
+    fn new(mut project: Project) -> Self {
+        // A file can have old positions in its projections. This update is not a change of the
+        // user, so it occurs before the first copies.
+        refresh_all(&mut project);
         Self {
             saved: project.clone(),
             history: History::new(project.clone()),
             shown: Shown::default(),
             step_name: None,
-            text_edit: None,
+            edit_ended: false,
+            uid: NEXT_TAB.fetch_add(1, Ordering::Relaxed),
             project,
             path: None,
             upgraded_from: None,
@@ -174,58 +191,52 @@ impl Tab {
         }
     }
 
-    /// Makes a step of the changes since the last one.
-    fn record(&mut self) {
+    /// Makes a step of the changes since the last one. If the result breaks a rule of the project
+    /// file, the change goes away and the result is the reason.
+    fn record(&mut self) -> Option<String> {
+        self.edit_ended = false;
         let name = self.step_name.take();
         let now = self.shown_now();
         let before = std::mem::replace(&mut self.shown, now.clone());
+        if self.history.is_open(&self.project)
+            && let Err(why) = self.project.validate()
+        {
+            self.restore(self.history.current().clone(), before);
+            return Some(format!("The change is not possible. {why}"));
+        }
         self.history.record(&self.project, name, before, now);
+        None
     }
 
-    /// Keeps the project before a click or a key can end the edit of a text field. The same click
-    /// can start a command, and the two changes are two steps (spec 022, FR-008).
-    fn keep_text_edit(&mut self, ctx: &egui::Context) {
-        self.text_edit = None;
-        // Esc can restore the old text. Then no step is necessary.
-        if !self.history.is_open(&self.project)
-            || !ctx.text_edit_focused()
-            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
-        {
-            return;
-        }
-        if let Some(id) = ctx.memory(egui::Memory::focused) {
+    /// Makes a step of a text edit before the command of the same click.
+    fn record_edit_before_click(&mut self) {
+        if self.history.is_open(&self.project) {
             let mut project = self.project.clone();
             if let Some(edit) = &self.name_edit {
                 end_name(edit, &mut project);
             }
-            self.text_edit = Some((id, project));
+            if project.validate().is_ok() {
+                let shown = self.shown.clone();
+                self.history.record(&project, None, shown.clone(), shown);
+            }
         }
     }
 
-    /// Makes a step of a text edit that ended in this frame.
-    fn record_text_edit(&mut self, ctx: &egui::Context) {
-        if let Some((id, project)) = self.text_edit.take()
-            && ctx.memory(egui::Memory::focused) != Some(id)
-        {
-            // The same click can change the selection. That is not a part of the text edit.
-            let shown = self.shown.clone();
-            self.history.record(&project, None, shown.clone(), shown);
-        }
-    }
-
-    /// Goes one step back, or forward with `redo`.
-    fn step(&mut self, redo: bool) {
+    /// Goes one step back, or forward with `redo`. The result is the project from before.
+    fn step(&mut self, redo: bool) -> Option<Project> {
         self.end_name_edit();
         self.record();
-        let step = if redo {
+        let (project, shown) = if redo {
             self.history.redo()
         } else {
             self.history.undo()
-        };
-        let Some((project, shown)) = step else {
-            return;
-        };
+        }?;
         let (project, shown) = (project.clone(), shown.clone());
+        Some(self.restore(project, shown))
+    }
+
+    /// Replaces the project and shows the page and the selection of `shown`.
+    fn restore(&mut self, project: Project, shown: Shown) -> Project {
         let current = self.page_id();
         let old = std::mem::replace(&mut self.project, project);
         self.layer_menu = None;
@@ -259,6 +270,7 @@ impl Tab {
             self.active_layers.insert(page, r.layer);
         }
         self.shown = self.shown_now();
+        old
     }
 
     /// Ends a control point drag and writes the page of the press back.
@@ -498,6 +510,11 @@ pub(crate) fn delete_button(
         .clicked()
 }
 
+/// True from the press of a pointer button to the end of the frame of its release.
+fn pointer_busy(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
+}
+
 /// The notice after a deletion that took the source of other projections (spec 022, FR-020).
 fn lost_notice(before: &Page, after: &Page) -> Option<String> {
     let old = before.lost_projections();
@@ -734,6 +751,10 @@ pub struct SketchApp {
     /// The active layer tool and the index of its tab.
     layer_tool: Option<(usize, LayerTool)>,
     line_tool: Option<LineTool>,
+    /// The text field with the focus at the end of the last frame.
+    text_focus: Option<egui::Id>,
+    /// The tab and the page of the last frame.
+    text_view: Option<(u64, Option<Id>)>,
     /// The SVG export: its options and the export in progress (spec 016).
     export: export::SvgExport,
 }
@@ -761,7 +782,11 @@ impl SketchApp {
         ctx.set_fonts(theme::fonts(paths));
         theme::apply(ctx, &T);
         // The View menu has these keys (spec 017, R8).
-        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            // A text edit ends before the click or the drag that follows it (spec 022, FR-008).
+            o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses;
+        });
         let interface_size = interface_size::from_saved(
             storage.and_then(|s| eframe::get_value(s, INTERFACE_SIZE_KEY)),
         );
@@ -790,6 +815,8 @@ impl SketchApp {
             quit_confirmed: false,
             layer_tool: None,
             line_tool: None,
+            text_focus: None,
+            text_view: None,
             export: export::SvgExport::default(),
         }
     }
@@ -955,14 +982,9 @@ impl SketchApp {
                 }
             }
             CloseProject => self.request_close(self.active),
-            // A shortcut also comes here if the menu entry is disabled, and during a drag.
+            // A shortcut also comes here if the menu entry is disabled.
             Undo | Redo => {
-                let drag = ctx.input(|i| i.pointer.any_down())
-                    || self
-                        .tabs
-                        .get(self.active)
-                        .is_some_and(|t| t.control_drag.is_some());
-                if !drag && self.step_lock(action).is_none() {
+                if self.step_lock(action).is_none() {
                     self.undo_or_redo(action == Redo);
                 }
             }
@@ -1014,7 +1036,15 @@ impl SketchApp {
         // A notice about the undone action is not correct any more.
         self.ribbon.notice = None;
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.step(redo);
+            let old = tab.step(redo);
+            // The deletion occurs again, so its effect shows again (spec 022, FR-020).
+            if let Some(old) = old.filter(|_| redo) {
+                let pages = &tab.project.pages;
+                self.ribbon.notice = old.pages.iter().find_map(|before| {
+                    let after = pages.iter().find(|p| p.id == before.id)?;
+                    lost_notice(before, after)
+                });
+            }
         }
         // The Line tool continues on the page and the layer that show now.
         if let Some(target) = self.line_target()
@@ -1022,6 +1052,46 @@ impl SketchApp {
             && self.line_access(target) == Access::Editable
         {
             self.line_tool = Some(LineTool::new(target));
+        }
+    }
+
+    /// The one place that makes steps, after all panels (spec 022, FR-008). An action is complete
+    /// if no pointer button is down and no text field has the focus.
+    fn record_steps(&mut self, ctx: &egui::Context) {
+        let focus = ctx
+            .memory(egui::Memory::focused)
+            .filter(|_| ctx.text_edit_focused());
+        let left = self.text_focus.filter(|&id| Some(id) != focus);
+        self.text_focus = focus;
+        if let Some(id) = left {
+            // The next edit in this field starts with an empty Undo of its own.
+            ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
+            let cancelled = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            for tab in &mut self.tabs {
+                tab.edit_ended = true;
+                // The open change is only the text edit, because the last action is a step.
+                if cancelled && tab.history.is_open(&tab.project) {
+                    tab.project = tab.history.current().clone();
+                }
+            }
+        }
+        let down = ctx.input(|i| i.pointer.any_down());
+        for tab in &mut self.tabs {
+            if tab.control_drag.as_ref().is_some_and(|d| d.started) {
+                tab.step_name = Some("Move Point");
+            }
+            if tab.control_drag.is_some() || tab.name_edit.is_some() {
+                continue;
+            }
+            // During a press, `shown` stays as it was before it: a drag can clear the selection.
+            if tab.edit_ended || (!down && focus.is_none()) {
+                if let Some(why) = tab.record() {
+                    self.ribbon.notice = Some(why);
+                    ctx.request_repaint();
+                }
+            } else if !down && !tab.history.is_open(&tab.project) {
+                tab.shown = tab.shown_now();
+            }
         }
     }
 
@@ -1090,17 +1160,16 @@ impl SketchApp {
         let (Some(text), Some(tab)) = (paste, self.tabs.get_mut(self.active)) else {
             return;
         };
-        // The next drag frame would undo a paste.
-        if tab.control_drag.is_some() {
+        // A paste must not become a part of a drag.
+        if pointer_busy(ctx) || tab.control_drag.is_some() {
             return;
         }
         let result = match sketchanova_io::geometry_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
-            Some(Ok(copy)) => {
-                tab.step_name = Some("Paste");
-                paste_into(tab, &copy).map_err(|e| e.to_string())
-            }
+            Some(Ok(copy)) => paste_into(tab, &copy)
+                .inspect(|()| tab.step_name = Some("Paste"))
+                .map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
             self.modal = Some(Modal::Error(e));
@@ -1263,9 +1332,15 @@ impl eframe::App for SketchApp {
                 _ => tab.end_name_edit(),
             }
         }
-        for tab in &mut self.tabs {
-            tab.keep_text_edit(&ctx);
+        // The press and the release are in one frame, so the click can also start a command.
+        if self.text_focus.is_some()
+            && ctx.input(|i| i.pointer.any_pressed() && i.pointer.any_click())
+            && let Some(tab) = self.tabs.get_mut(self.active)
+        {
+            tab.record_edit_before_click();
         }
+        // The lock of a tool that started at the end of the last frame applies to the shortcuts.
+        self.sync_layer_tool();
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
@@ -1277,7 +1352,10 @@ impl eframe::App for SketchApp {
                 .tabs
                 .get(self.active)
                 .is_some_and(|t| t.name_edit.is_some());
-        if !self.window_open()
+        // A command during a drag would become a part of the drag.
+        let busy = pointer_busy(&ctx);
+        if !busy
+            && !self.window_open()
             && let Some(action) = menu_bar::shortcuts(&ctx, editing)
         {
             egui::Popup::close_all(&ctx);
@@ -1371,7 +1449,6 @@ impl eframe::App for SketchApp {
         let canvas_blocked = menu_open || search_open || self.window_open();
         // A tool change, an active layer change or a blocked canvas cancels a control point
         // drag (FR-023). A page or tab change cancels it in `show_page` and `activate_project`.
-        // shortcut: a save during a drag saves the drag geometry, cancel the drag first when this is a problem for a user.
         let tool_input = self.cursor_command().is_some();
         if let Some(tab) = self.tabs.get_mut(self.active)
             && tab.control_drag.as_ref().is_some_and(|d| {
@@ -1383,6 +1460,15 @@ impl eframe::App for SketchApp {
         {
             tab.cancel_control_drag();
         }
+        // The same field shows a value of a different page or project now. Its text and its own
+        // Undo belong to the old one (spec 022, FR-003).
+        let view = self.tabs.get(self.active).map(|t| (t.uid, t.page_id()));
+        if view != self.text_view {
+            self.text_view = view;
+            if self.text_focus.is_some() {
+                ctx.memory_mut(egui::Memory::stop_text_input);
+            }
+        }
         // A drag of a row cannot continue behind a window.
         let window = self.window_open();
         if window && let Some(tab) = self.tabs.get_mut(self.active) {
@@ -1391,6 +1477,7 @@ impl eframe::App for SketchApp {
         // A row or a button with the keyboard focus does not take the key, but a text field does.
         // The field of a new name edit gets the focus only after its first frame.
         let delete = !canvas_blocked
+            && !busy
             && !ctx.text_edit_focused()
             && self
                 .tabs
@@ -1592,27 +1679,10 @@ impl eframe::App for SketchApp {
         let tab = &mut self.tabs[self.active];
         // After all panels: the next frame shows the source and its projections together
         // (FR-022, SC-010).
-        if let Some(page) = tab.project.pages.get_mut(tab.page)
-            && page.refresh_projections()
-        {
+        if refresh_all(&mut tab.project) {
             ctx.request_repaint();
         }
-        for tab in &mut self.tabs {
-            tab.record_text_edit(&ctx);
-            if tab.control_drag.as_ref().is_some_and(|d| d.started) {
-                tab.step_name = Some("Move Point");
-            }
-        }
-        // One place makes the steps: the action is complete if no button is down and no text field
-        // has the focus (spec 022, FR-008).
-        let complete = !ctx.input(|i| i.pointer.any_down()) && !ctx.text_edit_focused();
-        for tab in &mut self.tabs {
-            if complete && tab.control_drag.is_none() && tab.name_edit.is_none() {
-                tab.record();
-            } else if !tab.history.is_open(&tab.project) {
-                tab.shown = tab.shown_now();
-            }
-        }
+        self.record_steps(&ctx);
         // A hand cursor is painted, not drawn by the system (FR-029).
         if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
             && let Some(pointer) = ctx.input(|i| i.pointer.hover_pos())
@@ -1769,7 +1839,6 @@ impl SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        tab.step_name = Some(action);
         let Project { pages, ids, .. } = &mut tab.project;
         let Some(page) = pages.get_mut(tab.page) else {
             return;
@@ -1819,8 +1888,9 @@ impl SketchApp {
             let text = "The profile is open. The canvas marks its open ends.";
             self.ribbon.notice = Some(text.to_owned());
         }
-        if let Err(e) = result {
-            self.ribbon.notice = Some(e.to_string());
+        match result {
+            Ok(()) => tab.step_name = Some(action),
+            Err(e) => self.ribbon.notice = Some(e.to_string()),
         }
     }
 
@@ -1919,7 +1989,6 @@ impl SketchApp {
         };
         let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
-        tab.step_name = Some(LINE);
         let Project { pages, ids, .. } = &mut tab.project;
         let layer = tool.target.layer_id;
         let result = pages
@@ -1933,6 +2002,9 @@ impl SketchApp {
                 }
                 Ok(())
             });
+        if result.is_ok() {
+            tab.step_name = Some(LINE);
+        }
         self.ribbon.notice = result.err().map(|error| error.to_string());
     }
 
@@ -3407,6 +3479,390 @@ mod tests {
         assert_eq!(app.line_tool.as_ref().unwrap().target.layer_id, layer);
     }
 
+    // The tests below are from the independent review of specification 022.
+
+    fn text_at_right(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+        let found = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.pos.x > 900.0 && t.galley.text() == label => {
+                Some(t.pos + t.galley.size() / 2.0)
+            }
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("no {label}"))
+    }
+
+    /// The centre of the field Width of the page.
+    fn width_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
+        frame_events(app, ctx, vec![]);
+        let output = frame_events(app, ctx, vec![]);
+        text_at_right(&output, "Width") + egui::vec2(60.0, 0.0)
+    }
+
+    fn width(app: &SketchApp) -> f64 {
+        let tab = &app.tabs[app.active];
+        tab.project.pages[tab.page].width_mm
+    }
+
+    fn complete_width(app: &mut SketchApp, ctx: &egui::Context, value: &str) {
+        let pos = width_pos(app, ctx);
+        click_at(app, ctx, pos);
+        type_text(app, ctx, value);
+        app_frame(app, ctx, Some((egui::Key::Enter, true)));
+        app_frame(app, ctx, Some((egui::Key::Enter, false)));
+        app_frame(app, ctx, None);
+    }
+
+    fn flange(ctx: &egui::Context) -> SketchApp {
+        let mut app = SketchApp::new(ctx, None);
+        for _ in 0..3 {
+            app_frame(&mut app, ctx, None);
+        }
+        app
+    }
+
+    /// Finding 1.
+    #[test]
+    fn an_old_projection_in_a_file_makes_no_step_and_does_not_block_undo() {
+        let ctx = egui::Context::default();
+        let mut project = Project::sample("Stale");
+        let outline = layer_id(&Tab::new(project.clone()), 0, "Outline");
+        let sketch = &mut project.pages[0].layer_mut(outline).unwrap().sketch;
+        sketch.points[0].pos.x += 1.0;
+        project.pages.swap(0, 1);
+        project.validate().unwrap();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(project);
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.tabs[0].changed());
+        let start = app.tabs[0].project.pages.clone();
+        let r = {
+            let layer = &start[0].layers()[0].layer;
+            let element = layer.sketch.elements[0].id;
+            ElementRef {
+                layer: layer.id,
+                element,
+            }
+        };
+        delete(&mut app, &BTreeSet::new(), &[r]);
+        app_frame(&mut app, &ctx, None);
+        app.tabs[0].show_page(1);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(name_of_step(&app), Some("Delete"));
+        undo_key(&mut app, &ctx);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages, start);
+        assert_eq!(name_of_step(&app), None);
+        assert_eq!(app.tabs[0].history.redo_name(), Some("Delete"));
+    }
+
+    /// Finding 2: the text of a field and its own Undo do not go to a different project.
+    #[test]
+    fn a_text_edit_stays_in_its_project() {
+        let ctx = egui::Context::default();
+        for by_click in [true, false] {
+            let mut app = flange(&ctx);
+            app.tabs[1] = Tab::new(Project::sample("Mounting plate"));
+            let pos = width_pos(&mut app, &ctx);
+            click_at(&mut app, &ctx, pos);
+            type_text(&mut app, &ctx, "123");
+            for _ in 0..50 {
+                app_frame(&mut app, &ctx, None);
+            }
+            if by_click {
+                let output = frame_events(&mut app, &ctx, vec![]);
+                let tab = text_pos(&output, "Mounting plate").unwrap();
+                click_at(&mut app, &ctx, tab);
+            } else {
+                frame_events(&mut app, &ctx, vec![command_key(egui::Key::N, false)]);
+                app_frame(&mut app, &ctx, None);
+            }
+            assert!(app.active > 0);
+            assert!(!ctx.text_edit_focused());
+            // The edit is a step of its own project.
+            assert_eq!(app.tabs[0].project.pages[0].width_mm, 123.0);
+            assert_eq!(name_of_step(&app), Some("Change Page Size"));
+            let before = width(&app);
+            assert_eq!(before, 297.0);
+            let pos = width_pos(&mut app, &ctx);
+            click_at(&mut app, &ctx, pos);
+            assert!(ctx.text_edit_focused());
+            undo_key(&mut app, &ctx);
+            app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(width(&app), before, "{by_click}");
+            assert!(app.tabs[app.active].history.undo_name().is_none());
+        }
+    }
+
+    /// Finding 3: the last text and the key that ends the edit come in one frame.
+    #[test]
+    fn a_text_edit_with_fast_input_is_one_step() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        complete_width(&mut app, &ctx, "123");
+        undo_key(&mut app, &ctx);
+        let pos = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, pos);
+        type_text(&mut app, &ctx, "18");
+        let enter = key_event(egui::Key::Enter, true);
+        frame_events(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("0".into()), enter.clone()],
+        );
+        app_frame(&mut app, &ctx, None);
+        // The value is the same as before the edit, so Redo stays.
+        assert_eq!(width(&app), 180.0);
+        assert_eq!(app.tabs[0].history.redo_name(), Some("Change Page Size"));
+
+        for end in [egui::Key::Enter, egui::Key::Tab] {
+            let mut app = flange(&ctx);
+            start_rename(&mut app, &ctx, "Holes");
+            type_text(&mut app, &ctx, "ABC");
+            let events = vec![egui::Event::Text("D".into()), key_event(end, true)];
+            frame_events(&mut app, &ctx, events);
+            app_frame(&mut app, &ctx, None);
+            let holes = |app: &SketchApp, name| {
+                let layers = app.tabs[0].project.pages[0].layers();
+                layers.iter().any(|v| v.layer.name == name)
+            };
+            assert!(holes(&app, "ABCD"));
+            ctx.memory_mut(egui::Memory::stop_text_input);
+            app_frame(&mut app, &ctx, None);
+            undo_key(&mut app, &ctx);
+            assert!(holes(&app, "Holes"), "{end:?}");
+        }
+    }
+
+    /// Findings 4 and 7: Undo waits for the drop, and restores the selection from before a drag.
+    #[test]
+    fn a_layer_drag_keeps_its_selection_and_blocks_undo() {
+        let ctx = egui::Context::default();
+        for undo_at_release in [true, false] {
+            let mut app = plate_app(&ctx, None);
+            complete_width(&mut app, &ctx, "298");
+            let outline = layer_id(&app.tabs[0], 0, "Outline");
+            app.tabs[0].selected_nodes = BTreeSet::from([outline]);
+            app_frame(&mut app, &ctx, None);
+            let start = app.tabs[0].project.pages.clone();
+            let output = frame_events(&mut app, &ctx, vec![]);
+            // Outline is the lowest row.
+            let from = grab_pos(&mut app, &ctx);
+            let grips = role_images(&output, &ctx, scene_tree_icons::Role::Grip);
+            let top = grips.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            let to = egui::pos2(from.x, top - 14.0);
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(from)]);
+            frame_events(&mut app, &ctx, click_events(from, true));
+            for i in 1..=6 {
+                let at = from.lerp(to, i as f32 / 6.0);
+                frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            }
+            assert!(app.tabs[0].layer_drag.is_some());
+            let mut events = click_events(to, false);
+            if undo_at_release {
+                events.insert(0, command_key(egui::Key::Z, false));
+            }
+            frame_events(&mut app, &ctx, events);
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(width(&app), 298.0);
+            assert_eq!(name_of_step(&app), Some("Move"));
+            undo_key(&mut app, &ctx);
+            assert_eq!(app.tabs[0].project.pages, start);
+            assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([outline]));
+        }
+    }
+
+    /// Findings 5, 8 and 14: no command becomes a part of a drag.
+    #[test]
+    fn commands_wait_for_the_end_of_a_drag() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let pos = width_pos(&mut app, &ctx);
+        let elements = app.tabs[0].project.pages[0].layers()[0]
+            .layer
+            .sketch
+            .clone();
+        frame_events(&mut app, &ctx, click_events(pos, true));
+        for i in 1..=4 {
+            let at = pos + egui::vec2(i as f32 * 10.0, 0.0);
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        }
+        assert!(width(&app) > 297.0);
+        let layer = app.tabs[0].project.pages[0].layers()[0].layer.id;
+        let element = elements.elements[0].id;
+        app.tabs[0].selection = vec![ElementRef { layer, element }];
+        let copy = sketchanova_io::geometry_to_text(&elements.extract(&[element]));
+        let tabs = app.tabs.len();
+        let events = vec![
+            key_event(egui::Key::Delete, true),
+            egui::Event::Paste(copy),
+            command_key(egui::Key::N, false),
+            command_key(egui::Key::S, false),
+        ];
+        app.tabs[0].path = Some(PathBuf::from("/not/a/folder/x.sketchanova"));
+        frame_events(&mut app, &ctx, events);
+        assert_eq!(app.tabs.len(), tabs);
+        assert!(app.modal.is_none(), "the save did not start");
+        let at = pos + egui::vec2(40.0, 0.0);
+        frame_events(&mut app, &ctx, click_events(at, false));
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(
+            app.tabs[0].project.pages[0].layers()[0].layer.sketch,
+            elements
+        );
+        assert_eq!(name_of_step(&app), Some("Change Page Size"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages[0].width_mm, 297.0);
+        assert_eq!(name_of_step(&app), None);
+    }
+
+    /// Finding 5: a refused command does not give its name to a different change.
+    #[test]
+    fn a_refused_paste_gives_no_name() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app_frame(&mut app, &ctx, None);
+        let sketch = app.tabs[0].project.pages[0].layers()[0]
+            .layer
+            .sketch
+            .clone();
+        let copy = sketch.extract(&[sketch.elements[0].id]);
+        let layer = app.tabs[0].active_layer().unwrap();
+        app.tabs[0].project.pages[0]
+            .layer_mut(layer)
+            .unwrap()
+            .locked = true;
+        let events = vec![egui::Event::Paste(sketchanova_io::geometry_to_text(&copy))];
+        frame_events(&mut app, &ctx, events);
+        assert!(app.modal.is_some());
+        assert_eq!(name_of_step(&app), Some("Lock"));
+    }
+
+    /// Finding 6.
+    #[test]
+    fn a_new_layer_tool_locks_undo_from_its_first_frame() {
+        let ctx = egui::Context::default();
+        for tool in ["Project", INSERT] {
+            let mut app = plate_app(&ctx, None);
+            complete_width(&mut app, &ctx, "298");
+            app.ribbon.start_command(tool);
+            undo_key(&mut app, &ctx);
+            assert!(app.blocked().is_some());
+            assert_eq!(width(&app), 298.0, "{tool}");
+        }
+    }
+
+    /// Finding 9.
+    #[test]
+    fn redo_of_a_deletion_reports_the_lost_projections_again() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.tabs[0] = Tab::new(Project::showcase("Lost"));
+        let base = layer_id(&app.tabs[0], 0, "Base");
+        app_frame(&mut app, &ctx, None);
+        delete(&mut app, &BTreeSet::from([base]), &[]);
+        let notice = app.ribbon.notice.clone();
+        assert!(notice.is_some());
+        app_frame(&mut app, &ctx, None);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.ribbon.notice, None);
+        redo_key(&mut app, &ctx);
+        assert_eq!(app.ribbon.notice, notice);
+    }
+
+    /// Finding 10: Esc cancels the edit of each field.
+    #[test]
+    fn esc_restores_the_page_name_and_the_width() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let start = app.tabs[0].project.clone();
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let name = text_at_right(&output, &start.pages[0].name);
+        let width = width_pos(&mut app, &ctx);
+        for pos in [name, width] {
+            click_at(&mut app, &ctx, pos);
+            assert!(ctx.text_edit_focused());
+            type_text(&mut app, &ctx, "123");
+            assert_ne!(app.tabs[0].project, start);
+            app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+            app_frame(&mut app, &ctx, Some((egui::Key::Escape, false)));
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(app.tabs[0].project, start);
+            assert_eq!(name_of_step(&app), None);
+        }
+    }
+
+    /// Findings 11 and 13: a change that breaks a rule of the project file goes away.
+    #[test]
+    fn an_invalid_change_makes_no_step() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let start = app.tabs[0].project.clone();
+        for value in ["0", "-1", "1e999"] {
+            complete_width(&mut app, &ctx, value);
+            assert_eq!(app.tabs[0].project, start, "{value}");
+            assert_eq!(name_of_step(&app), None);
+            let notice = app.ribbon.notice.clone().unwrap_or_default();
+            assert!(
+                notice.starts_with("The change is not possible."),
+                "{notice}"
+            );
+        }
+        // A value that is only invalid during the edit is permitted.
+        complete_width(&mut app, &ctx, "0.5");
+        assert_eq!(width(&app), 0.5);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+
+        let mut project = start;
+        project.ids.next = 18_446_744_069_414_584_319;
+        project.validate().unwrap();
+        app.tabs[0] = Tab::new(project.clone());
+        app_frame(&mut app, &ctx, None);
+        app.tabs[0].project.add_page();
+        app.tabs[0].show_page(1);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!((&app.tabs[0].project, app.tabs[0].page), (&project, 0));
+        app.tabs[0].project.validate().unwrap();
+    }
+
+    /// Finding 12: a file can contain an element on a projected point.
+    #[test]
+    fn a_projection_with_a_used_point_stays() {
+        let ctx = egui::Context::default();
+        let mut project = Project::sample("Shared");
+        let holes = layer_id(&Tab::new(project.clone()), 0, "Holes");
+        let sketch = &mut project.pages[0].layer_mut(holes).unwrap().sketch;
+        let line = sketch.elements.iter().find(|e| e.link.is_some()).unwrap();
+        let (line, point) = (line.id, line.shape.points()[0]);
+        let hole = sketch
+            .elements
+            .iter_mut()
+            .find(|e| e.link.is_none())
+            .unwrap();
+        hole.shape = sketchanova_sketch::Shape::Circle {
+            center: point,
+            radius: 4.0,
+        };
+        project.validate().unwrap();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(project);
+        app_frame(&mut app, &ctx, None);
+        let start = app.tabs[0].project.clone();
+        delete(
+            &mut app,
+            &BTreeSet::new(),
+            &[ElementRef {
+                layer: holes,
+                element: line,
+            }],
+        );
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+        assert!(app.ribbon.notice.is_some());
+        assert_eq!(name_of_step(&app), None);
+    }
+
     /// Spec 022, SC-003: run with `--release --ignored --nocapture`.
     #[test]
     #[ignore = "prints times"]
@@ -3425,16 +3881,18 @@ mod tests {
         }
         app.tabs = vec![Tab::new(project)];
         for i in 0..100 {
-            app.tabs[0].project.pages[0].width_mm += f64::from(i);
+            app.tabs[0].project.pages[0].width_mm += f64::from(i + 1);
             app_frame(&mut app, &ctx, None);
         }
         let mut time = |name: &str, key: Option<bool>| {
-            let start = std::time::Instant::now();
-            for _ in 0..50 {
+            let mut longest = 0.0_f64;
+            for _ in 0..100 {
                 let events = key.map(|shift| command_key(egui::Key::Z, shift));
+                let start = std::time::Instant::now();
                 frame_events(&mut app, &ctx, events.into_iter().collect());
+                longest = longest.max(start.elapsed().as_secs_f64() * 1e3);
             }
-            println!("{name}: {:.1} ms", start.elapsed().as_secs_f64() * 20.0);
+            println!("{name}: {longest:.1} ms is the longest of 100");
         };
         time("frame", None);
         time("undo", Some(false));

@@ -17,10 +17,12 @@
 - **Cancelled actions**: Esc restores the old values. The comparison finds no difference (FR-010).
 - **Used ids only**: a failed action can use an id without a change of the content. Such a difference makes no step.
 
-## R3. A click that ends a text edit
+## R3. The end of a text edit
 
-- **Problem**: egui removes the focus from a text field in the frame of the click. The same click can start a command, for example Hide. The two changes would become one step.
-- **Decision**: If the project has a change that is not recorded at the start of a frame with a pointer release, the application keeps a copy. If the text edit ends in this frame, it records this copy first. The rules for spaces and an empty name also apply to this copy.
+- **Problem**: As standard, egui removes the focus from a text field on the release of a click. The same click can start a command, for example Hide. The two changes would become one step. A drag would not end the edit at all.
+- **Decision**: The application sets egui to remove the focus on the press. The edit becomes a step at the end of this frame, after its last input. If the press and the release are in one frame, the application records the edit first.
+- **Esc**: The open change is only the text edit, because the last action is already a step. Esc thus restores the last copy. This applies to all fields.
+- **Different project or page**: The edit ends, and its field forgets its own undo function. A text thus cannot go into a different project.
 - **Undo during a text edit**: a click on the Edit menu ends the edit. The edit becomes a step before the user selects Undo.
 
 ## R4. Shortcuts and text fields
@@ -46,3 +48,10 @@
 - **Decision**: A command with its own text gives this text as the name. All other names come from the difference between the copies.
 - **Reason**: Fields and rows change the project in many places. One function gives their names, and each future action gets a name automatically.
 - **Last choice**: if no rule applies, the name is "Change Geometry".
+
+## R8. Corrections after the independent review
+
+- **Commands during a drag**: From the press to the release of a pointer button, the application ignores the menu shortcuts, Delete and Paste. A command thus cannot become a part of a drag, and a save cannot write an intermediate position.
+- **Selection of a drag**: A drag can clear the selection at its start. The state before the step thus comes from before the press.
+- **Check of each step**: Before it records a step, the application checks the project with the rules of the project file. If the check fails, the change goes away and a notice gives the reason. Undo and Redo thus always restore a valid project. The check takes 1.7 ms with 10 000 elements and occurs only after a change.
+- **Old projections in a file**: The application updates the projections of all pages when it opens a project, before the first copy. Without this, a visit to a page made a step and blocked the earlier steps.

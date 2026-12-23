@@ -92,7 +92,9 @@ The user can undo a deletion. A question before each larger deletion is thus not
 
 - **Text field with the focus**: the shortcuts change only the text in this field. The project history does not change.
 - **Edit menu during a text edit**: the edit ends first and becomes a step. Undo then removes this step.
-- **Drag in progress**: Undo and Redo do nothing until the user releases the button.
+- **Drag in progress**: Undo, Redo and all other menu shortcuts, Delete and Paste do nothing until the user releases the button.
+- **Esc in a text field or a number field**: the field gets its value from before the edit. No step occurs.
+- **Change that breaks a rule of the project file**, for example a page width of 0: the change goes away, and a notice gives the reason.
 - **Modal window, About or Settings open**: the shortcuts do nothing.
 - **Line tool with a first point**: Undo removes only this first point. The project does not change, and the tool stays active.
 - **Line tool without a first point**: Undo removes the last line. The tool stays active if its layer is still available, visible and not locked.
