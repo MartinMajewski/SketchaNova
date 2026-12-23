@@ -1,0 +1,16 @@
+[package]
+name = "sketchanova-engine"
+description = "L4: the history of an open project for undo and redo."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sketchanova-doc.workspace = true
+
+[dev-dependencies]
+sketchanova-geom.workspace = true
+
+[lints]
+workspace = true

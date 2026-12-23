@@ -27,6 +27,7 @@ pub use scene_tree_icons::app_icon;
 use egui::{Frame, Margin, Panel, RichText};
 use line_tool::{Access, LINE, LineTarget, LineTool};
 use sketchanova_doc::{ElementRef, Id, LayerNode, Page, Project, Sketch, SketchError};
+use sketchanova_engine::{History, same_content};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -78,6 +79,8 @@ pub struct Tab {
     pub project: Project,
     /// A copy of the project at the last save or open (research D7).
     pub saved: Project,
+    /// The steps for Undo and Redo (spec 022).
+    history: History<()>,
     /// The file of the project. `None`: never saved.
     pub path: Option<PathBuf>,
     /// The format version of an older file that was opened. A save clears it.
@@ -114,6 +117,7 @@ impl Tab {
     fn new(project: Project) -> Self {
         Self {
             saved: project.clone(),
+            history: History::new(project.clone()),
             project,
             path: None,
             upgraded_from: None,
@@ -136,9 +140,39 @@ impl Tab {
 
     /// True if the project has changes that are not saved. A compare of the full project is
     /// fast enough for each frame (research D7).
-    // shortcut: compares the full project, use a change counter when the command engine (L4) exists.
     pub fn changed(&self) -> bool {
-        self.project != self.saved
+        !same_content(&self.project, &self.saved)
+    }
+
+    /// Makes a step of the changes since the last one.
+    fn record(&mut self) {
+        self.history.record(&self.project, "Change", (), ());
+    }
+
+    /// Goes one step back, or forward with `redo`.
+    fn step(&mut self, redo: bool) {
+        self.end_name_edit();
+        self.record();
+        let step = if redo {
+            self.history.redo()
+        } else {
+            self.history.undo()
+        };
+        let Some((project, ())) = step else {
+            return;
+        };
+        self.project = project.clone();
+        self.layer_menu = None;
+        self.anchor = None;
+        if self.page >= self.project.pages.len() {
+            self.show_page(self.project.pages.len().saturating_sub(1));
+        }
+        let Some(page) = self.project.pages.get(self.page) else {
+            return;
+        };
+        self.selection.retain(|&r| page.element(r).is_some());
+        self.selected_nodes
+            .retain(|&id| page.layer(id).is_some() || page.group_len(id).is_some());
     }
 
     /// Ends a control point drag and writes the page of the press back.
@@ -917,6 +951,17 @@ impl SketchApp {
                 }
             }
             CloseProject => self.request_close(self.active),
+            // A shortcut also comes here if the menu entry is disabled, and during a drag.
+            Undo | Redo => {
+                let drag = ctx.input(|i| i.pointer.any_down())
+                    || self
+                        .tabs
+                        .get(self.active)
+                        .is_some_and(|t| t.control_drag.is_some());
+                if !drag && self.step_lock(action).is_none() {
+                    self.undo_or_redo(action == Redo);
+                }
+            }
             // A shortcut also comes here if the menu entry is disabled. Then nothing changes.
             LargerInterface | SmallerInterface | StandardInterface => {
                 if let Some(Ok(size)) = self.next_interface_size(action, window_at_standard(ctx)) {
@@ -927,6 +972,43 @@ impl SketchApp {
             // The close request comes back in the next frame and asks for changes (research
             // D15). eframe saves the preferences when the window closes (FR-010).
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// Why Undo or Redo is disabled, if it is (spec 022, FR-013).
+    fn step_lock(&self, action: menu_bar::MenuAction) -> Option<&'static str> {
+        if let Some(why) = lock_reason(self.blocked(), false, Guarded::LayerChange) {
+            return Some(why);
+        }
+        let [undo, redo] = self.step_names();
+        match action {
+            menu_bar::MenuAction::Redo => redo.is_none().then_some("There is no step to redo."),
+            _ => undo.is_none().then_some("There is no step to undo."),
+        }
+    }
+
+    /// The names of the steps for the Edit menu.
+    fn step_names(&self) -> [Option<&str>; 2] {
+        let point = self.line_tool.as_ref().is_some_and(LineTool::has_first);
+        let history = self.tabs.get(self.active).map(|t| &t.history);
+        [
+            if point {
+                Some("Point")
+            } else {
+                history.and_then(History::undo_name)
+            },
+            history.and_then(History::redo_name),
+        ]
+    }
+
+    /// The first point of the Line tool is not in the project. Undo removes only this point.
+    fn undo_or_redo(&mut self, redo: bool) {
+        let point = self.line_tool.as_mut().is_some_and(LineTool::drop_first);
+        if point && !redo {
+            return;
+        }
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.step(redo);
         }
     }
 
@@ -1169,8 +1251,15 @@ impl eframe::App for SketchApp {
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
         let menu_open = egui::Popup::is_any_open(&ctx) || self.window_open();
+        // A text field has its own Undo (spec 022, FR-014). The field of a new name edit gets the
+        // focus only after its first frame.
+        let editing = ctx.text_edit_focused()
+            || self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| t.name_edit.is_some());
         if !self.window_open()
-            && let Some(action) = menu_bar::shortcuts(&ctx)
+            && let Some(action) = menu_bar::shortcuts(&ctx, editing)
         {
             egui::Popup::close_all(&ctx);
             self.apply(action, &ctx);
@@ -1235,11 +1324,12 @@ impl eframe::App for SketchApp {
                 let tool = self.blocked();
                 let disabled = |a| match a {
                     menu_bar::MenuAction::DeletePage => delete_page_lock(pages, tool),
+                    menu_bar::MenuAction::Undo | menu_bar::MenuAction::Redo => self.step_lock(a),
                     a => self
                         .next_interface_size(a, window_at_standard(&ctx))
                         .and_then(Result::err),
                 };
-                action = menu_bar::show(ui, &disabled);
+                action = menu_bar::show(ui, &disabled, self.step_names());
             });
         if let Some(action) = action {
             self.apply(action, &ctx);
@@ -1262,7 +1352,7 @@ impl eframe::App for SketchApp {
         let canvas_blocked = menu_open || search_open || self.window_open();
         // A tool change, an active layer change or a blocked canvas cancels a control point
         // drag (FR-023). A page or tab change cancels it in `show_page` and `activate_project`.
-        // shortcut: a save during a drag saves the drag geometry, cancel the drag first when the command engine (L4) exists.
+        // shortcut: a save during a drag saves the drag geometry, cancel the drag first when this is a problem for a user.
         let tool_input = self.cursor_command().is_some();
         if let Some(tab) = self.tabs.get_mut(self.active)
             && tab.control_drag.as_ref().is_some_and(|d| {
@@ -1485,6 +1575,15 @@ impl eframe::App for SketchApp {
             && page.refresh_projections()
         {
             ctx.request_repaint();
+        }
+        // One place makes the steps: the action is complete if no button is down and no text field
+        // has the focus (spec 022, FR-008).
+        if !ctx.input(|i| i.pointer.any_down()) && !ctx.text_edit_focused() {
+            for tab in &mut self.tabs {
+                if tab.control_drag.is_none() && tab.name_edit.is_none() {
+                    tab.record();
+                }
+            }
         }
         // A hand cursor is painted, not drawn by the system (FR-029).
         if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
@@ -2987,6 +3086,170 @@ mod tests {
     fn type_text(app: &mut SketchApp, ctx: &egui::Context, text: &str) -> egui::FullOutput {
         frame_events(app, ctx, vec![egui::Event::Text(text.to_owned())]);
         frame_events(app, ctx, vec![])
+    }
+
+    fn command_key(key: egui::Key, shift: bool) -> egui::Event {
+        let mut modifiers = egui::Modifiers::COMMAND;
+        modifiers.shift = shift;
+        egui::Event::Key {
+            key,
+            pressed: true,
+            physical_key: None,
+            modifiers,
+            repeat: false,
+        }
+    }
+
+    fn undo_key(app: &mut SketchApp, ctx: &egui::Context) {
+        frame_events(app, ctx, vec![command_key(egui::Key::Z, false)]);
+    }
+
+    fn redo_key(app: &mut SketchApp, ctx: &egui::Context) {
+        frame_events(app, ctx, vec![command_key(egui::Key::Z, true)]);
+    }
+
+    /// Spec 022, Story 1: the keys, the menu, the unsaved mark and separate projects.
+    #[test]
+    fn undo_and_redo_restore_a_deleted_layer() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app_frame(&mut app, &ctx, None);
+        let start = app.tabs[0].project.clone();
+        let other = app.tabs[1].project.clone();
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project, start);
+
+        let layer = start.pages[0].layers()[1].layer.id;
+        let page = start.pages[0].id;
+        app.delete_items(0, page, &BTreeSet::from([layer]), &[]);
+        app_frame(&mut app, &ctx, None);
+        let deleted = app.tabs[0].project.clone();
+        assert!(app.tabs[0].changed());
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project, start);
+        assert!(!app.tabs[0].changed());
+        redo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project, deleted);
+
+        // The menu entry does the same.
+        app_frame(&mut app, &ctx, None);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Edit").unwrap());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let name = format!("Undo {}", app.tabs[0].history.undo_name().unwrap());
+        assert_eq!(text_count(&output, "Redo"), 1);
+        click_at(&mut app, &ctx, text_pos(&output, &name).unwrap());
+        assert_eq!(app.tabs[0].project, start);
+        assert_eq!(app.tabs[1].project, other);
+
+        // A new change removes the step for Redo.
+        assert!(app.tabs[0].history.redo_name().is_some());
+        app.tabs[0].project.unit = sketchanova_geom::Unit::In;
+        app_frame(&mut app, &ctx, None);
+        assert!(app.tabs[0].history.redo_name().is_none());
+    }
+
+    /// Spec 022, FR-008 and FR-014.
+    #[test]
+    fn a_rename_is_one_step_and_its_field_keeps_the_undo_key() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let start = app.tabs[0].project.clone();
+        let row = start.pages[0].layers()[0].layer.name.clone();
+        start_rename(&mut app, &ctx, &row);
+        for text in ["A", "B", "C"] {
+            type_text(&mut app, &ctx, text);
+        }
+        assert!(app.tabs[0].history.undo_name().is_none());
+        undo_key(&mut app, &ctx);
+        assert!(app.tabs[0].name_edit.is_some() && ctx.text_edit_focused());
+        assert!(app.tabs[0].history.redo_name().is_none());
+        type_text(&mut app, &ctx, "D");
+        app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
+        app_frame(&mut app, &ctx, None);
+        app_frame(&mut app, &ctx, None);
+        assert!(app.tabs[0].changed());
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+        assert!(app.tabs[0].history.undo_name().is_none());
+    }
+
+    /// Spec 022, FR-010, FR-013 and FR-015.
+    #[test]
+    fn undo_waits_for_drags_windows_and_tools() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app_frame(&mut app, &ctx, None);
+        app.tabs[0].project.name = "New".into();
+        app_frame(&mut app, &ctx, None);
+        let kept = |app: &SketchApp| assert_eq!(app.tabs[0].project.name, "New");
+
+        let pos = egui::pos2(640.0, 400.0);
+        frame_events(&mut app, &ctx, click_events(pos, true));
+        // A change during the press is not a step before the release.
+        app.tabs[0].project.unit = sketchanova_geom::Unit::In;
+        undo_key(&mut app, &ctx);
+        kept(&app);
+        app.tabs[0].project.unit = sketchanova_geom::Unit::Mm;
+        frame_events(&mut app, &ctx, click_events(pos, false));
+
+        app.about_open = true;
+        undo_key(&mut app, &ctx);
+        kept(&app);
+        app.about_open = false;
+        app.ribbon.start_command("Project");
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.blocked(), Some(ToolKind::Project));
+        undo_key(&mut app, &ctx);
+        kept(&app);
+        app.stop_tool();
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.name, "Mounting plate");
+        assert!(app.tabs[0].history.undo_name().is_none());
+    }
+
+    #[test]
+    fn undo_removes_the_first_point_then_the_last_line() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let start = app.tabs[0].project.clone();
+        app.place_line_point(Point::new(0.0, 0.0));
+        app.place_line_point(Point::new(5.0, 5.0));
+        app_frame(&mut app, &ctx, None);
+        let line = app.tabs[0].project.clone();
+        app.place_line_point(Point::new(9.0, 0.0));
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.step_names()[0], Some("Point"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project, line);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+        assert!(app.line_tool.as_ref().is_some_and(|t| !t.has_first()));
+        assert_eq!(app.ribbon.tool, Some(LINE));
+    }
+
+    #[test]
+    fn ctrl_y_is_redo_except_on_macos() {
+        use egui::os::OperatingSystem::{Mac, Nix, Windows};
+        let redo = Some(menu_bar::MenuAction::Redo);
+        for (os, expected) in [(Mac, None), (Windows, redo), (Nix, redo)] {
+            for editing in [false, true] {
+                let ctx = egui::Context::default();
+                ctx.set_os(os);
+                let input = egui::RawInput {
+                    events: vec![command_key(egui::Key::Y, false)],
+                    ..Default::default()
+                };
+                let mut got = None;
+                let mut output = ctx.run_ui(input, |ui| {
+                    got = got.or(menu_bar::shortcuts(ui.ctx(), editing));
+                });
+                output.textures_delta.clear();
+                assert_eq!(got, expected.filter(|_| !editing), "{os:?}");
+            }
+        }
     }
 
     /// Spec 021, FR-022 to FR-024.

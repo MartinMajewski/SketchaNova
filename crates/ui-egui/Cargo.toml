@@ -11,6 +11,7 @@ sketchanova-geom.workspace = true
 sketchanova-sketch.workspace = true
 sketchanova-doc.workspace = true
 sketchanova-io.workspace = true
+sketchanova-engine.workspace = true
 egui.workspace = true
 eframe.workspace = true
 serde.workspace = true

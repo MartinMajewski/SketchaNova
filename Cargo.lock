@@ -3077,6 +3077,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sketchanova-engine"
+version = "0.1.0"
+dependencies = [
+ "sketchanova-doc",
+ "sketchanova-geom",
+]
+
+[[package]]
 name = "sketchanova-geom"
 version = "0.1.0"
 dependencies = [
@@ -3114,6 +3122,7 @@ dependencies = [
  "rfd",
  "serde",
  "sketchanova-doc",
+ "sketchanova-engine",
  "sketchanova-geom",
  "sketchanova-io",
  "sketchanova-sketch",

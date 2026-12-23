@@ -6,11 +6,11 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 1: Story 1 - Undo and redo a change (P1)
 
-- [ ] T001 [US1] Add `crates/engine` with `History` and its tests (FR-002, FR-004, FR-005). Add the random test (SC-001). Update the licence list if necessary.
-- [ ] T002 [US1] Add the history to `Tab`, and record a completed change at the end of the frame (FR-001, FR-003, FR-007, FR-018).
-- [ ] T003 [US1] Add the Edit menu and the shortcuts to `menu_bar.rs` and to the contract of specification 003 (FR-011 to FR-013).
-- [ ] T004 [US1] Obey text fields, drags, windows and active tools (FR-014, FR-015). Let Undo remove the first point of the Line tool.
-- [ ] T005 [US1] Test the scenarios and the edge cases of Story 1. Do the workspace checks, commit and build. Stop for the user test.
+- [x] T001 [US1] Add `crates/engine` with `History` and its tests (FR-002, FR-004, FR-005). Add the random test (SC-001). Update the licence list if necessary.
+- [x] T002 [US1] Add the history to `Tab`, and record a completed change at the end of the frame (FR-001, FR-003, FR-007, FR-018).
+- [x] T003 [US1] Add the Edit menu and the shortcuts to `menu_bar.rs` and to the contract of specification 003 (FR-011 to FR-013).
+- [x] T004 [US1] Obey text fields, drags, windows and active tools (FR-014, FR-015). Let Undo remove the first point of the Line tool.
+- [x] T005 [US1] Test the scenarios and the edge cases of Story 1. Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 2: Story 2 - One action is one step (P1)
 
