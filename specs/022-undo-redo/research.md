@@ -45,4 +45,4 @@
 
 - **Decision**: A command with its own text gives this text as the name. All other names come from the difference between the copies.
 - **Reason**: Fields and rows change the project in many places. One function gives their names, and each future action gets a name automatically.
-- **Last choice**: if no rule applies, the name is "Change".
+- **Last choice**: if no rule applies, the name is "Change Geometry".

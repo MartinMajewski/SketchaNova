@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 sketchanova-doc.workspace = true
+sketchanova-sketch.workspace = true
 
 [dev-dependencies]
 sketchanova-geom.workspace = true

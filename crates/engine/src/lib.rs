@@ -1,5 +1,8 @@
 //! L4: the history of an open project (spec 022). Each step keeps a full copy of the project, so
 //! an action needs no code of its own for Undo.
+mod name;
+
+use name::change_name;
 use sketchanova_doc::Project;
 use std::collections::VecDeque;
 
@@ -15,7 +18,7 @@ pub fn same_content(a: &Project, b: &Project) -> bool {
 struct Step<V> {
     /// The copy from the other side of the step: before it in `undo`, after it in `redo`.
     project: Project,
-    name: String,
+    name: &'static str,
     before: V,
     after: V,
 }
@@ -44,19 +47,20 @@ impl<V> History<V> {
     }
 
     /// Makes a step from the last copy to `project`. A project with the same content makes no
-    /// step (FR-010).
-    pub fn record(&mut self, project: &Project, name: impl Into<String>, before: V, after: V) {
+    /// step (FR-010). Without a `name`, the difference gives it.
+    pub fn record(&mut self, project: &Project, name: Option<&'static str>, before: V, after: V) {
         if !self.is_open(project) {
             self.now.ids = project.ids.clone();
             return;
         }
+        let name = name.unwrap_or_else(|| change_name(&self.now, project));
         self.redo.clear();
         if self.undo.len() == MAX_STEPS {
             self.undo.pop_front();
         }
         self.undo.push_back(Step {
             project: std::mem::replace(&mut self.now, project.clone()),
-            name: name.into(),
+            name,
             before,
             after,
         });
@@ -84,12 +88,12 @@ impl<V> History<V> {
         self.now.ids.next = self.now.ids.next.max(step.project.ids.next);
     }
 
-    pub fn undo_name(&self) -> Option<&str> {
-        self.undo.back().map(|s| s.name.as_str())
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.undo.back().map(|s| s.name)
     }
 
-    pub fn redo_name(&self) -> Option<&str> {
-        self.redo.last().map(|s| s.name.as_str())
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.redo.last().map(|s| s.name)
     }
 }
 
@@ -115,7 +119,7 @@ mod tests {
         let mut project = start.clone();
         add_line(&mut project, 1.0);
         assert!(history.is_open(&project));
-        history.record(&project, "Line", 1, 2);
+        history.record(&project, Some("Line"), 1, 2);
         assert!(!history.is_open(&project));
         assert_eq!(history.undo_name(), Some("Line"));
         assert_eq!(history.redo_name(), None);
@@ -139,15 +143,15 @@ mod tests {
         let mut project = Project::new("Test");
         let mut history = History::new(project.clone());
         project.name = "A".into();
-        history.record(&project, "A", (), ());
+        history.record(&project, Some("A"), (), ());
         project = history.undo().unwrap().0.clone();
         // A failed action can use an id.
         project.ids.next += 5;
-        history.record(&project, "Nothing", (), ());
+        history.record(&project, None, (), ());
         assert_eq!(history.undo_name(), None);
         assert_eq!(history.redo_name(), Some("A"));
         project.name = "B".into();
-        history.record(&project, "B", (), ());
+        history.record(&project, Some("B"), (), ());
         assert_eq!(history.redo_name(), None);
         assert_eq!(history.undo_name(), Some("B"));
     }
@@ -158,7 +162,7 @@ mod tests {
         let mut history = History::new(project.clone());
         for i in 1..=MAX_STEPS + 1 {
             project.name = i.to_string();
-            history.record(&project, "Rename", (), ());
+            history.record(&project, None, (), ());
         }
         let mut last = String::new();
         let mut count = 0;
@@ -206,7 +210,7 @@ mod tests {
                         2 => project.pages[0].width_mm += 1.0,
                         _ => add_line(&mut project, f64::from(changes)),
                     }
-                    history.record(&project, "Change", (), ());
+                    history.record(&project, None, (), ());
                     changes += 1;
                     states.truncate(at + 1);
                     states.push(project.clone());

@@ -44,9 +44,8 @@ The first rule that applies gives the name.
 | Only names | Rename |
 | Only visibility | Show, Hide |
 | Only locks | Lock, Unlock |
-| Only line style or fill | Change Style |
-| Positions or sizes | Change Geometry |
-| All other differences | Change |
+| Only line style or fill, also if a fill makes or removes a profile | Change Style |
+| All other differences, thus positions and sizes | Change Geometry |
 
 ## Notice after a deletion
 

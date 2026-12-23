@@ -1532,6 +1532,7 @@ pub fn show(
         layer_menu,
         layer_drag,
         hover_layer,
+        step_name,
         ..
     } = tab;
     let Some(page) = project.pages.get_mut(*page) else {
@@ -1853,6 +1854,7 @@ pub fn show(
             }
             closed_groups.remove(&group);
             selected_nodes.clear();
+            *step_name = Some("Group Layers");
         }
     } else {
         egui::Popup::close_id(ui.ctx(), popup_id);

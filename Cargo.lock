@@ -3082,6 +3082,7 @@ version = "0.1.0"
 dependencies = [
  "sketchanova-doc",
  "sketchanova-geom",
+ "sketchanova-sketch",
 ]
 
 [[package]]

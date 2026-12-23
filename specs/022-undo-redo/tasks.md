@@ -14,10 +14,10 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 
 ## Step 2: Story 2 - One action is one step (P1)
 
-- [ ] T006 [US2] Record a text edit before the command of the same click (FR-008).
-- [ ] T007 [US2] Add the names from the difference in `crates/engine`, and the names of the commands in `ui-egui` (FR-011a).
-- [ ] T008 [US2] Test one step for each action of FR-001, cancelled actions, automatic profiles and projections (FR-009, FR-010, SC-002).
-- [ ] T009 [US2] Do the workspace checks, commit and build. Stop for the user test.
+- [x] T006 [US2] Record a text edit before the command of the same click (FR-008).
+- [x] T007 [US2] Add the names from the difference in `crates/engine`, and the names of the commands in `ui-egui` (FR-011a).
+- [x] T008 [US2] Test one step for each action of FR-001, cancelled actions and automatic profiles (FR-009, FR-010, SC-002).
+- [x] T009 [US2] Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 3: Story 3 - See the place of the change (P2)
 
@@ -27,7 +27,7 @@ The tasks are sequential if they have no `[P]`. Commit after each step. Then bui
 ## Step 4: Story 4 - Delete without a question (P2)
 
 - [ ] T012 [US4] Remove the three question windows for deletions. Add the notice for lost projections (FR-019, FR-020).
-- [ ] T013 [US4] Test each deletion and its Undo. Do the workspace checks, commit and build. Stop for the user test.
+- [ ] T013 [US4] Test each deletion and its Undo, also with lost projections (FR-009). Do the workspace checks, commit and build. Stop for the user test.
 
 ## Step 5: Completion
 

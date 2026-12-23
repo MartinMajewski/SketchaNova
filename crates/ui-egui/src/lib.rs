@@ -81,6 +81,11 @@ pub struct Tab {
     pub saved: Project,
     /// The steps for Undo and Redo (spec 022).
     history: History<()>,
+    /// The name of the command that changes the project now. `None`: the difference gives it.
+    step_name: Option<&'static str>,
+    /// The text field with the focus and the project at the frame start, if the field changed
+    /// the project.
+    text_edit: Option<(egui::Id, Project)>,
     /// The file of the project. `None`: never saved.
     pub path: Option<PathBuf>,
     /// The format version of an older file that was opened. A save clears it.
@@ -118,6 +123,8 @@ impl Tab {
         Self {
             saved: project.clone(),
             history: History::new(project.clone()),
+            step_name: None,
+            text_edit: None,
             project,
             path: None,
             upgraded_from: None,
@@ -146,7 +153,37 @@ impl Tab {
 
     /// Makes a step of the changes since the last one.
     fn record(&mut self) {
-        self.history.record(&self.project, "Change", (), ());
+        let name = self.step_name.take();
+        self.history.record(&self.project, name, (), ());
+    }
+
+    /// Keeps the project before a click or a key can end the edit of a text field. The same click
+    /// can start a command, and the two changes are two steps (spec 022, FR-008).
+    fn keep_text_edit(&mut self, ctx: &egui::Context) {
+        self.text_edit = None;
+        // Esc can restore the old text. Then no step is necessary.
+        if !self.history.is_open(&self.project)
+            || !ctx.text_edit_focused()
+            || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            return;
+        }
+        if let Some(id) = ctx.memory(egui::Memory::focused) {
+            let mut project = self.project.clone();
+            if let Some(edit) = &self.name_edit {
+                end_name(edit, &mut project);
+            }
+            self.text_edit = Some((id, project));
+        }
+    }
+
+    /// Makes a step of a text edit that ended in this frame.
+    fn record_text_edit(&mut self, ctx: &egui::Context) {
+        if let Some((id, project)) = self.text_edit.take()
+            && ctx.memory(egui::Memory::focused) != Some(id)
+        {
+            self.history.record(&project, None, (), ());
+        }
     }
 
     /// Goes one step back, or forward with `redo`.
@@ -197,19 +234,8 @@ impl Tab {
     /// Ends the edit of a name, for example if its field is not visible any more. An empty name
     /// thus cannot stay (spec 021, FR-021).
     fn end_name_edit(&mut self) {
-        let Some(edit) = self.name_edit.take() else {
-            return;
-        };
-        let page = self.project.pages.iter_mut().find(|p| p.id == edit.page);
-        let name = page.and_then(|page| match edit.item {
-            layers::Item::Node(id) => page.node_name_mut(id),
-            layers::Item::Element { r, .. } => page
-                .layer_mut(r.layer)
-                .and_then(|l| l.sketch.element_mut(r.element))
-                .map(|e| &mut e.name),
-        });
-        if let Some(name) = name {
-            edit.end(name);
+        if let Some(edit) = self.name_edit.take() {
+            end_name(&edit, &mut self.project);
         }
     }
 
@@ -223,6 +249,21 @@ impl Tab {
         self.layer_drag = None;
         self.cancel_control_drag();
         self.view.fit_pending = true;
+    }
+}
+
+/// Applies the rules for the end of the edit to the name in `project`.
+fn end_name(edit: &controls::NameEdit, project: &mut Project) {
+    let page = project.pages.iter_mut().find(|p| p.id == edit.page);
+    let name = page.and_then(|page| match edit.item {
+        layers::Item::Node(id) => page.node_name_mut(id),
+        layers::Item::Element { r, .. } => page
+            .layer_mut(r.layer)
+            .and_then(|l| l.sketch.element_mut(r.element))
+            .map(|e| &mut e.name),
+    });
+    if let Some(name) = name {
+        edit.end(name);
     }
 }
 
@@ -988,7 +1029,7 @@ impl SketchApp {
     }
 
     /// The names of the steps for the Edit menu.
-    fn step_names(&self) -> [Option<&str>; 2] {
+    fn step_names(&self) -> [Option<&'static str>; 2] {
         let point = self.line_tool.as_ref().is_some_and(LineTool::has_first);
         let history = self.tabs.get(self.active).map(|t| &t.history);
         [
@@ -1084,7 +1125,10 @@ impl SketchApp {
         let result = match sketchanova_io::geometry_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
-            Some(Ok(copy)) => paste_into(tab, &copy).map_err(|e| e.to_string()),
+            Some(Ok(copy)) => {
+                tab.step_name = Some("Paste");
+                paste_into(tab, &copy).map_err(|e| e.to_string())
+            }
         };
         if let Err(e) = result {
             self.modal = Some(Modal::Error(e));
@@ -1246,6 +1290,9 @@ impl eframe::App for SketchApp {
                 Some(edit) if edit.seen => edit.seen = false,
                 _ => tab.end_name_edit(),
             }
+        }
+        for tab in &mut self.tabs {
+            tab.keep_text_edit(&ctx);
         }
         self.check_quit(&ctx);
         self.sync_interface_size(&ctx);
@@ -1489,6 +1536,7 @@ impl eframe::App for SketchApp {
                 .and_then(|page| t.finish(page, &mut tab.project.ids))
             {
                 Ok(_) => {
+                    tab.step_name = Some("Project");
                     tab.selection.clear();
                     self.ribbon.stop_tool();
                     self.layer_tool = None;
@@ -1501,6 +1549,7 @@ impl eframe::App for SketchApp {
         {
             match t.take(&mut tab.project) {
                 Ok((page, refs)) => {
+                    tab.step_name = Some(INSERT);
                     tab.show_page(page);
                     tab.selection = refs;
                     self.ribbon.stop_tool();
@@ -1575,6 +1624,12 @@ impl eframe::App for SketchApp {
             && page.refresh_projections()
         {
             ctx.request_repaint();
+        }
+        for tab in &mut self.tabs {
+            tab.record_text_edit(&ctx);
+            if tab.control_drag.as_ref().is_some_and(|d| d.started) {
+                tab.step_name = Some("Move Point");
+            }
         }
         // One place makes the steps: the action is complete if no button is down and no text field
         // has the focus (spec 022, FR-008).
@@ -1738,6 +1793,7 @@ impl SketchApp {
         match page.without(nodes, elements) {
             Ok(after) => {
                 *page = after;
+                tab.step_name = Some("Delete");
                 tab.selection.clear();
                 tab.selected_nodes.clear();
                 tab.anchor = None;
@@ -1755,6 +1811,7 @@ impl SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
+        tab.step_name = Some(action);
         let Project { pages, ids, .. } = &mut tab.project;
         let Some(page) = pages.get_mut(tab.page) else {
             return;
@@ -1904,6 +1961,7 @@ impl SketchApp {
         };
         let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
+        tab.step_name = Some(LINE);
         let Project { pages, ids, .. } = &mut tab.project;
         let layer = tool.target.layer_id;
         let result = pages
@@ -2059,6 +2117,7 @@ impl SketchApp {
                 "Remove",
             ) => {
                 if let Some(t) = self.tabs.get_mut(tab) {
+                    t.step_name = Some("Remove Projection");
                     let result = t
                         .project
                         .pages
@@ -3172,6 +3231,194 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, start.pages);
         assert!(app.tabs[0].history.undo_name().is_none());
+    }
+
+    fn name_of_step(app: &SketchApp) -> Option<&'static str> {
+        app.tabs[0].history.undo_name()
+    }
+
+    /// Spec 022, FR-008: the click that ends the edit also does its own change.
+    #[test]
+    fn a_text_edit_and_the_click_that_ends_it_are_two_steps() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let start = app.tabs[0].project.clone();
+        let row = start.pages[0].layers()[0].layer.name.clone();
+        start_rename(&mut app, &ctx, &row);
+        type_text(&mut app, &ctx, " New ");
+        let pages = app.tabs[0].project.pages.len();
+        // The Add page button ends the edit and adds a page.
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let tab = text_pos(&output, &start.pages[pages - 1].name).unwrap();
+        let add = ctx.viewport(|v| {
+            let widgets = v.prev_pass.widgets.layers();
+            let at = widgets.flat_map(|(_, w)| w.iter()).filter(|w| {
+                w.sense.senses_click()
+                    && w.rect.y_range().contains(tab.y)
+                    && w.rect.left() > tab.x
+                    && w.rect.height() < 60.0
+            });
+            at.map(|w| w.rect.center())
+                .min_by(|a, b| a.x.total_cmp(&b.x))
+                .unwrap()
+        });
+        click_at(&mut app, &ctx, add);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages.len(), pages + 1);
+        assert_eq!(name_of_step(&app), Some("Add Page"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(name_of_step(&app), Some("Rename"));
+        assert_eq!(app.tabs[0].project.pages[0].layers()[0].layer.name, "New");
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+        assert_eq!(name_of_step(&app), None);
+    }
+
+    /// Spec 022, FR-008: Tab goes to the next field. FR-010: Esc makes no step.
+    #[test]
+    fn each_field_is_one_step_and_a_cancelled_rename_is_none() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let start = app.tabs[0].project.clone();
+        let row = start.pages[0].layers()[0].layer.name.clone();
+        start_rename(&mut app, &ctx, &row);
+        type_text(&mut app, &ctx, "New");
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, false)));
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project, start);
+        assert_eq!(name_of_step(&app), None);
+
+        app.tabs[0].selected_nodes.clear();
+        app.tabs[0].selection.clear();
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        // The name of the page is in the properties panel and in the page strip.
+        let name = &start.pages[0].name;
+        let field = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == name && t.pos.x > 900.0 => {
+                Some(t.pos + t.galley.size() / 2.0)
+            }
+            _ => None,
+        });
+        click_at(&mut app, &ctx, field.unwrap());
+        type_text(&mut app, &ctx, "x");
+        app_frame(&mut app, &ctx, Some((egui::Key::Tab, true)));
+        app_frame(&mut app, &ctx, Some((egui::Key::Tab, false)));
+        app_frame(&mut app, &ctx, None);
+        assert!(ctx.text_edit_focused());
+        assert_eq!(name_of_step(&app), Some("Rename"));
+        type_text(&mut app, &ctx, "123");
+        app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages[0].width_mm, 123.0);
+        assert_eq!(name_of_step(&app), Some("Change Page Size"));
+        undo_key(&mut app, &ctx);
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+    }
+
+    /// Spec 022, FR-009 and FR-011a: commands give their name, and automatic results belong to
+    /// the step.
+    #[test]
+    fn commands_and_their_automatic_results_are_one_step() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        app.settings.auto_profile = true;
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let elements = |app: &SketchApp| {
+            let sketch = &app.tabs[0].project.pages[0].layers()[0].layer.sketch;
+            let profiles = sketch.elements.iter().filter(|e| e.is_profile()).count();
+            (sketch.elements.len() - profiles, profiles)
+        };
+        let corners = [(0.0, 0.0), (20.0, 0.0), (0.0, 20.0), (0.0, 0.0)];
+        for ends in corners.windows(2) {
+            for (x, y) in [ends[0], ends[1]] {
+                let at = Point::new(x, y);
+                let page = &app.tabs[0].project.pages[0];
+                let snap = page.snap_end(at, 0.001, page.layers()[0].layer.id);
+                let end = snap.and_then(|(_, id)| id);
+                app.place_line_point(line_tool::Spot { at, end });
+            }
+            app_frame(&mut app, &ctx, None);
+        }
+        assert_eq!(elements(&app), (3, 1));
+        assert_eq!(name_of_step(&app), Some(LINE));
+        for left in [(2, 0), (1, 0), (0, 0)] {
+            undo_key(&mut app, &ctx);
+            assert_eq!(elements(&app), left);
+        }
+        assert_eq!(name_of_step(&app), None);
+
+        let (mut app, _, edges) = outline_app(&ctx);
+        app_frame(&mut app, &ctx, None);
+        app.tabs[0].selection = vec![edges[0]];
+        act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+        assert_eq!(name_of_step(&app), Some("Create Profile"));
+        // A refused command makes no step, and its name does not stay.
+        app.tabs[0].selection = vec![edges[0]];
+        act(&mut app, &ctx, catalogue::ADD_TO_PROFILE);
+        app.tabs[0].project.unit = sketchanova_geom::Unit::In;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(name_of_step(&app), Some("Change Unit"));
+    }
+
+    fn drag(app: &mut SketchApp, ctx: &egui::Context, from: egui::Pos2, by: egui::Vec2) {
+        frame_events(app, ctx, vec![egui::Event::PointerMoved(from)]);
+        frame_events(app, ctx, click_events(from, true));
+        for i in 1..=8 {
+            let at = from + by * (i as f32 / 8.0);
+            frame_events(app, ctx, vec![egui::Event::PointerMoved(at)]);
+        }
+        frame_events(app, ctx, click_events(from + by, false));
+        frame_events(app, ctx, vec![]);
+    }
+
+    /// Spec 022, FR-008: a drag is one step.
+    #[test]
+    fn a_drag_of_a_point_or_a_number_is_one_step() {
+        let ctx = egui::Context::default();
+        let (mut app, _, edges) = outline_app(&ctx);
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let start = app.tabs[0].project.pages.clone();
+        // The page settings show without a selection.
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let unit = app.tabs[0].project.unit;
+        let width = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t)
+                if t.pos.x > 900.0 && t.galley.text().ends_with(&format!(" {}", unit.suffix())) =>
+            {
+                Some(t.pos + t.galley.size() / 2.0)
+            }
+            _ => None,
+        });
+        drag(&mut app, &ctx, width.unwrap(), egui::vec2(40.0, 0.0));
+        assert_ne!(app.tabs[0].project.pages, start);
+        assert_eq!(name_of_step(&app), Some("Change Page Size"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start);
+        assert_eq!(name_of_step(&app), None);
+
+        app.tabs[0].selection = vec![edges[0]];
+        // An editable control point is a circle with the colour of the sheet.
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let at = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Circle(c) if c.radius == control::DOT / 2.0 && c.fill == T.sheet => {
+                Some(c.center)
+            }
+            _ => None,
+        });
+        let at = at.unwrap();
+        drag(&mut app, &ctx, at, egui::vec2(15.0, -25.0));
+        assert_ne!(app.tabs[0].project.pages, start);
+        assert_eq!(name_of_step(&app), Some("Move Point"));
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages, start);
+        assert_eq!(name_of_step(&app), None);
     }
 
     /// Spec 022, FR-010, FR-013 and FR-015.
