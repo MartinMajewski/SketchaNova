@@ -5,6 +5,7 @@ use egui::{Painter, Pos2, Stroke};
 use sketchanova_doc::{ElementRef, Id, Page};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{ControlKey, ControlPoint};
+use std::collections::BTreeSet;
 
 /// The diameter of a control point in screen points. It does not change with the zoom.
 pub(crate) const DOT: f32 = 8.0;
@@ -53,30 +54,44 @@ pub(crate) fn collect(page: &Page, selection: &[ElementRef], active: Id) -> Vec<
         return Vec::new();
     }
     let geometry = &view.sketch.geometry;
-    let mut out: Vec<Shown> = Vec::new();
     // Walk the elements, not the selection, so that the result is in drawing order.
     // A selected profile shows the control points of its elements (spec 019, FR-042).
     let selected = crate::canvas::with_members(geometry, active, selection);
-    for e in geometry.drawing().into_iter().filter(|item| item.visible) {
-        let e = e.element;
-        let target = ElementRef {
-            sketch: active,
-            element: e.id,
-        };
-        if !selected.contains(&e.id) {
-            continue;
-        }
-        for cp in geometry.control_points(e.id) {
-            if matches!(cp.key, ControlKey::Point(_)) {
-                out.retain(|s| s.cp.key != cp.key);
-            }
-            out.push(Shown {
-                target,
-                cp,
-                editable: page.control_editable(target, cp.key),
-            });
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    let mut all: Vec<(Id, ControlPoint)> = Vec::new();
+    for item in geometry.drawing().into_iter().filter(|item| item.visible) {
+        let e = item.element;
+        if selected.contains(&e.id) {
+            all.extend(
+                geometry
+                    .control_points_of(e)
+                    .into_iter()
+                    .map(|cp| (e.id, cp)),
+            );
         }
     }
+    // From the front, so that the first user of a shared point is its owner.
+    let index = geometry.index();
+    let mut seen = BTreeSet::new();
+    let mut out: Vec<Shown> = Vec::with_capacity(all.len());
+    for (element, cp) in all.into_iter().rev() {
+        if let ControlKey::Point(p) = cp.key
+            && !seen.insert(p)
+        {
+            continue;
+        }
+        out.push(Shown {
+            target: ElementRef {
+                sketch: active,
+                element,
+            },
+            cp,
+            editable: view.control_editable(&index, element, cp.key),
+        });
+    }
+    out.reverse();
     out
 }
 

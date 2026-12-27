@@ -45,7 +45,7 @@ The worker proved each finding with an experiment. It found no invalid page and 
 
 ## Known limits
 
-- With 10 000 selected elements, one frame takes approximately 2.7 s in a release build. The control points and the check of the commands search the full lists. This code is older than this feature, but a Shift range makes such a selection easy. An index of the points and elements is necessary.
+- With 10 000 selected elements, one frame takes approximately 2.7 s in a release build. The control points and the check of the commands search the full lists. This code is older than this feature, but a Shift range makes such a selection easy. An index of the points and elements is necessary. Corrected on 2026-12-23: `docs/defects/large-selection.md`.
 - In a small window, Delete is visible in the canvas menu only after a scroll.
 
 ## Open checks

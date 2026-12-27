@@ -969,16 +969,20 @@ fn sketch_ui(
         },
     });
     if show_children {
+        // One pass for all rows. A search for each row is slow in a large sketch.
+        let elements = sketch.geometry.elements.iter().enumerate();
+        let at: BTreeMap<Id, usize> = elements.map(|(i, e)| (e.id, i)).collect();
         // List geometry in reverse storage order so the top row draws in front.
         for (listed_index, &id) in order.iter().enumerate().rev() {
             // The elements of a profile, in the sequence of its outline (spec 019, FR-030).
-            let e = sketch.geometry.element(id);
+            let index = at.get(&id).copied().unwrap_or(usize::MAX);
+            let e = sketch.geometry.elements.get(index);
             let loops = e
                 .filter(|e| e.is_profile())
                 .map(|e| sketch.geometry.loops(e.members()));
             let children: Vec<Id> = loops.iter().flat_map(|l| l.sequence()).collect();
             let open = loops.is_some_and(|l| !l.is_closed());
-            let Some(e) = sketch.geometry.element_mut(id) else {
+            let Some(e) = sketch.geometry.elements.get_mut(index) else {
                 continue;
             };
             let grab_lock = rows
@@ -1012,7 +1016,8 @@ fn sketch_ui(
             let shown = shown && e.visible;
             if expanded_sketches.contains(&id) {
                 for child in children {
-                    let Some(e) = sketch.geometry.element_mut(child) else {
+                    let e = at.get(&child);
+                    let Some(e) = e.and_then(|&i| sketch.geometry.elements.get_mut(i)) else {
                         continue;
                     };
                     let row = GeometryRow {

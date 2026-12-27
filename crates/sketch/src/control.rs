@@ -1,6 +1,6 @@
 //! Control points: the grab points of an element and the atomic drag of one of them
 //! (`specs/012-geometry-control-points/data-model.md`, L1).
-use crate::{Geometry, Id, Shape, SketchError};
+use crate::{Element, Geometry, Id, Index, Shape, SketchError};
 use sketchanova_geom::Point;
 
 /// The identity of a control point inside one element.
@@ -47,9 +47,12 @@ impl Geometry {
     /// The control points of an element, in the order of the table of the data model. Empty if
     /// the element or one of its points is not in the sketch.
     pub fn control_points(&self, element: Id) -> Vec<ControlPoint> {
-        let Some(e) = self.element(element) else {
-            return Vec::new();
-        };
+        self.element(element)
+            .map_or_else(Vec::new, |e| self.control_points_of(e))
+    }
+
+    /// As [`Geometry::control_points`], without the search for the element.
+    pub fn control_points_of(&self, e: &Element) -> Vec<ControlPoint> {
         let at = |id| self.point(id).map(|p| p.pos);
         let point = |id| {
             at(id).map(|pos| ControlPoint {
@@ -108,7 +111,8 @@ impl Geometry {
     /// follow in [`Geometry::move_points`]. Empty if the drag changes only values of the shape.
     fn drag_moves(
         &self,
-        e: &crate::Element,
+        index: &Index,
+        e: &Element,
         key: ControlKey,
         to: Point,
     ) -> Result<Vec<(Id, Point)>, SketchError> {
@@ -117,11 +121,7 @@ impl Geometry {
                 .map(|p| p.pos)
                 .ok_or(SketchError::NotFound(id))
         };
-        let connected = |id| {
-            self.elements
-                .iter()
-                .any(|o| o.id != e.id && o.shape.points().contains(&id))
-        };
+        let connected = |id| index.users(id).any(|o| o.id != e.id);
         match (&e.shape, key) {
             // The arc keeps its centre if its opposite end is free (spec 012, FR-019).
             (&Shape::Arc { center, start, end }, ControlKey::Point(p))
@@ -151,33 +151,35 @@ impl Geometry {
         }
     }
 
-    /// True if [`Geometry::drag_control`] passes all refusals that need no new position.
-    pub fn can_drag(&self, element: Id, key: ControlKey) -> bool {
-        let Some(e) = self.element(element) else {
-            return false;
-        };
+    /// See [`Index::can_drag`].
+    pub(crate) fn can_drag(&self, index: &Index, e: &Element, key: ControlKey) -> bool {
         let at = match key {
             ControlKey::Point(p) => self.point(p).map(|p| p.pos),
             _ => None,
         };
         // The current position gives the ids of the moved points. An arc with its end at the
         // centre has no direction; the drag itself gives that error.
-        let moves = match self.drag_moves(e, key, at.unwrap_or_default()) {
+        let moves = match self.drag_moves(index, e, key, at.unwrap_or_default()) {
             Ok(moves) => moves,
             Err(error) => return error == ARC_AT_CENTRE,
         };
-        self.drag_refusals(e, &moves).is_ok()
+        self.drag_refusals(index, e, &moves).is_ok()
     }
 
-    fn drag_refusals(&self, e: &crate::Element, moves: &[(Id, Point)]) -> Result<(), SketchError> {
+    fn drag_refusals(
+        &self,
+        index: &Index,
+        e: &Element,
+        moves: &[(Id, Point)],
+    ) -> Result<(), SketchError> {
         if e.link.is_some() {
             return Err(SketchError::ReadOnly(e.id));
         }
-        if self.is_locked(e) {
+        if index.is_locked(e) {
             return Err(SketchError::BadValue("A locked element uses this point."));
         }
         let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();
-        self.check_free(&self.touched(&ids))
+        index.check_move(&ids)
     }
 
     /// Moves or changes the element so that the control point `key` is at `to`. All shared
@@ -191,11 +193,12 @@ impl Geometry {
         if !to.x.is_finite() || !to.y.is_finite() {
             return Err(SketchError::BadValue("A position must be a number."));
         }
-        let e = self
+        let index = self.index();
+        let e = index
             .element(element)
             .ok_or(SketchError::NotFound(element))?;
-        let moves = self.drag_moves(e, key, to)?;
-        self.drag_refusals(e, &moves)?;
+        let moves = self.drag_moves(&index, e, key, to)?;
+        self.drag_refusals(&index, e, &moves)?;
         if !moves.is_empty() {
             // The centre is in the list only for an arc with a free opposite end.
             let free = (moves.len() > 1).then_some(element);
@@ -500,7 +503,7 @@ mod tests {
         let la = ControlKey::Point(point_of(&s0, line, 0));
         let check = |s: &mut Geometry, e, key, why: &str| {
             let before = s.clone();
-            assert!(!s.can_drag(e, key), "{why}");
+            assert!(!s.index().can_drag(e, key), "{why}");
             assert!(s.drag_control(e, key, p(1.0, 1.0)).is_err(), "{why}");
             assert_eq!(*s, before, "{why}");
         };
@@ -548,7 +551,7 @@ mod tests {
         check(&mut s, circle, ControlKey::Corner(0), "foreign corner");
         check(&mut s, Id(999), la, "unknown element");
 
-        assert!(s0.can_drag(line, la));
+        assert!(s0.index().can_drag(line, la));
     }
 
     #[test]

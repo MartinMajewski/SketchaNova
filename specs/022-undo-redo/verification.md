@@ -44,7 +44,7 @@ The findings of the first two reviews have a correction and a test in `crates/ui
 
 ## Known limits
 
-- With 10 000 selected elements, one frame takes approximately 2.7 s. Undo can restore such a selection. This limit is older than this feature (specification 021).
+- With 10 000 selected elements, one frame takes approximately 2.7 s. Undo can restore such a selection. This limit is older than this feature (specification 021). Corrected on 2026-12-23: `docs/defects/large-selection.md`.
 - With 100 000 elements, 100 steps need approximately 1.8 GB by calculation.
 
 - If the key S for the search and a text arrive in one frame, the text is lost (N7). ⌘K does not have this problem.

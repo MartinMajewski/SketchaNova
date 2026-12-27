@@ -5,6 +5,7 @@ mod constraint;
 mod control;
 mod entity;
 mod error;
+mod index;
 mod model;
 mod profile;
 
@@ -13,5 +14,6 @@ pub use constraint::{Constraint, ConstraintKind, check_refs};
 pub use control::{ControlKey, ControlPoint};
 pub use entity::Entity;
 pub use error::SketchError;
+pub use index::Index;
 pub use model::{Element, Geometry, Id, Ids, Projection, Ref, Rgba, Shape, SketchPoint, Style};
 pub use profile::{Drawn, Edge, Loops, contains};

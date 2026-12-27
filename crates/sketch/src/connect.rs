@@ -12,7 +12,7 @@ const EPS: f64 = 1e-9;
 const SAME_CENTRE: f64 = 1e-6;
 const SAME_SWEEP: f64 = 1e-6;
 
-const LOCKED: SketchError = SketchError::BadValue("A locked element uses this point.");
+pub(crate) const LOCKED: SketchError = SketchError::BadValue("A locked element uses this point.");
 const FULL_TURN: SketchError =
     SketchError::BadValue("An arc with a full turn keeps its start and its end together.");
 const TWO_CENTRES: SketchError =
@@ -43,8 +43,7 @@ impl Shape {
         }
     }
 
-    /// As a search in [`Shape::points`], without a list. The control points of a large selection
-    /// ask this for each element.
+    /// As a search in [`Shape::points`], without a list.
     fn uses(&self, id: Id) -> bool {
         match *self {
             Shape::Point { p } => p == id,
@@ -116,50 +115,6 @@ impl Geometry {
         }
     }
 
-    /// All points that a move of the points `listed` changes: both ends of an arc whose centre
-    /// moves, and the centre of an arc with a moved end.
-    pub(crate) fn touched(&self, listed: &[Id]) -> BTreeSet<Id> {
-        let mut out: BTreeSet<Id> = listed.iter().copied().collect();
-        for (center, ends) in self.arcs() {
-            if listed.contains(&center) && !ends.iter().any(|p| listed.contains(p)) {
-                out.extend(ends);
-            }
-        }
-        let moved = out.clone();
-        for (center, ends) in self.arcs() {
-            if ends.iter().any(|p| moved.contains(p)) {
-                out.insert(center);
-            }
-        }
-        out
-    }
-
-    /// The centre and the two ends of each arc.
-    fn arcs(&self) -> impl Iterator<Item = (Id, [Id; 2])> {
-        self.elements.iter().filter_map(|e| match e.shape {
-            Shape::Arc { center, start, end } => Some((center, [start, end])),
-            _ => None,
-        })
-    }
-
-    /// Refuses a change of projected points and of points that a locked element uses.
-    pub(crate) fn check_free(&self, points: &BTreeSet<Id>) -> Result<(), SketchError> {
-        for &id in points {
-            let p = self.point(id).ok_or(SketchError::NotFound(id))?;
-            if p.link.is_some() {
-                return Err(SketchError::ReadOnly(id));
-            }
-        }
-        if self
-            .elements
-            .iter()
-            .any(|e| points.iter().any(|&p| e.shape.uses(p)) && self.is_locked(e))
-        {
-            return Err(LOCKED);
-        }
-        Ok(())
-    }
-
     /// Moves points. An arc with a moved end keeps its sweep and its other end; its centre
     /// follows. An arc with a moved centre moves as a whole. If a rule fails, the sketch stays
     /// unchanged.
@@ -175,7 +130,8 @@ impl Geometry {
     ) -> Result<(), SketchError> {
         let listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
         let ids: Vec<Id> = listed.keys().copied().collect();
-        self.check_free(&self.touched(&ids))?;
+        let index = self.index();
+        index.check_free(&index.touched(&ids))?;
 
         // All new positions come from the old state. First the arcs that move as a whole.
         let pos = |id| {
@@ -406,10 +362,18 @@ impl Geometry {
         if at.link.is_some() {
             return Err(SketchError::ReadOnly(keep));
         }
-        let (at, old) = (at.pos, self.point(gone).map(|p| p.pos));
-        self.check_free(&BTreeSet::from([gone]))?;
+        let at = at.pos;
+        // Without an index: a join calls this for each point.
+        let old_point = self.point(gone).ok_or(SketchError::NotFound(gone))?;
+        if old_point.link.is_some() {
+            return Err(SketchError::ReadOnly(gone));
+        }
+        let mut users = self.elements.iter().filter(|e| e.shape.uses(gone));
+        if users.any(|e| self.is_locked(e)) {
+            return Err(LOCKED);
+        }
         // An equal position needs no move, and an arc with a full turn would refuse it.
-        if old != Some(at) {
+        if old_point.pos != at {
             self.move_points(&[(gone, at)])?;
         }
         for e in &mut self.elements {
@@ -482,20 +446,11 @@ impl Geometry {
             .map(|e| e.id)
     }
 
-    /// True if [`Geometry::separate`] has an effect on `ids`.
-    pub fn can_separate(&self, ids: &[Id]) -> bool {
-        ids.iter()
-            .filter_map(|&id| self.element(id))
-            .filter_map(|e| e.shape.ends())
-            .flatten()
-            .any(|p| self.elements.iter().filter(|e| e.shape.uses(p)).count() > 1)
-    }
-
     /// Gives each of the elements `ids` its own end points (FR-007). The old point and its
     /// constraints stay with the elements that are not in `ids`, or with the back element.
     pub fn separate(&mut self, ids: &mut Ids, elements: &[Id]) -> Result<(), SketchError> {
         self.editable(elements)?;
-        if !self.can_separate(elements) {
+        if !self.index().can_separate(elements) {
             return Err(SketchError::BadValue(
                 "The elements have no common end point.",
             ));
@@ -799,7 +754,7 @@ mod tests {
         f.s.separate(&mut f.ids, &[b, a]).unwrap();
         assert_eq!(f.ends(a)[0], o);
         assert_ne!(f.ends(b)[0], o);
-        assert!(!f.s.can_separate(&[a, b]));
+        assert!(!f.s.index().can_separate(&[a, b]));
         assert!(f.s.separate(&mut f.ids, &[a]).is_err());
     }
 

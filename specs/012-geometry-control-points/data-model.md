@@ -62,7 +62,7 @@ Both types derive `Clone`, `Copy`, `Debug` and `PartialEq`. `ControlKey` also de
 
 ## 3. Page methods (`L2: crates/doc/src/lib.rs`, `impl Page`)
 
-- `Page::control_editable(&self, r: ElementRef, key: ControlKey) -> bool`: false if the layer is not on the page, is hidden or effectively locked (`LayerView.locked`). Otherwise it returns `layer.sketch.can_drag(r.element, key)`.
+- `Page::control_editable(&self, r: ElementRef, key: ControlKey) -> bool`: false if the layer is not on the page, is hidden or effectively locked (`LayerView.locked`). Otherwise it returns `layer.sketch.can_drag(r.element, key)`. Since 2026-12-23, this method is `SketchView::control_editable` and uses `Index::can_drag` (`docs/defects/large-selection.md`).
 - `Page::drag_control(&mut self, r: ElementRef, key: ControlKey, to: Point) -> Result<(), SketchError>`:
   1. If the layer is not on the page, return `SketchError::NotFound(r.layer)`.
   2. If the layer is effectively locked, return `SketchError::LockedLayer`.
