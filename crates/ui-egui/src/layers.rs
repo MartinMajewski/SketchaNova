@@ -1742,17 +1742,21 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     side_header(ui, "Layers", |ui| {
-        let add = ui
-            .add_enabled_ui(lock.is_none(), |ui| {
-                icon_button(ui, Role::Add, T.text, "Add sketch")
-                    .on_hover_text("Add sketch")
-                    .on_disabled_hover_text(lock.unwrap_or_default())
-            })
-            .inner;
-        if add.clicked() {
+        let add = |ui: &mut egui::Ui, role, tint, name: &str| {
+            let button = ui.add_enabled_ui(lock.is_none(), |ui| icon_button(ui, role, tint, name));
+            let response = button.inner.on_hover_text(name);
+            response.on_disabled_hover_text(lock.unwrap_or_default())
+        };
+        // From right to left.
+        if add(ui, Role::AddSketch, T.sketch_icon, "Add sketch").clicked() {
             let name = format!("Sketch {}", page.sketches().len() + 1);
             page.layers
                 .push(TreeNode::Sketch(Sketch::new(&mut project.ids, name)));
+        }
+        if add(ui, Role::AddGroup, T.group_icon, "Add group").clicked()
+            && page.add_group(&mut project.ids).is_ok()
+        {
+            *step_name = Some("Add Group");
         }
     });
     ui.separator();
@@ -2445,7 +2449,8 @@ mod tests {
 
         /// The Add sketch button in the panel header.
         fn add_pos(&self) -> egui::Pos2 {
-            self.role_pos(Role::Add, None).expect("Missing Add icon")
+            self.role_pos(Role::AddSketch, None)
+                .expect("Missing Add icon")
         }
 
         /// A control of a row. The glyphs "👁", "–", "🔒" and "·" name the icons Show, Hide,

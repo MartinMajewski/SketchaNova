@@ -18,6 +18,10 @@
 - Q: Where do the pages go? → A: Page tabs on the top edge of the layer panel. The active tab joins the panel ([study](evidence/study-page-place-a1.webp), option A).
 - Q: Which snap icons? → A: A magnet above its target: a grid or a point ([study](evidence/study-snap-icons-a1.webp), option 1).
 
+- Q: (User test) How does the user delete a page? → A: With an X on its tab, as on a project tab. A question confirms the deletion. The menu entry must look like a button.
+- Q: (User test) Where is Add page? → A: Directly beside the last page tab, as for the project tabs.
+- Q: (User test) How does the user add sketches and groups? → A: The title row of the layer panel has a sketch symbol with a plus and a group symbol with a plus.
+
 ## Terms
 
 The [glossary](../../docs/glossary.md) gives the approved terms. This feature adds two terms:
@@ -40,7 +44,7 @@ The user reads the structure of the file from top to bottom: project, page, laye
 1. **Given** a project with three pages, **When** the user looks at the layer panel, **Then** three page tabs are on its top edge, and the active tab and the panel are one surface.
 2. **Given** the page tabs, **When** the user clicks a different tab, **Then** the layer tree and the canvas show this page, and its tab joins the panel.
 3. **Given** the page tabs, **When** the user clicks Add page, **Then** a new page is active and its tab is visible.
-4. **Given** a page tab, **When** the user right-clicks it, **Then** the menu shows Delete This Page with the present rules.
+4. **Given** two or more pages, **When** the user clicks the X on a tab or selects Delete This Page in its menu, **Then** a question asks for a confirmation. Delete removes the page, and Undo brings it back. Cancel and Esc change nothing.
 5. **Given** a project with one page, **When** the user looks at the layer panel, **Then** its one page tab and Add page show.
 
 ### User Story 2 - Find a page in a project with many pages (Priority: P2)
@@ -85,11 +89,20 @@ The user reads the structure of the file from top to bottom: project, page, laye
 - **FR-002**: The active tab MUST have the same fill as the panel, without a line between them. It MUST have the ice blue line of the active project tab. The other tabs MUST have a quiet look. The state MUST NOT depend on the colour alone.
 - **FR-003**: The page tabs MUST look like a lower level than the project tabs: they MUST be smaller and only as wide as the layer panel.
 - **FR-004**: A click on a tab MUST show its page. Tab, Enter and Space MUST also operate the tabs.
-- **FR-005**: Add page, Delete This Page and the reasons for a disabled command MUST keep their present function (specification 004, FR-038 and FR-070).
+- **FR-005**: Add page, Delete This Page and the reasons for a disabled command MUST keep their present rules (specification 004, FR-038 and FR-070).
+- **FR-005a**: If the project has two or more pages, each tab MUST have an X at its right end. A click on it MUST NOT change the active page.
+- **FR-005b**: Each deletion of a page (the X, the menu of the tab, Delete Current Page) MUST open a question with the page name, Delete and Cancel.
+- **FR-005c**: Add page MUST be directly beside the last tab. If the tabs scroll, the page list button and Add page MUST be at the right end.
+- **FR-005d**: A Delete entry in a context menu MUST have a visible button frame and a trash symbol.
 - **FR-006**: If the tabs do not have sufficient space, they MUST scroll. A page list button MUST then show. Its list MUST contain all pages and scroll if it is too high.
 - **FR-007**: The tab of the active page MUST scroll into view after each change of the page and of the panel width.
 - **FR-008**: A page name MUST NOT make a tab wider than 160 points or wider than the space between the edge and the buttons.
 - **FR-009**: The layer panel MUST keep its present functions, its width limits and its edge. The tabs MUST move with the width of the panel.
+
+**Title row of the layer panel**
+
+- **FR-009a**: The title row MUST have two buttons: Add sketch with the sketch symbol and a plus, and Add group with the group symbol and a plus. Each symbol MUST have its class colour.
+- **FR-009b**: Add group MUST add an empty group in front of the other rows, with the first free name "Group N", as one step. The user MUST be able to drag sketches into it.
 
 **View bar**
 
@@ -107,6 +120,7 @@ The user reads the structure of the file from top to bottom: project, page, laye
 |---|---|---|
 | 001 | FR-006, page tabs in the bottom strip | FR-001 moves them to the layer panel |
 | 004 | FR-038, page tab in the page strip | The menu stays; the tab is on the layer panel |
+| 022 | FR-019, no question for the deletion of a page | FR-005b asks a question. Undo stays the way back. The other deletions do not change. |
 | 017 | FR-011, rule of 2026-12-27 for the page strip | FR-006 and FR-011 replace it |
 
 The temporary correction on the branch `fix-page-strip-overlap` becomes a part of this feature. Its test for the overlap stays.

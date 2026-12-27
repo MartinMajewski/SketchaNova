@@ -414,6 +414,8 @@ pub(crate) enum Modal {
     ConfirmClose {
         tab: usize,
     },
+    /// Delete a page of the active project (spec 025, FR-005b).
+    DeletePage(Id),
     /// Quit with projects that have changes that are not saved (research D15).
     ConfirmQuit,
     /// Save over a file of an older format version (FR-054).
@@ -497,9 +499,41 @@ pub(crate) fn delete_button(
         0 | 1 => "Delete".to_owned(),
         n => format!("Delete {n} Items"),
     };
-    ui.add_enabled(why.is_none(), egui::Button::new(label).shortcut_text("Del"))
-        .on_disabled_hover_text(why.unwrap_or_default())
-        .clicked()
+    delete_entry(ui, &label, Some("Del"), why.as_deref())
+}
+
+/// A Delete row of a context menu. The frame and the symbol show that it is a button (spec 025,
+/// FR-005d). `why` is the reason if it is disabled. True after a click.
+pub(crate) fn delete_entry(
+    ui: &mut egui::Ui,
+    label: &str,
+    shortcut: Option<&str>,
+    why: Option<&str>,
+) -> bool {
+    let icon = scene_tree_icons::Role::Delete.atom(ui, why.is_none().then_some(T.danger));
+    let mut entry = egui::Button::new((icon, label)).frame_when_inactive(true);
+    if let Some(shortcut) = shortcut {
+        entry = entry.shortcut_text(shortcut);
+    }
+    let response = ui
+        .scope(|ui| {
+            // The menu style has no frame at rest.
+            ui.spacing_mut().button_padding.x = 8.0;
+            let widgets = &mut ui.visuals_mut().widgets;
+            for (state, fill, edge) in [
+                (&mut widgets.inactive, T.panel_raised, T.border_control),
+                (&mut widgets.hovered, T.row_hover_fill, T.danger),
+                (&mut widgets.active, T.row_hover_fill, T.danger),
+            ] {
+                state.weak_bg_fill = fill;
+                state.bg_stroke = egui::Stroke::new(1.0, edge);
+            }
+            ui.add_enabled(why.is_none(), entry)
+        })
+        .inner
+        .on_disabled_hover_text(why.unwrap_or_default());
+    theme::decorate(ui, &response, false);
+    response.clicked()
 }
 
 /// True during a click or a drag. A command must not become a part of it.
@@ -983,7 +1017,7 @@ impl SketchApp {
             }
             DeletePage => {
                 if let Some(t) = self.tabs.get(self.active) {
-                    self.delete_page(t.page);
+                    self.ask_delete_page(t.page);
                 }
             }
             CloseProject => self.request_close(self.active),
@@ -1676,7 +1710,7 @@ impl eframe::App for SketchApp {
                 let page = tab.project.add_page();
                 tab.show_page(page);
             }
-            Some(page_tabs::PageAction::Delete(page)) => self.delete_page(page),
+            Some(page_tabs::PageAction::Delete(page)) => self.ask_delete_page(page),
             None => {}
         }
         if page_action.is_some() {
@@ -1863,6 +1897,13 @@ impl SketchApp {
     }
 
     /// Deletes page `index` of the active project (spec 004, FR-040).
+    fn ask_delete_page(&mut self, index: usize) {
+        let tab = self.tabs.get(self.active);
+        if let Some(page) = tab.and_then(|t| t.project.pages.get(index)) {
+            self.modal = Some(Modal::DeletePage(page.id));
+        }
+    }
+
     fn delete_page(&mut self, index: usize) {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
@@ -2105,6 +2146,20 @@ impl SketchApp {
                 format!("Save the changes to \"{}\"?", name(*tab)),
                 &["Save", "Discard", "Cancel"],
             ),
+            Modal::DeletePage(id) => {
+                let tab = self.tabs.get(self.active);
+                let name = tab.and_then(|t| {
+                    let i = t.project.pages.iter().position(|p| p.id == *id)?;
+                    Some(page_tabs::title(t, i))
+                });
+                (
+                    format!(
+                        "Delete the page \"{}\" with all its sketches?\nUndo brings it back.",
+                        name.unwrap_or_default()
+                    ),
+                    &["Delete", "Cancel"],
+                )
+            }
             Modal::ConfirmQuit => (
                 std::iter::once("These projects have changes that are not saved:".to_owned())
                     .chain(
@@ -2139,7 +2194,7 @@ impl SketchApp {
                 let mut choice = None;
                 for &b in buttons {
                     let response = match b {
-                        "Discard" | "Discard All" => controls::danger_button(ui, b),
+                        "Delete" | "Discard" | "Discard All" => controls::danger_button(ui, b),
                         "Cancel" => {
                             let response = ui.button(b);
                             theme::decorate(ui, &response, false);
@@ -2173,6 +2228,13 @@ impl SketchApp {
                 }
             }
             (Modal::ConfirmClose { tab }, "Discard") => self.close_project(tab),
+            (Modal::DeletePage(id), "Delete") => {
+                let tab = self.tabs.get(self.active);
+                let index = tab.and_then(|t| t.project.pages.iter().position(|p| p.id == id));
+                if let Some(index) = index {
+                    self.delete_page(index);
+                }
+            }
             (Modal::ConfirmQuit, "Save All") => {
                 let changed: Vec<usize> = (0..self.tabs.len())
                     .filter(|&i| self.tabs[i].changed())
@@ -3317,20 +3379,7 @@ mod tests {
         type_text(&mut app, &ctx, " New ");
         let pages = app.tabs[0].project.pages.len();
         // The Add page button ends the edit and adds a page.
-        let output = frame_events(&mut app, &ctx, vec![]);
-        let tab = text_pos(&output, &start.pages[pages - 1].name).unwrap();
-        let add = ctx.viewport(|v| {
-            let widgets = v.prev_pass.widgets.layers();
-            let at = widgets.flat_map(|(_, w)| w.iter()).filter(|w| {
-                w.sense.senses_click()
-                    && w.rect.y_range().contains(tab.y)
-                    && w.rect.left() > tab.x
-                    && w.rect.height() < 60.0
-            });
-            at.map(|w| w.rect.center())
-                .min_by(|a, b| a.x.total_cmp(&b.x))
-                .unwrap()
-        });
+        let add = add_page_pos(&mut app, &ctx);
         click_at(&mut app, &ctx, add);
         app_frame(&mut app, &ctx, None);
         assert_eq!(app.tabs[0].project.pages.len(), pages + 1);
@@ -4051,11 +4100,65 @@ mod tests {
         }
         let out = settle(&mut app, &ctx);
         click_at(&mut app, &ctx, text_pos(&out, "Delete This Page").unwrap());
+        let out = settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages.len(), 20);
+        click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
         settle(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages.len(), 19);
         assert_ne!(name(&app, 0), first);
         undo_key(&mut app, &ctx);
         assert_eq!(name(&app, 0), first);
+    }
+
+    /// Spec 025, FR-005a, FR-005c, FR-009a and FR-009b.
+    #[test]
+    fn the_x_of_a_page_tab_asks_and_the_title_row_adds_a_group() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        let icons = |app: &mut SketchApp, role| {
+            frame_events(app, &ctx, vec![]);
+            let out = frame_events(app, &ctx, vec![]);
+            let mut found = role_images(&out, &ctx, role);
+            // Not the project tabs and the view bar.
+            found.retain(|p| p.x < 300.0 && (100.0..400.0).contains(&p.y));
+            found.sort_by(|a, b| a.x.total_cmp(&b.x));
+            found
+        };
+        let close = icons(&mut app, Role::Close);
+        assert_eq!(close.len(), 3);
+        let add = icons(&mut app, Role::Add);
+        assert_eq!(add.len(), 1);
+        // The next target after the last X.
+        assert!(
+            (20.0..36.0).contains(&(add[0].x - close[2].x)),
+            "{add:?} {close:?}"
+        );
+
+        let last = app.tabs[0].project.pages[2].id;
+        click_at(&mut app, &ctx, close[2]);
+        assert!(matches!(app.modal, Some(Modal::DeletePage(id)) if id == last));
+        assert_eq!(app.tabs[0].page, 0, "the page does not change");
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].project.pages.len(), 3);
+
+        let group = icons(&mut app, Role::AddGroup)[0];
+        click_at(&mut app, &ctx, group);
+        app_frame(&mut app, &ctx, None);
+        assert!(matches!(
+            app.tabs[0].project.pages[0].layers.last(),
+            Some(sketchanova_doc::TreeNode::Group(g)) if g.children.is_empty()
+        ));
+        assert_eq!(name_of_step(&app), Some("Add Group"));
+        let sketch = icons(&mut app, Role::AddSketch)[0];
+        assert!(sketch.x > group.x && (sketch.y - group.y).abs() < 1.0);
+
+        // The X goes away with the last but one page.
+        app.delete_page(2);
+        app.delete_page(1);
+        assert!(icons(&mut app, Role::Close).is_empty());
     }
 
     /// Spec 025: a long name becomes shorter, and an empty name stays clickable.
@@ -5457,9 +5560,9 @@ mod tests {
         assert_eq!(app.tabs[0].project.pages, start.pages);
     }
 
-    /// Spec 022, Story 4, scenario 3.
+    /// Spec 025, FR-005b. Undo is the way back (spec 022, Story 4).
     #[test]
-    fn a_page_goes_away_without_a_question_and_comes_back() {
+    fn a_page_goes_away_after_a_question_and_comes_back() {
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
         let mut project = Project::sample("Test");
@@ -5467,10 +5570,17 @@ mod tests {
         let len = project.pages.len();
         app.tabs[0] = Tab::new(project.clone());
         app_frame(&mut app, &ctx, None);
-        app.apply(menu_bar::MenuAction::DeletePage, &ctx);
-        app_frame(&mut app, &ctx, None);
-        assert!(app.modal.is_none());
-        assert_eq!(app.tabs[0].project.pages.len(), len - 1);
+        for (button, pages) in [("Cancel", len), ("Delete", len - 1)] {
+            app.apply(menu_bar::MenuAction::DeletePage, &ctx);
+            assert!(matches!(app.modal, Some(Modal::DeletePage(_))));
+            frame_events(&mut app, &ctx, vec![]);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            assert_eq!(app.tabs[0].project.pages.len(), len);
+            click_at(&mut app, &ctx, text_pos(&output, button).unwrap());
+            app_frame(&mut app, &ctx, None);
+            assert!(app.modal.is_none());
+            assert_eq!(app.tabs[0].project.pages.len(), pages);
+        }
         assert_eq!(name_of_step(&app), Some("Delete Page"));
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, project.pages);

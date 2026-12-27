@@ -14,6 +14,13 @@
 - [x] T005 Rename the page strip to view bar and add the two terms to the glossary (FR-013).
 - [x] T006 Test the tabs, the list, the menu, and the hit areas with 1, 3 and 30 pages (FR-012). Do the workspace checks, commit and build. Stop for the user test.
 
+## Step 2b: Findings of the user test (P1)
+
+- [x] T011 [US1] Add the X, the question for each deletion of a page, and the button look of the Delete entry (FR-005a, FR-005b, FR-005d).
+- [x] T012 [US1] Put Add page beside the last tab (FR-005c).
+- [x] T013 Replace the plus of the title row with Add sketch and Add group (FR-009a, FR-009b).
+- [x] T014 Test the functions. Do the workspace checks, commit and build. Stop for the user test.
+
 ## Step 3: Completion
 
 - [ ] T007 Get the independent review from an Orca worker. Correct the findings.
