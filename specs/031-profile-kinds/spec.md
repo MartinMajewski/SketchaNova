@@ -130,6 +130,7 @@ The user opens a project from before this feature. The drawing has the same look
 
 - **FR-012**: The layer tree MUST show a natural profile with the symbol of its shape in the profile colour. It MUST show a composed profile with the present profile symbol. An open element MUST have the geometry colour. The present rules for hidden, locked and active rows have priority.
 - **FR-013**: The profile colour MUST be the present colour of the profile symbol. The colour of the drawing on the canvas and the symbols of the ribbon MUST NOT change.
+- **FR-018** (added by the user on 2026-12-28): The row of each natural profile MUST have the lock control, as the row of a composed profile. Other elements MUST show it only if they are locked.
 - **FR-014**: The properties panel of a natural profile MUST show its fill setting, also if the element is part of a composed profile. For construction geometry, it MUST explain why the fill does not show.
 - **FR-015**: A click inside a visible fill MUST select the element that owns the fill. An element at the pointer has priority, as before.
 

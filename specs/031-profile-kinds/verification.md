@@ -40,4 +40,3 @@ The colour button changed a transparent colour a little when the panel showed it
 ## Open
 
 - The user test
-- The lock control of a natural profile in the layer tree

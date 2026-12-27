@@ -1254,9 +1254,11 @@ fn geometry_row(
             draw_all: rows.draw_all,
         },
         |ui, reserved| {
-            // Only a file can lock an element that is not a profile. Its lock must show.
-            if row.profile.is_some() || e.locked {
-                let tip = if row.profile.is_some() {
+            // Each profile has a lock (spec 031, FR-018). Only a file or a change to construction
+            // geometry gives a different locked element. Its lock must show.
+            let profile = e.is_composed() || e.is_natural();
+            if profile || e.locked {
+                let tip = if profile {
                     "Lock / unlock profile"
                 } else {
                     "Unlock element"
@@ -5478,6 +5480,19 @@ mod tests {
             assert_eq!(panel.icon_tint(name), colour, "{name}");
             let texture = role.texture(&panel.ctx).unwrap().id();
             assert_eq!(panel.image(name).texture_id, texture, "{name}");
+            // Each profile has a lock (FR-018).
+            let y = Some(panel.pos(name).y);
+            let lock = panel.role_pos(Role::Unlock, y);
+            assert_eq!(lock.is_some(), colour == T.modify_icon, "{name}");
         }
+        let y = Some(panel.pos("Disc").y);
+        panel.press(panel.role_pos(Role::Unlock, y).unwrap());
+        let locked = |panel: &Panel| {
+            let views = panel.tab.project.pages[0].sketches();
+            views[0].sketch.geometry.element(disc).unwrap().locked
+        };
+        assert!(locked(&panel));
+        panel.press(panel.role_pos(Role::Lock, y).unwrap());
+        assert!(!locked(&panel));
     }
 }

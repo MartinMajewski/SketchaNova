@@ -10,3 +10,4 @@
 - [x] T006 Update the glossary, the architecture and the earlier specifications
 - [x] T007 Examine the function in the application and add a screenshot
 - [x] T008 Get an independent review and correct the findings
+- [x] T009 Give each natural profile the lock control (FR-018)
