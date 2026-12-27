@@ -507,9 +507,43 @@ pub fn show(
         Stroke::new(1.5, Color32::from_rgb(18, 141, 69)),
     );
 
-    // Hover, pick and draw. Picking tolerance is 6 screen points.
-    // Only the active sketch reacts; other sketches are visual reference (FR-064, FR-065).
     let hover = response.hover_pos();
+    // A press on an editable control point starts a control point drag (FR-013).
+    let tool_input = line.is_some() || project.is_some();
+    let was_press = tab.control_press;
+    let mut hot = None;
+    let mut hover_editable = false;
+    let mut hover_locked = false;
+    if let Some(a) = active.filter(|_| !tool_input && !menu_open) {
+        let shown = control::collect(page, &tab.selection, a);
+        let under = hover
+            .and_then(|h| control::hit(&shown, |p| cam.to_screen(p), h))
+            .map(|i| shown[i]);
+        hover_locked = under.is_some_and(|s| !s.editable);
+        if let Some(s) = under.filter(|s| s.editable) {
+            hover_editable = true;
+            hot = Some((s.target, s.cp.key));
+            if !was_press && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
+                tab.control_press = true;
+                tab.control_drag = Some(control::ControlDrag {
+                    page: tab.page,
+                    sketch: a,
+                    target: s.target,
+                    key: s.cp.key,
+                    press: hover.unwrap_or_default(),
+                    started: false,
+                    before: page.clone(),
+                    tool,
+                });
+            }
+        }
+        if let Some(d) = &tab.control_drag {
+            hot = Some((d.target, d.key));
+        }
+    }
+    // Hover, pick and draw. Picking tolerance is 6 screen points.
+    // Other sketches are visual reference (FR-064, FR-065) and react only to the command key
+    // (spec 026).
     let cursor = hover.map(|s| cam.to_model(s));
     let at = cursor.zip(active).map(|(c, a)| {
         (
@@ -518,11 +552,30 @@ pub fn show(
             a,
         )
     });
+    let own = at.and_then(|(p, tol, a)| page.pick(p, tol, a));
+    // An editable control point has priority (spec 026, FR-005).
+    let inactive = at
+        .filter(|_| own.is_none() && hot.is_none() && tool.is_none() && !tool_input)
+        .and_then(|(p, tol, a)| page.pick_inactive(p, tol, a));
     // An element has priority over a fill (spec 019, FR-042).
-    let hovered = at.and_then(|(p, tol, a)| page.pick(p, tol, a).or_else(|| page.pick_fill(p, a)));
-    let reference = at
-        .filter(|_| hovered.is_none())
-        .and_then(|(p, tol, a)| page.hit(p, tol, a));
+    let hovered = own
+        .or(inactive.filter(|_| ui.input(|i| i.modifiers.command)))
+        .or_else(|| at.and_then(|(p, _, a)| page.pick_fill(p, a)));
+    let reference = inactive
+        .and_then(|r| {
+            let key = if ui.ctx().os().is_mac() {
+                "Command"
+            } else {
+                "Control"
+            };
+            let name = &page.sketch(r.sketch)?.name;
+            let tip = format!("{name}\n{key}+Click to select element and sketch");
+            Some((r.sketch, tip))
+        })
+        .or_else(|| {
+            at.filter(|_| hovered.is_none())
+                .and_then(|(p, tol, a)| page.hit(p, tol, a))
+        });
     let mut candidate = None;
     if let Some(tool) = project.as_deref_mut() {
         if hover.is_some() {
@@ -577,46 +630,19 @@ pub fn show(
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.key_pressed(egui::Key::Enter));
     }
-    // A press on an editable control point starts a control point drag (FR-013).
-    let tool_input = line.is_some() || project.is_some();
-    let was_press = tab.control_press;
-    let mut hot = None;
-    let mut hover_editable = false;
-    let mut hover_locked = false;
-    if let Some(a) = active.filter(|_| !tool_input && !menu_open) {
-        let shown = control::collect(page, &tab.selection, a);
-        let under = hover
-            .and_then(|h| control::hit(&shown, |p| cam.to_screen(p), h))
-            .map(|i| shown[i]);
-        hover_locked = under.is_some_and(|s| !s.editable);
-        if let Some(s) = under.filter(|s| s.editable) {
-            hover_editable = true;
-            hot = Some((s.target, s.cp.key));
-            if !was_press && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
-                tab.control_press = true;
-                tab.control_drag = Some(control::ControlDrag {
-                    page: tab.page,
-                    sketch: a,
-                    target: s.target,
-                    key: s.cp.key,
-                    press: hover.unwrap_or_default(),
-                    started: false,
-                    before: page.clone(),
-                    tool,
-                });
-            }
-        }
-        if let Some(d) = &tab.control_drag {
-            hot = Some((d.target, d.key));
-        }
-    }
     // With no active tool, a click or a right-click selects (FR-013, FR-014).
     // shortcut: the guard blocks only selection clicks, extend it to tool clicks with the first drawing tool spec.
     // A right-click on a selected element keeps the selection for its context menu.
     // A control point press and its release do not select, also after a cancel (FR-015, FR-022).
     if tool.is_none() && !menu_open && !was_press && !tab.control_press {
         // The canvas has no sequence for a range, so both keys add (spec 021, FR-007).
-        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        // An element of an inactive sketch starts a new selection (spec 026, FR-002).
+        let other = hovered.filter(|r| Some(r.sketch) != active);
+        let add = other.is_none() && ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        if let Some(r) = other.filter(|_| response.clicked() || response.secondary_clicked()) {
+            tab.active_sketches.insert(page.id, r.sketch);
+            ui.ctx().request_repaint();
+        }
         if response.clicked() {
             crate::select(&mut tab.selection, hovered, add);
             if hovered.is_some() || !add {
@@ -1486,6 +1512,170 @@ pub(crate) mod tests {
         }
     }
 
+    /// The shapes of `shapes_tab` in the inactive sketch "Back". The active sketch has a filled
+    /// circle that covers the start of the line. Gives the line, the active sketch, its profile
+    /// and the screen positions on the line inside and outside the fill.
+    fn inactive_case() -> (CanvasTest, ElementRef, Id, ElementRef, [Pos2; 2]) {
+        let (mut fixture, _) = CanvasTest::with_selected_line();
+        let line = fixture.tab.selection[0];
+        let project = &mut fixture.tab.project;
+        let mut front = sketchanova_doc::Sketch::new(&mut project.ids, "Front");
+        let front_id = front.id;
+        let g = &mut front.geometry;
+        let center = g
+            .add_point(&mut project.ids, Point::new(20.0, 100.0))
+            .unwrap();
+        let circle = sketchanova_sketch::Shape::Circle {
+            center,
+            radius: 20.0,
+        };
+        let circle = g.add_element(&mut project.ids, "C", circle).unwrap();
+        let (profile, _) = g.create_profile(&mut project.ids, &[circle]).unwrap();
+        if let sketchanova_sketch::Shape::Profile { fill, .. } =
+            &mut g.element_mut(profile).unwrap().shape
+        {
+            *fill = Some([9, 9, 9, 255]);
+        }
+        let page = &mut project.pages[0];
+        page.sketch_mut(line.sketch).unwrap().name = "Back".into();
+        page.layers.push(sketchanova_doc::TreeNode::Sketch(front));
+        fixture.tab.active_sketches.insert(page.id, front_id);
+        fixture.tab.selection.clear();
+        fixture.tab.saved = fixture.tab.project.clone();
+        fixture.ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        let spots = [30.0, 50.0].map(|x| fixture.screen(x, 100.0));
+        let profile = ElementRef {
+            sketch: front_id,
+            element: profile,
+        };
+        (fixture, line, front_id, profile, spots)
+    }
+
+    /// A click with `modifiers` held.
+    fn click_with(fixture: &mut CanvasTest, pos: Pos2, modifiers: Modifiers) {
+        fixture.frame(vec![Event::ModifiersChanged(modifiers)], false);
+        for pressed in [true, false] {
+            let click = Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            fixture.frame(vec![Event::PointerMoved(pos), click], false);
+        }
+        fixture.frame(vec![Event::ModifiersChanged(Modifiers::NONE)], false);
+    }
+
+    /// Spec 026, FR-001 to FR-003, FR-005 and FR-008.
+    #[test]
+    fn the_command_key_selects_an_element_of_an_inactive_sketch() {
+        for spot in 0..2 {
+            for modifiers in [
+                Modifiers::NONE,
+                Modifiers::SHIFT,
+                Modifiers::COMMAND,
+                Modifiers::COMMAND | Modifiers::SHIFT,
+            ] {
+                let (mut fixture, line, front, profile, spots) = inactive_case();
+                fixture.tab.selection = vec![profile];
+                fixture.tab.selected_nodes.insert(front);
+                click_with(&mut fixture, spots[spot], modifiers);
+                let tab = &fixture.tab;
+                if modifiers.command {
+                    assert_eq!(tab.active_sketch(), Some(line.sketch));
+                    assert_eq!(tab.selection, [line]);
+                    assert!(tab.selected_nodes.is_empty());
+                } else {
+                    assert_eq!(tab.active_sketch(), Some(front));
+                    assert!(!tab.selection.contains(&line));
+                }
+                assert!(!tab.changed());
+            }
+        }
+        // Without a key, the fill of the active sketch gets the click.
+        let (mut fixture, _, _, profile, spots) = inactive_case();
+        click_with(&mut fixture, spots[0], Modifiers::NONE);
+        assert_eq!(fixture.tab.selection, [profile]);
+        // The line of the active sketch wins at the same position.
+        let edge = fixture.screen(40.0, 100.0);
+        click_with(&mut fixture, edge, Modifiers::COMMAND);
+        assert_eq!(fixture.tab.active_sketch(), Some(profile.sketch));
+    }
+
+    /// Spec 026, FR-004, FR-006 and FR-007.
+    #[test]
+    fn the_tooltip_shows_the_click_only_if_it_can_select() {
+        use egui::os::OperatingSystem as Os;
+        let tip = |fixture: &mut CanvasTest, pos| {
+            for _ in 0..4 {
+                fixture.frame(vec![Event::PointerMoved(pos)], false);
+            }
+            let tip = fixture.texts.iter().find(|t| t.starts_with("Back"));
+            tip.cloned()
+        };
+        for (os, key) in [
+            (Os::Mac, "Command"),
+            (Os::Windows, "Control"),
+            (Os::Nix, "Control"),
+        ] {
+            let (mut fixture, .., spots) = inactive_case();
+            fixture.ctx.set_os(os);
+            let text = format!("Back\n{key}+Click to select element and sketch");
+            for pos in spots {
+                assert_eq!(tip(&mut fixture, pos), Some(text.clone()));
+            }
+            fixture.ribbon.start_command(LINE);
+            assert_eq!(tip(&mut fixture, spots[1]).as_deref(), Some("Back"));
+        }
+        for (case, name) in [
+            ("locked sketch", Some("Back")),
+            ("locked element", Some("Back")),
+            ("hidden element", None),
+        ] {
+            let (mut fixture, line, front, _, spots) = inactive_case();
+            let sketch = fixture.tab.project.pages[0]
+                .sketch_mut(line.sketch)
+                .unwrap();
+            let element = sketch.geometry.element_mut(line.element).unwrap();
+            match case {
+                "locked element" => element.locked = true,
+                "hidden element" => element.visible = false,
+                _ => sketch.locked = true,
+            }
+            assert_eq!(tip(&mut fixture, spots[1]).as_deref(), name, "{case}");
+            click_with(&mut fixture, spots[1], Modifiers::COMMAND);
+            assert_eq!(fixture.tab.active_sketch(), Some(front), "{case}");
+            assert!(fixture.tab.selection.is_empty(), "{case}");
+        }
+    }
+
+    /// Spec 026, FR-005: a control point keeps the press and shows no click.
+    #[test]
+    fn a_control_point_wins_against_an_inactive_sketch() {
+        let (mut fixture, line, front, profile, _) = inactive_case();
+        let circle = fixture.tab.project.pages[0]
+            .element(profile)
+            .unwrap()
+            .1
+            .members()[0];
+        fixture.tab.selection = vec![ElementRef {
+            sketch: front,
+            element: circle,
+        }];
+        // The centre of the circle is on the end of the line.
+        let centre = fixture.screen(20.0, 100.0);
+        for _ in 0..4 {
+            fixture.frame(vec![Event::PointerMoved(centre)], false);
+        }
+        assert!(!fixture.texts.iter().any(|t| t.contains("+Click")));
+        click_with(&mut fixture, centre, Modifiers::COMMAND);
+        assert_eq!(fixture.tab.active_sketch(), Some(front));
+        assert_ne!(fixture.tab.selection, [line]);
+    }
+
     /// Both keys keep the elements at an empty place and add an element (spec 021, FR-007). A
     /// click with no key clears the full selection, also the groups and sketches.
     #[test]
@@ -1831,6 +2021,8 @@ pub(crate) mod tests {
         badges: Vec<Rect>,
         /// The Delete row of the context menu in the last frame.
         delete: Option<Pos2>,
+        /// The texts of the last frame.
+        texts: Vec<String>,
     }
 
     impl CanvasTest {
@@ -1857,6 +2049,7 @@ pub(crate) mod tests {
                 hot_dots: 0,
                 badges: Vec::new(),
                 delete: None,
+                texts: Vec::new(),
             };
             fixture.frame(Vec::new(), false);
             fixture.frame(Vec::new(), false);
@@ -1919,6 +2112,14 @@ pub(crate) mod tests {
                 }
                 _ => None,
             });
+            self.texts = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
             self.dots = output
                 .shapes
                 .iter()

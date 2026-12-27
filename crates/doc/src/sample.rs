@@ -302,6 +302,14 @@ mod tests {
         assert_eq!(page.pick(top, 1.0, holes), None);
         assert_eq!(page.hit(top, 1.0, holes), Some((outline, "Outline".into())));
         assert_eq!(page.hit(top, 1.0, outline), None);
+        // An inactive sketch gives its element (spec 026), but not if it is locked.
+        let edge = page.pick(top, 1.0, outline);
+        assert!(edge.is_some());
+        assert_eq!(page.pick_inactive(top, 1.0, holes), edge);
+        assert_eq!(page.pick_inactive(top, 1.0, outline), None);
+        page.sketch_mut(outline).unwrap().locked = true;
+        assert_eq!(page.pick_inactive(top, 1.0, holes), None);
+        page.sketch_mut(outline).unwrap().locked = false;
         // A locked or hidden active sketch picks nothing.
         assert_eq!(page.pick(Point::new(148.5, 80.0), 1.0, construction), None);
         let bore = by_name(&page, "Center bore");
