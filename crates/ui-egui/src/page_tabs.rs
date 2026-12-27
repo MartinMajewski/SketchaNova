@@ -1,5 +1,7 @@
 //! The page tabs on the top edge of the layer panel (spec 025). They show that the layer tree
 //! belongs to one page.
+use crate::controls::{NameEdit, menu_buttons, name_field, rename_entry};
+use crate::layers::Item;
 use crate::scene_tree_icons::{Role, TARGET, icon_button};
 use crate::theme::{DARK as T, decorate, display};
 use crate::{Guarded, Tab, ToolKind, cards, delete_page_lock, lock_reason};
@@ -73,37 +75,50 @@ pub fn title(tab: &Tab, i: usize) -> String {
 fn tabs(
     ui: &mut egui::Ui,
     row: Rect,
-    tab: &Tab,
+    tab: &mut Tab,
     tool: Option<ToolKind>,
 ) -> (Option<PageAction>, Option<f32>) {
     let mut action = None;
     let mut active_left = None;
     let count = tab.project.pages.len();
     let other = lock_reason(tool, false, Guarded::OtherPage);
-    // The X has the right end of a tab. The last page has no X.
-    let end = if count > 1 { TARGET } else { PADDING };
+    let mut edit = tab.name_edit.take();
     let text = |i: usize, width: f32| {
         let colour = if i == tab.page { T.text } else { T.text_dim };
         egui::WidgetText::from(RichText::new(title(tab, i)).color(colour)).into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
-            width - PADDING - end,
+            width - PADDING - TARGET,
             display(12.),
         )
     };
     // The exact widths give the space for the page list button in the same frame.
     let button = TARGET;
-    let total: f32 = (0..count)
-        .map(|i| tab_width(&text(i, MAX_WIDTH), end) + GAP)
-        .sum();
+    // A tab with the text field for a new name has the full width.
+    let edited = edit.as_ref().filter(|e| e.in_tree);
+    let edited = edited
+        .filter(|e| e.item == Item::Node(e.page))
+        .map(|e| e.page);
+    let edited = tab.project.pages.iter().position(|p| Some(p.id) == edited);
+    let width = |i: usize, name: &egui::Galley, most: f32| match edited == Some(i) {
+        true => most.min(MAX_WIDTH),
+        false => tab_width(name),
+    };
+    let widths = (0..count).map(|i| width(i, &text(i, MAX_WIDTH), MAX_WIDTH) + GAP);
+    let total: f32 = widths.sum();
     let overflow = total > row.width() - button;
     let space = row.width() - button - if overflow { button + GAP } else { 0.0 };
-    let names: Vec<_> = (0..count).map(|i| text(i, space.min(MAX_WIDTH))).collect();
+    let names: Vec<_> = (0..count)
+        .map(|i| {
+            let name = text(i, space.min(MAX_WIDTH));
+            (width(i, &name, space), name)
+        })
+        .collect();
 
     // The tab scrolls into view after a change of the project, the page or a width (FR-007).
     let key = egui::Id::unique("page_tabs_shown");
-    // A longer name also moves the X.
-    let width = names.get(tab.page).map_or(0.0, |g| tab_width(g, end));
+    // A longer name also moves the menu button.
+    let width = names.get(tab.page).map_or(0.0, |n| n.0);
     let shown = (tab.uid, tab.page_id(), space.to_bits(), width.to_bits());
     let scroll = ui.data(|d| d.get_temp::<(u64, Option<Id>, u32, u32)>(key)) != Some(shown);
     ui.data_mut(|d| d.insert_temp(key, shown));
@@ -120,12 +135,12 @@ fn tabs(
             .max_width(view.width())
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
-                for (i, galley) in names.into_iter().enumerate() {
+                for (i, (width, galley)) in names.into_iter().enumerate() {
                     let active = i == tab.page;
                     let lock = other.filter(|_| !active);
                     let elided = galley.elided;
                     let (rect, response) = ui
-                        .add_enabled_ui(lock.is_none(), |ui| page_tab(ui, galley, active, end))
+                        .add_enabled_ui(lock.is_none(), |ui| page_tab(ui, galley, width, active))
                         .inner;
                     let name = title(tab, i);
                     response.widget_info(|| {
@@ -141,31 +156,54 @@ fn tabs(
                     if response.clicked() && !active {
                         action = Some(PageAction::Show(i));
                     }
-                    let lock_delete = delete_page_lock(count, tool);
-                    response.context_menu(|ui| {
-                        if crate::delete_entry(ui, "Delete This Page", None, lock_delete) {
-                            action = Some(PageAction::Delete(i));
-                            ui.close();
-                        }
-                    });
-                    if count > 1 {
-                        let place = rect.with_min_x(rect.right() - end);
-                        let label = format!("Delete page \"{name}\"");
-                        let builder = UiBuilder::new().max_rect(place).layout(layout);
-                        let close = ui.scope_builder(builder, |ui| {
-                            ui.add_enabled_ui(lock_delete.is_none(), |ui| {
-                                icon_button(ui, Role::Close, T.text_dim, &label)
-                            })
-                            .inner
-                            .on_hover_text("Delete page")
-                            .on_disabled_hover_text(lock_delete.unwrap_or_default())
-                        });
-                        if close.inner.gained_focus() {
+                    // Before the menu button, because the last part gives the position of the next tab.
+                    if edited == Some(i)
+                        && let Some(page) = tab.project.pages.get_mut(i)
+                    {
+                        if edit.as_ref().is_some_and(|e| e.start) {
                             ui.scroll_to_rect(rect, None);
                         }
-                        if close.inner.clicked() {
-                            action = Some(PageAction::Delete(i));
+                        let (id, field) = (page.id, response.rect.shrink2(vec2(3.0, 2.0)));
+                        ui.scope_builder(UiBuilder::new().max_rect(field).layout(layout), |ui| {
+                            name_field(ui, &mut page.name, id, Item::Node(id), true, &mut edit)
+                        });
+                    }
+                    let mut choice = None;
+                    response.context_menu(|ui| choice = page_menu(ui, count, tool));
+                    let place = rect.with_min_x(rect.right() - TARGET);
+                    let builder = UiBuilder::new().max_rect(place).layout(layout);
+                    let label = format!("Page menu \"{name}\"");
+                    let menu = ui.scope_builder(builder, |ui| {
+                        icon_button(ui, Role::Caret, T.text_dim, &label)
+                    });
+                    if menu.inner.gained_focus() {
+                        ui.scroll_to_rect(rect, None);
+                    }
+                    if let Some(shown) =
+                        egui::Popup::menu(&menu.inner).show(|ui| page_menu(ui, count, tool))
+                    {
+                        choice = choice.or(shown.inner);
+                    }
+                    menu.inner.on_hover_text("Page menu");
+                    let Some(page) = tab.project.pages.get(i) else {
+                        continue;
+                    };
+                    match choice {
+                        Some(MenuChoice::Rename) => {
+                            edit = Some(NameEdit {
+                                page: page.id,
+                                item: Item::Node(page.id),
+                                before: page.name.clone(),
+                                in_tree: true,
+                                start: true,
+                                seen: true,
+                            });
                         }
+                        Some(MenuChoice::Delete) => action = Some(PageAction::Delete(i)),
+                        None => {}
+                    }
+                    if edited == Some(i) {
+                        continue;
                     }
                     let response = response.on_disabled_hover_text(lock.unwrap_or_default());
                     if elided {
@@ -179,7 +217,7 @@ fn tabs(
     ui.scope_builder(UiBuilder::new().max_rect(right).layout(layout), |ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         if overflow {
-            let list = icon_button(ui, Role::Caret, T.text, "Page list");
+            let list = icon_button(ui, Role::List, T.text, "Page list");
             egui::Popup::menu(&list).show(|ui| {
                 egui::ScrollArea::vertical()
                     .max_height(LIST_HEIGHT)
@@ -219,26 +257,46 @@ fn tabs(
             action = Some(PageAction::Add);
         }
     });
+    tab.name_edit = edit;
     (action, active_left)
 }
 
-/// The part with the name is never too small for a click.
-fn tab_width(name: &egui::Galley, end: f32) -> f32 {
-    (PADDING + name.size().x.ceil()).max(TARGET) + end
+#[derive(Clone, Copy)]
+enum MenuChoice {
+    Rename,
+    Delete,
 }
 
-/// Returns the full tab, and the response of its part without the X. The X thus never gives its
-/// click to the tab, also if it is disabled.
+/// The menu of a page tab (FR-005a).
+fn page_menu(ui: &mut egui::Ui, count: usize, tool: Option<ToolKind>) -> Option<MenuChoice> {
+    menu_buttons(ui);
+    let mut choice = None;
+    if rename_entry(ui, lock_reason(tool, false, Guarded::PageChange)) {
+        choice = Some(MenuChoice::Rename);
+    }
+    if crate::delete_entry(ui, "Delete", None, delete_page_lock(count, tool)) {
+        choice = Some(MenuChoice::Delete);
+    }
+    if choice.is_some() {
+        ui.close();
+    }
+    choice
+}
+
+/// The part with the name is never too small for a click.
+fn tab_width(name: &egui::Galley) -> f32 {
+    (PADDING + name.size().x.ceil()).max(TARGET) + TARGET
+}
+
+/// Returns the full tab, and the response of its part without the menu button.
 fn page_tab(
     ui: &mut egui::Ui,
     galley: std::sync::Arc<egui::Galley>,
+    width: f32,
     active: bool,
-    end: f32,
 ) -> (Rect, egui::Response) {
-    let size = vec2(tab_width(&galley, end), HEIGHT);
-    let (id, rect) = ui.allocate_space(size);
-    let close = if end < TARGET { 0.0 } else { end };
-    let name = rect.with_max_x(rect.right() - close);
+    let (id, rect) = ui.allocate_space(vec2(width, HEIGHT));
+    let name = rect.with_max_x(rect.right() - TARGET);
     let response = ui.interact(name, id, Sense::click());
     let painter = ui.painter();
     let round = CornerRadius {

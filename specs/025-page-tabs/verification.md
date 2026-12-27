@@ -13,13 +13,18 @@ I used macOS on Apple silicon at 2×. A temporary test program opened the applic
 | SC-002, no overlap | Pass: test `hit_areas_are_large_and_separate` with 1, 3 and 30 pages at both window sizes, with numbers in the coordinates |
 | SC-003, height of the layer tree | Pass: the tabs need 34 points |
 | Quickstart in the real window | Steps 1, 2, 3 and 8, the question of step 5 and the add buttons of step 5a pass before the review. Automatic tests cover steps 5, 6, 7 and 9, and the list of step 4. |
+| Second user test in the real window | Pass: the page menu, Rename on a tab, and the menus of the tree and of the canvas ([1](evidence/1-page-menu.webp), [2](evidence/2-rename-field.webp), [3](evidence/3-tree-menu.webp), [4](evidence/4-delete-question.webp)) |
 | SC-004, difference of the snap icons | The user selected the icons from pictures at 18 points at 2×. A test at 1× with a different person is open. |
 
 ## User test
 
 The first user test gave six findings: FR-005a to FR-005d, FR-009a and FR-009b. They are corrected. The user then asked to continue.
 
+The second user test gave two findings. The X was too near to the page name for a control that the user clicks often, and the menu entries looked like labels. An arrow with the menu Rename and Delete replaces the X (FR-005a, FR-005e), and all context menus have entries with a frame (FR-005d).
+
 ## Independent review
+
+The review is older than the second user test. Its findings 2, 5, 7 and 8 are about the X. The same rules apply to the arrow now.
 
 An Orca worker with the model GPT-6.3 Astra reviewed commit `82fcbd6`. It found 14 problems. All are corrected.
 
@@ -49,7 +54,8 @@ The better test for finding 11 also found an older defect: at 960 × 600 points,
 ## Not checked
 
 - The corrections of the review in the real window. Automatic tests cover them.
+- Some picture runs of the test program in the background stopped at their time limit. Repeated runs of the same clicks ended normally (12 and 7 runs), and the automatic tests with the same clicks pass. The cause is not known. Look for a window that does not react in the user test.
 - Windows and Linux, a screen reader, a physical trackpad
 - The hit area test compares controls only in the same card
 - Names from right to left: the width is correct, but nobody examined the display
-- The independent reviewer did not examine the corrections again
+- The independent reviewer did not examine the corrections and the page menu

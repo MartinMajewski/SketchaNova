@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Approved. The user approved this specification on 2026-12-27.
+**Status**: Implemented. The user approved this specification and the merge on 2026-12-27.
 
 **Input**: User description (2026-12-27):
 
@@ -21,6 +21,9 @@
 - Q: (User test) How does the user delete a page? → A: With an X on its tab, as on a project tab. A question confirms the deletion. The menu entry must look like a button.
 - Q: (User test) Where is Add page? → A: Directly beside the last page tab, as for the project tabs.
 - Q: (User test) How does the user add sketches and groups? → A: The title row of the layer panel has a sketch symbol with a plus and a group symbol with a plus.
+
+- Q: (Second user test) Is an X on each page tab correct? → A: No. The user changes pages often, so a click on the X by accident is too probable. A downward arrow opens a menu with Rename and Delete.
+- Q: (Second user test) How must the entries of a context menu look? → A: Like buttons, also Rename for groups, sketches and elements.
 
 ## Terms
 
@@ -44,7 +47,8 @@ The user reads the structure of the file from top to bottom: project, page, laye
 1. **Given** a project with three pages, **When** the user looks at the layer panel, **Then** three page tabs are on its top edge, and the active tab and the panel are one surface.
 2. **Given** the page tabs, **When** the user clicks a different tab, **Then** the layer tree and the canvas show this page, and its tab joins the panel.
 3. **Given** the page tabs, **When** the user clicks Add page, **Then** a new page is active and its tab is visible.
-4. **Given** two or more pages, **When** the user clicks the X on a tab or selects Delete This Page in its menu, **Then** a question asks for a confirmation. Delete removes the page, and Undo brings it back. Cancel and Esc change nothing.
+4. **Given** two or more pages, **When** the user selects Delete in the menu of a tab, **Then** a question asks for a confirmation. Delete removes the page, and Undo brings it back. Cancel and Esc change nothing.
+4a. **Given** a page tab, **When** the user selects Rename in its menu, **Then** the name on the tab becomes a text field with the full text selected. Enter accepts the name, and Esc restores the old name.
 5. **Given** a project with one page, **When** the user looks at the layer panel, **Then** its one page tab and Add page show.
 
 ### User Story 2 - Find a page in a project with many pages (Priority: P2)
@@ -74,7 +78,7 @@ The user reads the structure of the file from top to bottom: project, page, laye
 - **Page without a name**: the tab shows "Page" with its number, so that the user can click it.
 - **Active Project tool**: the tabs of the other pages are disabled with the present reason. The list shows the same.
 - **Active Insert from Sketch tool**: the user can change the page, but cannot add or delete one, as today.
-- **Only one page**: Delete This Page is disabled with the present reason.
+- **Only one page**: Delete is disabled with the present reason.
 - **Narrow layer panel** (240 points): one full tab, the page list button and Add page always have space.
 - **Closed or very short layer panel**: the tabs keep their height. The tree gets the remaining space.
 - **Undo of an added or deleted page**: the tabs follow the project at once.
@@ -89,12 +93,13 @@ The user reads the structure of the file from top to bottom: project, page, laye
 - **FR-002**: The active tab MUST have the same fill as the panel, without a line between them. It MUST have the ice blue line of the active project tab. The other tabs MUST have a quiet look. The state MUST NOT depend on the colour alone.
 - **FR-003**: The page tabs MUST look like a lower level than the project tabs: they MUST be smaller and only as wide as the layer panel.
 - **FR-004**: A click on a tab MUST show its page. Tab, Enter and Space MUST also operate the tabs.
-- **FR-005**: Add page, Delete This Page and the reasons for a disabled command MUST keep their present rules (specification 004, FR-038 and FR-070).
-- **FR-005a**: If the project has two or more pages, each tab MUST have an X at its right end. A click on it MUST NOT change the active page.
-- **FR-005b**: Each deletion of a page (the X, the menu of the tab, Delete Current Page) MUST open a question with the page name, Delete and Cancel.
+- **FR-005**: Add page, Delete and the reasons for a disabled command MUST keep their present rules (specification 004, FR-038 and FR-070).
+- **FR-005a**: Each tab MUST have a downward arrow at its right end. It MUST open a menu with Rename and Delete for this page. A right-click on the tab MUST open the same menu. The menu MUST NOT change the active page.
+- **FR-005e**: Rename MUST replace the name on the tab with a text field, with the rules of specification 021, FR-018 and FR-020. The Name field in the properties panel MUST follow the same rules, so a page cannot lose its name.
+- **FR-005b**: Each deletion of a page (the menu of the tab, Delete Current Page) MUST open a question with the page name, Delete and Cancel.
 - **FR-005c**: Add page MUST be directly beside the last tab. If the tabs scroll, the page list button and Add page MUST be at the right end.
-- **FR-005d**: A Delete entry in a context menu MUST have a visible button frame and a trash symbol.
-- **FR-006**: If the tabs do not have sufficient space, they MUST scroll. A page list button MUST then show. Its list MUST contain all pages and scroll if it is too high.
+- **FR-005d**: Each entry of the context menus of a page tab, the layer tree and the canvas MUST have a visible button frame. Rename and Delete MUST have a symbol.
+- **FR-006**: If the tabs do not have sufficient space, they MUST scroll. A page list button with a list symbol MUST then show. Its list MUST contain all pages and scroll if it is too high.
 - **FR-007**: The tab of the active page MUST scroll into view after each change of the page and of the panel width.
 - **FR-008**: A page name MUST NOT make a tab wider than 160 points or wider than the space between the edge and the buttons.
 - **FR-009**: The layer panel MUST keep its present functions, its width limits and its edge. The tabs MUST move with the width of the panel.
@@ -138,4 +143,4 @@ The temporary correction on the branch `fix-page-strip-overlap` becomes a part o
 - The name, the width and the height of a page stay in the properties panel.
 - The function of Snap points does not change. It stays a placeholder.
 - The two icons are original drawings in `assets/icons/commands/`. Part 2 of `LICENSE-BRAND` covers all files of this folder.
-- These items are out of scope: pictures of the pages, a new sequence of the pages by drag, the change of a name on the tab, and a copy of a page.
+- These items are out of scope: pictures of the pages, a new sequence of the pages by drag, and a copy of a page.

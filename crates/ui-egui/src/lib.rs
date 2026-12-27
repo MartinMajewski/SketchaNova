@@ -309,6 +309,7 @@ impl Tab {
 fn end_name(edit: &controls::NameEdit, project: &mut Project) {
     let page = project.pages.iter_mut().find(|p| p.id == edit.page);
     let name = page.and_then(|page| match edit.item {
+        layers::Item::Node(id) if id == page.id => Some(&mut page.name),
         layers::Item::Node(id) => page.node_name_mut(id),
         layers::Item::Element { r, .. } => page
             .sketch_mut(r.sketch)
@@ -506,8 +507,7 @@ pub(crate) fn delete_button(
     delete_entry(ui, &label, Some("Del"), why.as_deref())
 }
 
-/// A Delete row of a context menu. The frame and the symbol show that it is a button (spec 025,
-/// FR-005d). `why` is the reason if it is disabled. True after a click.
+/// A Delete row of a context menu. `why` is the reason if it is disabled. True after a click.
 pub(crate) fn delete_entry(
     ui: &mut egui::Ui,
     label: &str,
@@ -515,22 +515,15 @@ pub(crate) fn delete_entry(
     why: Option<&str>,
 ) -> bool {
     let icon = scene_tree_icons::Role::Delete.atom(ui, why.is_none().then_some(T.danger));
-    let mut entry = egui::Button::new((icon, label)).frame_when_inactive(true);
+    let mut entry = egui::Button::new((icon, label));
     if let Some(shortcut) = shortcut {
         entry = entry.shortcut_text(shortcut);
     }
     let response = ui
         .scope(|ui| {
-            // The menu style has no frame at rest.
-            ui.spacing_mut().button_padding.x = 8.0;
             let widgets = &mut ui.visuals_mut().widgets;
-            for (state, fill, edge) in [
-                (&mut widgets.inactive, T.panel_raised, T.border_control),
-                (&mut widgets.hovered, T.row_hover_fill, T.danger),
-                (&mut widgets.active, T.row_hover_fill, T.danger),
-            ] {
-                state.weak_bg_fill = fill;
-                state.bg_stroke = egui::Stroke::new(1.0, edge);
+            for state in [&mut widgets.hovered, &mut widgets.active] {
+                state.bg_stroke.color = T.danger;
             }
             ui.add_enabled(why.is_none(), entry)
         })
@@ -4056,11 +4049,7 @@ mod tests {
             tabs.find(|p| p.x > 12.0 && p.x < T.card_gap + cards::LAYERS_WIDTH)
         };
         let out = settle(&mut app, &ctx);
-        assert!(
-            role_images(&out, &ctx, scene_tree_icons::Role::Caret)
-                .iter()
-                .all(|p| p.x > 300.0 || p.y < 200.0)
-        );
+        assert!(role_images(&out, &ctx, scene_tree_icons::Role::List).is_empty());
         let second = in_panel(&out, &name(&app, 1)).unwrap();
         // The tabs are above the title of the panel.
         assert!(second.y < text_pos(&out, "LAYERS").unwrap().y);
@@ -4087,7 +4076,7 @@ mod tests {
         assert!(in_panel(&out, &name(&app, 0)).is_none());
 
         // The list shows all pages and goes to the first one.
-        let list = role_images(&out, &ctx, scene_tree_icons::Role::Caret);
+        let list = role_images(&out, &ctx, scene_tree_icons::Role::List);
         let y = second.y;
         let list = list
             .into_iter()
@@ -4118,7 +4107,7 @@ mod tests {
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(tab), click]);
         }
         let out = settle(&mut app, &ctx);
-        click_at(&mut app, &ctx, text_pos(&out, "Delete This Page").unwrap());
+        click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
         let out = settle(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages.len(), 20);
         click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
@@ -4131,7 +4120,7 @@ mod tests {
 
     /// Spec 025, FR-005a, FR-005c, FR-009a and FR-009b.
     #[test]
-    fn the_x_of_a_page_tab_asks_and_the_title_row_adds_a_group() {
+    fn the_menu_of_a_page_tab_renames_and_deletes_and_the_title_row_adds_a_group() {
         use scene_tree_icons::Role;
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
@@ -4141,27 +4130,71 @@ mod tests {
             let out = frame_events(app, &ctx, vec![]);
             let mut found = role_images(&out, &ctx, role);
             // Not the project tabs and the view bar.
-            found.retain(|p| p.x < 300.0 && (100.0..400.0).contains(&p.y));
+            found.retain(|p| p.x < 300.0 && (250.0..400.0).contains(&p.y));
             found.sort_by(|a, b| a.x.total_cmp(&b.x));
             found
         };
-        let close = icons(&mut app, Role::Close);
-        assert_eq!(close.len(), 3);
+        let menus = icons(&mut app, Role::Caret);
+        assert_eq!(menus.len(), 3);
+        assert!(icons(&mut app, Role::Close).is_empty());
         let add = icons(&mut app, Role::Add);
         assert_eq!(add.len(), 1);
-        // The next target after the last X.
-        assert!(
-            (20.0..36.0).contains(&(add[0].x - close[2].x)),
-            "{add:?} {close:?}"
-        );
+        // The next target after the last menu button.
+        assert!((20.0..36.0).contains(&(add[0].x - menus[2].x)));
 
+        // The menu of a page that is not active.
+        let choose = |app: &mut SketchApp, entry: &str| {
+            let menus = icons(app, Role::Caret);
+            click_at(app, &ctx, menus[2]);
+            frame_events(app, &ctx, vec![]);
+            let out = frame_events(app, &ctx, vec![]);
+            click_at(app, &ctx, text_pos(&out, entry).unwrap());
+            frame_events(app, &ctx, vec![]);
+            assert_eq!(app.tabs[0].page, 0, "the page does not change");
+        };
         let last = app.tabs[0].project.pages[2].id;
-        click_at(&mut app, &ctx, close[2]);
+        let old = app.tabs[0].project.pages[2].name.clone();
+        choose(&mut app, "Delete");
         assert!(matches!(app.modal, Some(Modal::DeletePage { page, .. }) if page == last));
-        assert_eq!(app.tabs[0].page, 0, "the page does not change");
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
         assert!(app.modal.is_none());
         assert_eq!(app.tabs[0].project.pages.len(), 3);
+
+        // Esc restores the name, an empty name also, and Enter accepts a new one.
+        for (text, key, name, step) in [
+            ("Other", egui::Key::Escape, old.as_str(), None),
+            (" ", egui::Key::Enter, old.as_str(), None),
+            (" Cover ", egui::Key::Enter, "Cover", Some("Rename")),
+        ] {
+            choose(&mut app, "Rename");
+            assert!(ctx.text_edit_focused());
+            // The field has its own space, and the menu button of its tab stays.
+            for _ in 0..60 {
+                frame_events(&mut app, &ctx, vec![]);
+            }
+            let menus = icons(&mut app, Role::Caret);
+            let field = ctx
+                .memory(|m| m.focused())
+                .and_then(|id| ctx.read_response(id));
+            let field = field.unwrap().interact_rect;
+            assert!(field.width() > 100.0, "{field}");
+            assert!(
+                (10.0..24.0).contains(&(menus[2].x - field.right())),
+                "{field} {menus:?}"
+            );
+            type_text(&mut app, &ctx, text);
+            assert_eq!(app.tabs[0].project.pages[2].name, text);
+            for pressed in [true, false] {
+                app_frame(&mut app, &ctx, Some((key, pressed)));
+            }
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(app.tabs[0].project.pages[2].name, name);
+            assert!(app.tabs[0].name_edit.is_none());
+            assert_eq!(name_of_step(&app), step);
+        }
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages[2].name, old);
+        app.tabs[0].show_page(0);
 
         let group = icons(&mut app, Role::AddGroup)[0];
         click_at(&mut app, &ctx, group);
@@ -4174,10 +4207,10 @@ mod tests {
         let sketch = icons(&mut app, Role::AddSketch)[0];
         assert!(sketch.x > group.x && (sketch.y - group.y).abs() < 1.0);
 
-        // The X goes away with the last but one page.
+        // The last page keeps its menu, because Rename is possible.
         app.delete_page(2);
         app.delete_page(1);
-        assert!(icons(&mut app, Role::Close).is_empty());
+        assert_eq!(icons(&mut app, Role::Caret).len(), 1);
     }
 
     /// Review of spec 025, finding 1: two projects can have the same page ids.
@@ -4208,29 +4241,38 @@ mod tests {
 
     /// Review of spec 025, findings 2, 3, 5 and 7.
     #[test]
-    fn the_x_of_a_page_tab_is_safe_and_visible() {
+    fn the_menu_button_of_a_page_tab_is_safe_and_visible() {
         use scene_tree_icons::Role;
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
         app.tabs = vec![Tab::new(Project::showcase("Pages"))];
-        let close = |app: &mut SketchApp| {
+        let menus = |app: &mut SketchApp| {
             let mut out = frame_events(app, &ctx, vec![]);
             for _ in 0..70 {
                 out = frame_events(app, &ctx, vec![]);
             }
-            let mut found = role_images(&out, &ctx, Role::Close);
-            found.retain(|p| (100.0..400.0).contains(&p.y));
+            let mut found = role_images(&out, &ctx, Role::Caret);
+            found.retain(|p| (250.0..290.0).contains(&p.y));
             found.sort_by(|a, b| a.x.total_cmp(&b.x));
             found
         };
         let right = T.card_gap + cards::LAYERS_WIDTH;
 
-        // A disabled X does nothing, but the name still shows the page.
+        // While a tool is active, the menu opens, but its entries do nothing.
         app.ribbon.start_command(INSERT);
-        let second = close(&mut app)[1];
+        let second = menus(&mut app)[1];
         assert!(app.tree_tool.is_some());
-        click_at(&mut app, &ctx, second);
-        assert_eq!(app.tabs[0].page, 0);
+        let before = app.tabs[0].project.clone();
+        for entry in ["Rename", "Delete"] {
+            click_at(&mut app, &ctx, second);
+            menus(&mut app);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            click_at(&mut app, &ctx, text_pos(&output, entry).unwrap());
+            assert!(app.modal.is_none() && app.tabs[0].name_edit.is_none());
+            assert_eq!((app.tabs[0].page, &app.tabs[0].project), (0, &before));
+            egui::Popup::close_all(&ctx);
+            menus(&mut app);
+        }
         click_at(&mut app, &ctx, second - egui::vec2(40.0, 0.0));
         assert_eq!(app.tabs[0].page, 1);
         app.ribbon.stop_tool();
@@ -4238,9 +4280,9 @@ mod tests {
 
         // The buttons of the question stay in the window with a very long name.
         app.tabs[0].project.pages[0].name = "W".repeat(3000);
-        close(&mut app);
+        menus(&mut app);
         app.ask_delete_page(0);
-        close(&mut app);
+        menus(&mut app);
         let output = frame_events(&mut app, &ctx, vec![]);
         for button in ["Delete", "Cancel"] {
             let at = text_pos(&output, button).unwrap();
@@ -4248,24 +4290,24 @@ mod tests {
         }
         app.modal = None;
 
-        // A longer name of the active tab, and the focus on the X of a tab that is not visible.
+        // A longer name of the active tab, and the focus on the menu button of a tab that is not visible.
         app.tabs[0].project.pages[0].name = "First".into();
         while app.tabs[0].project.pages.len() < 30 {
             app.tabs[0].project.add_page();
         }
         app.tabs[0].show_page(10);
-        close(&mut app);
+        menus(&mut app);
         app.tabs[0].project.pages[10].name = "A much longer name".into();
-        let x = close(&mut app)[10].x;
+        let x = menus(&mut app)[10].x;
         assert!((12.0..right - 60.0).contains(&x), "{x}");
         // A short name also has a sufficient part to click.
         app.tabs[0].project.pages[0].name = "i".into();
         app.tabs[0].show_page(0);
-        let before = close(&mut app);
+        let before = menus(&mut app);
         assert!(before[29].x > 1000.0);
         let name = before[0].x - scene_tree_icons::TARGET / 2.0 - T.card_gap;
         assert!(name >= scene_tree_icons::TARGET - 0.1, "{name}");
-        // Shift+Tab from Add page: the page list button, then the X of the last tab.
+        // Shift+Tab from Add page: the page list button, then the menu button of the last tab.
         let add = add_page_pos(&mut app, &ctx);
         let id = ctx.viewport(|v| {
             let widgets = v.prev_pass.widgets.layers();
@@ -4283,7 +4325,7 @@ mod tests {
                 frame_events(&mut app, &ctx, vec![tab]);
             }
         }
-        assert!(close(&mut app)[29].x < right);
+        assert!(menus(&mut app)[29].x < right);
     }
 
     /// Spec 025: a long name becomes shorter, and an empty name stays clickable.
@@ -4299,9 +4341,9 @@ mod tests {
             app_frame(&mut app, &ctx, None);
         }
         let out = frame_events(&mut app, &ctx, vec![]);
-        // The X ends the tab.
-        let close = role_images(&out, &ctx, scene_tree_icons::Role::Close);
-        let close = close.into_iter().filter(|p| p.y > 100.0).map(|p| p.x);
+        // The menu button ends the tab.
+        let close = role_images(&out, &ctx, scene_tree_icons::Role::Caret);
+        let close = close.into_iter().filter(|p| p.y > 250.0).map(|p| p.x);
         let right = close.fold(f32::MAX, f32::min) + scene_tree_icons::TARGET / 2.0;
         assert!((100.0..=160.0).contains(&(right - T.card_gap)), "{right}");
         click_at(&mut app, &ctx, text_pos(&out, "Page 2").unwrap());

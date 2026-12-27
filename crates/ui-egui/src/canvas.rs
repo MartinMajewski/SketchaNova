@@ -676,6 +676,7 @@ pub fn show(
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
+                    crate::controls::menu_buttons(ui);
                     clip = context_menu(ui, ribbon, selected_kind, &menu);
                     if !tab.selection.is_empty()
                         && crate::delete_button(ui, page, &tab.selected_nodes, &tab.selection, None)

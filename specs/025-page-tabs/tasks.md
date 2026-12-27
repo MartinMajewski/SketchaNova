@@ -21,9 +21,15 @@
 - [x] T013 Replace the plus of the title row with Add sketch and Add group (FR-009a, FR-009b).
 - [x] T014 Test the functions. Do the workspace checks, commit and build. Stop for the user test.
 
+## Step 2c: Findings of the second user test (P1)
+
+- [x] T015 [US1] Replace the X with an arrow and a menu with Rename and Delete (FR-005a, FR-005e).
+- [x] T016 Give the entries of all context menus the look of a button (FR-005d).
+- [x] T017 Test the functions. Do the workspace checks, commit and build. Stop for the user test.
+
 ## Step 3: Completion
 
 - [x] T007 Get the independent review from an Orca worker. Correct the findings.
 - [x] T008 [P] Update `docs/architecture.md`, `docs/defects/page-strip-overlap.md` and the specifications 001, 004 and 017.
 - [x] T009 Do the quickstart. Record the results in `verification.md`.
-- [ ] T010 Set the specification status and ask the user for the merge approval.
+- [x] T010 Set the specification status and ask the user for the merge approval.
