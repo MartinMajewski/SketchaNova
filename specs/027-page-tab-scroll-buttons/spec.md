@@ -11,6 +11,14 @@
 > We need to do some more work on the page tab row.
 > I don't like how pages disappear to the left. I want a leftward chevron on the left and a rightward chevron on the right that acts like a rewind/forward button to scroll the tabs horizontally.
 
+## Clarifications
+
+### Session 2026-12-27, user test
+
+- Q: Where is Add page if all tabs fit? → A: Always at the right end of the row. It does not move.
+- Q: When does the page list button show? → A: Always, also with one page.
+- Q: Is the space in the page list sufficient? → A: No. The text is too near to the edge. A design rule must give the smallest space for each text in a control.
+
 ## Terms
 
 The [glossary](../../docs/glossary.md) gives the approved terms. This feature adds two terms:
@@ -39,7 +47,7 @@ The user sees at each end of the tabs if there are more pages. The user scrolls 
 3. **Given** hidden tabs, **When** the user holds the button, **Then** the tabs continue to scroll until the user releases the button or the last tab is visible.
 4. **Given** the first tab is fully visible, **When** the user looks at Scroll back, **Then** the button is dimmed and does not react. The same applies to Scroll forward and the last tab.
 5. **Given** a click on one of the two buttons, **Then** the active page, the layer tree and the canvas do not change.
-6. **Given** sufficient space for all tabs, **When** the user looks at the row, **Then** the two buttons do not show. Add page is directly beside the last tab, as today.
+6. **Given** sufficient space for all tabs, **When** the user looks at the row, **Then** the two buttons do not show. The page list button and Add page stay at the right end of the row.
 
 ### Edge Cases
 
@@ -62,6 +70,10 @@ The user sees at each end of the tabs if there are more pages. The user scrolls 
 - **FR-007**: Each button MUST have a tooltip and an accessible name: "Scroll back" and "Scroll forward". Tab, Enter and Space MUST also operate them.
 - **FR-008**: The wheel, the trackpad, the page list button and Add page MUST keep their functions.
 - **FR-009**: No two controls of the row MUST overlap at each permitted width of the panel.
+- **FR-011**: The page list button and Add page MUST always show at the right end of the row, in this sequence. Their position MUST NOT depend on the number of pages.
+- **FR-012**: With one page, the page list MUST show this page with its mark.
+- **FR-013**: Design rule for the space of a text: in each control, a text MUST have a minimum of 8 points to the left and right edge and 4 points to the upper and lower edge of the control. In a menu entry, it MUST have 12 points and 6 points. A menu MUST have 8 points between its edge and its entries.
+- **FR-014**: The rule of FR-013 MUST apply to all menus, lists and buttons of the application. A test MUST measure it, so that a new menu cannot break it unnoticed.
 - **FR-010**: The glossary and the Glossary window MUST contain the two terms.
 
 ### Changes to earlier specifications
@@ -69,7 +81,8 @@ The user sees at each end of the tabs if there are more pages. The user scrolls 
 | Specification | Rule | Change |
 |---|---|---|
 | 025 | FR-005c, sequence at the right end | Scroll forward is before the page list button |
-| 025 | FR-006, scroll of the tabs | FR-001 adds the two buttons |
+| 025 | FR-005c, Add page beside the last tab | FR-011 puts it at the right end at all times |
+| 025 | FR-006, scroll of the tabs and the page list button | FR-001 adds the two buttons. FR-011 shows the page list button at all times. |
 
 ## Success Criteria
 

@@ -3,7 +3,7 @@
 use crate::controls::{NameEdit, menu_buttons, name_field, rename_entry};
 use crate::layers::Item;
 use crate::scene_tree_icons::{Role, TARGET, icon_button};
-use crate::theme::{DARK as T, decorate, display};
+use crate::theme::{DARK as T, decorate, display, menu_space};
 use crate::{Guarded, Tab, ToolKind, cards, delete_page_lock, lock_reason};
 use egui::{CornerRadius, Rect, RichText, Sense, Shape, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 use sketchanova_doc::Id;
@@ -174,10 +174,11 @@ fn tabs(
     };
     let widths = (0..count).map(|i| width(i, &text(i, MAX_WIDTH), MAX_WIDTH) + GAP);
     let total: f32 = widths.sum();
-    let overflow = total > row.width() - button;
-    // The two scroll buttons and the page list button.
-    let more = if overflow { 3.0 * (button + GAP) } else { 0.0 };
-    let space = row.width() - button - more;
+    let fixed = 2.0 * button + GAP;
+    let available = row.width() - fixed;
+    let overflow = total > available;
+    let scroll_space = if overflow { button + GAP } else { 0.0 };
+    let space = available - 2.0 * scroll_space;
     let names: Vec<_> = (0..count)
         .map(|i| {
             let name = text(i, space.min(MAX_WIDTH));
@@ -203,7 +204,7 @@ fn tabs(
         ui.scope_builder(UiBuilder::new().max_rect(place).layout(layout), |ui| {
             scroll_button(ui, 0, count, &mut state);
         });
-        start.x += button + GAP;
+        start.x += scroll_space;
     }
     let reveal = state.reveal.take();
     let widths: Vec<f32> = names.iter().map(|n| n.0).collect();
@@ -311,39 +312,40 @@ fn tabs(
         left += width + GAP;
     }
 
-    let right = Rect::from_min_max(pos2(view.right(), row.top()), row.max);
+    let right = row.with_min_x(row.right() - fixed - scroll_space);
     ui.scope_builder(UiBuilder::new().max_rect(right).layout(layout), |ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         if overflow {
             scroll_button(ui, 1, count, &mut state);
-            let list = icon_button(ui, Role::List, T.text, "Page list");
-            egui::Popup::menu(&list).show(|ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(LIST_HEIGHT)
-                    .show(ui, |ui| {
-                        for i in 0..count {
-                            let active = i == tab.page;
-                            let mark = if active {
-                                Role::Current.atom(ui, None)
-                            } else {
-                                let size = egui::Vec2::splat(crate::scene_tree_icons::SIZE);
-                                egui::Atom::paint(size, |_: &egui::Ui, _| {})
-                            };
-                            let entry = egui::Button::selectable(active, (mark, title(tab, i)));
-                            let lock = other.filter(|_| !active);
-                            let response = ui
-                                .add_enabled(lock.is_none(), entry)
-                                .on_disabled_hover_text(lock.unwrap_or_default());
-                            decorate(ui, &response, active);
-                            if response.clicked() {
-                                action = (!active).then_some(PageAction::Show(i));
-                                ui.close();
-                            }
-                        }
-                    });
-            });
-            list.on_hover_text("Page list");
         }
+        let list = icon_button(ui, Role::List, T.text, "Page list");
+        egui::Popup::menu(&list).show(|ui| {
+            menu_space(ui);
+            egui::ScrollArea::vertical()
+                .max_height(LIST_HEIGHT)
+                .show(ui, |ui| {
+                    for i in 0..count {
+                        let active = i == tab.page;
+                        let mark = if active {
+                            Role::Current.atom(ui, None)
+                        } else {
+                            let size = egui::Vec2::splat(crate::scene_tree_icons::SIZE);
+                            egui::Atom::paint(size, |_: &egui::Ui, _| {})
+                        };
+                        let entry = egui::Button::selectable(active, (mark, title(tab, i)));
+                        let lock = other.filter(|_| !active);
+                        let response = ui
+                            .add_enabled(lock.is_none(), entry)
+                            .on_disabled_hover_text(lock.unwrap_or_default());
+                        decorate(ui, &response, active);
+                        if response.clicked() {
+                            action = (!active).then_some(PageAction::Show(i));
+                            ui.close();
+                        }
+                    }
+                });
+        });
+        list.on_hover_text("Page list");
         let lock = lock_reason(tool, false, Guarded::PageChange);
         let add = ui
             .add_enabled_ui(lock.is_none(), |ui| {

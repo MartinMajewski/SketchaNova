@@ -6,7 +6,7 @@
 
 **Status**: Implemented. The user approved this specification and the merge on 2026-12-27.
 
-**Changed by [specification 027](../027-page-tab-scroll-buttons/spec.md)**, FR-001: if the tabs do not fit, Scroll back and Scroll forward are at the two ends of the tabs. This changes FR-005c and FR-006.
+**Changed by [specification 027](../027-page-tab-scroll-buttons/spec.md)** (FR-005c and FR-006). If the tabs do not fit, Scroll back and Scroll forward show at the ends of the tabs (FR-001). The page list button and Add page always show at the right end, in this sequence (FR-011).
 
 **Input**: User description (2026-12-27):
 

@@ -6,7 +6,7 @@
 [Project A x] [Project B x] [+]                project tabs
  ribbon
 ┌─────────┐
-│Bracket v│ Pattern v  Empty v [+]             page tabs, 34 points
+│Bracket v│ Pattern v  Empty v    [list][+]    page tabs, 34 points
 │         └──────────────────────────────┐
 │ LAYERS               [+group] [+sketch] │    layer card
 │ …                                      │

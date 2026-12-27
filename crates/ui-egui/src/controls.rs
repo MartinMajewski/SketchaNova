@@ -17,11 +17,15 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response
 
 /// A checkbox with a dash if `mixed`. A click on a mixed checkbox switches it on.
 pub(crate) fn tri_checkbox(ui: &mut Ui, checked: &mut bool, mixed: bool, label: &str) -> Response {
-    let gap = if label.is_empty() { 0.0 } else { 8.0 };
+    let gap = if label.is_empty() {
+        0.0
+    } else {
+        crate::theme::TEXT_SPACE.x
+    };
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, T.text);
     let height = ui.spacing().interact_size.y;
-    let width = (BOX + gap + text.size().x).max(height);
+    let width = (BOX + 2.0 * gap + text.size().x).max(height);
     let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if response.clicked() {
         *checked = mixed || !*checked;
@@ -228,7 +232,7 @@ pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
 /// Gives all entries of a context menu the frame of a button (spec 025, FR-005d). The menu style
 /// of egui has no frame at rest, so an entry looks like a label.
 pub(crate) fn menu_buttons(ui: &mut Ui) {
-    ui.spacing_mut().button_padding.x = 8.0;
+    crate::theme::menu_space(ui);
     ui.spacing_mut().item_spacing.y = 6.0;
     let widgets = &mut ui.visuals_mut().widgets;
     for (state, fill, edge) in [

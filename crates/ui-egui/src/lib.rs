@@ -887,7 +887,7 @@ impl SketchApp {
                             .font(theme::display(13.))
                             .color(if selected { T.text } else { T.text_dim });
                         ui.spacing_mut().interact_size.y = scene_tree_icons::TARGET;
-                        let label = ui.add(egui::Button::new(text).frame(false));
+                        let label = ui.add(egui::Button::new(text).frame_when_inactive(false));
                         let label = match &tab.path {
                             Some(p) => label.on_hover_text(p.display().to_string()),
                             None => label,
@@ -4019,9 +4019,11 @@ mod tests {
     fn add_page_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
         let output = frame_events(app, ctx, vec![]);
         let adds = role_images(&output, ctx, scene_tree_icons::Role::Add);
-        // The project tabs, the page tabs and the layer panel have one each.
-        let layers = adds.into_iter().filter(|p| p.x < 300.0 && p.y > 100.0);
-        layers.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+        let title = text_pos(&output, "LAYERS").unwrap();
+        adds.into_iter()
+            .filter(|p| p.y < title.y)
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap()
     }
 
     /// Spec 025, stories 1 and 2: the tabs, the list and the menu change the page.
@@ -4049,7 +4051,10 @@ mod tests {
             tabs.find(|p| p.x > 12.0 && p.x < T.card_gap + cards::LAYERS_WIDTH)
         };
         let out = settle(&mut app, &ctx);
-        assert!(role_images(&out, &ctx, scene_tree_icons::Role::List).is_empty());
+        assert_eq!(
+            role_images(&out, &ctx, scene_tree_icons::Role::List).len(),
+            1
+        );
         let second = in_panel(&out, &name(&app, 1)).unwrap();
         // The tabs are above the title of the panel.
         assert!(second.y < text_pos(&out, "LAYERS").unwrap().y);
@@ -4125,12 +4130,14 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
         app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        app.layers_width = 340.0;
+        let right = T.card_gap + app.layers_width;
         let icons = |app: &mut SketchApp, role| {
             frame_events(app, &ctx, vec![]);
             let out = frame_events(app, &ctx, vec![]);
             let mut found = role_images(&out, &ctx, role);
             // Not the project tabs and the view bar.
-            found.retain(|p| p.x < 300.0 && (250.0..400.0).contains(&p.y));
+            found.retain(|p| p.x < right && (250.0..400.0).contains(&p.y));
             found.sort_by(|a, b| a.x.total_cmp(&b.x));
             found
         };
@@ -4139,8 +4146,11 @@ mod tests {
         assert!(icons(&mut app, Role::Close).is_empty());
         let add = icons(&mut app, Role::Add);
         assert_eq!(add.len(), 1);
-        // The next target after the last menu button.
-        assert!((20.0..36.0).contains(&(add[0].x - menus[2].x)));
+        let list = icons(&mut app, Role::List);
+        assert_eq!(list.len(), 1);
+        assert!(menus[2].x < list[0].x);
+        assert!((20.0..36.0).contains(&(add[0].x - list[0].x)));
+        assert_eq!(add[0].x + scene_tree_icons::TARGET / 2.0, right);
 
         // The menu of a page that is not active.
         let choose = |app: &mut SketchApp, entry: &str| {
@@ -4211,6 +4221,48 @@ mod tests {
         app.delete_page(2);
         app.delete_page(1);
         assert_eq!(icons(&mut app, Role::Caret).len(), 1);
+    }
+
+    /// Spec 027, FR-011 and FR-012: the buttons stay in place, and the sole page has its mark.
+    #[test]
+    fn the_page_list_and_add_page_keep_their_positions() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::new("Pages"))];
+        let positions = |app: &mut SketchApp, overflow| {
+            let add = add_page_pos(app, &ctx);
+            let out = frame_events(app, &ctx, vec![]);
+            for role in [Role::ScrollBack, Role::ScrollForward] {
+                assert_eq!(role_images(&out, &ctx, role).len(), usize::from(overflow));
+            }
+            let list = role_images(&out, &ctx, Role::List);
+            assert_eq!(list.len(), 1);
+            assert!(list[0].x < add.x && list[0].y == add.y);
+            [list[0], add]
+        };
+        frame_events(&mut app, &ctx, vec![]);
+        let first = positions(&mut app, false);
+        click_at(&mut app, &ctx, first[0]);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let marks = role_images(&out, &ctx, Role::Current);
+        assert_eq!(marks.len(), 1);
+        let name = page_tabs::title(&app.tabs[0], 0);
+        assert!(out.shapes.iter().any(|entry| {
+            matches!(&entry.shape, egui::Shape::Text(t) if t.galley.text() == name
+                && ((t.pos + t.galley.size() / 2.0).y - marks[0].y).abs() < 1.0
+                && t.pos.x > marks[0].x)
+        }));
+        egui::Popup::close_all(&ctx);
+        for (pages, overflow) in [(3, false), (10, true)] {
+            while app.tabs[0].project.pages.len() < pages {
+                let i = app.tabs[0].project.add_page();
+                if let Some(name) = ["B", "C"].get(i - 1) {
+                    app.tabs[0].project.pages[i].name = (*name).into();
+                }
+            }
+            assert_eq!(positions(&mut app, overflow), first);
+        }
     }
 
     /// Review of spec 025, finding 1: two projects can have the same page ids.
@@ -4313,8 +4365,10 @@ mod tests {
         let id = ctx.viewport(|v| {
             let widgets = v.prev_pass.widgets.layers();
             let mut all = widgets.flat_map(|(_, w)| w.iter());
-            all.find(|w| w.rect.contains(add) && w.sense.senses_click() && w.rect.width() < 30.0)
-                .map(|w| w.id)
+            all.find(|w| {
+                w.interact_rect.contains(add) && w.sense.senses_click() && w.rect.width() < 30.0
+            })
+            .map(|w| w.id)
         });
         ctx.memory_mut(|m| m.request_focus(id.unwrap()));
         for _ in 0..3 {
@@ -4344,10 +4398,12 @@ mod tests {
             out
         };
         let icon = |out: &egui::FullOutput, role| role_images(out, &ctx, role).first().copied();
+        app.layers_width = 340.0;
         let out = idle(&mut app, 30);
         assert!(
             icon(&out, Role::ScrollBack).is_none() && icon(&out, Role::ScrollForward).is_none()
         );
+        app.layers_width = cards::LAYERS_WIDTH;
 
         while app.tabs[0].project.pages.len() < 10 {
             app.tabs[0].project.add_page();
@@ -4388,7 +4444,7 @@ mod tests {
                     w.enabled
                         && w.sense.senses_click()
                         && w.rect.width() < 30.0
-                        && w.rect.contains(pos)
+                        && w.interact_rect.contains(pos)
                 })
             })
         };
@@ -4432,7 +4488,7 @@ mod tests {
             let widgets = v.prev_pass.widgets.layers();
             let mut all = widgets.flat_map(|(_, w)| w.iter());
             all.find(|w| {
-                w.rect.contains(forward) && w.sense.senses_click() && w.rect.width() < 30.0
+                w.interact_rect.contains(forward) && w.sense.senses_click() && w.rect.width() < 30.0
             })
             .map(|w| w.id)
         });
@@ -4444,6 +4500,170 @@ mod tests {
 
         assert_eq!(app.tabs[0].page, 9);
         assert_eq!(app.tabs[0].project, before);
+    }
+
+    /// Spec 027, FR-013: a text has space to the edge of its control, also in each menu.
+    #[test]
+    fn each_text_has_space_to_the_edge_of_its_control() {
+        use eframe::App;
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
+        let check = |app: &mut SketchApp, view: &str, expect_menu: bool| {
+            for _ in 0..30 {
+                frame_events(app, &ctx, vec![]);
+            }
+            let caret = Role::Caret.texture(&ctx).unwrap().id();
+            let screen = ctx.content_rect();
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut found = [0; 2];
+            let mut bad = Vec::new();
+            let out = ctx.run_ui(input, |ui| {
+                app.ui(ui, &mut eframe::Frame::_new_kittest());
+                let widgets = ctx.viewport(|v| v.this_pass.widgets.clone());
+                for (layer, widgets) in widgets.layers() {
+                    let popup = egui::Popup::is_id_open(&ctx, layer.id);
+                    let menu = popup.then(|| ctx.memory(|m| m.area_rect(layer.id).unwrap()));
+                    let space = if popup {
+                        egui::vec2(12.0, 6.0)
+                    } else {
+                        egui::vec2(8.0, 4.0)
+                    };
+                    ctx.graphics(|graphics| {
+                        let Some(paint) = graphics.get(*layer) else {
+                            return;
+                        };
+                        let arrows: Vec<_> = paint
+                            .all_entries()
+                            .filter_map(|s| match &s.shape {
+                                egui::Shape::Mesh(mesh) if mesh.texture_id == caret => {
+                                    Some(mesh.calc_bounds().center())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        for shape in paint.all_entries() {
+                            let egui::Shape::Text(t) = &shape.shape else {
+                                continue;
+                            };
+                            let text = egui::Rect::from_min_size(t.pos, t.galley.size());
+                            if !shape.clip_rect.contains(text.center()) {
+                                continue;
+                            }
+                            // The canvas can receive clicks across most of the window.
+                            let controls = widgets.iter().filter(|w| {
+                                w.sense.senses_click()
+                                    && w.visible
+                                    && w.id != layer.id.with("move")
+                                    && w.rect.height() < screen.height() / 2.0
+                                    && w.interact_rect.contains(text.center())
+                            });
+                            let Some(widget) =
+                                controls.min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                            else {
+                                continue;
+                            };
+                            let edge = widget.rect;
+                            found[usize::from(popup)] += 1;
+                            // The arrow is next to the name. The tab edge is after the arrow.
+                            let tab = arrows.iter().any(|p| {
+                                (p.x - edge.right() - scene_tree_icons::TARGET / 2.0).abs() < 0.1
+                                    && (p.y - edge.center().y).abs() < 0.1
+                            });
+                            let left = text.left() - edge.left();
+                            let side = if tab {
+                                left
+                            } else {
+                                left.min(edge.right() - text.right())
+                            };
+                            let end = (text.top() - edge.top()).min(edge.bottom() - text.bottom());
+                            if side < space.x - 0.6 || end < space.y - 0.6 {
+                                bad.push(format!("{} {side} {end}", t.galley.text()));
+                            }
+                            if let Some(menu) = menu
+                                && !menu.shrink(8.0 - 0.6).contains_rect(widget.interact_rect)
+                            {
+                                bad.push(format!("{}: menu margin", t.galley.text()));
+                            }
+                        }
+                    });
+                }
+            });
+            assert!(bad.is_empty(), "{view}: {bad:#?}");
+            assert!(found[0] > 20, "{view}: {found:?}");
+            if expect_menu {
+                assert!(found[1] > 0, "{view}: {found:?}");
+            }
+            out
+        };
+        let out = check(&mut app, "window", false);
+        let list = role_images(&out, &ctx, Role::List)[0];
+        let tab = role_images(&out, &ctx, Role::Caret);
+        let tab = tab
+            .into_iter()
+            .find(|p| (p.y - list.y).abs() < 6.0)
+            .unwrap();
+        let mut menus: Vec<(String, egui::Pos2)> =
+            vec![("page list".into(), list), ("page menu".into(), tab)];
+        for name in [
+            "SketchaNova",
+            "Project",
+            "Edit",
+            "View",
+            "Window",
+            "Help",
+            "Sketching",
+            "Draw",
+            "Modify",
+            "Constrain",
+            "Arrange",
+            "Insert",
+            "5 mm",
+            "mm",
+        ] {
+            menus.push((name.into(), text_pos(&out, name).expect(name)));
+        }
+        for (name, pos) in menus {
+            click_at(&mut app, &ctx, pos);
+            assert!(egui::Popup::is_any_open(&ctx), "{name}");
+            let menu = check(&mut app, &name, true);
+            if name == "Project" {
+                let recent = text_pos(&menu, "Open Recent").unwrap();
+                hover_at(&mut app, &ctx, recent);
+                let submenu = check(&mut app, "Open Recent", true);
+                assert!(text_pos(&submenu, "No recent projects").is_some());
+            }
+            egui::Popup::close_all(&ctx);
+            frame_events(&mut app, &ctx, vec![]);
+        }
+        for (name, pos) in [
+            ("layer context menu", text_pos(&out, "Features").unwrap()),
+            ("canvas context menu", egui::pos2(650.0, 700.0)),
+        ] {
+            for pressed in [true, false] {
+                let mut events = click_events(pos, pressed);
+                if let egui::Event::PointerButton { button, .. } = &mut events[1] {
+                    *button = egui::PointerButton::Secondary;
+                }
+                frame_events(&mut app, &ctx, events);
+            }
+            assert!(egui::Popup::is_any_open(&ctx), "{name}");
+            check(&mut app, name, true);
+            egui::Popup::close_all(&ctx);
+            frame_events(&mut app, &ctx, vec![]);
+        }
+        app.ribbon.query = "line".into();
+        app.ribbon.focus_search = true;
+        let search = check(&mut app, "search results", false);
+        assert!(text_count(&search, "Line") > text_count(&out, "Line"));
+        app.ribbon.query.clear();
+        app.settings_open = true;
+        check(&mut app, "settings", false);
     }
 
     /// Spec 025: a long name becomes shorter, and an empty name stays clickable.

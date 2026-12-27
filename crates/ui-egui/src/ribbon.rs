@@ -436,6 +436,7 @@ impl RibbonState {
         // The card is already the frame of this button.
         let button = egui::Button::new(atom).frame_when_inactive(false);
         let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+            crate::theme::menu_space(ui);
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             for (i, w) in CATALOGUE.iter().enumerate() {
                 let current = i == self.workspace;
@@ -535,7 +536,7 @@ impl RibbonState {
                                 let r = ui
                                     .add_enabled(
                                         disabled.is_none(),
-                                        self.command_row(ui, h.command).frame(false),
+                                        self.command_row(ui, h.command).frame_when_inactive(false),
                                     )
                                     .on_disabled_hover_text(disabled.unwrap_or_default());
                                 let active = self.tool == Some(h.command.label)
@@ -726,6 +727,7 @@ impl RibbonState {
     }
 
     fn category_menu_rows(&mut self, ui: &mut egui::Ui, key: &str, cat: &'static Category) {
+        crate::theme::menu_space(ui);
         let pinned: Vec<_> = self.promoted(key, cat).iter().map(|c| c.label).collect();
         let mut heading = None;
         for cmd in cat.commands {

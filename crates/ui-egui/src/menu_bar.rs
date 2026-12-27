@@ -152,6 +152,7 @@ pub fn show(
 ) -> Option<MenuAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
+        ui.spacing_mut().button_padding = crate::theme::TEXT_SPACE;
         let size = egui::TextStyle::Button.resolve(ui.style()).size;
         for (i, menu) in MENUS.iter().enumerate() {
             let add =
@@ -183,6 +184,7 @@ fn add_entries(
     steps: [Option<&str>; 2],
     action: &mut Option<MenuAction>,
 ) {
+    crate::theme::menu_space(ui);
     for entry in entries {
         match entry {
             Entry::Separator => {

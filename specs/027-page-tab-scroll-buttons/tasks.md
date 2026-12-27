@@ -10,6 +10,12 @@
 - [x] T004 Add the two terms to the glossary (FR-010). Refer to this specification in specification 025.
 - [x] T005 Do the workspace checks, take screenshots, commit and build. Stop for the user test.
 
+## Step 1b: Findings of the user test (P1)
+
+- [x] T007 [US1] Show the page list button and Add page at the right end at all times (FR-011, FR-012).
+- [x] T008 Give each menu its space with one shared function, and add the test that measures it (FR-013, FR-014).
+- [x] T009 Add the design rule to `AGENTS.md`. Do the workspace checks, take screenshots, commit and build. Stop for the user test.
+
 ## Step 2: Completion
 
 - [ ] T006 Set the specification status and ask the user for the merge approval.
