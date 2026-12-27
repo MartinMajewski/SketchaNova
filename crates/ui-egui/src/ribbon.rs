@@ -522,6 +522,8 @@ impl RibbonState {
                 .fixed_pos(field.rect.right_bottom() + egui::vec2(0.0, 6.0))
                 .show(ui.ctx(), |ui| {
                     crate::cards::card_frame().show(ui, |ui| {
+                        // The results are the entries of a menu (spec 027, FR-013).
+                        crate::theme::menu_space(ui);
                         ui.set_width(340.0);
                         if hits.is_empty() {
                             ui.label(RichText::new("No command found").color(T.text_dim));

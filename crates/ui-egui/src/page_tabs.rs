@@ -27,6 +27,8 @@ const ANIMATION: f64 = 0.3;
 struct Scroll {
     /// The nearest tab on the left and on the right that is not fully visible.
     hidden: [Option<usize>; 2],
+    /// The scroll position of the tabs.
+    offset: f32,
     /// The tab that the next frame scrolls into view.
     reveal: Option<usize>,
     /// The tab of the last step, its side, and the end of its animation.
@@ -48,7 +50,23 @@ fn scroll_button(
     ][side];
     let hidden = scroll.hidden[side];
     let response = ui
-        .add_enabled_ui(hidden.is_some(), |ui| icon_button(ui, role, T.text, name))
+        .scope(|ui| {
+            // A button with the focus keeps it at its end. It is only dimmed there, so that one
+            // more Enter does not go to the selected page.
+            let id = ui.next_auto_id();
+            let keep = hidden.is_none() && ui.memory(|m| m.has_focus(id));
+            if keep {
+                ui.multiply_opacity(ui.visuals().disabled_alpha());
+            } else if hidden.is_none() {
+                ui.disable();
+            }
+            let response = icon_button(ui, role, T.text, name);
+            if keep {
+                ui.ctx()
+                    .accesskit_node_builder(response.id, |node| node.set_disabled());
+            }
+            response
+        })
         .inner
         .on_hover_text(name)
         .on_disabled_hover_text(name);
@@ -91,6 +109,25 @@ fn scroll_button(
     response
 }
 
+/// The nearest tab on the left and on the right that is not fully visible, at the scroll position
+/// `offset`. A deletion of pages can make the stored position too large.
+fn hidden_tabs(widths: &[f32], offset: f32, view: f32) -> [Option<usize>; 2] {
+    let content = widths.iter().map(|w| w + GAP).sum::<f32>() - GAP;
+    let offset = offset.min((content - view).max(0.0));
+    let mut hidden = [None; 2];
+    let mut left = 0.0;
+    for (i, width) in widths.iter().enumerate() {
+        if left < offset - 0.5 {
+            hidden[0] = Some(i);
+        }
+        if left + width > offset + view + 0.5 {
+            hidden[1].get_or_insert(i);
+        }
+        left += width + GAP;
+    }
+    hidden
+}
+
 /// A change of the pages. The caller makes it after all cards, so one frame shows one page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageAction {
@@ -108,7 +145,7 @@ pub fn card(
     tab: &mut Tab,
     tool: Option<ToolKind>,
     keys: bool,
-    modal: bool,
+    question: bool,
     add: impl FnOnce(&mut egui::Ui, &mut Tab),
 ) -> (Rect, Option<PageAction>) {
     let margin = f32::from(cards::CARD_MARGIN);
@@ -120,7 +157,7 @@ pub fn card(
         .show(ctx, |ui| {
             // The frame is below the tabs, but its size and its corner come later.
             let background = ui.painter().add(Shape::Noop);
-            let (action, active) = tabs(ui, row, tab, tool, keys, modal);
+            let (action, active) = tabs(ui, row, tab, tool, keys, question);
             let content = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
                 ui.set_width(inner.width());
                 ui.set_max_height(inner.height());
@@ -155,19 +192,20 @@ fn tabs(
     tab: &mut Tab,
     tool: Option<ToolKind>,
     keys: bool,
-    modal: bool,
+    question: bool,
 ) -> (Option<PageAction>, Option<f32>) {
     let mut action = None;
     let mut active_left = None;
     let count = tab.project.pages.len();
     let other = lock_reason(tool, false, Guarded::OtherPage);
     let rename_lock = lock_reason(tool, false, Guarded::PageChange);
-    let click = ui.input(|i| {
+    // A press and not a click, because a drag also ends the selection of a page (FR-016).
+    let press = ui.input(|i| {
         i.pointer
             .interact_pos()
-            .filter(|_| !modal && i.pointer.any_click())
+            .filter(|_| !question && i.pointer.any_pressed())
     });
-    let clicked_in = |rect: Rect| click.is_some_and(|p| rect.contains(p));
+    let pressed_in = |rect: Rect| press.is_some_and(|p| rect.contains(p));
     let mut keep_selection = false;
     let mut edit = tab.name_edit.take();
     let text = |i: usize, width: f32| {
@@ -217,18 +255,21 @@ fn tabs(
     let scroll_key = egui::Id::unique("page_tabs_scroll").with(tab.uid);
     let before: Scroll = ui.data(|d| d.get_temp(scroll_key)).unwrap_or_default();
     let mut state = before;
+    let widths: Vec<f32> = names.iter().map(|n| n.0).collect();
     let mut start = row.min;
+    let view = total.min(space);
     if overflow {
+        // The pages can be different from the last frame.
+        state.hidden = hidden_tabs(&widths, state.offset, view);
         let place = row.with_max_x(row.left() + button);
         ui.scope_builder(UiBuilder::new().max_rect(place).layout(layout), |ui| {
             let response = scroll_button(ui, 0, count, &mut state);
-            keep_selection |= clicked_in(response.rect);
+            keep_selection |= pressed_in(response.rect);
         });
         start.x += scroll_space;
     }
     let reveal = state.reveal.take();
-    let widths: Vec<f32> = names.iter().map(|n| n.0).collect();
-    let view = Rect::from_min_size(start, vec2(total.min(space), HEIGHT));
+    let view = Rect::from_min_size(start, vec2(view, HEIGHT));
     let mut offset = 0.0;
     ui.scope_builder(UiBuilder::new().max_rect(view).layout(layout), |ui| {
         // The usual wheel also moves the tabs.
@@ -263,7 +304,9 @@ fn tabs(
                     if active {
                         active_left = Some(rect.left().max(view.left()));
                     }
-                    if response.gained_focus() || (active && scroll) || reveal == Some(i) {
+                    // A scroll button has priority in the frame of a change of the page.
+                    let show = active && scroll && reveal.is_none();
+                    if response.gained_focus() || show || reveal == Some(i) {
                         ui.scroll_to_rect(rect, None);
                     }
                     let mut choice = None;
@@ -288,11 +331,11 @@ fn tabs(
                             name_field(ui, &mut page.name, id, Item::Node(id), true, &mut edit)
                         });
                     }
-                    keep_selection |= selected && clicked_in(rect.intersect(ui.clip_rect()));
+                    keep_selection |= selected && pressed_in(rect.intersect(ui.clip_rect()));
                     if let Some(shown) =
                         egui::Popup::context_menu(&response).show(|ui| page_menu(ui, count, tool))
                     {
-                        keep_selection |= selected && clicked_in(shown.response.rect);
+                        keep_selection |= selected && pressed_in(shown.response.rect);
                         choice = choice.or(shown.inner);
                     }
                     let place = rect.with_min_x(rect.right() - TARGET);
@@ -309,7 +352,7 @@ fn tabs(
                     if let Some(shown) =
                         egui::Popup::menu(&menu).show(|ui| page_menu(ui, count, tool))
                     {
-                        keep_selection |= selected && clicked_in(shown.response.rect);
+                        keep_selection |= selected && pressed_in(shown.response.rect);
                         choice = choice.or(shown.inner);
                     }
                     menu.on_hover_text("Page menu");
@@ -335,24 +378,18 @@ fn tabs(
     });
 
     // The tabs that are not fully visible, for the scroll buttons of the next frame.
-    state.hidden = [None; 2];
-    let mut left = 0.0;
-    for (i, width) in widths.into_iter().enumerate().filter(|_| overflow) {
-        if left < offset - 0.5 {
-            state.hidden[0] = Some(i);
-        }
-        if left + width > offset + view.width() + 0.5 {
-            state.hidden[1].get_or_insert(i);
-        }
-        left += width + GAP;
-    }
+    state.offset = offset;
+    state.hidden = match overflow {
+        true => hidden_tabs(&widths, offset, view.width()),
+        false => [None; 2],
+    };
 
     let right = row.with_min_x(row.right() - fixed - scroll_space);
     ui.scope_builder(UiBuilder::new().max_rect(right).layout(layout), |ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         if overflow {
             let response = scroll_button(ui, 1, count, &mut state);
-            keep_selection |= clicked_in(response.rect);
+            keep_selection |= pressed_in(response.rect);
         }
         let list = icon_button(ui, Role::List, T.text, "Page list");
         egui::Popup::menu(&list).show(|ui| {
@@ -398,7 +435,7 @@ fn tabs(
         ui.ctx().request_repaint();
     }
     ui.data_mut(|d| d.insert_temp(scroll_key, state));
-    if click.is_some() && !keep_selection && tab.selected_page.take().is_some() {
+    if press.is_some() && !keep_selection && tab.selected_page.take().is_some() {
         ui.ctx().request_repaint();
     }
     tab.name_edit = edit;

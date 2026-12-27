@@ -33,22 +33,22 @@ The tabs are already in a horizontal scroll area that can move a tab into view w
 
 1. **Space**: if the tabs do not fit, the row reserves four buttons of 28 points and the gaps. At 240 points, approximately 120 points stay for the tabs. The limit for long names follows from this space.
 2. **Position**: Scroll back starts at the left edge of the card. The tabs start to its right. The left corner of the card thus stays round while the buttons show.
-3. **Hidden tabs**: after the tabs are drawn, the row stores the nearest tab on each side that is not fully visible. If this result changes, the next frame shows the buttons correctly.
+3. **Hidden tabs**: after the tabs are drawn, the row stores the nearest tab on each side that is not fully visible and the scroll position. If this result changes, the next frame shows the buttons correctly. At the start of the next frame, the row calculates the result again, because a deletion of pages can change it.
 4. **Movement**: a button stores the number of its tab. The tab then scrolls into view with the present animation of egui (0.1 to 0.3 seconds).
-5. **Hold**: the first step occurs when the user presses the button. After 0.4 seconds, a step follows each 0.2 seconds. A release does not add a step. Enter and Space make one step.
-6. **Active tab**: the present rule scrolls it into view only after a change of the page, the project, its name or a width. Thus, it does not work against the buttons.
+5. **Hold**: the first step occurs when the user presses the button. After 0.4 seconds, a step follows each 0.2 seconds. A release does not add a step. Enter and Space make one step. A button with the keyboard focus keeps it at its end.
+6. **Active tab**: the present rule scrolls it into view only after a change of the page, the project, its name or a width. Thus, it does not work against the buttons. If this change and a button occur in the same frame, the button has priority.
 7. **Icons**: `caret-left.svg` and `caret-right.svg` from Phosphor.
 
 ## Addition for User Story 2
 
 1. **State**: each project tab stores if its page is selected. It is not in the project file and makes no undo step. The properties panel already shows the page if nothing else is selected.
-2. **End of the state**: one place clears it. It looks for a click outside the tab, a selection, a tool, and a change of the page or the project.
+2. **End of the state**: `page_tabs.rs` clears it after a press outside the tab, its menu and the scroll buttons. `lib.rs` clears it after a selection, a tool, and a change of the page or the project.
 3. **Keys**: they are beside the present code for the Delete key, with the same conditions for text fields, windows and drags. The page has priority for the command key with Backspace.
 4. **Actions**: Rename and Delete use the present functions of the page menu, with the present lock rules and the present question.
-5. **Look**: the tab of a selected page gets the frame that a tree row has when it is selected.
+5. **Look**: the tab of a selected page stays open to the card. It has a soft accent fill, the selection edge at three sides and a clipped glow (FR-015).
 6. **Tests**: each scenario and each edge case of User Story 2 gets a check with events on the full application.
 
-The class of the implementation is tactical. A worker does it, and the coordinator evaluates the result.
+The class of the implementation is tactical. A different model reviews the result, and the coordinator evaluates the findings.
 
 ## Project Structure
 
@@ -56,7 +56,10 @@ The class of the implementation is tactical. A worker does it, and the coordinat
 |---|---|
 | `crates/ui-egui/src/page_tabs.rs` | The two buttons, the space and the scroll |
 | `crates/ui-egui/src/scene_tree_icons.rs` | Two icons |
-| `crates/ui-egui/src/lib.rs` | Tests |
+| `crates/ui-egui/src/lib.rs` | The selected page, the two keys and the tests |
+| `crates/ui-egui/src/theme.rs`, `controls.rs`, `menu_bar.rs`, `ribbon.rs`, `canvas.rs` | Text space (FR-013) and shortcut texts (FR-021) |
+| `crates/ui-egui/src/layers.rs`, `properties.rs`, `view_bar.rs` | The delete entry and menu space |
+| `AGENTS.md`, `docs/architecture.md` | The design rules and the page tab row |
 | `assets/icons/phosphor/`, `ATTRIBUTION.md` | Two files and the number of files |
 | `crates/ui-egui/src/glossary.rs`, `docs/glossary.md` | Scroll back, Scroll forward |
 | `specs/025-page-tabs/` | A reference to this specification, and the layout in the contract |
@@ -80,7 +83,7 @@ Research, a data model, contracts and a quickstart are not necessary. No data an
 2. Do all checks, take screenshots and make a local build. Stop for the user test.
 3. Merge only after the approval of the user.
 
-I implement this feature myself, because it changes one small module.
+The corrections of the review are in a second commit.
 
 ## Risks
 

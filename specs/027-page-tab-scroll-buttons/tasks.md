@@ -25,6 +25,7 @@
 
 - [x] T014 [US2] Make the selected look and the tab one shape (FR-015, finding of the user test).
 - [x] T015 Put a space between a key symbol and a key name in all shortcut texts (FR-021, request of the user).
+- [x] T016 Correct the findings of the independent review, add the tests and write `verification.md`.
 
 ## Step 2: Completion
 
