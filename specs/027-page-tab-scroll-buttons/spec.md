@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft
+**Status**: Approved. The user approved this specification on 2026-12-27: one tab for each click, hold to continue.
 
 **Input**: User description (2026-12-27):
 
