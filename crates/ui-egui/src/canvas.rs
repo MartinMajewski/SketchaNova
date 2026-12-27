@@ -613,6 +613,12 @@ pub fn show(
         })
         .or(reference);
     tab.hover_sketch = reference.as_ref().map(|(id, _)| *id);
+    // The Project tool shows its candidate in the tree.
+    tab.hover_element = at.filter(|_| project.is_none()).and_then(|(p, tol, _)| {
+        own.or(inactive)
+            .or(hovered)
+            .or_else(|| page.pick_any(p, tol))
+    });
     if let Some((_, name)) = &reference {
         response.clone().on_hover_text_at_pointer(name);
     }
@@ -1730,6 +1736,33 @@ pub(crate) mod tests {
         assert_ne!(fixture.tab.selection, [profile]);
         let open = [front, profile.element].into();
         assert_eq!(fixture.tab.expanded_sketches, open);
+    }
+
+    /// Spec 028, FR-012.
+    #[test]
+    fn the_canvas_gives_the_element_under_the_pointer_in_each_sketch() {
+        for locked in [false, true] {
+            let (mut fixture, line, front, profile, spots) = inactive_case();
+            let page = &mut fixture.tab.project.pages[0];
+            for id in [line.sketch, front] {
+                page.sketch_mut(id).unwrap().locked = locked;
+            }
+            let edge = fixture.screen(20.0, 120.0);
+            let fill = fixture.screen(20.0, 110.0);
+            let empty = fixture.screen(50.0, 120.0);
+            let mut at = |pos| {
+                fixture.frame(vec![Event::PointerMoved(pos)], false);
+                fixture.frame(Vec::new(), false);
+                fixture.tab.hover_element
+            };
+            assert_eq!(at(spots[1]), Some(line));
+            let circle = at(edge).unwrap();
+            assert_eq!(circle.sketch, front);
+            assert_ne!(circle, profile);
+            // A locked fill does not react, as before.
+            assert_eq!(at(fill), (!locked).then_some(profile));
+            assert_eq!(at(empty), None);
+        }
     }
 
     /// Spec 028, FR-008, FR-009 and FR-011.

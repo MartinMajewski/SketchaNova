@@ -144,6 +144,8 @@ pub struct Tab {
     /// The sketch of the reference geometry under the pointer, for the underline in the sketches
     /// panel (FR-065). UI state.
     pub hover_sketch: Option<Id>,
+    /// The element under the pointer on the canvas, in each sketch (spec 028, FR-012).
+    hover_element: Option<ElementRef>,
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
     /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
@@ -180,6 +182,7 @@ impl Tab {
             control_drag: None,
             control_press: false,
             hover_sketch: None,
+            hover_element: None,
             scroll_row: None,
             lock_flash: None,
             view: View::default(),

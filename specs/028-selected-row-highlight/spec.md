@@ -21,7 +21,7 @@
 The [glossary](../../docs/glossary.md) gives the approved terms. This feature adds no term. In this specification:
 
 - The **selection look** is the fill and the glow that a selected row already has.
-- The **hover look** is the fill and the edge of a sketch row while the pointer is on its geometry on the canvas (specification 013, reference highlight).
+- The **hover look** is the fill and the edge of a row while the pointer is on its geometry on the canvas (specification 013, reference highlight).
 - A **closed** row is a group, sketch or profile row that hides its contents.
 
 ## Present state
@@ -70,7 +70,7 @@ The user clicks an element of an inactive sketch without the command key. Nothin
 **Acceptance Scenarios**:
 
 1. **Given** a selected element, **When** the user clicks the line of an element of an inactive sketch, **Then** the selection and the active sketch do not change. This applies also to a locked element and to selected groups and sketches.
-2. **Given** a selected element, **When** the pointer is on such an element, **Then** only the hover look of the inactive sketch shows.
+2. **Given** a selected element, **When** the pointer is on such an element, **Then** only the hover look shows (FR-012).
 3. **Given** a selected element, **When** the user clicks an empty position, **Then** the selection is empty, as before.
 
 ### User Story 4 - See why a click does not select (Priority: P1)
@@ -117,12 +117,14 @@ The user clicks a locked element with the command key. The lock that prevents th
 - **FR-009**: The blocked click MUST NOT open or close a row of the tree. If a closed parent hides a lock, the outermost closed parent MUST flash in its place. The tree MUST scroll to the flash that is nearest to the element.
 - **FR-010**: A closed lock in the layer tree MUST be red. Its contrast MUST be 3:1 or more on each fill of a row. The shape of the icon MUST continue to show the state without the colour.
 - **FR-011**: The flash MUST NOT change the project, the selection or the undo steps.
+- **FR-012**: If the pointer is on an element on the canvas, the row of this element MUST have the hover look. If a closed parent hides this row, the closed parent MUST have it. This applies to the active sketch, to inactive sketches and to locked elements. It MUST NOT open or scroll the tree. (Request of the user on 2026-12-27, after the merge. Before, only the row of an inactive sketch had the hover look.)
 
 ### Changes to earlier specifications
 
 - Specification 013: a closed row can have the selection look because of its contents.
 - Specification 015 (data model) and specification 020 (edge case "Selected child in a closed parent"): a closed parent had no selection look from a child. FR-001 replaces this rule.
 - Specification 007 (User Story 1, "The layer stays collapsed while the user draws, selects or clears a selection"): FR-005 replaces this rule for a selection.
+- Specification 013 (scope decision of User Story 2, "Geometry rows do not get this highlight"): FR-012 replaces this rule.
 - Specification 013, FR-023: red also shows a closed lock.
 - Specification 020, FR-013: FR-006 adds the exception for a row that contains a selected item.
 - Specification 026, FR-003 and FR-004: FR-007 and FR-008 add what the click does.
