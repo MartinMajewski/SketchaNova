@@ -1897,7 +1897,7 @@ fn paint_preview_bar(
     } = target
     {
         let row = rect.with_min_x(panel_left + left_inset(depth.saturating_sub(1)));
-        painter.rect_filled(row, ROW_RADIUS, T.accent_soft);
+        painter.rect_filled(row, ROW_RADIUS, T.accent_soft.gamma_multiply(0.24));
         painter.rect_stroke(
             row,
             ROW_RADIUS,
@@ -4175,6 +4175,17 @@ mod tests {
                     ..
                 })
             ));
+            // The highlight must leave the name and the controls visible.
+            let name = panel.pos("Holes");
+            assert!(
+                panel
+                    .output
+                    .shapes
+                    .iter()
+                    .any(|entry| matches!(&entry.shape,
+                egui::Shape::Rect(r) if r.rect.contains(name) && r.rect.width() > 200.0
+                    && r.fill.a() > 0 && r.fill.a() < 128))
+            );
             panel.drag_end(panel.pos("Holes"));
             assert!(panel.is_open("Holes"));
             let active = panel.tab.active_sketch().unwrap();
