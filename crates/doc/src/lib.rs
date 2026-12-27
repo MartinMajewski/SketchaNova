@@ -684,6 +684,20 @@ impl Page {
         })
     }
 
+    /// The unlocked element nearest to `p` in a sketch that is not `active` (spec 026, FR-001).
+    pub fn pick_inactive(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<ElementRef> {
+        self.nearest(
+            p,
+            tolerance_mm,
+            |v| v.sketch.id != active && !v.locked,
+            |item| !item.locked,
+        )
+        .map(|(l, element)| ElementRef {
+            sketch: l.id,
+            element,
+        })
+    }
+
     /// The id and the name of a different sketch with geometry near `p`, for the tooltip of a
     /// reference sketch (FR-065).
     pub fn hit(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<(Id, String)> {
