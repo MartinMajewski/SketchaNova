@@ -51,6 +51,9 @@ pub struct Tokens {
     /// Destructive actions and warning marks only (spec 013, FR-023), and the X that removes a
     /// row from the choice of the Project tool (spec 024, FR-019).
     pub danger: Color32,
+    /// A closed lock in the layer tree. Lighter than `danger`, which has a contrast of only 2.4:1
+    /// on `accent_soft` (spec 028, FR-010).
+    pub locked: Color32,
     /// The fill and the edge of the reference highlight of a Layers panel box.
     pub reference_fill: Color32,
     pub reference_edge: Color32,
@@ -100,6 +103,7 @@ pub const DARK: Tokens = Tokens {
     candidate: Color32::from_rgb(79, 213, 138),
     candidate_fill: Color32::from_rgb(18, 58, 39),
     danger: Color32::from_rgb(255, 51, 51),
+    locked: Color32::from_rgb(255, 112, 112),
     reference_fill: Color32::from_rgb(11, 51, 70),
     reference_edge: Color32::from_rgb(199, 238, 255),
     row_hover_fill: Color32::from_rgb(42, 48, 55),
@@ -487,7 +491,15 @@ mod tests {
                 assert!(contrast(colour, fill) >= 3.);
             }
         }
-        for colour in [t.group_icon, t.sketch_icon, t.geometry_icon, t.modify_icon] {
+        assert!(contrast(t.locked, t.candidate_fill) >= 3.0);
+        assert!(contrast(t.locked, t.chrome) >= 4.5);
+        for colour in [
+            t.group_icon,
+            t.sketch_icon,
+            t.geometry_icon,
+            t.modify_icon,
+            t.locked,
+        ] {
             for fill in [
                 t.panel,
                 t.card,

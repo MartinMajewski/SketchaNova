@@ -10,6 +10,8 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
 
+**Changed by [specification 028](../028-selected-row-highlight/spec.md)**, FR-001 and FR-010: a closed row that contains a selected item has the selection look on its full box. A closed lock is red, which adds a use of red to FR-023. FR-012: the row of an element also gets the reference highlight.
+
 **Input**: User description (2026-12-17), with a screenshot of the Layers panel. The screenshot shows three root layers: "Construction" (locked, `+2`), "Holes" (`+4`, selected, blue) and "Outline" (`+5`, name underlined on hover). Each layer is a box with a thin left border.
 
 1. "Give the topmost layers also a wider left border line and increment it as before on each lower level."

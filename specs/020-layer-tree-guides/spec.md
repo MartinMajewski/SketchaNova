@@ -10,6 +10,8 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
 
+**Changed by [specification 028](../028-selected-row-highlight/spec.md)**, FR-006: a click on a closed row that contains a selected item only opens the row. The selection stays.
+
 **Input**: User description (2026-12-23):
 
 > 1. Make layer tree indents clearer by introducing a glowing vertical line left to the children outgoing from their parent. lines can run in parallel if needed.
@@ -84,7 +86,7 @@ The user wants the grip at the start of the row and the eye at the end.
 - **Tool that blocks the selection without a source choice**: a click on a parent only opens or closes it.
 - **Multiple selected layers**: a click without the modifier selects only the clicked layer. If the layer was closed, it opens. It does not close.
 - **Selection on the canvas**: it does not open or close a parent.
-- **Selected child in a closed parent**: the selection stays. The parent does not get the selection look of its child.
+- **Selected child in a closed parent**: the selection stays. The closed parent gets the selection look, but it is not selected ([specification 028](../028-selected-row-highlight/spec.md), FR-001).
 - **Long name or deep tree**: the name becomes shorter. The grip, lock, count and eye stay visible.
 - **Drag**: a press on the grip does not select, open or close a row. A closed parent stays closed during a drag.
 - **Hidden parent**: its guide line stays visible, because it shows structure and not visibility.
