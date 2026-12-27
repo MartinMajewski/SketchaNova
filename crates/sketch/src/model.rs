@@ -860,7 +860,8 @@ impl Geometry {
         for e in &copy.elements {
             elements.insert(e.id, new_ids.fresh());
             // The file cannot hold a width that is not a number.
-            if e.link.is_some() || !e.style.stroke_mm.is_finite() {
+            let fill = e.fill.is_none() || e.can_fill();
+            if e.link.is_some() || !e.style.stroke_mm.is_finite() || !fill {
                 return Err(DAMAGED);
             }
         }

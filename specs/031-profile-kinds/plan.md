@@ -2,7 +2,7 @@
 
 **Branch**: `031-profile-kinds` | **Date**: 2026-12-27 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. It waits for the approval of the user.
+**Status**: Approved. The user approved this plan on 2026-12-27. The review of 2026-12-28 added two rules to the special cases.
 
 ## Summary
 
@@ -38,7 +38,9 @@ The step works on the raw values, as the earlier steps do. The clipboard uses th
 Special cases:
 
 - **The shape is also in a different profile**: it keeps its position, its name and its visible state there. If the removed profile was hidden, its fill goes away, because it would become visible.
-- **Two such profiles for one shape**: the front profile applies.
+- **The shape is in a hidden profile, but the removed profile was visible**: the removed profile becomes a shape of its own at the same position. The shape in the hidden profile does not change.
+- **Two such profiles for one shape**: the front one with a visible fill applies. If none has a visible fill, the front visible one applies, and then the front one.
+- **Construction geometry**: a hidden helper circle stays hidden and keeps its line colour.
 - **Constraints and projections**: they cannot refer to a profile, so no reference changes.
 
 ## Limits

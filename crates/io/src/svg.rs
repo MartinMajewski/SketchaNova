@@ -91,7 +91,9 @@ fn items<'a>(geometry: &'a Geometry, options: &SvgOptions) -> Vec<Item<'a>> {
         let e = d.element;
         let own_fill = |e: &Element| e.fill.filter(|_| options.fills && e.is_natural());
         let Shape::Profile { elements } = &e.shape else {
-            if options.takes(e, d.visible) && !done.contains(&e.id) {
+            // A fill without a line leaves nothing if the export has no fills.
+            let empty = e.shape.is_closed() && own_fill(e).is_none() && e.style.stroke[3] == 0;
+            if options.takes(e, d.visible) && !done.contains(&e.id) && !empty {
                 out.push(Item {
                     element: e,
                     visible: d.visible,
@@ -1208,6 +1210,13 @@ mod tests {
             pairs.into_iter().any(|(a, b)| a.abs_diff(b) > 2)
         });
         assert_eq!(far.count(), 0);
+        // The shape with a hidden line gives no part without the fills.
+        let file = crate::from_json(include_str!("../tests/fixtures/format-3-fills.json"));
+        let options = SvgOptions {
+            fills: false,
+            ..SvgOptions::default()
+        };
+        assert!(!svg(&file.unwrap().project.pages[0], &options).contains("stroke-opacity"));
     }
 
     /// Spec 031, FR-009 and FR-017: both fills, and each line one time.

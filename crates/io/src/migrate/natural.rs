@@ -34,7 +34,9 @@ pub fn geometry_to_4(geometry: &mut Value) -> Result<(), String> {
         if e.get("fill").is_some() {
             return Err("A fill of an element is not a part of this format.".into());
         }
-        if e.pointer("/shape/Circle").is_some() || e.pointer("/shape/Polygon").is_some() {
+        let linked = e.get("link").is_some_and(|l| !l.is_null());
+        let area = e.pointer("/shape/Circle").is_some() || e.pointer("/shape/Polygon").is_some();
+        if area && !linked {
             closed.insert(id_of(e)?);
         }
         let profile = e.pointer_mut("/shape/Profile");
@@ -48,7 +50,8 @@ pub fn geometry_to_4(geometry: &mut Value) -> Result<(), String> {
     // The profiles that have only this closed shape, back to front, and the shapes that are also
     // in a different profile.
     let mut single: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
-    let mut shared = BTreeSet::new();
+    // `true`: one of these profiles is visible.
+    let mut shared: BTreeMap<u64, bool> = BTreeMap::new();
     let mut gone = BTreeSet::new();
     for e in elements.iter() {
         let Some(ids) = members(e)? else { continue };
@@ -57,7 +60,12 @@ pub fn geometry_to_4(geometry: &mut Value) -> Result<(), String> {
                 gone.insert(id_of(e)?);
                 single.entry(one).or_default().push(e.clone());
             }
-            _ => shared.extend(ids),
+            _ => {
+                let shown = flag(e, "visible")?;
+                for id in ids {
+                    *shared.entry(id).or_default() |= shown;
+                }
+            }
         }
     }
     // The shape goes to the position of its front profile, so it has the number of this profile.
@@ -67,31 +75,47 @@ pub fn geometry_to_4(geometry: &mut Value) -> Result<(), String> {
         let Some(profiles) = single.get(&id) else {
             continue;
         };
-        let Some(front) = profiles.last() else {
-            continue;
-        };
+        let mut shown = Vec::new();
         for p in profiles {
             e["locked"] = json!(flag(e, "locked")? || flag(p, "locked")?);
+            if flag(p, "visible")? {
+                shown.push(p);
+            }
         }
-        let shown = flag(front, "visible")?;
-        let line = flag(e, "visible")?;
+        // The front profile with a visible fill, then the front visible one, then the front one.
+        let filled = shown.iter().rev().find(|p| p.get("fill").is_some());
+        let front = filled.or(shown.last()).copied().or(profiles.last());
+        let Some(front) = front else { continue };
+        let shown = !shown.is_empty();
         let fill = front.get("fill").cloned();
-        let in_other = shared.contains(&id);
-        if !in_other {
-            e["name"] = front.get("name").cloned().ok_or("A profile has no name.")?;
-            e["visible"] = json!(shown && line);
+        let other = shared.get(&id).copied();
+        // In a hidden profile, the shape cannot show. A shape of its own keeps the look.
+        let own = other == Some(false) && shown;
+        let mut shape = e.clone();
+        if own {
+            shape["id"] = json!(id_of(front)?);
         }
-        if let Some(fill) = fill.filter(|_| shown || !in_other) {
-            e["fill"] = fill;
-            if shown && !line {
+        if other.is_none() || own {
+            let name = front.get("name").cloned();
+            shape["name"] = name.ok_or("A profile has no name.")?;
+        }
+        if other.is_none() {
+            shape["visible"] = json!(shown && flag(e, "visible")?);
+        }
+        if let Some(fill) = fill.filter(|_| shown || other.is_none()) {
+            shape["fill"] = fill;
+            let construction = e.pointer("/style/construction") == Some(&json!(true));
+            if shown && !flag(e, "visible")? && !construction {
                 // Only the line was hidden, so only the fill shows.
-                e["visible"] = json!(true);
-                let alpha = e.pointer_mut("/style/stroke/3");
+                shape["visible"] = json!(true);
+                let alpha = shape.pointer_mut("/style/stroke/3");
                 *alpha.ok_or("A line colour is damaged.")? = json!(0);
             }
         }
-        if !in_other {
-            moved.insert(id_of(front)?, e.clone());
+        if other.is_none() || own {
+            moved.insert(id_of(front)?, shape);
+        } else {
+            *e = shape;
         }
     }
     let placed: BTreeSet<u64> = moved.values().map(id_of).collect::<Result<_, _>>()?;
@@ -238,6 +262,72 @@ mod tests {
             assert_eq!(rows[1], (2, true, shown, false));
             assert_eq!(rows.len(), 5);
         }
+        // In a hidden profile, the visible one becomes a shape of its own.
+        for line in [true, false] {
+            let rows = step(line, &[(10, &[1, 2], false, true), (20, &[2], true, true)]);
+            assert_eq!(rows[1], (2, line, false, false));
+            assert_eq!(rows[4], (20, true, true, !line));
+            assert_eq!(rows.len(), 6);
+        }
+        // Two profiles for one shape: a visible fill has priority.
+        for front in [(20, &[2][..], false, true), (20, &[2][..], true, false)] {
+            let rows = step(true, &[(10, &[2], true, true), front]);
+            assert_eq!(rows[1], (2, true, true, false));
+            assert_eq!(rows.len(), 4);
+        }
+    }
+
+    /// A hidden helper circle stays hidden and keeps its line colour.
+    #[test]
+    fn construction_geometry_keeps_its_states() {
+        use serde_json::json;
+        let mut geometry = json!({ "elements": [
+            { "id": 1, "name": "Helper", "shape": { "Circle": {} }, "visible": false,
+              "locked": false, "style": { "stroke": [1, 2, 3, 255], "construction": true } },
+            { "id": 2, "name": "P", "shape": { "Profile": { "elements": [1], "fill": [9, 9, 9, 9] } },
+              "visible": true, "locked": false, "style": {} },
+        ] });
+        super::geometry_to_4(&mut geometry).unwrap();
+        let e = &geometry["elements"][0];
+        assert_eq!(
+            (&e["visible"], &e["fill"]),
+            (&json!(false), &json!([9, 9, 9, 9]))
+        );
+        assert_eq!(e["style"]["stroke"][3], json!(255));
+    }
+
+    /// Rule 7: a profile cannot have a projected element.
+    #[test]
+    fn a_profile_of_a_projected_circle_is_refused() {
+        let text = include_str!("../../tests/fixtures/format-3-fills.json");
+        let mut file: serde_json::Value = serde_json::from_str(text).unwrap();
+        let elements = "/project/pages/0/layers/0/Sketch/geometry/elements";
+        let circle = file.pointer_mut(&format!("{elements}/0")).unwrap();
+        assert!(circle["shape"].get("Circle").is_some());
+        circle["link"] = serde_json::json!(1);
+        let mut geometry = file
+            .pointer("/project/pages/0/layers/0/Sketch/geometry")
+            .cloned();
+        super::geometry_to_4(geometry.as_mut().unwrap()).unwrap();
+        let first = &geometry.unwrap()["elements"][1]["shape"]["Profile"]["elements"];
+        assert_eq!(
+            first.as_array().unwrap().len(),
+            1,
+            "the check of the project sees it"
+        );
+        assert!(from_json(&file.to_string()).is_err());
+    }
+
+    /// The first files of format 4 must open in all later versions.
+    #[test]
+    fn format_4_fixture_opens() {
+        let text = include_str!("../../tests/fixtures/format-4-sample.json");
+        let opened = from_json(text).unwrap();
+        assert_eq!(
+            opened.upgraded_from,
+            (crate::FORMAT_VERSION > 4).then_some(4)
+        );
+        assert_eq!(opened.project, file());
     }
 
     #[test]

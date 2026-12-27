@@ -185,6 +185,7 @@ impl Page {
                     return Err(locked(&e.name));
                 }
             }
+            geometry.check_last_shapes(ids)?;
         }
         let mut missing = nodes.clone();
         let left = check_nodes(&self.layers, &mut missing, None)?;
@@ -453,5 +454,30 @@ mod tests {
             why(page, &[group], &[]),
             "\"B\" is locked. Unlock it first."
         );
+    }
+
+    /// Spec 031, FR-010: the check and the deletion agree about a locked last shape.
+    #[test]
+    fn the_check_knows_that_a_locked_circle_cannot_get_the_fill() {
+        let mut project = crate::Project::new("t");
+        let crate::Project { pages, ids, .. } = &mut project;
+        let page = &mut pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let at = sketchanova_geom::Point::default();
+        let [outer, hole] = [9.0, 2.0].map(|r| g.add_circle(ids, at, r).unwrap());
+        let (ring, _) = g.create_profile(ids, &[outer, hole]).unwrap();
+        g.element_mut(ring).unwrap().fill = Some([1, 2, 3, 4]);
+        for locked in [false, true] {
+            let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+            g.element_mut(outer).unwrap().locked = locked;
+            let element = [ElementRef {
+                sketch,
+                element: hole,
+            }];
+            let check = page.check_delete(&BTreeSet::new(), &element);
+            let result = page.without(&BTreeSet::new(), &element);
+            assert_eq!((check.is_err(), result.is_err()), (locked, locked));
+        }
     }
 }

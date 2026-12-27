@@ -42,6 +42,13 @@ impl Loops {
     }
 }
 
+/// A closed shape that replaces its composed profiles. See [`Geometry::releases`].
+struct Release {
+    profiles: Vec<Id>,
+    shape: Element,
+    place: Option<Id>,
+}
+
 /// One item of the drawing sequence, back to front (research R5).
 #[derive(Clone, Copy, Debug)]
 pub struct Drawn<'a> {
@@ -56,6 +63,11 @@ impl Element {
     /// True for a composed profile (spec 031).
     pub const fn is_composed(&self) -> bool {
         matches!(self.shape, Shape::Profile { .. })
+    }
+
+    /// True if the element can have a fill value (spec 031, FR-003 to FR-005).
+    pub const fn can_fill(&self) -> bool {
+        self.link.is_none() && (self.is_composed() || self.shape.is_closed())
     }
 
     /// True for a natural profile: its shape is closed. Construction geometry and a projection are
@@ -481,6 +493,13 @@ impl Geometry {
             _ => elements.to_vec(),
         };
         self.check_types(&members)?;
+        if let [one] = members[..]
+            && !self.element(one).is_some_and(|e| e.shape.is_closed())
+        {
+            return Err(SketchError::BadValue(
+                "This element is not connected. Select two or more elements for a profile.",
+            ));
+        }
         let mut next = self.clone();
         let merged = next.connect(self, &members)?;
         next.index().check_members(&members)?;
@@ -682,46 +701,90 @@ impl Geometry {
         Ok(())
     }
 
-    /// A composed profile with only one closed shape goes away (spec 031, FR-010). The shape gets
-    /// the fill if it has none. It also gets the position and a hidden state, if no other profile
-    /// gives them.
-    pub(crate) fn release_last_shapes(&mut self) -> Result<(), SketchError> {
-        let last = |e: &Element| match *e.members() {
-            [one] => self
-                .element(one)
-                .filter(|o| o.shape.is_closed())
-                .map(|o| (e.id, o.id)),
-            _ => None,
-        };
-        let found: Vec<(Id, Id)> = self.elements.iter().filter_map(last).collect();
-        for (profile, shape) in found {
-            let shared = self.profiles_of(shape).count() > 1;
-            let (Some(p), Some(e)) = (self.element(profile), self.element(shape)) else {
-                continue;
+    /// The shapes that replace their composed profile if the elements `gone` go away (spec 031,
+    /// FR-010): the profiles, the shape after the change, and the profile that gives its position.
+    /// `None`: a different profile gives the position. The error tells why it is not possible.
+    fn releases(&self, gone: &BTreeSet<Id>) -> Result<Vec<Release>, SketchError> {
+        let (mut last, mut stay) = (BTreeMap::new(), BTreeSet::new());
+        let mut protected = BTreeSet::new();
+        for p in self.elements.iter().filter(|e| !gone.contains(&e.id)) {
+            let rest: Vec<Id> = p
+                .members()
+                .iter()
+                .copied()
+                .filter(|m| !gone.contains(m))
+                .collect();
+            if p.locked {
+                protected.extend(rest.iter().copied());
+            }
+            match rest[..] {
+                [one] if self.element(one).is_some_and(|e| e.shape.is_closed()) => {
+                    last.entry(one).or_insert_with(Vec::new).push(p);
+                }
+                _ => stay.extend(rest),
+            }
+        }
+        let mut out = Vec::new();
+        for (id, profiles) in last {
+            let Some(e) = self.element(id) else { continue };
+            let shared = stay.contains(&id);
+            let shown = profiles.iter().any(|p| p.visible);
+            // The front one that shows, or the front one if all are hidden.
+            let front = |fill: bool| {
+                let mut found = profiles.iter().rev();
+                found.find(|p| p.visible == shown && (!fill || p.fill.is_some()))
             };
-            let (visible, mut new) = (p.visible, e.clone());
-            // A hidden fill must not become visible through the other profile.
-            if new.fill.is_none() && p.fill.is_some() && (visible || !shared) {
-                if self.is_locked(e) {
-                    return Err(SketchError::Refused(format!(
-                        "The element \"{}\" is locked, so it cannot get the fill of the profile.",
-                        e.name
-                    )));
-                }
-                new.fill = p.fill;
+            let mut shape = e.clone();
+            // A hidden fill must not become visible through a different profile.
+            if shape.fill.is_none() && (shown || !shared) {
+                shape.fill = front(true).and_then(|p| p.fill);
             }
-            if shared {
-                self.elements.retain(|e| e.id != profile);
-                if let Some(e) = self.element_mut(shape) {
-                    *e = new;
+            if shape.fill != e.fill && (e.locked || protected.contains(&id)) {
+                return Err(SketchError::Refused(format!(
+                    "The element \"{}\" is locked, so it cannot get the fill of the profile.",
+                    e.name
+                )));
+            }
+            if !shared {
+                shape.visible &= shown;
+            }
+            out.push(Release {
+                profiles: profiles.iter().map(|p| p.id).collect(),
+                shape,
+                place: front(false).filter(|_| !shared).map(|p| p.id),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Tells why the elements `gone` cannot go away, if a last shape cannot get its fill.
+    pub fn check_last_shapes(&self, gone: &BTreeSet<Id>) -> Result<(), SketchError> {
+        self.releases(gone).map(|_| ())
+    }
+
+    /// A composed profile with only one closed shape goes away. See [`Geometry::releases`].
+    pub(crate) fn release_last_shapes(&mut self) -> Result<(), SketchError> {
+        for Release {
+            profiles,
+            shape,
+            place,
+        } in self.releases(&BTreeSet::new())?
+        {
+            let id = shape.id;
+            match place {
+                Some(place) => {
+                    self.elements.retain(|e| e.id != id);
+                    if let Some(p) = self.element_mut(place) {
+                        *p = shape;
+                    }
                 }
-            } else {
-                new.visible &= visible;
-                self.elements.retain(|e| e.id != shape);
-                if let Some(p) = self.element_mut(profile) {
-                    *p = new;
+                None => {
+                    if let Some(e) = self.element_mut(id) {
+                        *e = shape;
+                    }
                 }
             }
+            self.elements.retain(|e| !profiles.contains(&e.id));
         }
         Ok(())
     }
@@ -1346,5 +1409,42 @@ mod tests {
                 assert_eq!((e.fill.is_some(), e.visible), (shown, true));
             }
         }
+    }
+
+    /// Spec 031, FR-010: two profiles lose their other elements in one step. The front one that
+    /// shows gives its fill and its position.
+    #[test]
+    fn the_front_visible_profile_gives_its_fill_to_the_last_shape() {
+        for (first, second, fill, visible) in [
+            (true, true, 2, true),
+            (true, false, 1, true),
+            (false, true, 2, true),
+            (false, false, 2, false),
+        ] {
+            let (mut s, mut ids) = (Geometry::default(), Ids::default());
+            let [c, h1, h2] = [9.0, 3.0, 2.0].map(|r| circle(&mut s, &mut ids, 0.0, 0.0, r));
+            for (hole, shown, colour) in [(h1, first, 1), (h2, second, 2)] {
+                let (p, _) = s.create_profile(&mut ids, &[c, hole]).unwrap();
+                let p = s.element_mut(p).unwrap();
+                (p.fill, p.visible) = (Some([colour; 4]), shown);
+            }
+            s.delete_elements(&[h1, h2].into()).unwrap();
+            assert_eq!(s.elements.len(), 1);
+            let e = s.element(c).unwrap();
+            assert_eq!((e.fill, e.visible), (Some([fill; 4]), visible));
+        }
+    }
+
+    /// Spec 031, FR-004 and FR-006.
+    #[test]
+    fn one_line_is_no_profile_and_a_paste_with_a_filled_line_is_refused() {
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
+        let line = s.add_line(&mut ids, p(0.0, 0.0), p(5.0, 0.0)).unwrap();
+        assert!(s.create_profile(&mut ids, &[line]).is_err());
+        let mut copy = s.extract(&[line]);
+        copy.elements[0].fill = Some([1, 2, 3, 4]);
+        let before = (s.clone(), ids.clone());
+        assert!(s.insert(&mut ids, &copy).is_err());
+        assert_eq!((s, ids), before);
     }
 }

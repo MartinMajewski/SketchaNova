@@ -143,7 +143,7 @@ fn check_page(page: &Page) -> Result<(), String> {
                 s.check_members(e.members())
                     .map_err(|err| at(7, format!("the profile \"{}\": {err}", e.name)))?;
             }
-            if e.fill.is_some() && (e.link.is_some() || !(e.is_composed() || e.shape.is_closed())) {
+            if e.fill.is_some() && !e.can_fill() {
                 return Err(at(
                     7,
                     format!("the element \"{}\" cannot have a fill.", e.name),

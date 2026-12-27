@@ -8,5 +8,5 @@
 - [x] T004 Change the picking, the page bounds, the validation and the SVG export (stories 1 and 3)
 - [x] T005 Change the layer tree, the properties panel, the canvas and the command rules (stories 1 and 2)
 - [x] T006 Update the glossary, the architecture and the earlier specifications
-- [ ] T007 Examine the function in the application and add a screenshot
-- [ ] T008 Get an independent review and correct the findings
+- [x] T007 Examine the function in the application and add a screenshot
+- [x] T008 Get an independent review and correct the findings
