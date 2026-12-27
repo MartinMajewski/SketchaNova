@@ -118,6 +118,8 @@ pub struct Tab {
     /// The format version of an older file that was opened. A save clears it.
     pub upgraded_from: Option<u32>,
     pub page: usize,
+    /// The id of the selected page, if any (spec 027).
+    selected_page: Option<Id>,
     /// The selected elements of the current page.
     pub selection: Vec<ElementRef>,
     /// The active sketch of each page: page id → sketch id. UI state, not saved (research D14).
@@ -161,6 +163,7 @@ impl Tab {
             path: None,
             upgraded_from: None,
             page: 0,
+            selected_page: None,
             selection: Vec::new(),
             active_sketches: BTreeMap::new(),
             expanded_sketches: BTreeSet::new(),
@@ -185,6 +188,10 @@ impl Tab {
 
     fn page_id(&self) -> Option<Id> {
         self.project.pages.get(self.page).map(|p| p.id)
+    }
+
+    fn page_is_selected(&self) -> bool {
+        self.selected_page.is_some() && self.selected_page == self.page_id()
     }
 
     fn shown_now(&self) -> Shown {
@@ -262,6 +269,9 @@ impl Tab {
             self.active_sketches.insert(page, r.sketch);
         }
         self.shown = self.shown_now();
+        if !self.selection.is_empty() || !self.selected_nodes.is_empty() {
+            self.selected_page = None;
+        }
         old
     }
 
@@ -295,6 +305,7 @@ impl Tab {
     /// Shows a different page, with no selection.
     pub fn show_page(&mut self, index: usize) {
         self.page = index;
+        self.selected_page = None;
         self.selection.clear();
         self.selected_nodes.clear();
         self.anchor = None;
@@ -302,6 +313,17 @@ impl Tab {
         self.tree_drag = None;
         self.cancel_control_drag();
         self.view.fit_pending = true;
+    }
+
+    fn select_page(&mut self, index: usize) {
+        if self.page != index {
+            self.show_page(index);
+        }
+        self.selection.clear();
+        self.selected_nodes.clear();
+        self.anchor = None;
+        self.tree_menu = None;
+        self.selected_page = self.page_id();
     }
 }
 
@@ -960,6 +982,7 @@ impl SketchApp {
             self.stop_line(None);
             self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.selected_page = None;
                 tab.tree_menu = None;
                 tab.tree_drag = None;
                 tab.cancel_control_drag();
@@ -1384,6 +1407,7 @@ impl eframe::App for SketchApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let tool_before = self.ribbon.tool;
         self.input.read();
         if !self.input.is_empty() {
             ctx.request_repaint();
@@ -1508,6 +1532,7 @@ impl eframe::App for SketchApp {
         menu_bar::about(&ctx, &mut self.about_open);
         settings::window(&ctx, &mut self.settings_open, &mut self.settings);
         glossary::window(&ctx, &mut self.glossary_open);
+        let modal_was_open = self.modal.is_some();
         self.show_modal(&ctx);
         self.sync_line_tool();
         self.update_sketch_access();
@@ -1545,26 +1570,41 @@ impl eframe::App for SketchApp {
                 ctx.memory_mut(egui::Memory::stop_text_input);
             }
         }
-        // A row or a button with the keyboard focus does not take the key, but a text field does.
-        // The field of a new name edit gets the focus only after its first frame.
-        let delete = !canvas_blocked
-            && !busy
-            && !ctx.text_edit_focused()
-            && self
-                .tabs
-                .get(self.active)
-                .is_none_or(|t| t.tree_drag.is_none() && t.name_edit.is_none())
-            && self
-                .tabs
-                .get(self.active)
-                .is_none_or(|t| t.control_drag.is_none())
-            && ui
-                .input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
         let index = self.active;
         let blocked = self.blocked();
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
+        // The field of a new name edit does not have the focus yet.
+        let keys = !canvas_blocked
+            && !busy
+            && !ctx.text_edit_focused()
+            && tab.name_edit.is_none()
+            && tab.tree_drag.is_none()
+            && tab.control_drag.is_none();
+        let mut delete_items = false;
+        let mut delete_page = None;
+        if keys {
+            use egui::{Key, Modifiers};
+            if !tab.page_is_selected() {
+                delete_items =
+                    ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace));
+            } else if !editing {
+                // A focused control gets Enter. The tab acts on it as a click.
+                if !ctx.egui_wants_keyboard_input()
+                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+                    && lock_reason(blocked, false, Guarded::PageChange).is_none()
+                    && let Some(page) = tab.project.pages.get(tab.page)
+                {
+                    tab.name_edit = Some(page_tabs::rename(page));
+                }
+                if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Backspace))
+                    && delete_page_lock(tab.project.pages.len(), blocked).is_none()
+                {
+                    delete_page = Some(page_tabs::PageAction::Delete(tab.page));
+                }
+            }
+        }
         let screen = ui.available_rect_before_wrap();
         let layers_width = cards::used_layers_width(self.layers_width, screen.width());
         let c = cards::card_layout(
@@ -1577,7 +1617,7 @@ impl eframe::App for SketchApp {
         );
         let line_was_active = self.line_tool.is_some();
         let selection = tab.selection.clone();
-        let modal_was_open = self.modal.is_some();
+        let modal_before_canvas = self.modal.is_some();
         let (out, cursor) = egui::CentralPanel::no_frame()
             .show(ui, |ui| {
                 let tool = match &mut self.tree_tool {
@@ -1618,10 +1658,18 @@ impl eframe::App for SketchApp {
             Some((i, t)) if *i == index => Some(t),
             _ => None,
         };
-        let mut delete_items = delete || out.clip == Some(canvas::Clip::Delete);
-        let (layers, page_action) = page_tabs::card(&ctx, c.layers, tab, blocked, |ui, tab| {
-            delete_items |= layers::show(ui, tab, tool, blocked);
-        });
+        delete_items |= out.clip == Some(canvas::Clip::Delete);
+        let (layers, page_action) = page_tabs::card(
+            &ctx,
+            c.layers,
+            tab,
+            blocked,
+            keys && !editing,
+            modal_was_open,
+            |ui, tab| {
+                delete_items |= layers::show(ui, tab, tool, blocked);
+            },
+        );
         if let Some(width) = cards::layers_edge(&ctx, layers) {
             self.layers_width = cards::used_layers_width(width, screen.width());
             ctx.request_repaint();
@@ -1701,8 +1749,10 @@ impl eframe::App for SketchApp {
         let strip = card(&ctx, "view_bar", c.strip, true, |ui| {
             view_bar::show(ui, tab)
         });
+        let page_action = page_action.or(delete_page);
         match page_action {
             Some(page_tabs::PageAction::Show(page)) => tab.show_page(page),
+            Some(page_tabs::PageAction::Select(page)) => tab.select_page(page),
             Some(page_tabs::PageAction::Add) => {
                 let page = tab.project.add_page();
                 tab.show_page(page);
@@ -1730,7 +1780,7 @@ impl eframe::App for SketchApp {
         }
         if out.line_point.is_some()
             || line_was_active != self.line_tool.is_some()
-            || modal_was_open != self.modal.is_some()
+            || modal_before_canvas != self.modal.is_some()
         {
             ctx.request_repaint();
         }
@@ -1757,6 +1807,15 @@ impl eframe::App for SketchApp {
             }
         }
         let tab = &mut self.tabs[self.active];
+        let tool = self.ribbon.tool;
+        if (!tab.page_is_selected()
+            || !tab.selection.is_empty()
+            || !tab.selected_nodes.is_empty()
+            || (tool.is_some() && tool != tool_before))
+            && tab.selected_page.take().is_some()
+        {
+            ctx.request_repaint();
+        }
         // After all panels: the next frame shows the source and its projections together
         // (FR-022, SC-010).
         if refresh_all(&mut tab.project) {
@@ -3184,6 +3243,13 @@ mod tests {
         );
     }
 
+    fn tap_key(app: &mut SketchApp, ctx: &egui::Context, key: egui::Key) {
+        for pressed in [true, false] {
+            app_frame(app, ctx, Some((key, pressed)));
+        }
+        app_frame(app, ctx, None);
+    }
+
     fn key_event(key: egui::Key, pressed: bool) -> egui::Event {
         egui::Event::Key {
             key,
@@ -4121,6 +4187,319 @@ mod tests {
         assert_ne!(name(&app, 0), first);
         undo_key(&mut app, &ctx);
         assert_eq!(name(&app, 0), first);
+    }
+
+    fn page_tab_pos(app: &mut SketchApp, ctx: &egui::Context, index: usize) -> egui::Pos2 {
+        let name = page_tabs::title(&app.tabs[app.active], index);
+        let out = frame_events(app, ctx, vec![]);
+        let layers = text_pos(&out, "LAYERS").unwrap();
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if t.galley.text() == name
+                        && t.pos.x < 340.0
+                        && (layers.y - 65.0..layers.y).contains(&t.pos.y) =>
+                {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("No visible tab for {name}"))
+    }
+
+    fn page_key_app(ctx: &egui::Context) -> SketchApp {
+        let mut app = SketchApp::new(ctx, None);
+        app.tabs = vec![
+            Tab::new(Project::showcase("Pages")),
+            Tab::new(Project::showcase("Other")),
+        ];
+        app.layers_width = 340.0;
+        for _ in 0..20 {
+            app_frame(&mut app, ctx, None);
+        }
+        app
+    }
+
+    fn command_backspace(app: &mut SketchApp, ctx: &egui::Context) {
+        frame_events(app, ctx, vec![command_key(egui::Key::Backspace, false)]);
+        app_frame(app, ctx, Some((egui::Key::Backspace, false)));
+        app_frame(app, ctx, None);
+    }
+
+    #[test]
+    fn a_page_click_selects_and_enter_renames_only_once() {
+        use egui::Key;
+        let ctx = egui::Context::default();
+        let mut app = page_key_app(&ctx);
+        let start = app.tabs[0].project.clone();
+        let sketch = start.pages[0].sketches()[0].sketch;
+        app.tabs[0].selection = vec![ElementRef {
+            sketch: sketch.id,
+            element: sketch.geometry.elements[0].id,
+        }];
+        let first = page_tab_pos(&mut app, &ctx, 0);
+        let selected_frame = |out: &egui::FullOutput, pos: egui::Pos2| {
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape,
+                egui::Shape::Rect(r) if r.fill == T.accent_soft && r.rect.contains(pos))
+            })
+        };
+        assert!(!selected_frame(
+            &frame_events(&mut app, &ctx, vec![]),
+            first
+        ));
+        frame_events(&mut app, &ctx, click_events(first, true));
+        assert_eq!(app.tabs[0].selected_page, None);
+        frame_events(&mut app, &ctx, click_events(first, false));
+        let out = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(app.tabs[0].selected_page, Some(start.pages[0].id));
+        assert!(app.tabs[0].selection.is_empty() && app.tabs[0].name_edit.is_none());
+        assert!(selected_frame(&out, first));
+        assert!(text_pos(&out, "PAGE").is_some());
+        assert_eq!(name_of_step(&app), None);
+
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(ctx.text_edit_focused());
+        assert!(app.tabs[0].name_edit.as_ref().unwrap().in_tree);
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none());
+        type_text(&mut app, &ctx, " Cover ");
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert_eq!(app.tabs[0].project.pages[0].name, "Cover");
+        assert!(app.tabs[0].name_edit.is_none());
+        assert!(app.tabs[0].page_is_selected());
+        assert_eq!(name_of_step(&app), Some("Rename"));
+
+        // The first click on the other tab selects it. The next click starts Rename.
+        let second = page_tab_pos(&mut app, &ctx, 1);
+        click_at(&mut app, &ctx, second);
+        assert_eq!(app.tabs[0].selected_page, Some(start.pages[1].id));
+        assert_eq!(app.tabs[0].page, 1);
+        assert!(app.tabs[0].name_edit.is_none());
+        click_at(&mut app, &ctx, second);
+        assert!(ctx.text_edit_focused());
+        tap_key(&mut app, &ctx, Key::Escape);
+        assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
+
+        // A click in the layer tree replaces the page selection with a sketch.
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let sketch = &start.pages[1].sketches()[0].sketch;
+        click_at(&mut app, &ctx, text_pos(&out, &sketch.name).unwrap());
+        assert_eq!(app.tabs[0].selected_nodes, BTreeSet::from([sketch.id]));
+        assert_eq!(app.tabs[0].selected_page, None);
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(app.tabs[0].name_edit.is_none());
+        // The first click on the active tab also clears a sketch selection.
+        click_at(&mut app, &ctx, second);
+        assert!(app.tabs[0].selected_nodes.is_empty());
+        assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
+
+        click_at(&mut app, &ctx, egui::pos2(670.0, 770.0));
+        tap_key(&mut app, &ctx, Key::Enter);
+        command_backspace(&mut app, &ctx);
+        assert_eq!(app.tabs[0].selected_page, None);
+        assert!(app.tabs[0].name_edit.is_none() && app.modal.is_none());
+
+        let out = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&out, &sketch.name).unwrap());
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none());
+        assert!(app.tabs[0].project.pages[1].sketch(sketch.id).is_none());
+    }
+
+    #[test]
+    fn page_keys_follow_the_focus_of_the_tab_menu_and_properties() {
+        use egui::Key;
+        let ctx = egui::Context::default();
+        let mut app = page_key_app(&ctx);
+        let first = page_tab_pos(&mut app, &ctx, 0);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let arrow = role_images(&out, &ctx, scene_tree_icons::Role::Caret)
+            .into_iter()
+            .filter(|p| (p.y - first.y).abs() < 4.0)
+            .min_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap();
+        let tab = &app.tabs[0];
+        let tab_id = egui::Id::unique(("page_tab", tab.uid, tab.page_id().unwrap()));
+        let focus = |app: &mut SketchApp, target: egui::Pos2| {
+            for _ in 0..100 {
+                if ctx
+                    .memory(|m| m.focused())
+                    .and_then(|id| ctx.read_response(id))
+                    .is_some_and(|r| r.interact_rect.contains(target) && r.rect.height() <= 34.0)
+                {
+                    return;
+                }
+                tap_key(app, &ctx, Key::Tab);
+            }
+            panic!("No focus at {target:?}");
+        };
+        focus(&mut app, first);
+        assert!(ctx.memory(|m| m.has_focus(tab_id)));
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(app.tabs[0].page_is_selected());
+        assert!(app.tabs[0].name_edit.is_none());
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(app.tabs[0].name_edit.as_ref().unwrap().in_tree);
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
+
+        focus(&mut app, arrow);
+        tap_key(&mut app, &ctx, Key::Enter);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::COMMAND,
+            Key::Backspace,
+        ));
+        assert!(text_pos(&out, "Enter").is_some() && text_pos(&out, &shortcut).is_some());
+        assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none() && egui::Popup::is_any_open(&ctx));
+        click_at(&mut app, &ctx, text_pos(&out, "Rename").unwrap());
+        assert!(app.tabs[0].name_edit.as_ref().unwrap().in_tree);
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
+
+        let name = app.tabs[0].project.pages[0].name.clone();
+        // Give the Name field the focus without a click outside the selected tab.
+        let item = layers::Item::Node(app.tabs[0].page_id().unwrap());
+        let field = egui::Id::unique(("name_field", false, format!("{item:?}")));
+        ctx.memory_mut(|m| m.request_focus(field));
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.tabs[0].name_edit.as_ref().unwrap().in_tree);
+        type_text(&mut app, &ctx, "x");
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert_ne!(app.tabs[0].project.pages[0].name, name);
+        assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
+
+        // The context menu gives the selected page the same question as its arrow menu.
+        let first = page_tab_pos(&mut app, &ctx, 0);
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: first,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(first), click],
+            );
+        }
+        let out = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
+        assert!(app.modal.is_some() && app.tabs[0].page_is_selected());
+    }
+
+    #[test]
+    fn page_delete_asks_and_selection_does_not_return_after_undo_or_a_project_change() {
+        use egui::Key;
+        let ctx = egui::Context::default();
+        let mut app = page_key_app(&ctx);
+        let start = app.tabs[0].project.clone();
+        let second = page_tab_pos(&mut app, &ctx, 1);
+        click_at(&mut app, &ctx, second);
+        for key in [Key::Backspace, Key::Delete] {
+            tap_key(&mut app, &ctx, key);
+            assert!(app.modal.is_none() && app.tabs[0].page_is_selected());
+        }
+        command_backspace(&mut app, &ctx);
+        assert!(matches!(app.modal, Some(Modal::DeletePage { tab, page })
+            if tab == app.tabs[0].uid && page == start.pages[1].id));
+        assert_eq!(app.tabs[0].project, start);
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert!(app.modal.is_some() && app.tabs[0].name_edit.is_none());
+        let out = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&out, "Cancel").unwrap());
+        assert!(app.modal.is_none() && app.tabs[0].page_is_selected());
+
+        command_backspace(&mut app, &ctx);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
+        assert_eq!(app.tabs[0].project.pages.len(), 2);
+        assert_eq!(app.tabs[0].selected_page, None);
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none());
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project, start);
+        assert_eq!(app.tabs[0].selected_page, None);
+        for _ in 0..30 {
+            app_frame(&mut app, &ctx, None);
+        }
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none());
+
+        let second = page_tab_pos(&mut app, &ctx, 1);
+        click_at(&mut app, &ctx, second);
+        assert_eq!(app.tabs[0].selected_page, Some(start.pages[1].id));
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let other = text_pos(&out, "Other").unwrap();
+        let main = text_pos(&out, "Pages").unwrap();
+        click_at(&mut app, &ctx, other);
+        assert_eq!(app.active, 1);
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none());
+        click_at(&mut app, &ctx, main);
+        assert_eq!(app.active, 0);
+        assert_eq!(app.tabs[0].selected_page, None);
+        assert_eq!(app.tabs[0].page_id(), Some(start.pages[1].id));
+    }
+
+    #[test]
+    fn a_single_page_and_locked_tools_refuse_page_keys() {
+        use egui::Key;
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let page_id = app.tabs[0].page_id().unwrap();
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
+        app.tabs[0].active_sketches.insert(page_id, holes);
+        app.layers_width = 340.0;
+        for _ in 0..20 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let page = page_tab_pos(&mut app, &ctx, 0);
+        for tool in ["Project", INSERT] {
+            click_at(&mut app, &ctx, page);
+            assert!(app.tabs[0].page_is_selected());
+            frame_events(&mut app, &ctx, vec![command_key(Key::K, false)]);
+            type_text(&mut app, &ctx, tool);
+            tap_key(&mut app, &ctx, Key::Enter);
+            assert_eq!(app.ribbon.tool, Some(tool));
+            assert!(!app.tabs[0].page_is_selected());
+
+            if tool == "Project" {
+                let out = frame_events(&mut app, &ctx, vec![]);
+                click_at(&mut app, &ctx, text_pos(&out, "Construction").unwrap());
+                assert!(
+                    matches!(&app.tree_tool, Some((_, TreeTool::Project(p))) if !p.picked.is_empty())
+                );
+            }
+
+            let page = page_tab_pos(&mut app, &ctx, 0);
+            click_at(&mut app, &ctx, page);
+            assert!(app.tabs[0].page_is_selected());
+            let project = app.tabs[0].project.clone();
+            tap_key(&mut app, &ctx, Key::Enter);
+            click_at(&mut app, &ctx, page);
+            command_backspace(&mut app, &ctx);
+            assert_eq!(app.ribbon.tool, Some(tool));
+            assert_eq!(app.tabs[0].project, project);
+            assert!(app.tabs[0].name_edit.is_none() && app.modal.is_none());
+            assert!(app.tabs[0].page_is_selected());
+            tap_key(&mut app, &ctx, Key::Escape);
+            assert!(app.ribbon.tool.is_none());
+            click_at(&mut app, &ctx, egui::pos2(670.0, 770.0));
+        }
+
+        app.tabs[0] = Tab::new(Project::new("One Page"));
+        let page = page_tab_pos(&mut app, &ctx, 0);
+        click_at(&mut app, &ctx, page);
+        assert!(app.tabs[0].page_is_selected());
+        command_backspace(&mut app, &ctx);
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].project.pages.len(), 1);
     }
 
     /// Spec 025, FR-005a, FR-005c, FR-009a and FR-009b.

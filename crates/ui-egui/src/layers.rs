@@ -2068,7 +2068,7 @@ pub fn show(
                     refused.err().map(|e| e.to_string())
                 });
                 crate::controls::menu_buttons(ui);
-                if crate::controls::rename_entry(ui, why.as_deref()) {
+                if crate::controls::rename_entry(ui, None, why.as_deref()) {
                     command = Some(MenuCommand::Rename);
                 }
                 if sketches.len() > 1 && only_sketches {

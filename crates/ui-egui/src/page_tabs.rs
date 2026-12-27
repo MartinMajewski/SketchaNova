@@ -6,7 +6,7 @@ use crate::scene_tree_icons::{Role, TARGET, icon_button};
 use crate::theme::{DARK as T, decorate, display, menu_space};
 use crate::{Guarded, Tab, ToolKind, cards, delete_page_lock, lock_reason};
 use egui::{CornerRadius, Rect, RichText, Sense, Shape, Stroke, StrokeKind, UiBuilder, pos2, vec2};
-use sketchanova_doc::Id;
+use sketchanova_doc::{Id, Page};
 
 const HEIGHT: f32 = 34.0;
 /// The largest width of a tab (FR-008).
@@ -36,7 +36,12 @@ struct Scroll {
 }
 
 /// A button that scrolls the tabs to one `side`: 0 is left and 1 is right.
-fn scroll_button(ui: &mut egui::Ui, side: usize, count: usize, scroll: &mut Scroll) {
+fn scroll_button(
+    ui: &mut egui::Ui,
+    side: usize,
+    count: usize,
+    scroll: &mut Scroll,
+) -> egui::Response {
     let (role, name) = [
         (Role::ScrollBack, "Scroll back"),
         (Role::ScrollForward, "Scroll forward"),
@@ -70,7 +75,7 @@ fn scroll_button(ui: &mut egui::Ui, side: usize, count: usize, scroll: &mut Scro
         response.clicked() && !released
     };
     let Some(hidden) = hidden.filter(|_| step) else {
-        return;
+        return response;
     };
     // During the animation of the last step, continue from its tab.
     let tab = match scroll.last {
@@ -83,12 +88,14 @@ fn scroll_button(ui: &mut egui::Ui, side: usize, count: usize, scroll: &mut Scro
     scroll.reveal = Some(tab);
     scroll.last = Some((tab, side, now + ANIMATION));
     ui.ctx().request_repaint();
+    response
 }
 
 /// A change of the pages. The caller makes it after all cards, so one frame shows one page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageAction {
     Show(usize),
+    Select(usize),
     Add,
     Delete(usize),
 }
@@ -100,6 +107,8 @@ pub fn card(
     outer: Rect,
     tab: &mut Tab,
     tool: Option<ToolKind>,
+    keys: bool,
+    modal: bool,
     add: impl FnOnce(&mut egui::Ui, &mut Tab),
 ) -> (Rect, Option<PageAction>) {
     let margin = f32::from(cards::CARD_MARGIN);
@@ -111,7 +120,7 @@ pub fn card(
         .show(ctx, |ui| {
             // The frame is below the tabs, but its size and its corner come later.
             let background = ui.painter().add(Shape::Noop);
-            let (action, active) = tabs(ui, row, tab, tool);
+            let (action, active) = tabs(ui, row, tab, tool, keys, modal);
             let content = ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
                 ui.set_width(inner.width());
                 ui.set_max_height(inner.height());
@@ -145,11 +154,21 @@ fn tabs(
     row: Rect,
     tab: &mut Tab,
     tool: Option<ToolKind>,
+    keys: bool,
+    modal: bool,
 ) -> (Option<PageAction>, Option<f32>) {
     let mut action = None;
     let mut active_left = None;
     let count = tab.project.pages.len();
     let other = lock_reason(tool, false, Guarded::OtherPage);
+    let rename_lock = lock_reason(tool, false, Guarded::PageChange);
+    let click = ui.input(|i| {
+        i.pointer
+            .interact_pos()
+            .filter(|_| !modal && i.pointer.any_click())
+    });
+    let clicked_in = |rect: Rect| click.is_some_and(|p| rect.contains(p));
+    let mut keep_selection = false;
     let mut edit = tab.name_edit.take();
     let text = |i: usize, width: f32| {
         let colour = if i == tab.page { T.text } else { T.text_dim };
@@ -202,7 +221,8 @@ fn tabs(
     if overflow {
         let place = row.with_max_x(row.left() + button);
         ui.scope_builder(UiBuilder::new().max_rect(place).layout(layout), |ui| {
-            scroll_button(ui, 0, count, &mut state);
+            let response = scroll_button(ui, 0, count, &mut state);
+            keep_selection |= clicked_in(response.rect);
         });
         start.x += scroll_space;
     }
@@ -223,15 +243,22 @@ fn tabs(
                 offset = ui.clip_rect().left() - ui.max_rect().left();
                 for (i, (width, galley)) in names.into_iter().enumerate() {
                     let active = i == tab.page;
+                    let Some(page) = tab.project.pages.get(i) else {
+                        continue;
+                    };
+                    let id = egui::Id::unique(("page_tab", tab.uid, page.id));
+                    let selected = active && tab.selected_page == Some(page.id);
                     let lock = other.filter(|_| !active);
                     let elided = galley.elided;
                     let (rect, response) = ui
-                        .add_enabled_ui(lock.is_none(), |ui| page_tab(ui, galley, width, active))
+                        .add_enabled_ui(lock.is_none(), |ui| {
+                            page_tab(ui, id, galley, width, active, selected)
+                        })
                         .inner;
                     let name = title(tab, i);
                     response.widget_info(|| {
                         let enabled = lock.is_none();
-                        egui::WidgetInfo::selected(egui::Role::Button, enabled, active, &name)
+                        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, &name)
                     });
                     if active {
                         active_left = Some(rect.left().max(view.left()));
@@ -239,8 +266,15 @@ fn tabs(
                     if response.gained_focus() || (active && scroll) || reveal == Some(i) {
                         ui.scroll_to_rect(rect, None);
                     }
-                    if response.clicked() && !active {
-                        action = Some(PageAction::Show(i));
+                    let mut choice = None;
+                    if response.clicked()
+                        && (keys || response.clicked_by(egui::PointerButton::Primary))
+                    {
+                        if !selected {
+                            action = Some(PageAction::Select(i));
+                        } else if keys && rename_lock.is_none() {
+                            choice = Some(MenuChoice::Rename);
+                        }
                     }
                     // Before the menu button, because the last part gives the position of the next tab.
                     if edited == Some(i)
@@ -254,36 +288,37 @@ fn tabs(
                             name_field(ui, &mut page.name, id, Item::Node(id), true, &mut edit)
                         });
                     }
-                    let mut choice = None;
-                    response.context_menu(|ui| choice = page_menu(ui, count, tool));
+                    keep_selection |= selected && clicked_in(rect.intersect(ui.clip_rect()));
+                    if let Some(shown) =
+                        egui::Popup::context_menu(&response).show(|ui| page_menu(ui, count, tool))
+                    {
+                        keep_selection |= selected && clicked_in(shown.response.rect);
+                        choice = choice.or(shown.inner);
+                    }
                     let place = rect.with_min_x(rect.right() - TARGET);
-                    let builder = UiBuilder::new().max_rect(place).layout(layout);
+                    let builder = UiBuilder::new().id_salt(id).max_rect(place).layout(layout);
                     let label = format!("Page menu \"{name}\"");
-                    let menu = ui.scope_builder(builder, |ui| {
-                        icon_button(ui, Role::Caret, T.text_dim, &label)
-                    });
-                    if menu.inner.gained_focus() {
+                    let menu = ui
+                        .scope_builder(builder, |ui| {
+                            icon_button(ui, Role::Caret, T.text_dim, &label)
+                        })
+                        .inner;
+                    if menu.gained_focus() {
                         ui.scroll_to_rect(rect, None);
                     }
                     if let Some(shown) =
-                        egui::Popup::menu(&menu.inner).show(|ui| page_menu(ui, count, tool))
+                        egui::Popup::menu(&menu).show(|ui| page_menu(ui, count, tool))
                     {
+                        keep_selection |= selected && clicked_in(shown.response.rect);
                         choice = choice.or(shown.inner);
                     }
-                    menu.inner.on_hover_text("Page menu");
+                    menu.on_hover_text("Page menu");
                     let Some(page) = tab.project.pages.get(i) else {
                         continue;
                     };
                     match choice {
                         Some(MenuChoice::Rename) => {
-                            edit = Some(NameEdit {
-                                page: page.id,
-                                item: Item::Node(page.id),
-                                before: page.name.clone(),
-                                in_tree: true,
-                                start: true,
-                                seen: true,
-                            });
+                            edit = Some(rename(page));
                         }
                         Some(MenuChoice::Delete) => action = Some(PageAction::Delete(i)),
                         None => {}
@@ -316,7 +351,8 @@ fn tabs(
     ui.scope_builder(UiBuilder::new().max_rect(right).layout(layout), |ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         if overflow {
-            scroll_button(ui, 1, count, &mut state);
+            let response = scroll_button(ui, 1, count, &mut state);
+            keep_selection |= clicked_in(response.rect);
         }
         let list = icon_button(ui, Role::List, T.text, "Page list");
         egui::Popup::menu(&list).show(|ui| {
@@ -362,8 +398,23 @@ fn tabs(
         ui.ctx().request_repaint();
     }
     ui.data_mut(|d| d.insert_temp(scroll_key, state));
+    if click.is_some() && !keep_selection && tab.selected_page.take().is_some() {
+        ui.ctx().request_repaint();
+    }
     tab.name_edit = edit;
     (action, active_left)
+}
+
+/// Starts a name edit in the page tab.
+pub(crate) fn rename(page: &Page) -> NameEdit {
+    NameEdit {
+        page: page.id,
+        item: Item::Node(page.id),
+        before: page.name.clone(),
+        in_tree: true,
+        start: true,
+        seen: true,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -376,10 +427,15 @@ enum MenuChoice {
 fn page_menu(ui: &mut egui::Ui, count: usize, tool: Option<ToolKind>) -> Option<MenuChoice> {
     menu_buttons(ui);
     let mut choice = None;
-    if rename_entry(ui, lock_reason(tool, false, Guarded::PageChange)) {
+    if rename_entry(
+        ui,
+        Some("Enter"),
+        lock_reason(tool, false, Guarded::PageChange),
+    ) {
         choice = Some(MenuChoice::Rename);
     }
-    if crate::delete_entry(ui, "Delete", None, delete_page_lock(count, tool)) {
+    let shortcut = crate::canvas::command_key(ui, egui::Key::Backspace);
+    if crate::delete_entry(ui, "Delete", Some(&shortcut), delete_page_lock(count, tool)) {
         choice = Some(MenuChoice::Delete);
     }
     if choice.is_some() {
@@ -396,11 +452,13 @@ fn tab_width(name: &egui::Galley) -> f32 {
 /// Returns the full tab, and the response of its part without the menu button.
 fn page_tab(
     ui: &mut egui::Ui,
+    id: egui::Id,
     galley: std::sync::Arc<egui::Galley>,
     width: f32,
     active: bool,
+    selected: bool,
 ) -> (Rect, egui::Response) {
-    let (id, rect) = ui.allocate_space(vec2(width, HEIGHT));
+    let (_, rect) = ui.allocate_space(vec2(width, HEIGHT));
     let name = rect.with_max_x(rect.right() - TARGET);
     let response = ui.interact(name, id, Sense::click());
     let painter = ui.painter();
@@ -420,6 +478,11 @@ fn page_tab(
         painter.rect_filled(fill, round, T.card);
     } else if response.hovered() {
         painter.rect_filled(rect.shrink2(vec2(0.0, 3.0)), 6, T.row_hover_fill);
+    }
+    if selected {
+        let frame = rect.shrink2(vec2(0.0, 3.0));
+        painter.rect_filled(frame, RADIUS - 1, T.accent_soft);
+        painter.extend(crate::theme::glow_rounded(frame, f32::from(RADIUS - 1)));
     }
     if response.has_focus() {
         painter.rect_stroke(

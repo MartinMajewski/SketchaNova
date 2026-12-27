@@ -18,10 +18,10 @@
 
 ## Step 1c: Story 2 - Keys for the selected page (P1)
 
-- [ ] T010 [US2] Add the selected state of a page, its look and its end (FR-015, FR-016).
-- [ ] T011 [US2] Add Enter, the second click and the command key with Backspace, with the lock rules (FR-017 to FR-019).
-- [ ] T012 [US2] Show the keys in the page menu (FR-020). Add the tests.
-- [ ] T013 Do the workspace checks, take screenshots, commit and build. Stop for the user test.
+- [x] T010 [US2] Add the selected state of a page, its look and its end (FR-015, FR-016).
+- [x] T011 [US2] Add Enter, the second click and the command key with Backspace, with the lock rules (FR-017 to FR-019).
+- [x] T012 [US2] Show the keys in the page menu (FR-020). Add the tests.
+- [x] T013 Do the workspace checks, take screenshots, commit and build. Stop for the user test.
 
 ## Step 2: Completion
 

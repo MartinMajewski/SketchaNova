@@ -6,7 +6,7 @@
 
 **Status**: Implemented. The user approved this specification and the merge on 2026-12-27.
 
-**Changed by [specification 027](../027-page-tab-scroll-buttons/spec.md)** (FR-005c and FR-006). If the tabs do not fit, Scroll back and Scroll forward show at the ends of the tabs (FR-001). The page list button and Add page always show at the right end, in this sequence (FR-011).
+**Changed by [specification 027](../027-page-tab-scroll-buttons/spec.md)** (FR-004, FR-005c and FR-006). If the tabs do not fit, Scroll back and Scroll forward show at the ends of the tabs (FR-001). The page list button and Add page always show at the right end, in this sequence (FR-011). A click on a page tab selects its page. A second click or Enter starts Rename. Command+Backspace opens the question to delete the selected page (FR-015 to FR-020).
 
 **Input**: User description (2026-12-27):
 

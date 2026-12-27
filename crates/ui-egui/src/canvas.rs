@@ -895,7 +895,7 @@ pub fn show(
     )
 }
 
-fn command_key(ui: &egui::Ui, key: egui::Key) -> String {
+pub(crate) fn command_key(ui: &egui::Ui, key: egui::Key) -> String {
     ui.ctx()
         .format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key))
 }

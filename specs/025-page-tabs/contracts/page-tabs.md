@@ -16,11 +16,16 @@
 
 ## Page tabs
 
+**Changed by [specification 027](../../027-page-tab-scroll-buttons/spec.md)** (FR-015 to FR-020).
+
 | Input | Result |
 |---|---|
-| Click, or Enter or Space with the focus, on a tab | The page shows |
-| Click on the active tab | No change |
-| Click on the arrow of a tab, or right-click on the tab | Menu with Rename and Delete for this page |
+| Click, or Enter or Space with the focus, on a tab without selection | The page shows and becomes selected. The selection of elements, sketches and groups clears. |
+| Click on the selected tab, or press Enter with no other control in focus | The text field for the page name opens on the tab. |
+| Command+Backspace (Control+Backspace on Windows and Linux) with a selected page | The question to delete the selected page opens. Cancel keeps the selection. Delete clears it. |
+| Backspace or Delete without the command key | The page stays. |
+| Click on the arrow of a tab, or right-click on the tab | The menu shows Rename with Enter and Delete with the command key and Backspace. |
+| Click outside the selected tab | The page selection clears. The page menu, its arrow, the question and the scroll buttons keep the selection. |
 | Rename | A text field on the tab. Enter accepts, Esc restores. |
 | Delete | The question "Delete the page …?" with Delete and Cancel |
 | Wheel or trackpad on the tabs | The tabs scroll |
@@ -31,6 +36,7 @@
 
 | State | Look |
 |---|---|
+| Selected | The fill and the inner glow of a selected row in the layer tree |
 | Active | Card fill, border at three sides, ice blue line at the upper edge, bright SemiBold name |
 | Not active | No fill, quiet name |
 | Pointer or focus | The look of other quiet buttons |

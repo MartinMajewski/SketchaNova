@@ -246,10 +246,14 @@ pub(crate) fn menu_buttons(ui: &mut Ui) {
 }
 
 /// The Rename row of a context menu. `why` is the reason if it is disabled. True after a click.
-pub(crate) fn rename_entry(ui: &mut Ui, why: Option<&str>) -> bool {
+pub(crate) fn rename_entry(ui: &mut Ui, shortcut: Option<&str>, why: Option<&str>) -> bool {
     let icon = crate::scene_tree_icons::Role::Rename.atom(ui, None);
+    let mut entry = egui::Button::new((icon, "Rename"));
+    if let Some(shortcut) = shortcut {
+        entry = entry.shortcut_text(shortcut);
+    }
     let response = ui
-        .add_enabled(why.is_none(), egui::Button::new((icon, "Rename")))
+        .add_enabled(why.is_none(), entry)
         .on_disabled_hover_text(why.unwrap_or_default());
     decorate(ui, &response, false);
     response.clicked()
