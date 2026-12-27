@@ -6,6 +6,7 @@ mod cards;
 mod catalogue;
 mod control;
 mod controls;
+mod draw_tool;
 mod export;
 mod fill;
 mod glossary;
@@ -14,7 +15,6 @@ mod input;
 mod insert_tool;
 mod interface_size;
 mod layers;
-mod line_tool;
 mod menu_bar;
 mod page_tabs;
 mod project_tool;
@@ -28,8 +28,8 @@ mod view_bar;
 
 pub use scene_tree_icons::app_icon;
 
+use draw_tool::{Access, DrawKind, DrawTarget, DrawTool};
 use egui::{Frame, Margin, Panel, RichText};
-use line_tool::{Access, LINE, LineTarget, LineTool};
 use sketchanova_doc::{ElementRef, Geometry, Id, Page, Project, SketchError};
 use sketchanova_engine::{History, same_content};
 use sketchanova_geom::Point;
@@ -432,7 +432,7 @@ fn page_after_delete(current: usize, deleted: usize, len: usize) -> usize {
 /// The one modal window that is open (contracts/ui-changes.md, Modal windows). Esc and a click
 /// outside do the same as Cancel.
 pub(crate) enum Modal {
-    ShowSketch(LineTarget),
+    ShowSketch(DrawTarget, DrawKind),
     /// Close the project of tab `tab`, which has changes that are not saved.
     ConfirmClose {
         tab: usize,
@@ -804,7 +804,7 @@ pub struct SketchApp {
     pointer_colours: hand_cursor::PointerColours,
     /// The active tree tool and the index of its tab.
     tree_tool: Option<(usize, TreeTool)>,
-    line_tool: Option<LineTool>,
+    draw_tool: Option<DrawTool>,
     /// The events for the next frames.
     input: input::InputQueue,
     /// The press of a click refused a change. The release must not remove the notice.
@@ -873,7 +873,7 @@ impl SketchApp {
             pointer_colours: hand_cursor::PointerColours::default(),
             quit_confirmed: false,
             tree_tool: None,
-            line_tool: None,
+            draw_tool: None,
             input: input::InputQueue::default(),
             new_notice: false,
             text_focus: None,
@@ -979,7 +979,7 @@ impl SketchApp {
 
     fn activate_project(&mut self, index: usize) {
         if index != self.active {
-            self.stop_line(None);
+            self.stop_draw(None);
             self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.selected_page = None;
@@ -992,7 +992,7 @@ impl SketchApp {
     }
 
     fn dismiss_show_sketch(&mut self) {
-        if matches!(self.modal, Some(Modal::ShowSketch(_))) {
+        if matches!(self.modal, Some(Modal::ShowSketch(..))) {
             self.modal = None;
         }
     }
@@ -1003,14 +1003,14 @@ impl SketchApp {
             return;
         }
         if i == self.active {
-            self.stop_line(None);
+            self.stop_draw(None);
             self.dismiss_show_sketch();
         } else if i < self.active {
             self.active -= 1;
-            if let Some(line) = &mut self.line_tool {
+            if let Some(line) = &mut self.draw_tool {
                 line.target.tab -= 1;
             }
-            if let Some(Modal::ShowSketch(target)) = &mut self.modal {
+            if let Some(Modal::ShowSketch(target, _)) = &mut self.modal {
                 target.tab -= 1;
             }
         }
@@ -1075,9 +1075,9 @@ impl SketchApp {
     /// The names of the steps for the Edit menu.
     fn step_names(&self) -> [Option<&'static str>; 2] {
         let point = self
-            .line_tool
+            .draw_tool
             .as_ref()
-            .is_some_and(LineTool::has_only_first);
+            .is_some_and(DrawTool::has_only_first);
         let history = self.tabs.get(self.active).map(|t| &t.history);
         [
             if point {
@@ -1093,7 +1093,7 @@ impl SketchApp {
     /// line that Redo restores is not a part of the present series (spec 029).
     fn undo_or_redo(&mut self, redo: bool) {
         let point = self
-            .line_tool
+            .draw_tool
             .as_mut()
             .is_some_and(|t| (redo || t.has_only_first()) && t.end_series());
         if point && !redo {
@@ -1113,11 +1113,11 @@ impl SketchApp {
             }
         }
         // The Line tool continues on the page and the sketch that show now.
-        if let Some(target) = self.line_target()
-            && self.line_tool.as_ref().is_some_and(|t| t.target != target)
-            && self.line_access(target) == Access::Editable
+        if let Some(target) = self.draw_target()
+            && let Some(tool) = self.draw_tool.as_ref().filter(|t| t.target != target)
+            && self.draw_access(target) == Access::Editable
         {
-            self.line_tool = Some(LineTool::new(target));
+            self.draw_tool = Some(DrawTool::new(tool.kind, target));
         }
     }
 
@@ -1203,7 +1203,7 @@ impl SketchApp {
     /// Stops an active tool with no change, before a close or a quit (spec edge cases).
     fn stop_tool(&mut self) {
         self.ribbon.stop_tool();
-        self.line_tool = None;
+        self.draw_tool = None;
         self.drop_tree_tool();
     }
 
@@ -1257,7 +1257,7 @@ impl SketchApp {
 
     /// Close Project and "×": asks first if the project has changes (FR-047).
     fn request_close(&mut self, i: usize) {
-        if i == self.active || self.line_tool.is_none() {
+        if i == self.active || self.draw_tool.is_none() {
             self.stop_tool();
         }
         match self.tabs.get(i) {
@@ -1473,7 +1473,7 @@ impl eframe::App for SketchApp {
         if !drag_cancelled
             && !menu_open
             && !search_open
-            && self.ribbon.tool != Some(LINE)
+            && DrawKind::of(self.ribbon.tool).is_none()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.ribbon.stop_tool();
@@ -1542,7 +1542,7 @@ impl eframe::App for SketchApp {
         // Only the question of a page keeps the selection of the page (spec 027, FR-016).
         let page_question = matches!(self.modal, Some(Modal::DeletePage { .. }));
         self.show_modal(&ctx);
-        self.sync_line_tool();
+        self.sync_draw_tool();
         self.update_sketch_access();
         let canvas_blocked = menu_open || search_open || self.window_open();
         // A tool change, an active sketch change or a blocked canvas cancels a control point
@@ -1623,7 +1623,7 @@ impl eframe::App for SketchApp {
             [layers_width, cards::PROPERTIES_WIDTH],
             T.card_gap,
         );
-        let line_was_active = self.line_tool.is_some();
+        let draw_was_active = self.draw_tool.is_some();
         let selection = tab.selection.clone();
         let modal_before_canvas = self.modal.is_some();
         let (out, cursor) = egui::CentralPanel::no_frame()
@@ -1639,7 +1639,7 @@ impl eframe::App for SketchApp {
                     c.clear,
                     canvas_blocked,
                     tool,
-                    self.line_tool.as_ref(),
+                    self.draw_tool.as_ref(),
                 )
             })
             .inner;
@@ -1692,7 +1692,9 @@ impl eframe::App for SketchApp {
             ask = if self.ribbon.tool == Some(export::SVG) {
                 properties::export(ui, tab, &mut self.export)
             } else {
-                properties::show(ui, tab, analyse, tool)
+                let kind = self.draw_tool.as_ref().map(|t| t.kind.label());
+                let draw = kind.map(|name| (name, &mut self.settings.connect_points));
+                properties::show(ui, tab, analyse, tool, draw)
             };
         });
         if ask == properties::Ask::RemoveProjection {
@@ -1780,18 +1782,18 @@ impl eframe::App for SketchApp {
             // The next frame shows the result.
             ctx.request_repaint();
         }
-        self.sync_line_tool();
-        if out.cancel_line {
+        self.sync_draw_tool();
+        if out.cancel_draw {
             // The first Escape ends the series, the second one stops the tool (spec 029, FR-003).
-            if !self.line_tool.as_mut().is_some_and(LineTool::end_series) {
-                self.stop_line(None);
+            if !self.draw_tool.as_mut().is_some_and(DrawTool::end_series) {
+                self.stop_draw(None);
             }
-        } else if let Some(point) = out.line_point {
-            self.place_line_point(point);
+        } else if let Some(point) = out.draw_point {
+            self.place_draw_point(point);
         }
-        if out.line_point.is_some()
-            || out.cancel_line
-            || line_was_active != self.line_tool.is_some()
+        if out.draw_point.is_some()
+            || out.cancel_draw
+            || draw_was_active != self.draw_tool.is_some()
             || modal_before_canvas != self.modal.is_some()
         {
             ctx.request_repaint();
@@ -1855,7 +1857,7 @@ impl eframe::App for SketchApp {
 impl SketchApp {
     fn cursor_command(&self) -> Option<&str> {
         match self.ribbon.tool {
-            Some(LINE) if self.line_tool.is_some() => Some(LINE),
+            tool if DrawKind::of(tool).is_some() => tool.filter(|_| self.draw_tool.is_some()),
             Some("Project") => {
                 let Some((index, TreeTool::Project(tool))) = &self.tree_tool else {
                     return None;
@@ -2064,8 +2066,8 @@ impl SketchApp {
 
     fn update_sketch_access(&mut self) {
         let sketch = self
-            .line_target()
-            .and_then(|target| target.sketch_view(self.line_page(target)?));
+            .draw_target()
+            .and_then(|target| target.sketch_view(self.draw_page(target)?));
         let locked = sketch.is_some_and(|view| view.locked);
         let hidden = sketch.is_some_and(|view| !view.visible);
         self.ribbon.sketch_locked = locked;
@@ -2077,16 +2079,16 @@ impl SketchApp {
         }
     }
 
-    fn line_target(&self) -> Option<LineTarget> {
-        LineTarget::active(self.active, self.tabs.get(self.active)?)
+    fn draw_target(&self) -> Option<DrawTarget> {
+        DrawTarget::active(self.active, self.tabs.get(self.active)?)
     }
 
-    fn line_access(&self, target: LineTarget) -> Access {
-        self.line_page(target)
+    fn draw_access(&self, target: DrawTarget) -> Access {
+        self.draw_page(target)
             .map_or(Access::Missing, |page| target.access(page))
     }
 
-    fn line_page(&self, target: LineTarget) -> Option<&sketchanova_doc::Page> {
+    fn draw_page(&self, target: DrawTarget) -> Option<&sketchanova_doc::Page> {
         self.tabs
             .get(target.tab)?
             .project
@@ -2095,9 +2097,9 @@ impl SketchApp {
             .find(|page| page.id == target.page_id)
     }
 
-    fn stop_line(&mut self, reason: Option<&str>) {
-        self.line_tool = None;
-        if self.ribbon.tool == Some(LINE) {
+    fn stop_draw(&mut self, reason: Option<&str>) {
+        self.draw_tool = None;
+        if DrawKind::of(self.ribbon.tool).is_some() {
             self.ribbon.stop_tool();
         }
         if let Some(reason) = reason {
@@ -2105,21 +2107,24 @@ impl SketchApp {
         }
     }
 
-    fn sync_line_tool(&mut self) {
-        if self.ribbon.tool != Some(LINE) {
-            self.line_tool = None;
+    fn sync_draw_tool(&mut self) {
+        let Some(kind) = DrawKind::of(self.ribbon.tool) else {
+            self.draw_tool = None;
             return;
+        };
+        if self.draw_tool.as_ref().is_some_and(|t| t.kind != kind) {
+            self.draw_tool = None;
         }
         self.drop_tree_tool();
-        let target = self.line_target();
-        if let Some(line) = &mut self.line_tool {
+        let target = self.draw_target();
+        if let Some(line) = &mut self.draw_tool {
             let access = self
                 .tabs
                 .get(line.target.tab)
                 .and_then(|t| t.project.pages.iter().find(|p| p.id == line.target.page_id))
                 .map_or(Access::Missing, |page| line.target.access(page));
             if Some(line.target) != target || access != Access::Editable {
-                self.stop_line(access.reason());
+                self.stop_draw(access.reason());
                 return;
             }
             // An edit can move or remove the first point (spec 019, FR-002).
@@ -2127,29 +2132,41 @@ impl SketchApp {
             let page = pages.and_then(|p| p.iter().find(|p| p.id == line.target.page_id));
             let first = page.and_then(|page| line.refresh(page));
             if first.is_none() {
-                self.stop_line(Some("The first point of the line does not exist any more."));
+                self.stop_draw(Some("The first point does not exist any more."));
             }
         } else if let Some(target) = target {
-            let access = self.line_access(target);
+            let access = self.draw_access(target);
             match access {
                 Access::Hidden => {
-                    self.stop_line(None);
-                    self.modal = Some(Modal::ShowSketch(target));
+                    self.stop_draw(None);
+                    self.modal = Some(Modal::ShowSketch(target, kind));
                 }
-                Access::Editable => self.line_tool = Some(LineTool::new(target)),
-                _ => self.stop_line(access.reason()),
+                Access::Editable => self.draw_tool = Some(DrawTool::new(kind, target)),
+                _ => self.stop_draw(access.reason()),
             }
         } else {
-            self.stop_line(Access::Missing.reason());
+            self.stop_draw(Access::Missing.reason());
         }
     }
 
-    fn place_line_point(&mut self, point: impl Into<line_tool::Spot>) {
-        if self.line_tool.is_none() {
+    fn place_draw_point(&mut self, point: impl Into<draw_tool::Spot>) {
+        if self.draw_tool.is_none() {
             return;
         }
-        self.sync_line_tool();
-        let Some(tool) = &mut self.line_tool else {
+        self.sync_draw_tool();
+        let mut point = point.into();
+        let page = self
+            .draw_tool
+            .as_ref()
+            .and_then(|t| self.draw_page(t.target));
+        let closes = |id| {
+            let tool = self.draw_tool.as_ref().zip(page);
+            tool.is_some_and(|(tool, page)| tool.closes(id, page))
+        };
+        // The lines of a series always connect to each other (spec 030, plan, decision 8).
+        let connect = self.settings.connect_points;
+        point.end = point.end.filter(|&id| connect || closes(id));
+        let Some(tool) = &mut self.draw_tool else {
             return;
         };
         let Some([a, b]) = tool.place(point) else {
@@ -2166,22 +2183,25 @@ impl SketchApp {
                 let target = page
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
-                let line = target.geometry.add_line(ids, a, b)?;
-                tool.add(line, &target.geometry);
-                if auto {
-                    page.auto_profiles(ids, sketch, &Geometry::default(), &[line]);
+                let new = match tool.kind {
+                    DrawKind::Line => target.geometry.add_line(ids, a, b)?,
+                    DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,
+                };
+                tool.add(new, &target.geometry);
+                if auto && tool.kind == DrawKind::Line {
+                    page.auto_profiles(ids, sketch, &Geometry::default(), &[new]);
                 }
                 Ok(())
             });
         if result.is_ok() {
-            tab.step_name = Some(LINE);
+            tab.step_name = Some(tool.kind.label());
         }
         self.ribbon.notice = result.err().map(|error| error.to_string());
     }
 
-    fn show_line_target(&mut self, target: LineTarget) {
-        if self.line_target() != Some(target) {
-            self.stop_line(Access::Missing.reason());
+    fn show_draw_target(&mut self, target: DrawTarget, kind: DrawKind) {
+        if self.draw_target() != Some(target) {
+            self.stop_draw(Access::Missing.reason());
             return;
         }
         let tab = &mut self.tabs[target.tab];
@@ -2194,10 +2214,10 @@ impl SketchApp {
         match result {
             Ok(()) => {
                 self.ribbon.sketch_locked = false;
-                self.ribbon.start_command(LINE);
-                self.sync_line_tool();
+                self.ribbon.start_command(kind.label());
+                self.sync_draw_tool();
             }
-            Err(error) => self.stop_line(Some(&error.to_string())),
+            Err(error) => self.stop_draw(Some(&error.to_string())),
         }
     }
 
@@ -2213,11 +2233,11 @@ impl SketchApp {
         };
         let name = |i: usize| self.tabs.get(i).map_or("", |t| t.project.name.as_str());
         let (text, buttons): (String, &[&str]) = match modal {
-            Modal::ShowSketch(target) => {
+            Modal::ShowSketch(target, _) => {
                 let mut text = "Show the active sketch and its hidden parent groups?".to_owned();
                 if let Some(groups) = self
-                    .line_page(*target)
-                    .and_then(|page| line_tool::hidden_groups(&page.layers, target.sketch_id))
+                    .draw_page(*target)
+                    .and_then(|page| draw_tool::hidden_groups(&page.layers, target.sketch_id))
                 {
                     for group in groups.into_iter().rev() {
                         text.push_str("\n• ");
@@ -2307,7 +2327,7 @@ impl SketchApp {
             return;
         };
         match (modal, choice) {
-            (Modal::ShowSketch(target), "Show") => self.show_line_target(target),
+            (Modal::ShowSketch(target, kind), "Show") => self.show_draw_target(target, kind),
             (Modal::ConfirmClose { tab }, "Save") => {
                 if self.save_or_report(tab, false) {
                     self.close_project(tab);
@@ -2406,6 +2426,7 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use crate::draw_tool::{CIRCLE, LINE};
 
     /// An app with Mounting plate in the first two tabs, for the tests that need that content.
     fn plate_app(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> SketchApp {
@@ -2565,18 +2586,18 @@ mod tests {
         for index in 0..3 {
             let y = index as f64 + 40.0;
             app.ribbon.start_command(LINE);
-            app.sync_line_tool();
-            app.place_line_point(Point::new(0.0, y));
+            app.sync_draw_tool();
+            app.place_draw_point(Point::new(0.0, y));
             check(&app, index, &[selected]);
-            app.place_line_point(Point::new(10.0, y));
+            app.place_draw_point(Point::new(10.0, y));
             check(&app, index + 1, &[selected]);
             // The next line is not a part of this series.
-            assert!(app.line_tool.as_mut().unwrap().end_series());
+            assert!(app.draw_tool.as_mut().unwrap().end_series());
         }
         let before_cancel = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        app.place_line_point(Point::new(0.0, 60.0));
+        app.sync_draw_tool();
+        app.place_draw_point(Point::new(0.0, 60.0));
         app.stop_tool();
         assert_eq!(app.tabs[0].project, before_cancel);
         check(&app, 3, &[selected]);
@@ -2753,7 +2774,7 @@ mod tests {
             .unwrap()
             .geometry;
         let id = geometry.element(second).unwrap().shape.ends().unwrap()[0];
-        app.place_line_point(line_tool::Spot {
+        app.place_draw_point(draw_tool::Spot {
             at: Point::new(13.0, 300.0),
             end: Some(id),
         });
@@ -2765,11 +2786,11 @@ mod tests {
         geometry.move_point(id, Point::new(14.0, 301.0)).unwrap();
         app_frame(&mut app, &ctx, None);
         let end = Point::new(30.0, 10.0);
-        let preview = app.line_tool.as_ref().unwrap().preview(end);
+        let preview = app.draw_tool.as_ref().unwrap().preview(end);
         assert_eq!(preview, Some([Point::new(14.0, 301.0), end]));
         app.ribbon.start_command(catalogue::JOIN);
         app_frame(&mut app, &ctx, None);
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert_eq!(app.ribbon.tool, None);
     }
 
@@ -2878,9 +2899,9 @@ mod tests {
             for at in [corners[i], corners[(i + 1) % 3]] {
                 let page = &app.tabs[0].project.pages[0];
                 let sketch = page.sketches()[0].sketch.id;
-                let snap = page.snap_end(at, 0.001, sketch);
+                let snap = page.snap_end(at, 0.001, sketch, false);
                 let end = snap.and_then(|(_, id)| id);
-                app.place_line_point(line_tool::Spot { at, end });
+                app.place_draw_point(draw_tool::Spot { at, end });
             }
             let geometry = &app.tabs[0].project.pages[0].sketches()[0].sketch.geometry;
             geometry.elements.iter().filter(|e| e.is_profile()).count()
@@ -2894,12 +2915,12 @@ mod tests {
         app.tabs[0] = Tab::new(Project::new("Test"));
         assert!(!app.settings.auto_profile, "off by default");
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
+        app.sync_draw_tool();
         assert_eq!(draw_triangle(&mut app, 0.0), [0, 0, 0]);
         app.settings.auto_profile = true;
         assert_eq!(draw_triangle(&mut app, 50.0), [0, 0, 1]);
         // The tool stays active, and the first triangle did not change.
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
         app.tabs[0].project.validate().unwrap();
     }
 
@@ -2925,7 +2946,15 @@ mod tests {
         let mut storage = MemoryStorage::default();
         eframe::App::save(&mut app, &mut storage);
         let again = SketchApp::new(&ctx, Some(&storage));
-        assert!(again.settings.auto_profile);
+        assert!(again.settings.auto_profile && again.settings.connect_points);
+        app.settings.connect_points = false;
+        eframe::App::save(&mut app, &mut storage);
+        assert!(!SketchApp::new(&ctx, Some(&storage)).settings.connect_points);
+        // Preferences from before spec 030 switch the connection on.
+        let old = "(auto_profile:true)".to_owned();
+        eframe::Storage::set_string(&mut storage, SETTINGS_KEY, old);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert!(again.settings.auto_profile && again.settings.connect_points);
         // A damaged value gives the default.
         eframe::Storage::set_string(&mut storage, SETTINGS_KEY, "(((".to_owned());
         let again = SketchApp::new(&ctx, Some(&storage));
@@ -3139,9 +3168,9 @@ mod tests {
         set_reference_access(&mut app, true, false);
         app_frame(&mut app, ctx, None);
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        app.place_line_point(Point::default());
-        assert!(app.line_tool.is_some());
+        app.sync_draw_tool();
+        app.place_draw_point(Point::default());
+        assert!(app.draw_tool.is_some());
         app
     }
 
@@ -3167,7 +3196,7 @@ mod tests {
         set_reference_access(&mut app, false, false);
         app_frame(&mut app, &ctx, None);
         app_frame(&mut app, &ctx, None);
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert_eq!(
             app.ribbon.notice.as_deref(),
             Some("The active sketch is hidden.")
@@ -3175,7 +3204,7 @@ mod tests {
 
         set_reference_access(&mut app, true, false);
         app_frame(&mut app, &ctx, None);
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert_eq!(app.ribbon.notice, None);
     }
 
@@ -3186,7 +3215,7 @@ mod tests {
 
         set_reference_access(&mut app, true, true);
         app_frame(&mut app, &ctx, None);
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert!(app.ribbon.sketch_locked);
         assert_eq!(
             app.ribbon.notice.as_deref(),
@@ -3196,7 +3225,7 @@ mod tests {
         set_reference_access(&mut app, true, false);
         app_frame(&mut app, &ctx, None);
         assert!(!app.ribbon.sketch_locked);
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert_eq!(app.ribbon.notice, None);
 
         app.ribbon.notice = Some("The position is invalid.".into());
@@ -3211,7 +3240,7 @@ mod tests {
     fn search_enter_obeys_access_and_escape_reaches_search_before_line() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let target = app.line_target().unwrap();
+        let target = app.draw_target().unwrap();
         let sketch = app.tabs[0].project.pages[0]
             .sketch_mut(target.sketch_id)
             .unwrap();
@@ -3221,7 +3250,7 @@ mod tests {
         app.ribbon.focus_search = true;
         app_frame(&mut app, &ctx, None);
         app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert!(app.modal.is_none());
         app_frame(&mut app, &ctx, Some((egui::Key::Enter, false)));
 
@@ -3235,17 +3264,17 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
         assert_eq!(app.ribbon.tool, Some(LINE));
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
 
         app.ribbon.query = "segment".into();
         app.ribbon.focus_search = true;
         app_frame(&mut app, &ctx, None);
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
         assert!(!app.ribbon.search_open());
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, false)));
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
     }
 
     fn app_frame(app: &mut SketchApp, ctx: &egui::Context, key: Option<(egui::Key, bool)>) {
@@ -3552,9 +3581,9 @@ mod tests {
             for (x, y) in [ends[0], ends[1]] {
                 let at = Point::new(x, y);
                 let page = &app.tabs[0].project.pages[0];
-                let snap = page.snap_end(at, 0.001, page.sketches()[0].sketch.id);
+                let snap = page.snap_end(at, 0.001, page.sketches()[0].sketch.id, false);
                 let end = snap.and_then(|(_, id)| id);
-                app.place_line_point(line_tool::Spot { at, end });
+                app.place_draw_point(draw_tool::Spot { at, end });
             }
             app_frame(&mut app, &ctx, None);
         }
@@ -3721,12 +3750,12 @@ mod tests {
         app.tabs[0].show_page(new);
         app.ribbon.start_command(LINE);
         app_frame(&mut app, &ctx, None);
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
         undo_key(&mut app, &ctx);
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].selection, edges[..1]);
         assert_eq!(app.ribbon.tool, Some(LINE));
-        assert_eq!(app.line_tool.as_ref().unwrap().target.sketch_id, sketch);
+        assert_eq!(app.draw_tool.as_ref().unwrap().target.sketch_id, sketch);
     }
 
     // The tests below are from the independent review of specification 022.
@@ -6067,15 +6096,15 @@ mod tests {
         let start = app.tabs[0].project.clone();
         let [a, b, c] = [(0.0, 0.0), (5.0, 5.0), (9.0, 0.0)].map(|(x, y)| Point::new(x, y));
         let from = |app: &SketchApp| {
-            let line = app.line_tool.as_ref().unwrap();
+            let line = app.draw_tool.as_ref().unwrap();
             line.preview(Point::default()).map(|p| p[0])
         };
-        app.place_line_point(a);
+        app.place_draw_point(a);
         assert_eq!(app.step_names()[0], Some("Point"));
-        app.place_line_point(b);
+        app.place_draw_point(b);
         app_frame(&mut app, &ctx, None);
         let line = app.tabs[0].project.clone();
-        app.place_line_point(c);
+        app.place_draw_point(c);
         app_frame(&mut app, &ctx, None);
         assert_eq!(app.step_names()[0], Some(LINE));
         assert_eq!(from(&app), Some(c));
@@ -6100,6 +6129,133 @@ mod tests {
         assert_eq!(from(&app), None);
     }
 
+    /// Spec 030, stories 1, 3 and 4.
+    #[test]
+    fn a_circle_needs_two_points_and_connects_only_with_the_setting() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        let sketch = app.tabs[0].active_sketch().unwrap();
+        let geometry = |app: &SketchApp| {
+            let page = &app.tabs[0].project.pages[0];
+            page.sketch(sketch).unwrap().geometry.clone()
+        };
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        for (x, y) in [(0.0, 0.0), (50.0, 50.0)] {
+            app.place_draw_point(Point::new(x, y));
+        }
+        // The change of the tool removes the line series.
+        app.ribbon.start_command(CIRCLE);
+        app_frame(&mut app, &ctx, None);
+        let line = geometry(&app).elements[0].shape.ends().unwrap();
+        let end = Some(line[1]);
+        let center = draw_tool::Spot {
+            at: Point::new(50.0, 50.0),
+            end,
+        };
+        let before = app.tabs[0].project.clone();
+        app.place_draw_point(center);
+        assert_eq!(app.tabs[0].project, before);
+        assert_eq!(app.step_names()[0], Some("Point"));
+        app.place_draw_point(center);
+        assert_eq!(app.tabs[0].project, before, "a radius of 0");
+        app.place_draw_point(Point::new(53.0, 54.0));
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.step_names()[0], Some(CIRCLE));
+        assert_eq!(app.ribbon.tool, Some(CIRCLE));
+        let tool = app.draw_tool.as_ref().unwrap();
+        assert_eq!(tool.preview(Point::default()), None);
+        let g = geometry(&app);
+        let sketchanova_sketch::Shape::Circle { center: c, radius } = g.elements[1].shape else {
+            panic!("a circle")
+        };
+        assert_eq!((radius, g.point(c).unwrap().pos), (5.0, center.at));
+        assert!(c != line[1] && g.constraints.len() == 1);
+
+        // Off: only the position, for Circle and Line. The start of the series is an exception.
+        app.settings.connect_points = false;
+        app.place_draw_point(center);
+        app.place_draw_point(Point::new(60.0, 50.0));
+        assert_eq!(geometry(&app).constraints.len(), 1);
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        app.place_draw_point(center);
+        app.place_draw_point(Point::new(70.0, 50.0));
+        app.place_draw_point(Point::new(70.0, 80.0));
+        let g = geometry(&app);
+        let start = g.elements[3].shape.ends().unwrap()[0];
+        assert_ne!(start, line[1]);
+        app.place_draw_point(draw_tool::Spot {
+            at: center.at,
+            end: Some(start),
+        });
+        assert_eq!(geometry(&app).elements[5].shape.ends().unwrap()[1], start);
+        assert!(!app.draw_tool.as_mut().unwrap().end_series());
+    }
+
+    /// Spec 030, FR-002, FR-004, FR-006 and FR-011.
+    #[test]
+    fn the_canvas_previews_the_circle_and_the_panel_has_the_setting() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        app_frame(&mut app, &ctx, None);
+        let sketch = app.tabs[0].active_sketch().unwrap();
+        let at = egui::pos2(640.0, 400.0);
+        app.tabs[0].view.snap_grid = false;
+        frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        let middle = app.tabs[0].view.cursor_mm.unwrap();
+        let Project { pages, ids, .. } = &mut app.tabs[0].project;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        geometry.add_circle(ids, middle, 40.0).unwrap();
+        let has = |output: &egui::FullOutput, text: &str| {
+            let mut shapes = output.shapes.iter();
+            shapes
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(text)))
+        };
+        assert!(!has(
+            &frame_events(&mut app, &ctx, vec![]),
+            properties::CONNECT
+        ));
+        for tool in [LINE, CIRCLE] {
+            app.ribbon.start_command(tool);
+            frame_events(&mut app, &ctx, vec![]);
+            assert!(has(
+                &frame_events(&mut app, &ctx, vec![]),
+                properties::CONNECT
+            ));
+        }
+        let before = app.tabs[0].project.clone();
+        // The pointer is 3 points beside the old centre.
+        let near = at + egui::vec2(3.0, 0.0);
+        for pressed in [true, false] {
+            let events = vec![egui::Event::PointerMoved(near), click(near, pressed)];
+            frame_events(&mut app, &ctx, events);
+        }
+        let to = at + egui::vec2(60.0, 0.0);
+        let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(to)]);
+        assert!(has(&output, "Ø "));
+        let stroke = egui::Stroke::new(1.5, theme::DARK.accent);
+        assert!(output.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c) if c.stroke == stroke
+                && c.center.distance(at) < 0.1)
+        }));
+        assert_eq!(app.tabs[0].project, before);
+        for tool in [Some(CIRCLE), None] {
+            let escape = egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(&mut app, &ctx, vec![escape]);
+            assert_eq!(app.ribbon.tool, tool);
+        }
+        assert_eq!(app.tabs[0].project, before);
+    }
+
     /// Spec 029, FR-002, FR-003 and FR-006.
     #[test]
     fn a_line_series_is_connected_and_escape_ends_it_before_the_tool() {
@@ -6110,7 +6266,7 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         let at = [(0.0, 0.0), (5.0, 5.0), (9.0, 0.0), (3.0, -4.0)].map(|(x, y)| Point::new(x, y));
         for p in at {
-            app.place_line_point(p);
+            app.place_draw_point(p);
         }
         app_frame(&mut app, &ctx, None);
         let sketch = app.tabs[0].active_sketch().unwrap();
@@ -6126,13 +6282,13 @@ mod tests {
         assert!(lines[0][1] == lines[1][0] && lines[1][1] == lines[2][0]);
         // The same two end points again: no line, and the series keeps its last point.
         let project = app.tabs[0].project.clone();
-        app.place_line_point(line_tool::Spot {
+        app.place_draw_point(draw_tool::Spot {
             at: at[2],
             end: Some(lines[1][1]),
         });
         assert_eq!(app.tabs[0].project, project);
         assert!(app.ribbon.notice.is_some());
-        let preview = app.line_tool.as_ref().unwrap().preview(at[0]);
+        let preview = app.draw_tool.as_ref().unwrap().preview(at[0]);
         assert_eq!(preview, Some([at[3], at[0]]));
 
         let escape = || egui::Event::Key {
@@ -6144,7 +6300,7 @@ mod tests {
         };
         frame_events(&mut app, &ctx, vec![escape()]);
         assert_eq!(app.ribbon.tool, Some(LINE));
-        assert_eq!(app.line_tool.as_ref().unwrap().preview(at[0]), None);
+        assert_eq!(app.draw_tool.as_ref().unwrap().preview(at[0]), None);
         frame_events(&mut app, &ctx, vec![escape()]);
         assert_eq!(app.ribbon.tool, None);
         assert_eq!(app.tabs[0].project, project);
@@ -6969,11 +7125,11 @@ mod tests {
         app.tabs[0].active_sketches.insert(page, holes);
         app.ribbon.start_command(LINE);
         frame_events(&mut app, &ctx, vec![]);
-        assert_eq!(app.line_tool.as_ref().unwrap().target.sketch_id, holes);
+        assert_eq!(app.draw_tool.as_ref().unwrap().target.sketch_id, holes);
         app.tabs[0].selected_nodes = BTreeSet::from([holes]);
         delete_now(&mut app);
         frame_events(&mut app, &ctx, vec![]);
-        let target = app.line_tool.as_ref().map(|line| line.target.sketch_id);
+        let target = app.draw_tool.as_ref().map(|line| line.target.sketch_id);
         assert_ne!(target, Some(holes));
         assert!(app.tabs[0].active_sketch().is_some());
         app.tabs[0].project.validate().unwrap();
@@ -7216,9 +7372,9 @@ mod tests {
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(hit)]);
             let point = app.tabs[0].view.cursor_mm.unwrap();
             app.ribbon.start_command(LINE);
-            app.sync_line_tool();
-            app.place_line_point(Point::new(point.x - 5.0, point.y));
-            app.place_line_point(Point::new(point.x + 5.0, point.y));
+            app.sync_draw_tool();
+            app.place_draw_point(Point::new(point.x - 5.0, point.y));
+            app.place_draw_point(Point::new(point.x + 5.0, point.y));
             app.stop_tool();
             app.tabs[0].view.snap_grid = snap;
 
@@ -7348,7 +7504,7 @@ mod tests {
             &ctx,
         );
         assert!(app.tree_tool.is_none());
-        for label in [INSERT, "Rectangle", "Circle"] {
+        for label in [INSERT, "Rectangle", "Arc"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));
             assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
@@ -7425,7 +7581,7 @@ mod tests {
     fn cursor_requires_approval_to_start_line_on_a_hidden_sketch() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let target = app.line_target().unwrap();
+        let target = app.draw_target().unwrap();
         let sketch = app.tabs[0].project.pages[0]
             .sketch_mut(target.sketch_id)
             .unwrap();
@@ -7448,8 +7604,10 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         app.ribbon.start_command(LINE);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
-        assert!(matches!(app.modal.take(), Some(Modal::ShowSketch(pending)) if pending == target));
-        app.show_line_target(target);
+        assert!(
+            matches!(app.modal.take(), Some(Modal::ShowSketch(pending, _)) if pending == target)
+        );
+        app.show_draw_target(target, DrawKind::Line);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(LINE), &ctx);
     }
 
@@ -7490,7 +7648,7 @@ mod tests {
     fn escape_dismisses_show_without_a_visibility_change() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
-        let target = app.line_target().unwrap();
+        let target = app.draw_target().unwrap();
         app.tabs[0].project.pages[0]
             .sketch_mut(target.sketch_id)
             .unwrap()
@@ -7498,38 +7656,38 @@ mod tests {
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
         app_frame(&mut app, &ctx, None);
-        assert!(matches!(app.modal, Some(Modal::ShowSketch(_))));
+        assert!(matches!(app.modal, Some(Modal::ShowSketch(..))));
         app_frame(&mut app, &ctx, None);
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
         assert!(app.modal.is_none());
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert_eq!(app.tabs[0].project, before);
     }
 
     #[test]
     fn show_requires_the_original_target_and_can_be_cancelled() {
         let mut app = plate_app(&egui::Context::default(), None);
-        let target = app.line_target().unwrap();
+        let target = app.draw_target().unwrap();
         let sketch = app.tabs[0].project.pages[0]
             .sketch_mut(target.sketch_id)
             .unwrap();
         sketch.visible = false;
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        assert!(app.line_tool.is_none());
+        app.sync_draw_tool();
+        assert!(app.draw_tool.is_none());
         assert!(app.ribbon.tool.is_none());
-        assert!(matches!(app.modal, Some(Modal::ShowSketch(t)) if t == target));
+        assert!(matches!(app.modal, Some(Modal::ShowSketch(t, _)) if t == target));
         app.modal.take();
         assert_eq!(app.tabs[0].project, before);
         app.activate_project(1);
-        app.show_line_target(target);
+        app.show_draw_target(target, DrawKind::Line);
         assert_eq!(app.tabs[0].project, before);
         app.activate_project(0);
-        app.show_line_target(target);
-        assert!(app.line_tool.is_some());
+        app.show_draw_target(target, DrawKind::Line);
+        assert!(app.draw_tool.is_some());
         assert_eq!(app.ribbon.tool, Some(LINE));
-        app.stop_line(None);
+        app.stop_draw(None);
         assert!(
             app.tabs[0].project.pages[0]
                 .sketch(target.sketch_id)
@@ -7550,9 +7708,9 @@ mod tests {
             app.activate_project(0);
             app.tabs[0] = Tab::new(Project::sample("Test"));
             app.ribbon.start_command(LINE);
-            app.sync_line_tool();
-            app.place_line_point(first);
-            let target = app.line_target().unwrap();
+            app.sync_draw_tool();
+            app.place_draw_point(first);
+            let target = app.draw_target().unwrap();
             let page = &mut app.tabs[0].project.pages[0];
             match change {
                 "page" => app.tabs[0].show_page(1),
@@ -7568,8 +7726,8 @@ mod tests {
                 _ => panic!(),
             }
             let before = app.tabs[app.active].project.clone();
-            app.place_line_point(second);
-            assert!(app.line_tool.is_none());
+            app.place_draw_point(second);
+            assert!(app.draw_tool.is_none());
             assert_eq!(app.tabs[app.active].project, before);
             assert_eq!(app.ribbon.tool, (change == "tool").then_some("Rectangle"));
             if matches!(change, "hide" | "lock" | "delete") {
@@ -7583,33 +7741,33 @@ mod tests {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         app.activate_project(1);
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        app.place_line_point(Point::default());
-        let target = app.line_target().unwrap();
+        app.sync_draw_tool();
+        app.place_draw_point(Point::default());
+        let target = app.draw_target().unwrap();
         app.request_close(0);
-        assert_eq!(app.line_target(), Some(LineTarget { tab: 0, ..target }));
+        assert_eq!(app.draw_target(), Some(DrawTarget { tab: 0, ..target }));
         assert_eq!(
-            app.line_tool.as_ref().unwrap().target,
-            app.line_target().unwrap()
+            app.draw_tool.as_ref().unwrap().target,
+            app.draw_target().unwrap()
         );
         app.close_project(1);
         app.close_project(0);
         assert_eq!(app.active, 0);
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         let before = app.tabs[0].project.clone();
-        app.place_line_point(Point::new(1.0, 2.0));
+        app.place_draw_point(Point::new(1.0, 2.0));
         assert_eq!(app.tabs[0].project, before);
 
         app.tabs = vec![Tab::new(Project::new("One")), Tab::new(Project::new("Two"))];
-        let first = app.line_target().unwrap();
+        let first = app.draw_target().unwrap();
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        app.place_line_point(Point::default());
+        app.sync_draw_tool();
+        app.place_draw_point(Point::default());
         app.close_project(0);
-        assert_eq!(app.line_target(), Some(first));
-        app.place_line_point(Point::new(1.0, 2.0));
+        assert_eq!(app.draw_target(), Some(first));
+        app.place_draw_point(Point::new(1.0, 2.0));
         assert!(!app.tabs[0].changed());
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
     }
 
     #[test]
@@ -7628,23 +7786,23 @@ mod tests {
         let b = Point::new(9.0, 11.0);
         let saved = sketchanova_io::to_json(&app.tabs[0].project).unwrap();
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        app.place_line_point(a);
+        app.sync_draw_tool();
+        app.place_draw_point(a);
         assert_eq!(app.tabs[0].selection, selection);
         assert!(!app.tabs[0].changed());
         assert_eq!(
             sketchanova_io::to_json(&app.tabs[0].project).unwrap(),
             saved
         );
-        app.place_line_point(b);
+        app.place_draw_point(b);
         assert!(app.tabs[0].changed());
         assert_eq!(app.tabs[0].selection, selection);
         // Line stays active, and the next line starts at the end of the last line (spec 029).
-        let next = app.line_tool.as_ref().unwrap();
+        let next = app.draw_tool.as_ref().unwrap();
         assert_eq!(next.preview(a), Some([b, a]));
         assert_eq!(app.ribbon.tool, Some(LINE));
         app.stop_tool();
-        assert!(app.line_tool.is_none());
+        assert!(app.draw_tool.is_none());
         assert_eq!(app.ribbon.tool, None);
     }
 
@@ -7655,18 +7813,18 @@ mod tests {
         app.tabs[0].project.ids.next = u64::MAX;
         let before = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
-        app.sync_line_tool();
-        app.place_line_point(Point::default());
-        app.place_line_point(Point::new(1.0, 2.0));
+        app.sync_draw_tool();
+        app.place_draw_point(Point::default());
+        app.place_draw_point(Point::new(1.0, 2.0));
         assert_eq!(app.tabs[0].project, before);
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
         assert_eq!(
             app.ribbon.notice.as_deref(),
             Some("The project has no space for three new IDs.")
         );
         // The first point stays. The next good line removes the message.
         app.tabs[0].project.ids.next = 100;
-        app.place_line_point(Point::new(1.0, 2.0));
+        app.place_draw_point(Point::new(1.0, 2.0));
         assert_ne!(app.tabs[0].project, before);
         assert_eq!(app.ribbon.notice, None);
     }
@@ -8073,8 +8231,8 @@ mod tests {
 
         // With both an active Line tool and an active layer_drag, Esc cancels layer_drag first.
         app.ribbon.tool = Some(LINE);
-        app.sync_line_tool();
-        assert!(app.line_tool.is_some());
+        app.sync_draw_tool();
+        assert!(app.draw_tool.is_some());
         app.tabs[0].tree_drag = Some(layers::TreeDrag {
             page: page_id,
             depth: 0,
@@ -8117,7 +8275,7 @@ mod tests {
         out.textures_delta.clear();
         assert!(app.tabs[0].tree_drag.is_none());
         assert_eq!(app.ribbon.tool, Some(LINE));
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
         assert_eq!(app.tabs[0].project, before);
         assert!(!app.tabs[0].changed());
     }
@@ -8187,7 +8345,7 @@ mod tests {
         let (mut app, before) = app_with_control_drag(&ctx);
         app.ribbon.start_command(LINE);
         frame_events(&mut app, &ctx, vec![]);
-        assert!(app.line_tool.is_some());
+        assert!(app.draw_tool.is_some());
         cancelled(&app, &before, "tool start");
 
         // A tool without canvas input also cancels (FR-023).

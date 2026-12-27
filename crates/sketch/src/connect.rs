@@ -18,13 +18,15 @@ const FULL_TURN: SketchError =
     SketchError::BadValue("An arc with a full turn keeps its start and its end together.");
 const TWO_CENTRES: SketchError =
     SketchError::BadValue("The arcs with this common centre need different centres.");
+const TWO_PLACES: SketchError =
+    SketchError::BadValue("A coincident point cannot follow this movement.");
 
-/// An end of a new line.
+/// An end of a new line, or the centre of a new circle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineEnd {
     /// A new point at this position.
     New(Point),
-    /// A point of the sketch, so the line is connected.
+    /// A point of the sketch. A line uses it, and a circle gets a Coincident constraint to it.
     Shared(Id),
 }
 
@@ -91,6 +93,8 @@ struct Net {
     users: BTreeMap<Id, BTreeSet<usize>>,
     /// The points that a locked element uses. A join refuses them, so the set does not change.
     locked: BTreeSet<Id>,
+    /// As [`Geometry::coincident`].
+    coincident: BTreeMap<Id, Vec<Id>>,
 }
 
 impl Net {
@@ -102,7 +106,12 @@ impl Net {
             }
         }
         let locked = s.index().locked_points;
-        Self { users, locked }
+        let coincident = s.coincident();
+        Self {
+            users,
+            locked,
+            coincident,
+        }
     }
 
     fn users<'a>(&self, s: &'a Geometry, p: Id) -> impl Iterator<Item = &'a Element> {
@@ -124,6 +133,20 @@ fn square(p: Point) -> (i64, i64) {
 }
 
 impl Geometry {
+    /// The points with a Coincident constraint to each point (spec 030, FR-014).
+    pub(crate) fn coincident(&self) -> BTreeMap<Id, Vec<Id>> {
+        let mut out: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+        for c in &self.constraints {
+            if let (ConstraintKind::Coincident, &[Ref::Point(a), Ref::Point(b)]) =
+                (&c.kind, &c.refs[..])
+            {
+                out.entry(a).or_default().push(b);
+                out.entry(b).or_default().push(a);
+            }
+        }
+        out
+    }
+
     fn sweep(&self, e: &Element) -> Option<f64> {
         match self.resolve(e)? {
             crate::Entity::Arc { sweep_deg, .. } => Some(sweep_deg),
@@ -156,8 +179,8 @@ impl Geometry {
     }
 
     /// Moves points. An arc with a moved end keeps its sweep and its other end; its centre
-    /// follows. An arc with a moved centre moves as a whole. If a rule fails, the sketch stays
-    /// unchanged.
+    /// follows. An arc with a moved centre moves as a whole. Coincident points follow. If a rule
+    /// fails, the sketch stays unchanged.
     pub fn move_points(&mut self, moves: &[(Id, Point)]) -> Result<(), SketchError> {
         self.move_points_except(moves, None)
     }
@@ -178,11 +201,59 @@ impl Geometry {
         moves: &[(Id, Point)],
         free: Option<Id>,
     ) -> Result<(), SketchError> {
-        let listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
+        let mut listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
         let ids: Vec<Id> = listed.keys().copied().collect();
         let points = touched(|p| net.users(self, p), &ids);
         check_free(self, &net.locked, &points)?;
 
+        // Each round adds the coincident points of the round before it.
+        // shortcut: a follower keeps its first position. If a later round moves its partner again, the app refuses the move. The constraint solver removes this limit.
+        let to = loop {
+            let to = self.new_positions(net, &listed, free)?;
+            let mut followers = BTreeMap::new();
+            for (id, &at) in &to {
+                for &other in net.coincident.get(id).into_iter().flatten() {
+                    let same = |p: Point| p.distance(at) <= SAME_CENTRE;
+                    match to.get(&other).or_else(|| followers.get(&other)) {
+                        Some(&p) if !same(p) => return Err(TWO_PLACES),
+                        Some(_) => {}
+                        None => {
+                            if self.point(other).is_some_and(|p| p.pos != at) {
+                                followers.insert(other, at);
+                            }
+                        }
+                    }
+                }
+            }
+            if followers.is_empty() {
+                break to;
+            }
+            listed.append(&mut followers);
+        };
+        // The first check does not know the followers.
+        if to.len() > points.len() {
+            check_free(self, &net.locked, &to.keys().copied().collect())?;
+        }
+
+        let near = net.users_of(to.keys()).into_iter();
+        let sweeps: Vec<(usize, Option<f64>)> = near
+            .filter_map(|i| Some((i, self.sweep(self.elements.get(i)?))))
+            .collect();
+        let old = self.set_positions(&to);
+        let result = self.check_moved(&sweeps, free);
+        if result.is_err() {
+            self.set_positions(&old);
+        }
+        result
+    }
+
+    /// The new positions of the points `listed` and of the arcs that they change.
+    fn new_positions(
+        &self,
+        net: &Net,
+        listed: &BTreeMap<Id, Point>,
+        free: Option<Id>,
+    ) -> Result<BTreeMap<Id, Point>, SketchError> {
         // All new positions come from the old state. First the arcs that move as a whole.
         let pos = |id| {
             self.point(id)
@@ -196,7 +267,7 @@ impl Geometry {
         };
         let mut to = listed.clone();
         let mut whole = BTreeSet::new();
-        for e in arcs(&listed) {
+        for e in arcs(listed) {
             let Shape::Arc { center, start, end } = e.shape else {
                 continue;
             };
@@ -242,17 +313,7 @@ impl Geometry {
         if to.values().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
             return Err(SketchError::BadValue("A position must be a number."));
         }
-
-        let near = net.users_of(to.keys()).into_iter();
-        let sweeps: Vec<(usize, Option<f64>)> = near
-            .filter_map(|i| Some((i, self.sweep(self.elements.get(i)?))))
-            .collect();
-        let old = self.set_positions(&to);
-        let result = self.check_moved(&sweeps, free);
-        if result.is_err() {
-            self.set_positions(&old);
-        }
-        result
+        Ok(to)
     }
 
     /// Returns the positions before the change.
@@ -658,6 +719,67 @@ mod tests {
 
     fn near(a: Point, b: Point) -> bool {
         a.distance(b) < 1e-9
+    }
+
+    /// Spec 030, FR-005, FR-008, FR-012 and FR-014.
+    #[test]
+    fn coincident_points_follow_or_refuse_the_move() {
+        let mut f = Fix::default();
+        let line = f.free((0.0, 0.0), (10.0, 0.0));
+        let [a, b] = f.ends(line);
+        let circle = f.s.add_circle(&mut f.ids, LineEnd::Shared(b), 3.0).unwrap();
+        let center = |f: &Fix, e| f.s.element(e).unwrap().shape.points()[0];
+        let c = center(&f, circle);
+        assert!(c != b && f.at(c) == f.at(b));
+        assert_eq!(f.s.constraints.len(), 1);
+        // A chain: a second line starts at the centre, and an arc has its centre at its end.
+        let next = f.free((10.0, 0.0), (10.0, 5.0));
+        let [d, e] = f.ends(next);
+        f.bind(
+            ConstraintKind::Coincident,
+            vec![Ref::Point(c), Ref::Point(d)],
+        );
+        let (m, s, t) = (f.pt(10.0, 0.0), f.pt(12.0, 0.0), f.pt(10.0, 2.0));
+        f.arc(m, s, t);
+        f.bind(
+            ConstraintKind::Coincident,
+            vec![Ref::Point(d), Ref::Point(m)],
+        );
+        f.s.move_point(b, p(20.0, 1.0)).unwrap();
+        for id in [b, c, d, m] {
+            assert_eq!(f.at(id), p(20.0, 1.0));
+        }
+        assert!(f.at(a) == p(0.0, 0.0) && f.at(e) == p(10.0, 5.0));
+        assert!(near(f.at(s), p(22.0, 1.0)) && near(f.at(t), p(20.0, 3.0)));
+        // The other direction, with a drag of the circle.
+        f.s.drag_control(circle, crate::ControlKey::Point(c), p(30.0, 0.0))
+            .unwrap();
+        assert_eq!(f.at(b), p(30.0, 0.0));
+
+        // Two positions for one point, and a locked follower.
+        let before = f.s.clone();
+        let two = f.s.move_points(&[(b, p(1.0, 1.0)), (c, p(2.0, 2.0))]);
+        assert_eq!(two, Err(TWO_PLACES));
+        f.s.element_mut(next).unwrap().locked = true;
+        assert!(!f.s.index().can_drag(circle, crate::ControlKey::Point(c)));
+        assert_eq!(f.s.move_point(b, p(1.0, 1.0)), Err(LOCKED));
+        f.s.element_mut(next).unwrap().locked = false;
+        assert_eq!(f.s, before);
+
+        // A refused circle changes nothing.
+        let ids = f.ids.clone();
+        for (at, radius) in [
+            (LineEnd::New(p(1.0, 1.0)), 0.0),
+            (LineEnd::New(p(1.0, 1.0)), f64::NAN),
+            (LineEnd::New(p(f64::NAN, 1.0)), 1.0),
+            (LineEnd::Shared(Id(9999)), 1.0),
+        ] {
+            assert!(f.s.add_circle(&mut f.ids, at, radius).is_err());
+            assert!(f.s == before && f.ids == ids);
+        }
+        f.ids.next = u64::MAX - 2;
+        assert!(f.s.add_circle(&mut f.ids, p(1.0, 1.0), 1.0).is_err());
+        assert_eq!(f.s, before);
     }
 
     #[test]

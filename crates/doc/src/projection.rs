@@ -266,6 +266,47 @@ mod tests {
         .unwrap();
     }
 
+    /// Spec 030, FR-004 and FR-014.
+    #[test]
+    fn a_circle_snaps_to_a_projected_end_and_follows_it() {
+        let (mut page, mut ids, a, b, line) = page();
+        page.project(&mut ids, b, a, Ref::Element(line)).unwrap();
+        let near = Point::new(10.1, 0.0);
+        assert!(matches!(
+            page.snap_end(near, 0.5, b, false),
+            Some((_, None))
+        ));
+        let (at, end) = page.snap_end(near, 0.5, b, true).unwrap();
+        assert_eq!(at, Point::new(10.0, 0.0));
+        let end = sketchanova_sketch::LineEnd::Shared(end.unwrap());
+        let mut circles = Vec::new();
+        for _ in 0..2 {
+            let s = &mut page.sketch_mut(b).unwrap().geometry;
+            circles.push(s.add_circle(&mut ids, end, 2.0).unwrap());
+        }
+        let center = |page: &Page, i: usize| {
+            let s = &page.sketch(b).unwrap().geometry;
+            let id = s.element(circles[i]).unwrap().shape.points()[0];
+            s.point(id).unwrap().pos
+        };
+        // Only the option finds a centre.
+        let s = &mut page.sketch_mut(b).unwrap().geometry;
+        s.element_mut(circles[1]).unwrap().locked = true;
+        let s = &mut page.sketch_mut(a).unwrap().geometry;
+        s.add_circle(&mut ids, Point::new(50.0, 50.0), 2.0).unwrap();
+        let middle = Point::new(50.0, 50.1);
+        assert_eq!(page.snap_end(middle, 0.5, a, false), None);
+        assert!(page.snap_end(middle, 0.5, a, true).is_some());
+
+        let s = &mut page.sketch_mut(a).unwrap().geometry;
+        let end = s.element(line).unwrap().shape.ends().unwrap()[1];
+        s.move_point(end, Point::new(20.0, 5.0)).unwrap();
+        assert!(page.refresh_projections());
+        assert_eq!(center(&page, 0), Point::new(20.0, 5.0));
+        assert_eq!(center(&page, 1), Point::new(10.0, 0.0));
+        assert!(!page.refresh_projections());
+    }
+
     #[test]
     fn source_delete_marks_lost_and_keeps_the_rest() {
         let (mut page, mut ids, a, b, line) = page();
@@ -467,11 +508,16 @@ mod tests {
             .add_element(ids, "A", Shape::Arc { center, start, end })
             .unwrap();
         // The stored end is beside the circle, so the line gets its own point.
-        let (at, own) = page.snap_end(Point::new(0.1, 10.1), 0.5, sketch).unwrap();
+        let (at, own) = page
+            .snap_end(Point::new(0.1, 10.1), 0.5, sketch, false)
+            .unwrap();
         assert!(at.distance(Point::new(0.0, 10.0)) < 1e-9 && own.is_none());
-        assert_eq!(page.snap_end(Point::new(0.0, 20.0), 0.5, sketch), None);
         assert_eq!(
-            page.snap_end(Point::new(10.0, 0.0), 0.5, sketch),
+            page.snap_end(Point::new(0.0, 20.0), 0.5, sketch, false),
+            None
+        );
+        assert_eq!(
+            page.snap_end(Point::new(10.0, 0.0), 0.5, sketch, false),
             Some((Point::new(10.0, 0.0), Some(start)))
         );
     }
@@ -505,12 +551,12 @@ mod tests {
 
         // An own end is used again. A projected end gives only its position.
         let near = Point::new(10.2, 0.1);
-        let (at, end) = page.snap_end(near, 0.5, a).unwrap();
+        let (at, end) = page.snap_end(near, 0.5, a, false).unwrap();
         assert_eq!(at, Point::new(10.0, 0.0));
         assert!(end.is_some());
-        assert_eq!(page.snap_end(near, 0.1, a), None);
+        assert_eq!(page.snap_end(near, 0.1, a, false), None);
         page.project(ids, b, a, Ref::Element(one)).unwrap();
-        assert_eq!(page.snap_end(near, 0.5, b), Some((at, None)));
+        assert_eq!(page.snap_end(near, 0.5, b, false), Some((at, None)));
         project.validate().unwrap();
     }
 }

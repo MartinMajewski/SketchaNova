@@ -4,11 +4,23 @@ use crate::theme::{DARK as T, decorate, display};
 use egui::RichText;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Create a profile when a new line or Join closes an outline.
     pub auto_profile: bool,
+    /// Connect a new element to an existing point at a click. The properties panel shows this
+    /// setting for each draw tool (spec 030, FR-011).
+    pub connect_points: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auto_profile: false,
+            connect_points: true,
+        }
+    }
 }
 
 /// The settings window. Close, Esc or a click outside closes it. A change applies immediately.

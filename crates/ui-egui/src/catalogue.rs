@@ -131,7 +131,7 @@ const DRAW: Category = Category {
             "Circle",
             icon!("phosphor/circle"),
             T,
-            P,
+            I,
             "Draw a circle from its centre and radius.",
         )
         .syn(&["round"]),

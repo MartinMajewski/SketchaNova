@@ -363,6 +363,35 @@ impl Geometry {
         line
     }
 
+    /// Adds a circle with its own centre point. A shared `center` gives the position, and a
+    /// Coincident constraint connects the two points (spec 030, FR-012).
+    pub fn add_circle(
+        &mut self,
+        ids: &mut Ids,
+        center: impl Into<LineEnd>,
+        radius: f64,
+    ) -> Result<Id, SketchError> {
+        let (at, on) = match center.into() {
+            LineEnd::New(p) => (p, None),
+            LineEnd::Shared(id) => {
+                let point = self.point(id).ok_or(SketchError::NotFound(id))?;
+                (point.pos, Some(id))
+            }
+        };
+        ids.next.checked_add(3).ok_or(SketchError::BadValue(
+            "The project has no space for three new IDs.",
+        ))?;
+        let (mut new_ids, mut next) = (ids.clone(), self.clone());
+        let center = next.add_point(&mut new_ids, at)?;
+        let circle = next.add_element(&mut new_ids, "Circle", Shape::Circle { center, radius })?;
+        if let Some(on) = on {
+            let refs = vec![Ref::Point(center), Ref::Point(on)];
+            next.add_constraint(&mut new_ids, ConstraintKind::Coincident, refs)?;
+        }
+        (*ids, *self) = (new_ids, next);
+        Ok(circle)
+    }
+
     pub fn add_element(
         &mut self,
         ids: &mut Ids,
@@ -397,7 +426,8 @@ impl Geometry {
     }
 
     /// Moves a shared point: all elements that use it change, and connected arcs follow
-    /// ([`Geometry::move_points`]). It does not obey the constraints (the solver comes later).
+    /// ([`Geometry::move_points`]). Of the constraints, it obeys
+    /// only Coincident between two points (the solver comes later).
     pub fn move_point(&mut self, id: Id, pos: Point) -> Result<(), SketchError> {
         self.move_points(&[(id, pos)])
     }
@@ -610,12 +640,24 @@ impl Geometry {
         } else {
             at.map_or(&[][..], |(p, _)| p)
         };
+        let mut moved = Vec::new();
         for (pid, &pos) in owned.iter().zip(positions) {
             if let Some(p) = self.points.iter_mut().find(|p| p.id == *pid)
                 && p.pos != pos
             {
                 p.pos = pos;
                 changed = true;
+                moved.push((*pid, pos));
+            }
+        }
+        // The coincident points follow (spec 030, FR-014). A locked point stays, because the
+        // source is in a different sketch and does not wait for it.
+        if !moved.is_empty() {
+            let coincident = self.coincident();
+            for (pid, pos) in moved {
+                for &other in coincident.get(&pid).into_iter().flatten() {
+                    let _ = self.move_point(other, pos);
+                }
             }
         }
         changed

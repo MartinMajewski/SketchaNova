@@ -601,8 +601,15 @@ impl Page {
 
     /// The end of a visible line or arc of the sketch `active` nearest to `p` (spec 019, FR-002).
     /// An end of projected geometry gives only its position. At an equal distance, an end that
-    /// the sketch owns wins.
-    pub fn snap_end(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<(Point, Option<Id>)> {
+    /// the sketch owns wins. With `all`, each point of a visible element counts, for example a
+    /// centre, and projected geometry gives its point (spec 030, FR-004).
+    pub fn snap_end(
+        &self,
+        p: Point,
+        tolerance_mm: f64,
+        active: Id,
+        all: bool,
+    ) -> Option<(Point, Option<Id>)> {
         let view = self
             .sketches()
             .into_iter()
@@ -612,7 +619,11 @@ impl Page {
             .drawing()
             .into_iter()
             .filter(|item| item.visible)
-            .filter_map(|item| Some((item.element, item.element.shape.ends()?)))
+            .filter_map(|item| {
+                let shape = &item.element.shape;
+                let ends = || Some(shape.ends()?.to_vec());
+                Some((item.element, if all { shape.points() } else { ends()? }))
+            })
             .flat_map(|(e, ends)| {
                 // The control points are the visible ends.
                 let shown = geometry.control_points(e.id).into_iter();
@@ -627,9 +638,10 @@ impl Page {
                 let stored = geometry
                     .point(id)
                     .is_some_and(|p| p.pos.distance(at) <= SAME_MM);
-                (at, (own && stored).then_some(id))
+                let usable = own && stored;
+                let id = (usable || (all && stored)).then_some(id);
+                (at.distance(p), !usable, at, id)
             })
-            .map(|(at, id)| (at.distance(p), id.is_none(), at, id))
             .filter(|(d, ..)| *d <= tolerance_mm)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(.., at, id)| (at, id))
