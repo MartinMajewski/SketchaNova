@@ -19,11 +19,11 @@ Complete each phase before the next phase. Test one line first. Then test the ot
 
 ## Phase 3 — ui-egui
 
-- [ ] T009 [US1] Show the drop position in `crates/ui-egui/src/layers.rs`. Test closed, empty, hidden and locked sketches.
-- [ ] T010 [US2] Resolve the selection in `crates/ui-egui/src/layers.rs`. Test a drag of a selected and an unselected element.
-- [ ] T011 [US3] Show both notices in `crates/ui-egui/src/lib.rs`. Test the numbers.
-- [ ] T012 [US4] Enable the grips in `crates/ui-egui/src/layers.rs`. Test the profile rows and the drop depth.
-- [ ] T013 [US5] Confirm the move or the command in `crates/ui-egui/src/lib.rs`. Test Cancel, Escape, changes and Undo.
+- [X] T009 [US1] Show the drop position in `crates/ui-egui/src/layers.rs`. Test closed, empty, hidden and locked sketches.
+- [X] T010 [US2] Resolve the selection in `crates/ui-egui/src/layers.rs`. Test a drag of a selected and an unselected element.
+- [X] T011 [US3] Show both notices in `crates/ui-egui/src/lib.rs`. Test the numbers.
+- [X] T012 [US4] Enable the grips in `crates/ui-egui/src/layers.rs`. Test the profile rows and the drop depth.
+- [X] T013 [US5] Confirm the move or the command in `crates/ui-egui/src/lib.rs`. Test Cancel, Escape, changes and Undo.
 
 ## Phase 4 — documents and checks
 
