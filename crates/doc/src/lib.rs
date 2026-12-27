@@ -426,6 +426,9 @@ impl Page {
     /// Adds an empty group in front of the other rows (spec 025, FR-009b).
     pub fn add_group(&mut self, ids: &mut Ids) -> Result<Id, SketchError> {
         let name = free_group_name(&self.layers)?;
+        ids.next
+            .checked_add(1)
+            .ok_or(SketchError::BadValue("No project ID is available."))?;
         let id = ids.fresh();
         self.layers.push(TreeNode::Group(Group {
             id,
@@ -781,6 +784,10 @@ mod tests {
         }
         let sketch = pages[0].sketches()[0].sketch.id;
         assert_eq!(pages[0].move_node(sketch, Some(first), 0), Ok(true));
+        let layers = pages[0].layers.clone();
+        let mut full = Ids { next: u64::MAX };
+        assert!(pages[0].add_group(&mut full).is_err());
+        assert_eq!((&pages[0].layers, full.next), (&layers, u64::MAX));
         assert!(project.validate().is_ok());
     }
 

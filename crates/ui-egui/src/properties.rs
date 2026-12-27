@@ -166,9 +166,18 @@ fn project_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut ProjectTool) -> Ask {
 pub fn export(ui: &mut egui::Ui, tab: &Tab, export: &mut SvgExport) -> Ask {
     side_header(ui, "Properties", |_| {});
     match tab.project.pages.get(tab.page) {
-        Some(page) => export.show(ui, page, tab.project.unit),
+        Some(page) => scroll(ui, |ui| export.show(ui, page, tab.project.unit)),
         None => Ask::StopTool,
     }
+}
+
+/// Content that is too high for the card scrolls, so no button goes below the view bar.
+fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .max_height(ui.available_height())
+        .show(ui, add)
+        .inner
 }
 
 /// An active Analyse tool shows its content in place of the selection settings (FR-016).
@@ -181,8 +190,8 @@ pub fn show(
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
     match tool {
-        Some(TreeTool::Project(t)) => return project_tool(ui, tab, t),
-        Some(TreeTool::Insert(t)) => return insert_tool(ui, tab, t),
+        Some(TreeTool::Project(t)) => return scroll(ui, |ui| project_tool(ui, tab, t)),
+        Some(TreeTool::Insert(t)) => return scroll(ui, |ui| insert_tool(ui, tab, t)),
         None => {}
     }
     if let Some(cmd) = analyse_tool {
@@ -195,38 +204,35 @@ pub fn show(
     }
     let unit = tab.project.unit;
     let mut ask = Ask::Nothing;
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .max_height(ui.available_height())
-        .show(ui, |ui| {
-            let Tab {
-                project,
-                page,
-                selection,
-                selected_nodes,
-                name_edit,
-                ..
-            } = tab;
-            let Some(page) = project.pages.get_mut(*page) else {
-                return;
-            };
-            let mut nodes = selected_nodes.iter();
-            match selection[..] {
-                [] => match (nodes.next(), nodes.len()) {
-                    (None, _) => page_view(ui, page, &mut project.unit),
-                    (Some(&id), 0) => node_view(ui, page, id, name_edit),
-                    (_, more) => {
-                        heading(ui, "Selection");
-                        ui.label(format!("{} items selected", more + 1));
-                    }
-                },
-                [r] => ask = element(ui, page, &mut project.ids, r, unit, name_edit),
-                _ => {
+    scroll(ui, |ui| {
+        let Tab {
+            project,
+            page,
+            selection,
+            selected_nodes,
+            name_edit,
+            ..
+        } = tab;
+        let Some(page) = project.pages.get_mut(*page) else {
+            return;
+        };
+        let mut nodes = selected_nodes.iter();
+        match selection[..] {
+            [] => match (nodes.next(), nodes.len()) {
+                (None, _) => page_view(ui, page, &mut project.unit),
+                (Some(&id), 0) => node_view(ui, page, id, name_edit),
+                (_, more) => {
                     heading(ui, "Selection");
-                    ui.label(format!("{} elements selected", selection.len()));
+                    ui.label(format!("{} items selected", more + 1));
                 }
+            },
+            [r] => ask = element(ui, page, &mut project.ids, r, unit, name_edit),
+            _ => {
+                heading(ui, "Selection");
+                ui.label(format!("{} elements selected", selection.len()));
             }
-        });
+        }
+    });
     ask
 }
 

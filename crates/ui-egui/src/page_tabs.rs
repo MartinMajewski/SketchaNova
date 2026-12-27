@@ -91,18 +91,21 @@ fn tabs(
             display(12.),
         )
     };
-    let size = |galley: &egui::Galley| PADDING + galley.size().x.ceil() + end;
     // The exact widths give the space for the page list button in the same frame.
     let button = TARGET;
-    let total: f32 = (0..count).map(|i| size(&text(i, MAX_WIDTH)) + GAP).sum();
+    let total: f32 = (0..count)
+        .map(|i| tab_width(&text(i, MAX_WIDTH), end) + GAP)
+        .sum();
     let overflow = total > row.width() - button;
     let space = row.width() - button - if overflow { button + GAP } else { 0.0 };
     let names: Vec<_> = (0..count).map(|i| text(i, space.min(MAX_WIDTH))).collect();
 
-    // The tab scrolls into view after a change of the project, the page or the width (FR-007).
+    // The tab scrolls into view after a change of the project, the page or a width (FR-007).
     let key = egui::Id::unique("page_tabs_shown");
-    let shown = (tab.uid, tab.page_id(), space.to_bits());
-    let scroll = ui.data(|d| d.get_temp::<(u64, Option<Id>, u32)>(key)) != Some(shown);
+    // A longer name also moves the X.
+    let width = names.get(tab.page).map_or(0.0, |g| tab_width(g, end));
+    let shown = (tab.uid, tab.page_id(), space.to_bits(), width.to_bits());
+    let scroll = ui.data(|d| d.get_temp::<(u64, Option<Id>, u32, u32)>(key)) != Some(shown);
     ui.data_mut(|d| d.insert_temp(key, shown));
 
     let view = Rect::from_min_size(row.min, vec2(total.min(space), HEIGHT));
@@ -121,7 +124,7 @@ fn tabs(
                     let active = i == tab.page;
                     let lock = other.filter(|_| !active);
                     let elided = galley.elided;
-                    let response = ui
+                    let (rect, response) = ui
                         .add_enabled_ui(lock.is_none(), |ui| page_tab(ui, galley, active, end))
                         .inner;
                     let name = title(tab, i);
@@ -130,10 +133,10 @@ fn tabs(
                         egui::WidgetInfo::selected(egui::Role::Button, enabled, active, &name)
                     });
                     if active {
-                        active_left = Some(response.rect.left().max(view.left()));
+                        active_left = Some(rect.left().max(view.left()));
                     }
                     if response.gained_focus() || (active && scroll) {
-                        response.scroll_to_me(None);
+                        ui.scroll_to_rect(rect, None);
                     }
                     if response.clicked() && !active {
                         action = Some(PageAction::Show(i));
@@ -146,17 +149,20 @@ fn tabs(
                         }
                     });
                     if count > 1 {
-                        let min = pos2(response.rect.right() - end, response.rect.top());
-                        let place = Rect::from_min_max(min, response.rect.max);
+                        let place = rect.with_min_x(rect.right() - end);
+                        let label = format!("Delete page \"{name}\"");
                         let builder = UiBuilder::new().max_rect(place).layout(layout);
                         let close = ui.scope_builder(builder, |ui| {
                             ui.add_enabled_ui(lock_delete.is_none(), |ui| {
-                                icon_button(ui, Role::Close, T.text_dim, "Delete page")
+                                icon_button(ui, Role::Close, T.text_dim, &label)
                             })
                             .inner
                             .on_hover_text("Delete page")
                             .on_disabled_hover_text(lock_delete.unwrap_or_default())
                         });
+                        if close.inner.gained_focus() {
+                            ui.scroll_to_rect(rect, None);
+                        }
                         if close.inner.clicked() {
                             action = Some(PageAction::Delete(i));
                         }
@@ -216,14 +222,24 @@ fn tabs(
     (action, active_left)
 }
 
+/// The part with the name is never too small for a click.
+fn tab_width(name: &egui::Galley, end: f32) -> f32 {
+    (PADDING + name.size().x.ceil()).max(TARGET) + end
+}
+
+/// Returns the full tab, and the response of its part without the X. The X thus never gives its
+/// click to the tab, also if it is disabled.
 fn page_tab(
     ui: &mut egui::Ui,
     galley: std::sync::Arc<egui::Galley>,
     active: bool,
     end: f32,
-) -> egui::Response {
-    let width = PADDING + galley.size().x.ceil() + end;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
+) -> (Rect, egui::Response) {
+    let size = vec2(tab_width(&galley, end), HEIGHT);
+    let (id, rect) = ui.allocate_space(size);
+    let close = if end < TARGET { 0.0 } else { end };
+    let name = rect.with_max_x(rect.right() - close);
+    let response = ui.interact(name, id, Sense::click());
     let painter = ui.painter();
     let round = CornerRadius {
         nw: RADIUS,
@@ -243,13 +259,17 @@ fn page_tab(
         painter.rect_filled(rect.shrink2(vec2(0.0, 3.0)), 6, T.row_hover_fill);
     }
     if response.has_focus() {
-        let rect = rect.shrink(4.0);
-        painter.rect_stroke(rect, 3, Stroke::new(1.0, T.text), StrokeKind::Inside);
+        painter.rect_stroke(
+            name.shrink(4.0),
+            3,
+            Stroke::new(1.0, T.text),
+            StrokeKind::Inside,
+        );
     }
     let at = pos2(
         rect.left() + PADDING,
         rect.center().y - galley.size().y / 2.0,
     );
     painter.galley(at, galley, T.text);
-    response
+    (rect, response)
 }
