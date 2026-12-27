@@ -23,6 +23,6 @@ One frame in a release build with 10 000 lines, without the time of the graphics
 
 ## Remaining risks
 
-- Join with thousands of elements stays slow: 3 000 lines take approximately 2.4 s one time. This time did not change. Join moves and checks the complete sketch for each connection.
+- Join with thousands of elements stays slow. Corrected on 2026-12-27: [slow-join](slow-join.md).
 - If a sketch has a locked or projected point, thousands of arcs on one shared centre point are slow.
 - With assistive technology, a focus in the layer tree or a Rename field, the tree draws all rows (specification 024).
