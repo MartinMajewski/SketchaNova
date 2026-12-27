@@ -41,6 +41,8 @@ pub(super) enum Role {
     AddSketch,
     AddGroup,
     Delete,
+    Rename,
+    List,
     Close,
     Grip,
     /// The view bar, the menus and the search (spec 017).
@@ -97,6 +99,8 @@ impl Role {
             Self::AddSketch => phosphor!("file-plus"),
             Self::AddGroup => phosphor!("folder-plus"),
             Self::Delete => phosphor!("trash"),
+            Self::Rename => phosphor!("pencil-simple"),
+            Self::List => phosphor!("list"),
             Self::Close => phosphor!("x"),
             Self::Grip => phosphor!("dots-six-vertical"),
             Self::Remove => phosphor!("minus"),
@@ -360,7 +364,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 69 + 47);
+        assert_eq!(svgs.len(), 1 + 71 + 47);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

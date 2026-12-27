@@ -6,7 +6,7 @@
 [Project A x] [Project B x] [+]                project tabs
  ribbon
 ┌─────────┐
-│Bracket x│ Pattern x  Empty x [+]             page tabs, 34 points
+│Bracket v│ Pattern v  Empty v [+]             page tabs, 34 points
 │         └──────────────────────────────┐
 │ LAYERS               [+group] [+sketch] │    layer card
 │ …                                      │
@@ -20,8 +20,9 @@
 |---|---|
 | Click, or Enter or Space with the focus, on a tab | The page shows |
 | Click on the active tab | No change |
-| Click on the X of a tab | The question "Delete the page …?" with Delete and Cancel |
-| Right-click on a tab | Menu with Delete This Page for this page, with the same question |
+| Click on the arrow of a tab, or right-click on the tab | Menu with Rename and Delete for this page |
+| Rename | A text field on the tab. Enter accepts, Esc restores. |
+| Delete | The question "Delete the page …?" with Delete and Cancel |
 | Wheel or trackpad on the tabs | The tabs scroll |
 | Click on Add page | A new page at the end becomes active |
 | Click on the page list button | The list of all pages opens |

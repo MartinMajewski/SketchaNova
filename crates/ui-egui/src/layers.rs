@@ -2067,10 +2067,8 @@ pub fn show(
                     };
                     refused.err().map(|e| e.to_string())
                 });
-                let rename = ui
-                    .add_enabled(why.is_none(), egui::Button::new("Rename"))
-                    .on_disabled_hover_text(why.unwrap_or_default());
-                if rename.clicked() {
+                crate::controls::menu_buttons(ui);
+                if crate::controls::rename_entry(ui, why.as_deref()) {
                     command = Some(MenuCommand::Rename);
                 }
                 if sketches.len() > 1 && only_sketches {

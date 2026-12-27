@@ -44,7 +44,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 │ │    ▾     │ │ [Line][Rect][Circle][Arc] │ [Trim]… │ …         │ │ ribbon.rs, search.rs
 │ ╰──────────╯ │   Draw ▾      Modify ▾     Constrain ▾  Arrange ▾│ │
 │              ╰─────────────────────────────────────────────────╯ │
-│ ╭ P1 x╮P2 x +                                ╭ Properties   ╮   │ page tabs, page_tabs.rs
+│ ╭ P1 v╮P2 v +                                ╭ Properties   ╮   │ page tabs, page_tabs.rs
 │ │ Layers +G+S│                                │              │   │ side cards
 │ │ layers.rs │    sheet + grid + entities      │ properties.rs│   │
 │ ╰───────────╯         canvas.rs               ╰──────────────╯   │

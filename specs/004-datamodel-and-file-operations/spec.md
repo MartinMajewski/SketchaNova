@@ -12,7 +12,7 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
 
-**Changed by [specification 025](../025-page-tabs/spec.md)**, FR-001 and FR-005: the page tab of FR-038 is on the top edge of the layer panel and has an X. FR-005b: each deletion of a page opens a question again. The removal of a projection still opens none.
+**Changed by [specification 025](../025-page-tabs/spec.md)**, FR-001 and FR-005: the page tab of FR-038 is on the top edge of the layer panel and has a menu with Rename and Delete. FR-005b: each deletion of a page opens a question again. The removal of a projection still opens none.
 
 **Changed by [specification 024](../024-project-selection/spec.md)**: the Project tool accepts geometry of many sketches directly in the layer tree and on the canvas. This changes User Story 8, FR-061 to FR-064, FR-070 and SC-011. The buttons Choose Sketch and Select All do not exist.
 

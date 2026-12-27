@@ -1,7 +1,7 @@
 //! Right panel: properties of the selection, or of the page when nothing is selected.
 use crate::catalogue::Command;
 use crate::controls::{
-    NameEdit, checkbox, colour, line_width, main_button, mixed_colour, name_field, number, text,
+    NameEdit, checkbox, colour, line_width, main_button, mixed_colour, name_field, number,
     tri_checkbox,
 };
 use crate::export::SvgExport;
@@ -219,7 +219,7 @@ pub fn show(
         let mut nodes = selected_nodes.iter();
         match selection[..] {
             [] => match (nodes.next(), nodes.len()) {
-                (None, _) => page_view(ui, page, &mut project.unit),
+                (None, _) => page_view(ui, page, &mut project.unit, name_edit),
                 (Some(&id), 0) => node_view(ui, page, id, name_edit),
                 (_, more) => {
                     heading(ui, "Selection");
@@ -265,14 +265,15 @@ fn node_view(ui: &mut egui::Ui, page: &mut Page, id: Id, edit: &mut Option<NameE
 }
 
 /// The page and project settings, shown when nothing is selected.
-fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit) {
+fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit, edit: &mut Option<NameEdit>) {
     heading(ui, "Page");
+    let id = page.id;
     Grid::new("page_props")
         .num_columns(2)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
             row(ui, "Name", |ui| {
-                text(ui, &mut page.name);
+                name_field(ui, &mut page.name, id, Item::Node(id), false, edit);
             });
             row(ui, "Width", |ui| {
                 length(ui, &mut page.width_mm, *unit);
