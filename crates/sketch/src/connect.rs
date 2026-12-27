@@ -233,8 +233,8 @@ impl Geometry {
     }
 
     /// Moves the points that are coincident with the projected points `moved`. Their source moved
-    /// them already and does not wait, so a locked point stays, and so does a group that cannot
-    /// follow (spec 030, FR-014).
+    /// them already and does not wait, so a locked point stays, and so does a connected shape that
+    /// cannot follow (spec 030, FR-014).
     pub fn follow_projected(&mut self, moved: &[(Id, Point)]) {
         let mut net = Net::new(self);
         for list in &mut net.groups.lists {
@@ -248,8 +248,24 @@ impl Geometry {
         let lists: Vec<_> = moved.iter().map(follow).collect();
         // One move, because the steps between can be impossible, for example a line of length 0.
         if self.move_in(&net, &lists.concat(), None).is_err() {
-            for list in &lists {
-                let _ = self.move_in(&net, list, None);
+            // One impossible shape must not stop the others. The points of connected elements stay
+            // together, because a part of them would change the shape.
+            let mut shapes = Groups::new(self);
+            for e in &self.elements {
+                for pair in e.shape.points().windows(2) {
+                    if let &[a, b] = pair {
+                        shapes.connect(a, b);
+                    }
+                }
+            }
+            let mut parts: BTreeMap<Option<usize>, Vec<(Id, Point)>> = BTreeMap::new();
+            for list in lists {
+                if let Some(&(id, _)) = list.first() {
+                    parts.entry(shapes.of(id)).or_default().extend(list);
+                }
+            }
+            for part in parts.values() {
+                let _ = self.move_in(&net, part, None);
             }
         }
     }
@@ -582,6 +598,13 @@ impl Geometry {
         // An equal position needs no move, and an arc with a full turn would refuse it.
         if old_point.pos != at {
             self.move_in(net, &[(gone, at)], None)?;
+            // A coincident arc can also move the kept point.
+            if self
+                .point(keep)
+                .is_none_or(|p| p.pos.distance(at) > SAME_CENTRE)
+            {
+                return Err(TWO_PLACES);
+            }
         }
         let users = net.users.remove(&gone).unwrap_or_default();
         for &i in &users {
@@ -837,6 +860,25 @@ mod tests {
             assert!(f.at(kept) != p(0.0, 0.0));
             assert_eq!(f.at(center), f.at(kept));
         }
+    }
+
+    /// Spec 030, FR-014: second review, finding 1. The arc moves the point that Join keeps.
+    #[test]
+    fn join_refuses_a_move_of_the_point_that_it_keeps() {
+        let mut f = Fix::default();
+        let first = f.free((-30.0, 0.0), (0.0, 0.0));
+        let second = f.free((10.0, 0.0), (40.0, 0.0));
+        let (m, s, t) = (f.pt(10.0, 0.0), f.pt(0.0, 0.0), f.pt(10.0, -10.0));
+        f.arc(m, s, t);
+        for (a, b) in [(f.ends(first)[1], s), (f.ends(second)[0], m)] {
+            f.bind(
+                ConstraintKind::Coincident,
+                vec![Ref::Point(a), Ref::Point(b)],
+            );
+        }
+        let before = f.s.clone();
+        assert_eq!(f.s.join(&[first, second]), Err(TWO_PLACES));
+        assert_eq!(f.s, before);
     }
 
     /// `cargo test --release -p sketchanova-sketch 5000 -- --ignored --nocapture`

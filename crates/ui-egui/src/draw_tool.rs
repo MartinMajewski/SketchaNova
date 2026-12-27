@@ -1,7 +1,7 @@
 use crate::Tab;
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
-use sketchanova_sketch::{Geometry, LineEnd, SAME_MM};
+use sketchanova_sketch::{Geometry, LineEnd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawTarget {
@@ -138,8 +138,10 @@ impl DrawTool {
     pub fn place(&mut self, position: impl Into<Spot>) -> Option<[Spot; 2]> {
         let position = position.into();
         let from = self.from;
-        // The visible end of an arc can be beside its stored point.
-        self.retry = from.is_some_and(|from| from.at.distance(position.at) <= SAME_MM);
+        // The visible end of an arc can be beside its stored point, so the point also counts.
+        let same =
+            |from: Spot| from.at == position.at || (from.end.is_some() && from.end == position.end);
+        self.retry = from.is_some_and(same);
         if from.is_none() {
             (self.start, self.from) = (Some(position), Some(position));
         }
@@ -151,8 +153,7 @@ impl DrawTool {
     pub fn closing(&self, at: Point, page: &Page) -> Option<Id> {
         let geometry = &self.target.sketch_view(page)?.sketch.geometry;
         let start = geometry.element(*self.lines.first()?)?.shape.ends()?[0];
-        let near = geometry.point(start)?.pos.distance(at) <= SAME_MM;
-        near.then_some(start)
+        (geometry.point(start)?.pos == at).then_some(start)
     }
 
     /// Continues the series after `line`. A circle ends its series. A line to the start of the

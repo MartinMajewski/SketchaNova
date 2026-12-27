@@ -6199,6 +6199,54 @@ mod tests {
         assert!(!app.draw_tool.as_mut().unwrap().end_series());
     }
 
+    /// Spec 030, second review, findings 4 and 6: a position beside the start is a different one.
+    #[test]
+    fn a_series_continues_at_a_point_beside_its_start() {
+        let ctx = egui::Context::default();
+        for connect in [true, false] {
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let sketch = project.pages[0].sketches()[0].sketch.id;
+            let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            let (start, beside) = (Point::default(), Point::new(0.0007, 0.0));
+            for (a, b) in [
+                (start, Point::new(-20.0, 0.0)),
+                (beside, Point::new(0.0, -20.0)),
+            ] {
+                g.add_line(&mut project.ids, a, b).unwrap();
+            }
+            app.tabs[0] = Tab::new(project);
+            app.settings.connect_points = connect;
+            app.ribbon.start_command(LINE);
+            app_frame(&mut app, &ctx, None);
+            for at in [start, Point::new(20.0, 0.0), Point::new(20.0, 20.0), beside] {
+                let snap = app.tabs[0].project.pages[0].snap_end(at, 0.2, sketch, false);
+                let end = snap.and_then(|s| s.1);
+                app.place_draw_point(draw_tool::Spot { at, end });
+                app_frame(&mut app, &ctx, None);
+            }
+            let g = &app.tabs[0].project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry;
+            let last = g.elements[4].shape.ends().unwrap()[1];
+            assert_eq!(g.point(last).unwrap().pos, beside);
+            let shared = g.elements[1].shape.ends().unwrap()[0];
+            assert_eq!(last == shared, connect);
+            assert!(app.draw_tool.as_mut().unwrap().end_series());
+
+            app.ribbon.start_command(CIRCLE);
+            app_frame(&mut app, &ctx, None);
+            app.place_draw_point(start);
+            app.place_draw_point(beside);
+            let g = &app.tabs[0].project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry;
+            assert_eq!(g.elements.len(), 6);
+        }
+    }
+
     /// Spec 030, FR-008: review finding 8. The stored end of this arc is beside its visible end.
     #[test]
     fn two_clicks_on_a_visible_arc_end_make_no_circle() {

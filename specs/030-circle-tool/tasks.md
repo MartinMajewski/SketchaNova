@@ -9,3 +9,4 @@
 - [x] T005 Update the catalogue, the architecture and the earlier specifications
 - [x] T006 Examine the function in the application and add a screenshot
 - [x] T007 Correct the findings of the independent review
+- [x] T008 Correct the findings of the second review

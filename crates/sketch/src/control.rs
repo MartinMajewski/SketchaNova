@@ -616,5 +616,14 @@ mod tests {
             .unwrap();
         assert_eq!(s.point(center).unwrap().pos, Point::default());
         assert!(s.point(end).unwrap().pos.distance(Point::new(-10.0, 0.0)) < 1e-9);
+        // The locked circle is at a different position, for example after a refresh. The check and
+        // the drag agree.
+        let c = s.element(circle).unwrap().shape.points()[0];
+        s.point_mut(c).unwrap().pos = Point::new(3.0, 0.0);
+        assert!(!s.index().can_drag(arc, ControlKey::Point(end)));
+        assert!(
+            s.drag_control(arc, ControlKey::Point(end), Point::new(0.0, 10.0))
+                .is_err()
+        );
     }
 }

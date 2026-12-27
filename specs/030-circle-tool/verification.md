@@ -5,7 +5,7 @@
 | Check | Result |
 |---|---|
 | `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` | Passed |
-| `cargo test --workspace` | 524 passed, 5 ignored (time measurements) |
+| `cargo test --workspace` | 527 passed, 5 ignored (time measurements) |
 | Scripted clicks on a hole centre and beside it | The centre snaps, the preview shows the diameter, and one circle is added |
 | Scripted right-click, two times | The tool stops. The circle stays |
 
@@ -34,6 +34,24 @@ Codex `gpt-6.3-astra` examined the commit `10c2f4a` on 2026-12-27 and reproduced
 | 10 | Low | At the limit of the ID range, a refused circle also loses its centre | Not corrected. It needs a project with almost 2^64 used IDs. The project stays correct |
 
 The reviewer's tests for findings 1 to 4 also ran on the corrected code, with correct results.
+
+## Second review
+
+The same model examined the corrections in commit `c864203`. The ten original cases had the expected results. It reproduced six more findings. All of them are corrected, with tests.
+
+| No. | Severity | Finding |
+|---|---|---|
+| 1 | High | Join could separate coincident points if an arc also moved the point that stays. The app now refuses this Join |
+| 2 | High | A line between a direct projection and a projection through a third sketch got an incorrect length |
+| 3 | High | A shape that cannot follow a projection could stop or change a different shape |
+| 4 | Medium | Line used the start of the series instead of a selected end point within 0.001 mm |
+| 5 | Medium | The lock check permitted an arc drag that always failed |
+| 6 | Low | The draw tools refused two positions within 0.001 mm |
+
+The reviewer's model tests of both reviews ran again on the corrected code, with the expected results.
+A temporary random test made 60,000 small sketches with common points, Coincident constraints, arcs and locks. It did approximately 240,000 moves, drags, Joins and profiles. After each one, coincident points had the same position, locked points did not move, and a refused operation changed nothing.
+
+No third review examined the last corrections.
 
 ## Open
 

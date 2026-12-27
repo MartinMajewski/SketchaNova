@@ -109,8 +109,8 @@ impl<'a> Index<'a> {
     }
 
     /// Refuses the move of the points `listed` of one element, as [`check_free`] of
-    /// [`touched`]. Coincident points follow (spec 030, FR-014), but not those of the point `fixed`,
-    /// which keeps its position.
+    /// [`touched`]. Coincident points follow (spec 030, FR-014). The point `fixed` keeps its
+    /// position, so only a coincident point at a different position follows it.
     /// shortcut: with a locked or projected point in the sketch, all arcs on one shared centre look
     /// at each other. Keep them together when a sketch has more than 1 000 arcs on one centre.
     pub(crate) fn check_move(&self, listed: &[Id], fixed: Option<Id>) -> Result<(), SketchError> {
@@ -128,6 +128,13 @@ impl<'a> Index<'a> {
             for group in groups.filter(|&g| seen.insert(g)) {
                 let new = self.groups.points(group).iter();
                 listed.extend(new.filter(|p| !points.contains(p)));
+            }
+            if let Some(p) = fixed
+                && let Some(group) = self.groups.of(p)
+            {
+                let at = |p: Id| self.geometry.point(p).map(|p| p.pos);
+                let apart = |q: &&Id| !points.contains(q) && at(**q) != at(p);
+                listed.extend(self.groups.points(group).iter().filter(apart));
             }
             if listed.len() == before {
                 return Ok(());
