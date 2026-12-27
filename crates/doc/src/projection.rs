@@ -2,6 +2,7 @@
 use crate::{Ids, Page, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Geometry, Id, Ref, Shape, SketchError};
+use std::collections::BTreeSet;
 
 /// The positions and the shape that a projection of `source` copies, or `None` if the source
 /// is gone (research D16).
@@ -128,32 +129,51 @@ impl Page {
     /// Copies the source positions into all projections of the page, or marks them lost.
     /// The visible and locked states of the source do not matter. Returns true on a change.
     pub fn refresh_projections(&mut self) -> bool {
+        // Each sketch with the sources that are not up to date. A sketch waits for all of them, so
+        // its points get their new positions together. There are no loops (FR-024).
+        let views = self.sketches();
+        let ids: BTreeSet<Id> = views.iter().map(|v| v.sketch.id).collect();
+        let mut waiting: Vec<(Id, bool, BTreeSet<Id>)> = views
+            .iter()
+            .map(|v| {
+                let projections = v.sketch.geometry.projections.iter();
+                let sources = projections.map(|p| p.source_sketch);
+                let sources = sources.filter(|s| ids.contains(s)).collect();
+                (v.sketch.id, v.locked, sources)
+            })
+            .collect();
         let mut any = false;
-        // A projection of a projection needs one pass per link; there are no loops (FR-024).
-        for _ in 0..=self.sketches().len() {
-            let updates: Vec<(Id, Id, SourceGeometry)> = self
-                .sketches()
+        while !waiting.is_empty() {
+            let ready = waiting.iter().position(|w| w.2.is_empty());
+            let (sketch, locked, _) = waiting.remove(ready.unwrap_or(0));
+            for w in &mut waiting {
+                w.2.remove(&sketch);
+            }
+            let Some(target) = self.sketch(sketch) else {
+                continue;
+            };
+            let updates: Vec<(Id, SourceGeometry)> = target
+                .geometry
+                .projections
                 .iter()
-                .flat_map(|v| {
-                    v.sketch.geometry.projections.iter().map(|p| {
-                        let at = self
-                            .sketch(p.source_sketch)
-                            .and_then(|s| source_geometry(&s.geometry, p.source));
-                        (v.sketch.id, p.id, at)
-                    })
+                .map(|p| {
+                    let source = self.sketch(p.source_sketch);
+                    let at = source.and_then(|s| source_geometry(&s.geometry, p.source));
+                    (p.id, at)
                 })
                 .collect();
-            let mut changed = false;
-            for (sketch, id, at) in updates {
-                if let Some(l) = self.sketch_mut(sketch) {
-                    let at = at.as_ref().map(|(p, s)| (p.as_slice(), s.as_ref()));
-                    changed |= l.geometry.update_projection(id, at);
-                }
+            let Some(target) = self.sketch_mut(sketch) else {
+                continue;
+            };
+            let mut moved = Vec::new();
+            for (id, at) in updates {
+                let at = at.as_ref().map(|(p, s)| (p.as_slice(), s.as_ref()));
+                any |= target.geometry.update_projection(id, at, &mut moved);
             }
-            if !changed {
-                break;
+            // A locked sketch keeps its own points (spec 030, FR-014).
+            if !locked && !moved.is_empty() {
+                target.geometry.follow_projected(&moved);
             }
-            any = true;
         }
         any
     }
@@ -264,6 +284,125 @@ mod tests {
             vec![Ref::Element(el), Ref::Element(circle)],
         )
         .unwrap();
+    }
+
+    /// Spec 030, FR-004 and FR-014.
+    #[test]
+    fn a_circle_snaps_to_a_projected_end_and_follows_it() {
+        let (mut page, mut ids, a, b, line) = page();
+        page.project(&mut ids, b, a, Ref::Element(line)).unwrap();
+        let near = Point::new(10.1, 0.0);
+        assert!(matches!(
+            page.snap_end(near, 0.5, b, false),
+            Some((_, None))
+        ));
+        let (at, end) = page.snap_end(near, 0.5, b, true).unwrap();
+        assert_eq!(at, Point::new(10.0, 0.0));
+        let end = sketchanova_sketch::LineEnd::Shared(end.unwrap());
+        let mut circles = Vec::new();
+        for _ in 0..2 {
+            let s = &mut page.sketch_mut(b).unwrap().geometry;
+            circles.push(s.add_circle(&mut ids, end, 2.0).unwrap());
+        }
+        let center = |page: &Page, i: usize| {
+            let s = &page.sketch(b).unwrap().geometry;
+            let id = s.element(circles[i]).unwrap().shape.points()[0];
+            s.point(id).unwrap().pos
+        };
+        // Only the option finds a centre.
+        let s = &mut page.sketch_mut(b).unwrap().geometry;
+        s.element_mut(circles[1]).unwrap().locked = true;
+        let s = &mut page.sketch_mut(a).unwrap().geometry;
+        s.add_circle(&mut ids, Point::new(50.0, 50.0), 2.0).unwrap();
+        let middle = Point::new(50.0, 50.1);
+        assert_eq!(page.snap_end(middle, 0.5, a, false), None);
+        assert!(page.snap_end(middle, 0.5, a, true).is_some());
+
+        let s = &mut page.sketch_mut(a).unwrap().geometry;
+        let end = s.element(line).unwrap().shape.ends().unwrap()[1];
+        s.move_point(end, Point::new(20.0, 5.0)).unwrap();
+        assert!(page.refresh_projections());
+        assert_eq!(center(&page, 0), Point::new(20.0, 5.0));
+        assert_eq!(center(&page, 1), Point::new(10.0, 0.0));
+        assert!(!page.refresh_projections());
+    }
+
+    /// Spec 030, FR-014: review findings 1 and 2. The first end moves to the old position of the
+    /// second end, so the ends cannot follow one after the other.
+    #[test]
+    fn a_line_between_two_projected_points_follows_in_one_move() {
+        for locked in [false, true] {
+            let (mut page, mut ids, a, b, line) = page();
+            let ends = page.sketch(a).unwrap().geometry.element(line).unwrap();
+            let ends = ends.shape.ends().unwrap();
+            let s = &mut page.sketch_mut(b).unwrap().geometry;
+            let (from, to) = (Point::new(0.0, 0.0), Point::new(10.0, 0.0));
+            let own = s.add_line(&mut ids, from, to).unwrap();
+            let own = s.element(own).unwrap().shape.ends().unwrap();
+            // Two projections, one for each end.
+            for i in 0..2 {
+                let pr = page.project(&mut ids, b, a, Ref::Point(ends[i])).unwrap();
+                let s = &mut page.sketch_mut(b).unwrap().geometry;
+                let refs = vec![Ref::Point(s.projection_points(pr)[0]), Ref::Point(own[i])];
+                s.add_constraint(&mut ids, ConstraintKind::Coincident, refs)
+                    .unwrap();
+            }
+            page.sketch_mut(b).unwrap().locked = locked;
+            let new = [Point::new(10.0, 0.0), Point::new(20.0, 0.0)];
+            let s = &mut page.sketch_mut(a).unwrap().geometry;
+            s.move_points(&[(ends[0], new[0]), (ends[1], new[1])])
+                .unwrap();
+            assert!(page.refresh_projections());
+            assert!(!page.refresh_projections());
+            let s = &page.sketch(b).unwrap().geometry;
+            let expected = if locked { [from, to] } else { new };
+            assert_eq!(own.map(|id| s.point(id).unwrap().pos), expected);
+        }
+    }
+
+    /// Spec 030, FR-014: second review, findings 2 and 3. One end comes through a third sketch,
+    /// and a different line cannot follow.
+    #[test]
+    fn a_line_follows_through_two_paths_and_beside_an_impossible_line() {
+        let (mut page, mut ids, a, b, line) = page();
+        let c = Sketch::new(&mut ids, "C");
+        let cid = c.id;
+        // The target is before its source in the tree.
+        page.layers.insert(0, TreeNode::Sketch(c));
+        let ends = page.sketch(a).unwrap().geometry.element(line).unwrap();
+        let ends = ends.shape.ends().unwrap();
+        let s = &mut page.sketch_mut(a).unwrap().geometry;
+        let other = s.add_point(&mut ids, Point::new(30.0, 0.0)).unwrap();
+        let mut project = |page: &mut Page, to, from, p| {
+            let pr = page.project(&mut ids, to, from, Ref::Point(p)).unwrap();
+            page.sketch(to).unwrap().geometry.projection_points(pr)[0]
+        };
+        let left = project(&mut page, cid, a, ends[0]);
+        let middle = project(&mut page, b, a, ends[1]);
+        let right = project(&mut page, cid, b, middle);
+        let blocked = project(&mut page, cid, a, other);
+        let s = &mut page.sketch_mut(cid).unwrap().geometry;
+        let mut own = |x: f64| {
+            let (from, to) = (Point::new(x, 0.0), Point::new(x + 10.0, 0.0));
+            let e = s.add_line(&mut ids, from, to).unwrap();
+            s.element(e).unwrap().shape.ends().unwrap()
+        };
+        let (first, second) = (own(0.0), own(30.0));
+        for (a, b) in [(left, first[0]), (right, first[1]), (blocked, second[0])] {
+            let refs = vec![Ref::Point(a), Ref::Point(b)];
+            s.add_constraint(&mut ids, ConstraintKind::Coincident, refs)
+                .unwrap();
+        }
+        let to = [10.0, 20.0, 40.0].map(|x| Point::new(x, 0.0));
+        let s = &mut page.sketch_mut(a).unwrap().geometry;
+        s.move_points(&[(ends[0], to[0]), (ends[1], to[1]), (other, to[2])])
+            .unwrap();
+        assert!(page.refresh_projections());
+        assert!(!page.refresh_projections());
+        let s = &page.sketch(cid).unwrap().geometry;
+        let at = |id| s.point(id).unwrap().pos;
+        assert_eq!(first.map(at), [to[0], to[1]]);
+        assert_eq!(at(second[0]), Point::new(30.0, 0.0));
     }
 
     #[test]
@@ -467,11 +606,16 @@ mod tests {
             .add_element(ids, "A", Shape::Arc { center, start, end })
             .unwrap();
         // The stored end is beside the circle, so the line gets its own point.
-        let (at, own) = page.snap_end(Point::new(0.1, 10.1), 0.5, sketch).unwrap();
+        let (at, own) = page
+            .snap_end(Point::new(0.1, 10.1), 0.5, sketch, false)
+            .unwrap();
         assert!(at.distance(Point::new(0.0, 10.0)) < 1e-9 && own.is_none());
-        assert_eq!(page.snap_end(Point::new(0.0, 20.0), 0.5, sketch), None);
         assert_eq!(
-            page.snap_end(Point::new(10.0, 0.0), 0.5, sketch),
+            page.snap_end(Point::new(0.0, 20.0), 0.5, sketch, false),
+            None
+        );
+        assert_eq!(
+            page.snap_end(Point::new(10.0, 0.0), 0.5, sketch, false),
             Some((Point::new(10.0, 0.0), Some(start)))
         );
     }
@@ -505,12 +649,12 @@ mod tests {
 
         // An own end is used again. A projected end gives only its position.
         let near = Point::new(10.2, 0.1);
-        let (at, end) = page.snap_end(near, 0.5, a).unwrap();
+        let (at, end) = page.snap_end(near, 0.5, a, false).unwrap();
         assert_eq!(at, Point::new(10.0, 0.0));
         assert!(end.is_some());
-        assert_eq!(page.snap_end(near, 0.1, a), None);
+        assert_eq!(page.snap_end(near, 0.1, a, false), None);
         page.project(ids, b, a, Ref::Element(one)).unwrap();
-        assert_eq!(page.snap_end(near, 0.5, b), Some((at, None)));
+        assert_eq!(page.snap_end(near, 0.5, b, false), Some((at, None)));
         project.validate().unwrap();
     }
 }

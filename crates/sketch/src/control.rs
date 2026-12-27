@@ -179,7 +179,9 @@ impl Geometry {
             return Err(SketchError::BadValue("A locked element uses this point."));
         }
         let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();
-        index.check_move(&ids)
+        // An arc edit with a list of points keeps the centre, the first point in the list.
+        let fixed = ids.first().copied().filter(|_| ids.len() > 1);
+        index.check_move(&ids, fixed)
     }
 
     /// Moves or changes the element so that the control point `key` is at `to`. All shared
@@ -594,5 +596,34 @@ mod tests {
             .unwrap();
         assert!(near(pos(&s, arc, ControlKey::Point(st)), p(21.0, 1.0)));
         assert!(near(pos(&s, arc, ControlKey::Point(en)), p(1.0, 11.0)));
+    }
+
+    /// Spec 030, FR-014: review finding 5.
+    #[test]
+    fn a_locked_circle_on_the_centre_permits_an_arc_edit_with_a_fixed_centre() {
+        let (mut s, mut ids) = (Geometry::default(), crate::Ids::default());
+        let at = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
+        let [center, start, end] =
+            at.map(|(x, y)| s.add_point(&mut ids, Point::new(x, y)).unwrap());
+        let arc = Shape::Arc { center, start, end };
+        let arc = s.add_element(&mut ids, "Arc", arc).unwrap();
+        let on = crate::LineEnd::Shared(center);
+        let circle = s.add_circle(&mut ids, on, 2.0).unwrap();
+        s.element_mut(circle).unwrap().locked = true;
+        assert!(s.index().can_drag(arc, ControlKey::Point(end)));
+        assert!(!s.index().can_drag(arc, ControlKey::Point(center)));
+        s.drag_control(arc, ControlKey::Point(end), Point::new(-10.0, 0.0))
+            .unwrap();
+        assert_eq!(s.point(center).unwrap().pos, Point::default());
+        assert!(s.point(end).unwrap().pos.distance(Point::new(-10.0, 0.0)) < 1e-9);
+        // The locked circle is at a different position, for example after a refresh. The check and
+        // the drag agree.
+        let c = s.element(circle).unwrap().shape.points()[0];
+        s.point_mut(c).unwrap().pos = Point::new(3.0, 0.0);
+        assert!(!s.index().can_drag(arc, ControlKey::Point(end)));
+        assert!(
+            s.drag_control(arc, ControlKey::Point(end), Point::new(0.0, 10.0))
+                .is_err()
+        );
     }
 }

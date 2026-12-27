@@ -171,6 +171,9 @@ pub fn export(ui: &mut egui::Ui, tab: &Tab, export: &mut SvgExport) -> Ask {
     }
 }
 
+/// The label of the setting of all draw tools.
+pub const CONNECT: &str = "Connect to existing points";
+
 /// Content that is too high for the card scrolls, so no button goes below the view bar.
 fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::ScrollArea::vertical()
@@ -181,12 +184,14 @@ fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 /// An active Analyse tool shows its content in place of the selection settings (FR-016).
-/// A tree tool shows its own content.
+/// A tree tool shows its own content. `draw` is the name of the active draw tool with its setting
+/// "Connect to existing points" (spec 030, FR-011).
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
     analyse_tool: Option<&Command>,
     tool: Option<&mut TreeTool>,
+    draw: Option<(&str, &mut bool)>,
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
     match tool {
@@ -205,6 +210,14 @@ pub fn show(
     let unit = tab.project.unit;
     let mut ask = Ask::Nothing;
     scroll(ui, |ui| {
+        if let Some((name, connect)) = draw {
+            heading(ui, name);
+            crate::controls::checkbox(ui, connect, CONNECT);
+            let text = "On: a click on an existing point connects the new element to this point. \
+                        Off: the new element uses only its position.";
+            ui.label(RichText::new(text).small().color(T.text_dim));
+            ui.add_space(8.0);
+        }
         let Tab {
             project,
             page,
@@ -716,7 +729,7 @@ mod tests {
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            show(ui, tab, None, tool.as_deref_mut());
+            show(ui, tab, None, tool.as_deref_mut(), None);
         });
         out.textures_delta.clear();
         out

@@ -2,7 +2,7 @@
 //! Scroll pans, pinch or Cmd/Ctrl+scroll zooms, middle or right drag pans, click selects.
 use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
-use crate::line_tool::{LineTool, Spot};
+use crate::draw_tool::{DrawKind, DrawTool, Spot};
 use crate::project_tool::{Hit, Part, ProjectTool, Shown, parents};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
@@ -301,8 +301,8 @@ pub struct Out {
     /// Enter finishes the Project tool.
     pub finish: bool,
     pub clip: Option<Clip>,
-    pub line_point: Option<Spot>,
-    pub cancel_line: bool,
+    pub draw_point: Option<Spot>,
+    pub cancel_draw: bool,
 }
 
 pub struct CursorDisplay {
@@ -338,7 +338,7 @@ impl CursorDisplay {
     }
 
     pub fn paint(&self, command: &Command, cards: &[Rect]) {
-        let centre = if command.label == crate::line_tool::LINE {
+        let centre = if DrawKind::of(Some(command.label)).is_some() {
             self.line
         } else {
             Some(self.hover)
@@ -455,7 +455,7 @@ pub fn show(
     clear: Rect,
     menu_open: bool,
     mut project: Option<&mut ProjectTool>,
-    line: Option<&LineTool>,
+    line: Option<&DrawTool>,
 ) -> (Out, Option<CursorDisplay>) {
     let tool = ribbon.tool;
     let active = tab.active_sketch();
@@ -829,7 +829,7 @@ pub fn show(
     }
 
     // Use the tool position for the view bar coordinates.
-    let cancel_line = line.is_some()
+    let cancel_draw = line.is_some()
         && !menu_open
         && (response.secondary_clicked()
             || (!ui.ctx().egui_wants_keyboard_input()
@@ -838,7 +838,7 @@ pub fn show(
         || ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0);
     let place_line = line.is_some()
         && !menu_open
-        && !cancel_line
+        && !cancel_draw
         && !moving_view
         && response.clicked_by(PointerButton::Primary);
     let screen = if place_line {
@@ -852,10 +852,14 @@ pub fn show(
         .zip(screen)
         .and_then(|(line, screen)| {
             let sketch = line.target.sketch_id;
+            // A circle also uses centres (spec 030, FR-004).
+            let all = line.kind == DrawKind::Circle;
             let tolerance = f64::from(6.0 / cam.zoom);
-            page.snap_end(cam.model_point(screen), tolerance, sketch)
+            page.snap_end(cam.model_point(screen), tolerance, sketch, all)
                 // The grid can put the marker on an end that is farther from the pointer.
-                .or_else(|| page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch))
+                .or_else(|| {
+                    page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch, all)
+                })
         });
     let spot = snap.map_or_else(
         || screen.map(|screen| cursor_position(&cam, view, screen).into()),
@@ -865,11 +869,21 @@ pub fn show(
     if let Some((at, _)) = snap {
         painter.circle_stroke(cam.to_screen(at), 7.0, Stroke::new(2.0, T.accent));
     }
-    if let Some(segment) = line.and_then(|line| line.preview(view.cursor_mm?)) {
-        painter.line_segment(
-            segment.map(|p| cam.to_screen(p)),
-            Stroke::new(1.5, T.accent),
-        );
+    if let Some((kind, [a, b])) = line.and_then(|l| Some((l.kind, l.preview(view.cursor_mm?)?))) {
+        let stroke = Stroke::new(1.5, T.accent);
+        let ends = [a, b].map(|p| cam.to_screen(p));
+        match kind {
+            DrawKind::Line => {
+                painter.line_segment(ends, stroke);
+            }
+            DrawKind::Circle if a != b => {
+                painter.circle_stroke(ends[0], ends[0].distance(ends[1]), stroke);
+                let (center, radius) = (a, a.distance(b));
+                let circle = Entity::Circle { center, radius };
+                dimension_label(&painter, &cam, &circle, tab.project.unit);
+            }
+            DrawKind::Circle => {}
+        }
     }
 
     let hint = match (tool, project.as_deref(), line) {
@@ -897,7 +911,7 @@ pub fn show(
         FontId::proportional(12.0),
         T.text_dim,
     );
-    let line_point = spot.filter(|_| place_line);
+    let draw_point = spot.filter(|_| place_line);
     let display = hover.map(|hover| CursorDisplay {
         painter: painter.with_clip_rect(rect),
         bounds: rect.intersect(painter.clip_rect()),
@@ -918,8 +932,8 @@ pub fn show(
         Out {
             finish,
             clip,
-            line_point,
-            cancel_line,
+            draw_point,
+            cancel_draw,
         },
         display,
     )
@@ -988,7 +1002,7 @@ fn context_menu(
 pub(crate) mod tests {
     use sketchanova_doc::Project;
 
-    use crate::line_tool::{LINE, LineTarget};
+    use crate::draw_tool::{DrawTarget, LINE};
     use egui::{Context, Event, Key, Modifiers, RawInput};
 
     #[test]
@@ -1010,8 +1024,8 @@ pub(crate) mod tests {
                     vec![button(canvas, PointerButton::Secondary, false)]
                 };
                 let out = fixture.frame(events, false);
-                assert!(out.cancel_line);
-                assert!(out.line_point.is_none());
+                assert!(out.cancel_draw);
+                assert!(out.draw_point.is_none());
                 assert!(!egui::Popup::is_any_open(&fixture.ctx));
                 assert!(!fixture.tab.changed());
             }
@@ -1028,8 +1042,8 @@ pub(crate) mod tests {
             for pointer in [PointerButton::Primary, PointerButton::Secondary] {
                 fixture.press(position, pointer, blocked);
                 let out = fixture.frame(vec![button(position, pointer, false)], blocked);
-                assert!(out.line_point.is_none());
-                assert!(!out.cancel_line);
+                assert!(out.draw_point.is_none());
+                assert!(!out.cancel_draw);
             }
         }
         let center = fixture.tab.view.center;
@@ -1037,18 +1051,18 @@ pub(crate) mod tests {
         let end = canvas + vec2(30.0, 20.0);
         let out = fixture.frame(vec![Event::PointerMoved(end)], false);
         assert_ne!(fixture.tab.view.center, center);
-        assert!(out.line_point.is_none());
-        assert!(!out.cancel_line);
+        assert!(out.draw_point.is_none());
+        assert!(!out.cancel_draw);
         assert!(
             !fixture
                 .frame(vec![button(end, PointerButton::Secondary, false)], false)
-                .cancel_line
+                .cancel_draw
         );
 
         fixture.press(canvas, PointerButton::Primary, false);
         let out = fixture.frame(vec![button(canvas, PointerButton::Primary, false)], false);
-        assert_eq!(out.line_point.map(|s| s.at), fixture.tab.view.cursor_mm);
-        assert!(out.line_point.is_some());
+        assert_eq!(out.draw_point.map(|s| s.at), fixture.tab.view.cursor_mm);
+        assert!(out.draw_point.is_some());
         assert_eq!(
             fixture.line.preview(Point::default()),
             Some([Point::new(-1.0, 3.0), Point::default()])
@@ -1100,7 +1114,7 @@ pub(crate) mod tests {
             fixture.tab.view.snap_points = snap_points;
             fixture.press(near, PointerButton::Primary, false);
             let out = fixture.frame(vec![button(near, PointerButton::Primary, false)], false);
-            let spot = out.line_point.unwrap();
+            let spot = out.draw_point.unwrap();
             assert_eq!(spot.end, snap_points.then_some(id));
             assert_eq!(spot.at == end, snap_points);
             assert_eq!(fixture.tab.view.cursor_mm, Some(spot.at));
@@ -1128,7 +1142,7 @@ pub(crate) mod tests {
             fixture.tab.view.snap_points = snap_points;
             fixture.press(near, PointerButton::Primary, false);
             let out = fixture.frame(vec![button(near, PointerButton::Primary, false)], false);
-            let spot = out.line_point.unwrap();
+            let spot = out.draw_point.unwrap();
             assert_eq!(spot.at, end);
             assert_eq!(spot.end, snap_points.then_some(id));
         }
@@ -1146,7 +1160,7 @@ pub(crate) mod tests {
             assert_eq!(
                 fixture
                     .frame(vec![button(pos, PointerButton::Primary, false)], false)
-                    .line_point
+                    .draw_point
                     .map(|s| s.at),
                 point
             );
@@ -2158,7 +2172,7 @@ pub(crate) mod tests {
         ctx: Context,
         tab: Tab,
         ribbon: RibbonState,
-        line: LineTool,
+        line: DrawTool,
         cursor: egui::CursorIcon,
         crosses: usize,
         line_anchor: Option<Pos2>,
@@ -2180,7 +2194,7 @@ pub(crate) mod tests {
     impl CanvasTest {
         fn new(with_first: bool) -> Self {
             let tab = Tab::new(sketchanova_doc::Project::new("Test"));
-            let mut line = LineTool::new(LineTarget::active(0, &tab).unwrap());
+            let mut line = DrawTool::new(DrawKind::Line, DrawTarget::active(0, &tab).unwrap());
             if with_first {
                 line.place(Point::new(-1.0, 3.0));
             }

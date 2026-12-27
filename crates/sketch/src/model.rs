@@ -363,6 +363,35 @@ impl Geometry {
         line
     }
 
+    /// Adds a circle with its own centre point. A shared `center` gives the position, and a
+    /// Coincident constraint connects the two points (spec 030, FR-012).
+    pub fn add_circle(
+        &mut self,
+        ids: &mut Ids,
+        center: impl Into<LineEnd>,
+        radius: f64,
+    ) -> Result<Id, SketchError> {
+        let (at, on) = match center.into() {
+            LineEnd::New(p) => (p, None),
+            LineEnd::Shared(id) => {
+                let point = self.point(id).ok_or(SketchError::NotFound(id))?;
+                (point.pos, Some(id))
+            }
+        };
+        ids.next.checked_add(3).ok_or(SketchError::BadValue(
+            "The project has no space for three new IDs.",
+        ))?;
+        let (mut new_ids, mut next) = (ids.clone(), self.clone());
+        let center = next.add_point(&mut new_ids, at)?;
+        let circle = next.add_element(&mut new_ids, "Circle", Shape::Circle { center, radius })?;
+        if let Some(on) = on {
+            let refs = vec![Ref::Point(center), Ref::Point(on)];
+            next.add_constraint(&mut new_ids, ConstraintKind::Coincident, refs)?;
+        }
+        (*ids, *self) = (new_ids, next);
+        Ok(circle)
+    }
+
     pub fn add_element(
         &mut self,
         ids: &mut Ids,
@@ -397,7 +426,8 @@ impl Geometry {
     }
 
     /// Moves a shared point: all elements that use it change, and connected arcs follow
-    /// ([`Geometry::move_points`]). It does not obey the constraints (the solver comes later).
+    /// ([`Geometry::move_points`]). Of the constraints, it obeys
+    /// only Coincident between two points (the solver comes later).
     pub fn move_point(&mut self, id: Id, pos: Point) -> Result<(), SketchError> {
         self.move_points(&[(id, pos)])
     }
@@ -582,8 +612,14 @@ impl Geometry {
 
     /// Copies the source positions and shape values (radius, sides, rotation) into a
     /// projection. `None`, or a source that no longer agrees with the copy, marks it lost.
-    /// Returns true if a position, a value or the lost state changed.
-    pub fn update_projection(&mut self, id: Id, at: Option<(&[Point], Option<&Shape>)>) -> bool {
+    /// Returns true if a position, a value or the lost state changed. `moved` gets the points with
+    /// a new position, for [`Geometry::follow_projected`].
+    pub fn update_projection(
+        &mut self,
+        id: Id,
+        at: Option<(&[Point], Option<&Shape>)>,
+        moved: &mut Vec<(Id, Point)>,
+    ) -> bool {
         let owned = self.projection_points(id);
         let shape = match at {
             Some((pos, src)) if pos.len() == owned.len() => match src {
@@ -616,6 +652,7 @@ impl Geometry {
             {
                 p.pos = pos;
                 changed = true;
+                moved.push((*pid, pos));
             }
         }
         changed

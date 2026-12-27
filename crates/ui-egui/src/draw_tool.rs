@@ -4,7 +4,7 @@ use sketchanova_geom::Point;
 use sketchanova_sketch::{Geometry, LineEnd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineTarget {
+pub struct DrawTarget {
     pub tab: usize,
     pub page_id: Id,
     pub sketch_id: Id,
@@ -18,7 +18,7 @@ pub enum Access {
     Missing,
 }
 
-impl LineTarget {
+impl DrawTarget {
     pub fn active(index: usize, tab: &Tab) -> Option<Self> {
         Some(Self {
             tab: index,
@@ -61,9 +61,35 @@ pub fn hidden_groups(nodes: &[TreeNode], sketch_id: Id) -> Option<Vec<&str>> {
 }
 
 pub const LINE: &str = "Line";
+pub const CIRCLE: &str = "Circle";
 
-/// A position for the Line tool. `end` is the end point that the line uses again (spec 019,
-/// FR-002).
+/// The element that a draw tool makes (spec 030).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawKind {
+    Line,
+    Circle,
+}
+
+impl DrawKind {
+    /// The kind of the ribbon tool with this label. `None`: the command is not a draw tool.
+    pub fn of(tool: Option<&str>) -> Option<Self> {
+        match tool {
+            Some(LINE) => Some(Self::Line),
+            Some(CIRCLE) => Some(Self::Circle),
+            _ => None,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Line => LINE,
+            Self::Circle => CIRCLE,
+        }
+    }
+}
+
+/// A position for a draw tool. `end` is the existing point at this position. A line uses it
+/// again (spec 019, FR-002), and a circle connects to it (spec 030, FR-012).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     pub at: Point,
@@ -82,8 +108,10 @@ impl From<Spot> for LineEnd {
     }
 }
 
-pub struct LineTool {
-    pub target: LineTarget,
+/// The active draw tool. A circle is a series of one element: its first point is the centre.
+pub struct DrawTool {
+    pub kind: DrawKind,
+    pub target: DrawTarget,
     /// The first point of the series.
     start: Option<Spot>,
     /// The lines of the series (spec 029). The last line gives the start of the next line.
@@ -93,9 +121,10 @@ pub struct LineTool {
     retry: bool,
 }
 
-impl LineTool {
-    pub fn new(target: LineTarget) -> Self {
+impl DrawTool {
+    pub fn new(kind: DrawKind, target: DrawTarget) -> Self {
         Self {
+            kind,
             target,
             start: None,
             lines: Vec::new(),
@@ -104,20 +133,36 @@ impl LineTool {
         }
     }
 
-    /// Gives the ends of the next line. The series gets the line only in [`Self::add`].
+    /// Gives the two points of the next element: the ends of a line, or the centre and a point on
+    /// the circumference. The series gets the line only in [`Self::add`].
     pub fn place(&mut self, position: impl Into<Spot>) -> Option<[Spot; 2]> {
         let position = position.into();
         let from = self.from;
-        self.retry = from.is_some_and(|from| from.at == position.at);
+        // The visible end of an arc can be beside its stored point, so the point also counts.
+        let same =
+            |from: Spot| from.at == position.at || (from.end.is_some() && from.end == position.end);
+        self.retry = from.is_some_and(same);
         if from.is_none() {
             (self.start, self.from) = (Some(position), Some(position));
         }
         Some([from.filter(|_| !self.retry)?, position])
     }
 
-    /// Continues the series after `line`. A line to the start of the series ends it (spec 029,
-    /// FR-004).
+    /// The start point of the series, if a line to `at` closes the outline. A different point can
+    /// be at the same position, so the position decides.
+    pub fn closing(&self, at: Point, page: &Page) -> Option<Id> {
+        let geometry = &self.target.sketch_view(page)?.sketch.geometry;
+        let start = geometry.element(*self.lines.first()?)?.shape.ends()?[0];
+        (geometry.point(start)?.pos == at).then_some(start)
+    }
+
+    /// Continues the series after `line`. A circle ends its series. A line to the start of the
+    /// series ends it (spec 029, FR-004).
     pub fn add(&mut self, line: Id, geometry: &Geometry) {
+        if self.kind == DrawKind::Circle {
+            self.end_series();
+            return;
+        }
         self.lines.push(line);
         let ends = |id: Id| geometry.element(id)?.shape.ends();
         let start = self.lines.first().and_then(|&id| ends(id)).map(|e| e[0]);
@@ -176,6 +221,15 @@ impl LineTool {
     }
 
     pub fn prompt(&self) -> &'static str {
+        if self.kind == DrawKind::Circle {
+            return match (self.from, self.retry) {
+                (None, _) => "Click the centre. Press Escape to stop Circle.",
+                (_, false) => {
+                    "Click a point on the circumference. Press Escape to remove the centre."
+                }
+                (_, true) => "Click a different point. Press Escape to remove the centre.",
+            };
+        }
         match (self.from, self.lines.is_empty(), self.retry) {
             (None, ..) => "Click the first point. Press Escape to stop Line.",
             (_, true, false) => "Click the second point. Press Escape to remove the first point.",
@@ -207,7 +261,7 @@ mod tests {
     #[test]
     fn a_new_interval_or_snap_state_does_not_move_the_first_point() {
         let tab = Tab::new(Project::new("Test"));
-        let mut line = LineTool::new(LineTarget::active(0, &tab).unwrap());
+        let mut line = DrawTool::new(DrawKind::Line, DrawTarget::active(0, &tab).unwrap());
         let first = Point::new(-5.0, 5.0);
         let new_interval = Point::new(10.0, 10.0);
         let free = Point::new(9.0, 11.0);
@@ -221,7 +275,7 @@ mod tests {
     #[test]
     fn prompts_preview_retry_and_completion_use_the_first_point() {
         let tab = Tab::new(Project::new("Test"));
-        let mut tool = LineTool::new(LineTarget::active(0, &tab).unwrap());
+        let mut tool = DrawTool::new(DrawKind::Line, DrawTarget::active(0, &tab).unwrap());
         let a = Point::new(-1.0, 3.0);
         let b = Point::new(2.0, -4.0);
         assert_eq!(
@@ -250,7 +304,7 @@ mod tests {
     #[test]
     fn a_series_continues_steps_back_and_ends_at_its_start() {
         let tab = Tab::new(Project::new("Test"));
-        let mut tool = LineTool::new(LineTarget::active(0, &tab).unwrap());
+        let mut tool = DrawTool::new(DrawKind::Line, DrawTarget::active(0, &tab).unwrap());
         let (mut geometry, mut ids) = (Geometry::default(), Ids::default());
         let at = [(0.0, 0.0), (9.0, 0.0), (9.0, 9.0)].map(|(x, y)| Point::new(x, y));
         tool.place(at[0]);
@@ -300,9 +354,9 @@ mod tests {
     #[test]
     fn target_uses_tab_page_and_effective_sketch_access() {
         let mut tab = Tab::new(Project::new("Test"));
-        let target = LineTarget::active(2, &tab).unwrap();
+        let target = DrawTarget::active(2, &tab).unwrap();
         assert_eq!(target.tab, 2);
-        assert_ne!(Some(target), LineTarget::active(3, &tab));
+        assert_ne!(Some(target), DrawTarget::active(3, &tab));
         let page = &mut tab.project.pages[0];
         assert_eq!(target.access(page), Access::Editable);
         page.layers = vec![TreeNode::Group(Group {
@@ -319,7 +373,7 @@ mod tests {
         group.locked = false;
         assert_eq!(target.access(page), Access::Hidden);
         assert_eq!(
-            LineTarget {
+            DrawTarget {
                 page_id: Id(0),
                 ..target
             }
@@ -327,7 +381,7 @@ mod tests {
             Access::Missing
         );
         assert_eq!(
-            LineTarget {
+            DrawTarget {
                 sketch_id: Id(0),
                 ..target
             }

@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|---|
 | Draw | — | **Line** | Tool | I | segment | — |
 | Draw | — | **Rectangle** | Tool | P | box, square | — |
-| Draw | — | **Circle** | Tool | P | round | — |
+| Draw | — | **Circle** | Tool | I | round | — |
 | Draw | — | **Arc** | Tool | P | curve | — |
 | Draw | — | Polyline | Tool | L | path | — |
 | Draw | — | Polygon | Tool | P | hexagon | — |
