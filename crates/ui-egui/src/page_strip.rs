@@ -2,6 +2,7 @@
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, delete_page_lock, lock_reason, theme::DARK as T};
 use egui::{DragValue, RichText};
+use sketchanova_doc::Id;
 use sketchanova_geom::{Point, Unit};
 
 /// Screen points per millimetre at 100 % (CSS reference: 96 points per inch). True 1:1 needs the
@@ -9,6 +10,20 @@ use sketchanova_geom::{Point, Unit};
 const POINTS_PER_MM_100: f32 = 96.0 / 25.4;
 const GRID_STEPS_MM: [f32; 7] = [0.5, 1.0, 2.0, 2.5, 5.0, 10.0, 25.0];
 
+/// The widths from the last frame, to share the row in the next one.
+#[derive(Clone, Copy, Default)]
+struct Widths {
+    /// There is no space for the labels of the settings: only their icons show.
+    compact: bool,
+    /// The controls to the right of the pages, as they are now and with their labels.
+    controls: f32,
+    full: f32,
+    /// The last active page, to scroll to a different one.
+    page: Option<Id>,
+}
+
+/// If the row is too short, the labels of the settings go away first (as spec 017, FR-011). Then
+/// the pages scroll. The coordinates always keep their space.
 /// `tool` is the active tree tool: it disables page changes (FR-070). The result is the index
 /// of a page that the user wants to delete (Delete This Page, FR-038).
 pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<usize> {
@@ -18,32 +33,70 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
     ui.horizontal_centered(|ui| {
         // The row height is known before the first small label.
         ui.set_min_height(ui.spacing().interact_size.y);
-        ui.label(RichText::new("Pages").small().color(T.text_dim));
-        let mut show = None;
-        for (i, page) in tab.project.pages.iter().enumerate() {
-            let active = tab.page == i;
-            let lock = (!active)
-                .then(|| lock_reason(tool, false, Guarded::OtherPage))
-                .flatten();
-            let label = egui::Button::selectable(active, &page.name);
-            let response = ui
-                .add_enabled(lock.is_none(), label)
-                .on_disabled_hover_text(lock.unwrap_or_default());
-            crate::theme::decorate(ui, &response, active);
-            if response.clicked() && !active {
-                show = Some(i);
-            }
-            response.context_menu(|ui| {
-                let delete_btn = ui
-                    .add_enabled(delete_lock.is_none(), egui::Button::new("Delete This Page"))
-                    .on_disabled_hover_text(delete_lock.unwrap_or_default());
-                crate::theme::decorate(ui, &delete_btn, false);
-                if delete_btn.clicked() {
-                    delete = Some(i);
-                    ui.close();
-                }
-            });
+        let row = ui.max_rect();
+        let gap = ui.spacing().item_spacing.x;
+        let key = egui::Id::unique("page_strip_widths");
+        let old: Widths = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let width = |text: String, style: egui::TextStyle| {
+            let font = style.resolve(ui.style());
+            let galley = ui.painter().layout_no_wrap(text, font, T.text_dim);
+            galley.size().x
+        };
+        // The space for a usual position, so that the row does not change with the pointer.
+        let usual = coordinates(Some(Point::new(-1000.0, -1000.0)), unit);
+        let position = coordinates(tab.view.cursor_mm, unit);
+        let position_width =
+            width(usual, egui::TextStyle::Body).max(width(position.clone(), egui::TextStyle::Body));
+        let heading_width = width("Pages".to_owned(), egui::TextStyle::Small) + gap;
+        if !old.compact {
+            ui.label(RichText::new("Pages").small().color(T.text_dim));
         }
+        let active_page = tab.project.pages.get(tab.page).map(|p| p.id);
+        let mut show = None;
+        let space = row.right() - ui.cursor().left() - gap - old.controls - position_width;
+        let pages = ui.scope(|ui| {
+            // The usual wheel also moves the pages.
+            ui.style_mut().always_scroll_the_only_direction = true;
+            egui::ScrollArea::horizontal()
+                .id_salt("pages")
+                .max_width(space.max(0.0))
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    for (i, page) in tab.project.pages.iter().enumerate() {
+                        let active = tab.page == i;
+                        let lock = (!active)
+                            .then(|| lock_reason(tool, false, Guarded::OtherPage))
+                            .flatten();
+                        let label = egui::Button::selectable(active, &page.name);
+                        let response = ui
+                            .add_enabled(lock.is_none(), label)
+                            .on_disabled_hover_text(lock.unwrap_or_default());
+                        crate::theme::decorate(ui, &response, active);
+                        if response.gained_focus() || (active && old.page != active_page) {
+                            response.scroll_to_me(None);
+                        }
+                        if response.clicked() && !active {
+                            show = Some(i);
+                        }
+                        response.context_menu(|ui| {
+                            let delete_btn = ui
+                                .add_enabled(
+                                    delete_lock.is_none(),
+                                    egui::Button::new("Delete This Page"),
+                                )
+                                .on_disabled_hover_text(delete_lock.unwrap_or_default());
+                            crate::theme::decorate(ui, &delete_btn, false);
+                            if delete_btn.clicked() {
+                                delete = Some(i);
+                                ui.close();
+                            }
+                        });
+                    }
+                })
+                .content_size
+                .x
+        });
+        let start = ui.cursor().left();
         if let Some(i) = show {
             tab.show_page(i);
         }
@@ -101,7 +154,8 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
         }
         ui.separator();
 
-        toggle(ui, &mut view.show_grid, Role::Grid, "Grid");
+        let labels = !old.compact;
+        toggle(ui, &mut view.show_grid, Role::Grid, "Grid", labels);
         let step_combo = egui::ComboBox::from_id_salt("grid_step")
             .width(80.0)
             .selected_text(format!(
@@ -124,21 +178,57 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab, tool: Option<ToolKind>) -> Option<
                 }
             });
         crate::theme::decorate(ui, &step_combo.response, false);
-        toggle(ui, &mut view.snap_grid, Role::SnapGrid, "Snap grid");
-        toggle(ui, &mut view.snap_points, Role::SnapPoints, "Snap points")
-            .on_hover_text("Placeholder: snapping to geometry");
+        toggle(ui, &mut view.snap_grid, Role::SnapGrid, "Snap grid", labels);
+        toggle(
+            ui,
+            &mut view.snap_points,
+            Role::SnapPoints,
+            "Snap points",
+            labels,
+        )
+        .on_hover_text("Placeholder: snapping to geometry");
+
+        let controls = ui.cursor().left() - start;
+        let full = if old.compact { old.full } else { controls };
+        let needed = heading_width + pages.inner + gap + full + position_width;
+        let compact = needed > row.width();
+        let settled = compact == old.compact && (controls - old.controls).abs() <= 0.5;
+        if !settled {
+            ui.ctx().request_repaint();
+        }
+        let new = Widths {
+            compact,
+            controls,
+            full,
+            // The pages scroll again if their space changes.
+            page: active_page.filter(|_| settled),
+        };
+        ui.data_mut(|d| d.insert_temp(key, new));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let text = coordinates(view.cursor_mm, unit);
-            ui.label(RichText::new(text).color(T.text_dim));
+            ui.label(RichText::new(position).color(T.text_dim));
         });
     });
     delete
 }
 
-/// A setting with an icon and a label that is on or off.
-fn toggle(ui: &mut egui::Ui, on: &mut bool, role: Role, label: &str) -> egui::Response {
-    let response = ui.toggle_value(on, (role.atom(ui, None), label));
+/// A setting that is on or off, with an icon and a label. Without the label, a tooltip shows it.
+fn toggle(
+    ui: &mut egui::Ui,
+    on: &mut bool,
+    role: Role,
+    label: &str,
+    show_label: bool,
+) -> egui::Response {
+    let icon = role.atom(ui, None);
+    let response = if show_label {
+        ui.toggle_value(on, (icon, label))
+    } else {
+        let response = ui.toggle_value(on, icon).on_hover_text(label);
+        let info = egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), *on, label);
+        response.widget_info(|| info.clone());
+        response
+    };
     crate::theme::decorate(ui, &response, *on);
     response
 }
@@ -219,6 +309,27 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_new_active_page_scrolls_into_view_before_the_grid_setting() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::theme::fonts(&[]));
+        crate::theme::apply(&ctx, &T);
+        let mut tab = Tab::new(sketchanova_doc::Project::showcase("Pages"));
+        while tab.project.pages.len() < 30 {
+            tab.project.add_page();
+        }
+        for page in [29, 0] {
+            tab.show_page(page);
+            let mut out = strip_frame(&ctx, 1.0, vec![], &mut tab, None);
+            for _ in 0..90 {
+                out = strip_frame(&ctx, 1.0, vec![], &mut tab, None);
+            }
+            let x = label_center(&out, &tab.project.pages[page].name).x;
+            let zoom = label_center(&out, "100 %").x;
+            assert!(x > 0.0 && x < zoom - 150.0, "page {page} at {x}, {zoom}");
+        }
     }
 
     #[test]

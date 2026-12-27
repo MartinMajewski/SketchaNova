@@ -5507,14 +5507,19 @@ mod tests {
     fn hit_areas_are_large_and_separate() {
         use eframe::App;
         for size in [[960.0, 600.0], [1440.0, 900.0]] {
-            for (workspace, tab, tool) in [
-                (0, 0, None),
-                (0, 1, None),
-                (1, 0, None),
-                (1, 0, Some("SVG")),
+            for (workspace, tab, tool, pages) in [
+                (0, 0, None, 1),
+                (0, 1, None, 1),
+                (1, 0, None, 1),
+                (1, 0, Some("SVG"), 1),
+                (0, 0, None, 3),
+                (0, 0, None, 30),
             ] {
                 let ctx = egui::Context::default();
                 let mut app = SketchApp::new(&ctx, None);
+                while app.tabs[0].project.pages.len() < pages {
+                    app.tabs[0].project.add_page();
+                }
                 // The text selection of a label is not a control.
                 ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
                 app.ribbon.set_workspace(workspace);
@@ -5523,16 +5528,25 @@ mod tests {
                     app.ribbon.start_command(tool);
                 }
                 let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+                let mut position = None;
                 for _ in 0..4 {
                     let input = egui::RawInput {
                         screen_rect: Some(screen),
                         ..Default::default()
                     };
                     let mut frame = eframe::Frame::_new_kittest();
-                    ctx.run_ui(input, |ui| app.ui(ui, &mut frame))
-                        .textures_delta
-                        .clear();
+                    let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                    out.textures_delta.clear();
+                    position = out.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with("X ") => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    });
                 }
+                // The coordinates in the page strip are not a control (defect page-strip-overlap).
+                let position = position.unwrap();
+                assert!(screen.contains_rect(position), "{position} at {size:?}");
                 let rects: Vec<Vec<(egui::Rect, egui::Rect)>> = ctx.viewport(|v| {
                     v.prev_pass
                         .widgets
@@ -5549,6 +5563,11 @@ mod tests {
                 assert!(rects.iter().flatten().count() > 20);
                 for sketch in rects {
                     for (i, (full, a)) in sketch.iter().enumerate() {
+                        // The cards and the canvas are not controls of the strip.
+                        assert!(
+                            !a.intersects(position) || a.width() > 290.0,
+                            "{a} covers the coordinates at {size:?} with {pages} pages"
+                        );
                         // The count pill and the row grip have one side of 22 points (FR-009).
                         // The scroll bar and the edge of the Layers card are exceptions.
                         let side = full.width().min(full.height());
