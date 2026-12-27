@@ -221,6 +221,15 @@ impl Geometry {
         }
     }
 
+    /// As [`Geometry::point`]. Change the position only with [`Geometry::move_points`].
+    pub(crate) fn point_mut(&mut self, id: Id) -> Option<&mut SketchPoint> {
+        let at = match self.points.binary_search_by_key(&id, |p| p.id) {
+            Ok(i) => i,
+            Err(_) => self.points.iter().position(|p| p.id == id)?,
+        };
+        self.points.get_mut(at)
+    }
+
     pub fn element(&self, id: Id) -> Option<&Element> {
         self.elements.iter().find(|e| e.id == id)
     }
@@ -331,7 +340,7 @@ impl Geometry {
             ));
         }
         if let [LineEnd::Shared(a), LineEnd::Shared(b)] = ends
-            && self.line_between(a, b, None).is_some()
+            && self.line_between(a, b).is_some()
         {
             return Err(SAME_LINE);
         }

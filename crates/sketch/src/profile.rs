@@ -1,6 +1,6 @@
 //! Profiles: elements that together describe an area (spec 019, FR-012 to FR-026). A profile
 //! holds only element ids. The loops and the closed state follow from the common end points.
-use crate::{Element, Entity, Geometry, Id, Ids, SAME_MM, Shape, SketchError, Style};
+use crate::{Element, Entity, Geometry, Id, Ids, Index, SAME_MM, Shape, SketchError, Style};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,6 +8,8 @@ const BRANCH: SketchError = SketchError::BadValue(
     "More than two edges meet at one point. Select all edges of one outline.",
 );
 const NO_ELEMENT: SketchError = SketchError::BadValue("Select one or more elements.");
+const WRONG_TYPE: SketchError =
+    SketchError::BadValue("A profile can have only lines, arcs, circles and polygons.");
 const NOT_A_PROFILE: SketchError = SketchError::BadValue("Select one profile.");
 
 /// An element in a loop or in an open chain.
@@ -134,6 +136,42 @@ pub fn contains(rings: &[Vec<Point>], p: Point) -> bool {
     left % 2 == 1
 }
 
+/// See [`Geometry::check_members`]. `find` gives the element with an id.
+pub(crate) fn check_members<'a>(
+    find: impl Fn(Id) -> Option<&'a Element>,
+    members: &[Id],
+) -> Result<(), SketchError> {
+    if members.is_empty() {
+        return Err(SketchError::BadValue(
+            "A profile needs one or more elements.",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut uses: BTreeMap<Id, usize> = BTreeMap::new();
+    for &id in members {
+        let e = find(id).ok_or(SketchError::NotFound(id))?;
+        if !seen.insert(id) {
+            return Err(SketchError::BadValue(
+                "An element can be in a profile only one time.",
+            ));
+        }
+        if e.link.is_some() {
+            return Err(SketchError::ReadOnly(id));
+        }
+        if matches!(e.shape, Shape::Point { .. } | Shape::Profile { .. }) {
+            return Err(WRONG_TYPE);
+        }
+        for p in e.shape.ends().into_iter().flatten() {
+            let count = uses.entry(p).or_default();
+            *count += 1;
+            if *count > 2 {
+                return Err(BRANCH);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Geometry {
     /// The elements that have geometry of their own: all but the profiles.
     pub fn shapes(&self) -> impl Iterator<Item = &Element> {
@@ -212,37 +250,7 @@ impl Geometry {
 
     /// The rules for the elements of a profile (data-model.md, `Shape.Profile`).
     pub fn check_members(&self, members: &[Id]) -> Result<(), SketchError> {
-        if members.is_empty() {
-            return Err(SketchError::BadValue(
-                "A profile needs one or more elements.",
-            ));
-        }
-        let mut seen = BTreeSet::new();
-        let mut uses: BTreeMap<Id, usize> = BTreeMap::new();
-        for &id in members {
-            let e = self.element(id).ok_or(SketchError::NotFound(id))?;
-            if !seen.insert(id) {
-                return Err(SketchError::BadValue(
-                    "An element can be in a profile only one time.",
-                ));
-            }
-            if e.link.is_some() {
-                return Err(SketchError::ReadOnly(id));
-            }
-            if matches!(e.shape, Shape::Point { .. } | Shape::Profile { .. }) {
-                return Err(SketchError::BadValue(
-                    "A profile can have only lines, arcs, circles and polygons.",
-                ));
-            }
-            for p in e.shape.ends().into_iter().flatten() {
-                let count = uses.entry(p).or_default();
-                *count += 1;
-                if *count > 2 {
-                    return Err(BRANCH);
-                }
-            }
-        }
-        Ok(())
+        check_members(|id| self.element(id), members)
     }
 
     /// These elements, found in one pass. A search for each one is slow in a large profile.
@@ -254,12 +262,21 @@ impl Geometry {
 
     /// The chains of these elements. The result has no meaning if `check_members` refuses them.
     pub fn loops(&self, members: &[Id]) -> Loops {
+        let found = self.found(members);
+        self.loops_in(|id| found.get(&id).copied(), members)
+    }
+
+    /// `find` gives the element with an id.
+    pub(crate) fn loops_in<'a>(
+        &self,
+        find: impl Fn(Id) -> Option<&'a Element>,
+        members: &[Id],
+    ) -> Loops {
         let mut at: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         let mut ends: BTreeMap<Id, [Id; 2]> = BTreeMap::new();
         let mut out = Loops::default();
-        let found = self.found(members);
         for &id in members {
-            let Some(e) = found.get(&id) else { continue };
+            let Some(e) = find(id) else { continue };
             match e.shape.ends() {
                 Some(pair) => {
                     ends.insert(id, pair);
@@ -306,7 +323,7 @@ impl Geometry {
             }
             let outline: Vec<Entity> = chain
                 .iter()
-                .filter_map(|e| self.resolve(found.get(&e.element)?))
+                .filter_map(|e| self.resolve(find(e.element)?))
                 .collect();
             let closed = tip == start && has_area(&outline);
             if closed {
@@ -319,7 +336,7 @@ impl Geometry {
             let size = |chain: &Vec<Edge>| {
                 let bounds = chain
                     .iter()
-                    .filter_map(|e| self.resolve(found.get(&e.element)?)?.bounds())
+                    .filter_map(|e| self.resolve(find(e.element)?)?.bounds())
                     .reduce(sketchanova_geom::Rect::union);
                 bounds.map_or(0.0, |b| (b.max.x - b.min.x) * (b.max.y - b.min.y))
             };
@@ -386,9 +403,8 @@ impl Geometry {
     }
 
     /// The elements that a profile from the one selected `element` gets: its chain through common
-    /// ends. `near` is for the manual command: also through ends at the same position, and only
-    /// elements with the same construction state.
-    fn trace(&self, element: &Element, near: bool) -> Result<Vec<Id>, SketchError> {
+    /// ends and through ends at the same position. Only elements with the same construction state.
+    fn trace(&self, element: &Element) -> Result<Vec<Id>, SketchError> {
         let mut found = vec![element.id];
         let Some(ends) = element.shape.ends() else {
             return Ok(found);
@@ -397,7 +413,7 @@ impl Geometry {
             .elements
             .iter()
             .filter(|e| e.link.is_none())
-            .filter(|e| !near || e.style.construction == element.style.construction)
+            .filter(|e| e.style.construction == element.style.construction)
             .filter_map(|e| {
                 let [a, b] = e.shape.ends()?;
                 Some((e.id, [(a, self.point(a)?.pos), (b, self.point(b)?.pos)]))
@@ -411,8 +427,7 @@ impl Geometry {
             // Connected ends have priority: two of them are complete, also in a very thin outline.
             let shared = |ends: &[(Id, Point); 2]| ends.iter().any(|p| p.0 == id);
             let connected = candidates.iter().filter(|(_, ends)| shared(ends)).count() >= 2;
-            let near = near && !connected;
-            let here = |p: &(Id, Point)| p.0 == id || (near && p.1.distance(at) <= SAME_MM);
+            let here = |p: &(Id, Point)| p.0 == id || (!connected && p.1.distance(at) <= SAME_MM);
             let meet: Vec<_> = candidates
                 .iter()
                 .filter(|(_, ends)| ends.iter().any(here))
@@ -438,13 +453,13 @@ impl Geometry {
         elements: &[Id],
     ) -> Result<(Id, Vec<(Id, Id)>), SketchError> {
         let members = match elements {
-            [one] => self.trace(self.element(*one).ok_or(SketchError::NotFound(*one))?, true)?,
+            [one] => self.trace(self.element(*one).ok_or(SketchError::NotFound(*one))?)?,
             _ => elements.to_vec(),
         };
         self.check_types(&members)?;
         let mut next = self.clone();
         let merged = next.connect(self, &members)?;
-        next.check_members(&members)?;
+        next.index().check_members(&members)?;
         let set: BTreeSet<Id> = members.iter().copied().collect();
         let same = |e: &Element| e.members().iter().copied().collect::<BTreeSet<_>>() == set;
         if self.elements.iter().any(|e| e.is_profile() && same(e)) {
@@ -452,66 +467,154 @@ impl Geometry {
                 "These elements are a profile already.",
             ));
         }
-        // Directly in front of the front element, or of the profile that draws it.
-        let members_of_all = next.all_members();
-        let (mut row, mut front) = (None, None);
-        for item in next.drawing() {
-            if !members_of_all.contains(&item.element.id) {
-                row = Some(item.element.id);
-            }
-            if set.contains(&item.element.id) {
-                front = row;
-            }
-        }
-        let front = next.elements.iter().position(|e| Some(e.id) == front);
         let mut new_ids = ids.clone();
-        let free = new_ids.next.checked_add(1);
-        free.ok_or(SketchError::BadValue(
-            "The project has no space for new IDs.",
-        ))?;
-        let shape = Shape::Profile {
-            elements: members,
-            fill: None,
-        };
-        let id = next.add_element(&mut new_ids, "Profile", shape)?;
-        if let (Some(front), Some(profile)) = (front, next.elements.pop()) {
-            next.elements.insert(front + 1, profile);
-        }
+        let new = next.insert_profiles(&mut new_ids, vec![members])?;
+        let id = *new.first().ok_or(NO_ELEMENT)?;
         *self = next;
         *ids = new_ids;
         Ok((id, merged))
     }
 
-    /// The connected outline of `element`, if it is closed and has no branch.
-    fn closed_outline(&self, element: Id) -> Option<BTreeSet<Id>> {
-        let element = self.element(element).filter(|e| e.shape.ends().is_some())?;
-        let members = self.trace(element, false).ok()?;
-        let closed = self.loops(&members).is_closed();
-        closed.then(|| members.into_iter().collect())
+    /// Inserts one profile without a fill for each of `lists`. No element is in two lists, and
+    /// each list agrees with [`Geometry::check_members`].
+    fn insert_profiles(
+        &mut self,
+        ids: &mut Ids,
+        lists: Vec<Vec<Id>>,
+    ) -> Result<Vec<Id>, SketchError> {
+        let free = ids.next.checked_add(lists.len() as u64);
+        free.ok_or(SketchError::BadValue(
+            "The project has no space for new IDs.",
+        ))?;
+        let each = lists.iter().enumerate();
+        let list_of: BTreeMap<Id, usize> = each
+            .flat_map(|(i, m)| m.iter().map(move |&m| (m, i)))
+            .collect();
+        // Directly in front of the front element, or of the profile that draws it.
+        let members_of_all = self.all_members();
+        let (mut row, mut fronts) = (None, BTreeMap::new());
+        for item in self.drawing() {
+            if !members_of_all.contains(&item.element.id) {
+                row = Some(item.element.id);
+            }
+            if let Some(&i) = list_of.get(&item.element.id) {
+                fronts.insert(i, row);
+            }
+        }
+        let mut new: BTreeMap<Option<Id>, Vec<Element>> = BTreeMap::new();
+        let mut new_ids = Vec::new();
+        for (i, elements) in lists.into_iter().enumerate() {
+            let id = ids.fresh();
+            new_ids.push(id);
+            let front = fronts.get(&i).copied().flatten();
+            new.entry(front).or_default().push(Element {
+                id,
+                name: "Profile".to_owned(),
+                shape: Shape::Profile {
+                    elements,
+                    fill: None,
+                },
+                style: Style::default(),
+                visible: true,
+                locked: false,
+                link: None,
+            });
+        }
+        for e in std::mem::take(&mut self.elements) {
+            let profiles = new.remove(&Some(e.id)).unwrap_or_default();
+            self.elements.push(e);
+            // The last new profile is directly in front of the element.
+            self.elements.extend(profiles.into_iter().rev());
+        }
+        self.elements.extend(new.into_values().flatten());
+        Ok(new_ids)
+    }
+
+    /// True if two different ends of `elements` are at the same position.
+    fn has_near_ends(&self, elements: &[Id], index: &Index) -> bool {
+        let found = elements.iter().filter_map(|&id| index.element(id));
+        let ends: BTreeSet<Id> = found.filter_map(|e| e.shape.ends()).flatten().collect();
+        let at = ends.into_iter().filter_map(|id| self.point(id));
+        let mut at: Vec<Point> = at.map(|p| p.pos).collect();
+        at.sort_by(|a, b| a.x.total_cmp(&b.x));
+        at.iter().enumerate().any(|(i, a)| {
+            let next = at.iter().skip(i + 1);
+            next.take_while(|b| b.x - a.x <= SAME_MM)
+                .any(|b| a.distance(*b) <= SAME_MM)
+        })
+    }
+
+    /// The connected outlines of `elements` that are closed and have no branch, each one time.
+    fn closed_outlines(&self, elements: &[Id]) -> Vec<BTreeSet<Id>> {
+        let index = self.index();
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for &first in elements {
+            let (mut members, mut branch) = (BTreeSet::new(), false);
+            let mut open = vec![first];
+            while let Some(id) = open.pop() {
+                let element = index.element(id).filter(|e| e.link.is_none());
+                let Some(ends) = element.and_then(|e| e.shape.ends()) else {
+                    continue;
+                };
+                if !seen.insert(id) {
+                    continue;
+                }
+                members.insert(id);
+                for p in ends {
+                    let edge = |e: &&Element| {
+                        e.link.is_none() && e.shape.ends().is_some_and(|ends| ends.contains(&p))
+                    };
+                    let meet: Vec<Id> = index.users(p).filter(edge).map(|e| e.id).collect();
+                    branch |= meet.len() > 2;
+                    open.extend(meet);
+                }
+            }
+            let list: Vec<Id> = members.iter().copied().collect();
+            if !branch && index.loops(&list).is_closed() {
+                out.push(members);
+            }
+        }
+        out
     }
 
     /// Makes a profile without a fill for each outline that an edit of `changed` closed (FR-041).
     /// `before` is the sketch before the edit: outlines that were closed already do not change. An
     /// outline that cannot be a profile, for example with a locked edge, stays as it is.
     pub fn auto_profiles(&mut self, ids: &mut Ids, before: &Geometry, changed: &[Id]) {
-        for &id in changed {
-            let outline = self.closed_outline(id);
-            if let Some(outline) = outline.filter(|o| before.closed_outline(id).as_ref() != Some(o))
-            {
-                let members: Vec<Id> = outline.into_iter().collect();
-                // A second edge of the same outline finds the profile of the first one.
-                let _ = self.create_profile(ids, &members);
+        let old: BTreeSet<_> = before.closed_outlines(changed).into_iter().collect();
+        let index = self.index();
+        let set = |e: &Element| e.members().iter().copied().collect::<BTreeSet<_>>();
+        let profiles = self.elements.iter().filter(|e| e.is_profile());
+        let same: BTreeSet<_> = profiles.map(set).collect();
+        let (mut simple, mut near) = (Vec::new(), Vec::new());
+        for outline in self.closed_outlines(changed) {
+            let locked = |&id: &Id| index.element(id).is_none_or(|e| index.is_locked(e));
+            if old.contains(&outline) || same.contains(&outline) || outline.iter().any(locked) {
+                continue;
             }
+            let members: Vec<Id> = outline.into_iter().collect();
+            // shortcut: an outline with two free ends at one position needs its own join. Collect
+            // these joins when a sketch has more than 1 000 such outlines.
+            match self.has_near_ends(&members, &index) {
+                true => near.push(members),
+                false => simple.push(members),
+            }
+        }
+        // Without IDs, or if a join is not possible, the outlines stay as they are.
+        let _ = self.insert_profiles(ids, simple);
+        for members in near {
+            let _ = self.create_profile(ids, &members);
         }
     }
 
     /// Refuses points, profiles and projected or locked elements.
     fn check_types(&self, members: &[Id]) -> Result<(), SketchError> {
-        self.editable(members)?;
-        for &id in members {
-            self.check_members(&[id])?;
+        let wrong = |e: &&Element| matches!(e.shape, Shape::Point { .. } | Shape::Profile { .. });
+        match self.editable(members)?.iter().any(wrong) {
+            true => Err(WRONG_TYPE),
+            false => Ok(()),
         }
-        Ok(())
     }
 
     /// Adds `elements` to a profile and joins their ends at the same position (FR-022).
@@ -528,7 +631,7 @@ impl Geometry {
         members.extend(elements);
         let mut next = self.clone();
         let merged = next.connect(self, &members)?;
-        next.check_members(&members)?;
+        next.index().check_members(&members)?;
         next.set_members(profile, members);
         *self = next;
         Ok(merged)

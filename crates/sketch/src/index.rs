@@ -1,7 +1,8 @@
 //! A temporary index of one sketch, for the questions that a large selection asks for each
 //! element (`docs/defects/large-selection.md`).
 use crate::connect::LOCKED;
-use crate::{ControlKey, Element, Geometry, Id, Shape, SketchError};
+use crate::profile::check_members;
+use crate::{ControlKey, Element, Geometry, Id, Loops, Shape, SketchError};
 use std::collections::BTreeSet;
 
 /// Finds the elements, the users of a point and the profiles of an element without a search in
@@ -15,7 +16,7 @@ pub struct Index<'a> {
     /// The elements of the locked profiles.
     locked_members: BTreeSet<Id>,
     /// The points that a locked element uses.
-    locked_points: BTreeSet<Id>,
+    pub(crate) locked_points: BTreeSet<Id>,
     /// No point is locked or projected, so no drag can touch one.
     all_free: bool,
 }
@@ -95,57 +96,75 @@ impl<'a> Index<'a> {
             .is_some_and(|e| self.geometry.can_drag(self, e, key))
     }
 
-    /// All points that a move of the points `listed` changes: both ends of an arc whose centre
-    /// moves, and the centre of an arc with a moved end.
-    pub(crate) fn touched(&self, listed: &[Id]) -> BTreeSet<Id> {
-        let arcs = |p: Id| {
-            self.users(p).filter_map(|e| match e.shape {
-                Shape::Arc { center, start, end } => Some((center, [start, end])),
-                _ => None,
-            })
-        };
-        let mut out: BTreeSet<Id> = listed.iter().copied().collect();
-        for &p in listed {
-            for (center, ends) in arcs(p) {
-                if center == p && !ends.iter().any(|p| listed.contains(p)) {
-                    out.extend(ends);
-                }
-            }
-        }
-        for p in out.clone() {
-            for (center, ends) in arcs(p) {
-                if ends.contains(&p) {
-                    out.insert(center);
-                }
-            }
-        }
-        out
+    /// As [`Geometry::check_members`].
+    pub(crate) fn check_members(&self, members: &[Id]) -> Result<(), SketchError> {
+        check_members(|id| self.element(id), members)
     }
 
-    /// Refuses the move of the points `listed` of one element, as [`Index::check_free`] of
-    /// [`Index::touched`].
+    /// As [`Geometry::loops`].
+    pub(crate) fn loops(&self, members: &[Id]) -> Loops {
+        self.geometry.loops_in(|id| self.element(id), members)
+    }
+
+    /// Refuses the move of the points `listed` of one element, as [`check_free`] of
+    /// [`touched`].
     /// shortcut: with a locked or projected point in the sketch, all arcs on one shared centre look
     /// at each other. Keep them together when a sketch has more than 1 000 arcs on one centre.
     pub(crate) fn check_move(&self, listed: &[Id]) -> Result<(), SketchError> {
         if self.all_free {
             return Ok(());
         }
-        self.check_free(&self.touched(listed))
+        let points = touched(|p| self.users(p), listed);
+        check_free(self.geometry, &self.locked_points, &points)
     }
+}
 
-    /// Refuses a change of projected points and of points that a locked element uses.
-    pub(crate) fn check_free(&self, points: &BTreeSet<Id>) -> Result<(), SketchError> {
-        for &id in points {
-            let p = self.geometry.point(id).ok_or(SketchError::NotFound(id))?;
-            if p.link.is_some() {
-                return Err(SketchError::ReadOnly(id));
+/// All points that a move of the points `listed` changes: both ends of an arc whose centre
+/// moves, and the centre of an arc with a moved end. `users` gives the elements at a point.
+pub(crate) fn touched<'a, I: Iterator<Item = &'a Element>>(
+    users: impl Fn(Id) -> I,
+    listed: &[Id],
+) -> BTreeSet<Id> {
+    let arcs = |p: Id| {
+        users(p).filter_map(|e| match e.shape {
+            Shape::Arc { center, start, end } => Some((center, [start, end])),
+            _ => None,
+        })
+    };
+    let mut out: BTreeSet<Id> = listed.iter().copied().collect();
+    for &p in listed {
+        for (center, ends) in arcs(p) {
+            if center == p && !ends.iter().any(|p| listed.contains(p)) {
+                out.extend(ends);
             }
         }
-        if points.iter().any(|p| self.locked_points.contains(p)) {
-            return Err(LOCKED);
-        }
-        Ok(())
     }
+    for p in out.clone() {
+        for (center, ends) in arcs(p) {
+            if ends.contains(&p) {
+                out.insert(center);
+            }
+        }
+    }
+    out
+}
+
+/// Refuses a change of projected points and of the points `locked` that a locked element uses.
+pub(crate) fn check_free(
+    s: &Geometry,
+    locked: &BTreeSet<Id>,
+    points: &BTreeSet<Id>,
+) -> Result<(), SketchError> {
+    for &id in points {
+        let p = s.point(id).ok_or(SketchError::NotFound(id))?;
+        if p.link.is_some() {
+            return Err(SketchError::ReadOnly(id));
+        }
+    }
+    if points.iter().any(|p| locked.contains(p)) {
+        return Err(LOCKED);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -233,7 +252,9 @@ mod tests {
                     let listed = [a.id, b.id];
                     let same = free(&s, &listed);
                     assert_eq!(index.check_move(&listed).is_ok(), same, "{locked:?}");
-                    assert_eq!(index.check_free(&index.touched(&listed)).is_ok(), same);
+                    let points = touched(|p| index.users(p), &listed);
+                    let locked = &index.locked_points;
+                    assert_eq!(check_free(&s, locked, &points).is_ok(), same);
                 }
             }
             assert_eq!(index.element(Id(9999)), None);

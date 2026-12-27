@@ -1,5 +1,6 @@
 //! Connections: elements that use the same end point (spec 019, FR-001 to FR-011). A move keeps
 //! each connected arc on its two ends (research R3).
+use crate::index::{check_free, touched};
 use crate::{ConstraintKind, Element, Geometry, Id, Ids, Ref, Shape, SketchError, check_refs};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -83,6 +84,45 @@ fn place(to: &mut BTreeMap<Id, Point>, id: Id, p: Point) -> Result<(), SketchErr
     }
 }
 
+/// The elements at each point while points move and connect. It follows the connections, so one
+/// step of a join needs no search in the complete sketch (`docs/defects/slow-join.md`).
+struct Net {
+    /// The positions in [`Geometry::elements`], so each set has the drawing order.
+    users: BTreeMap<Id, BTreeSet<usize>>,
+    /// The points that a locked element uses. A join refuses them, so the set does not change.
+    locked: BTreeSet<Id>,
+}
+
+impl Net {
+    fn new(s: &Geometry) -> Self {
+        let mut users: BTreeMap<Id, BTreeSet<usize>> = BTreeMap::new();
+        for (i, e) in s.elements.iter().enumerate() {
+            for p in e.shape.points() {
+                users.entry(p).or_default().insert(i);
+            }
+        }
+        let locked = s.index().locked_points;
+        Self { users, locked }
+    }
+
+    fn users<'a>(&self, s: &'a Geometry, p: Id) -> impl Iterator<Item = &'a Element> {
+        let at = self.users.get(&p).into_iter().flatten();
+        at.filter_map(|&i| s.elements.get(i))
+    }
+
+    /// The elements that use one of `points`, back to front.
+    fn users_of<'a>(&self, points: impl Iterator<Item = &'a Id>) -> BTreeSet<usize> {
+        let sets = points.filter_map(|p| self.users.get(p));
+        sets.flatten().copied().collect()
+    }
+}
+
+/// The square of a position. Two positions within [`SAME_MM`] are in the same or adjacent squares.
+fn square(p: Point) -> (i64, i64) {
+    let at = |v: f64| (v / (2.0 * SAME_MM)).floor() as i64;
+    (at(p.x), at(p.y))
+}
+
 impl Geometry {
     fn sweep(&self, e: &Element) -> Option<f64> {
         match self.resolve(e)? {
@@ -128,10 +168,20 @@ impl Geometry {
         moves: &[(Id, Point)],
         free: Option<Id>,
     ) -> Result<(), SketchError> {
+        self.move_in(&Net::new(self), moves, free)
+    }
+
+    /// Changes only the points in its result, and nothing on an error.
+    fn move_in(
+        &mut self,
+        net: &Net,
+        moves: &[(Id, Point)],
+        free: Option<Id>,
+    ) -> Result<(), SketchError> {
         let listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
         let ids: Vec<Id> = listed.keys().copied().collect();
-        let index = self.index();
-        index.check_free(&index.touched(&ids))?;
+        let points = touched(|p| net.users(self, p), &ids);
+        check_free(self, &net.locked, &points)?;
 
         // All new positions come from the old state. First the arcs that move as a whole.
         let pos = |id| {
@@ -139,9 +189,14 @@ impl Geometry {
                 .map(|p| p.pos)
                 .ok_or(SketchError::NotFound(id))
         };
+        let arcs = |points: &BTreeMap<Id, Point>| {
+            let near = net.users_of(points.keys()).into_iter();
+            near.filter_map(|i| self.elements.get(i))
+                .filter(|e| Some(e.id) != free)
+        };
         let mut to = listed.clone();
         let mut whole = BTreeSet::new();
-        for e in self.elements.iter().filter(|e| Some(e.id) != free) {
+        for e in arcs(&listed) {
             let Shape::Arc { center, start, end } = e.shape else {
                 continue;
             };
@@ -164,7 +219,7 @@ impl Geometry {
         }
         // Then the centres of the arcs that have a moved end.
         let moved = to.clone();
-        for e in self.elements.iter().filter(|e| Some(e.id) != free) {
+        for e in arcs(&moved) {
             let Shape::Arc { center, start, end } = e.shape else {
                 continue;
             };
@@ -188,22 +243,44 @@ impl Geometry {
             return Err(SketchError::BadValue("A position must be a number."));
         }
 
-        let mut next = self.clone();
-        for p in &mut next.points {
-            if let Some(&at) = to.get(&p.id) {
-                p.pos = at;
+        let near = net.users_of(to.keys()).into_iter();
+        let sweeps: Vec<(usize, Option<f64>)> = near
+            .filter_map(|i| Some((i, self.sweep(self.elements.get(i)?))))
+            .collect();
+        let old = self.set_positions(&to);
+        let result = self.check_moved(&sweeps, free);
+        if result.is_err() {
+            self.set_positions(&old);
+        }
+        result
+    }
+
+    /// Returns the positions before the change.
+    fn set_positions(&mut self, to: &BTreeMap<Id, Point>) -> BTreeMap<Id, Point> {
+        let mut old = BTreeMap::new();
+        for (&id, &at) in to {
+            if let Some(p) = self.point_mut(id) {
+                old.insert(id, std::mem::replace(&mut p.pos, at));
             }
         }
-        for e in &next.elements {
-            if !e.shape.points().iter().any(|p| to.contains_key(p)) {
+        old
+    }
+
+    /// The rules after a move, for each changed element with its sweep before the move.
+    fn check_moved(
+        &self,
+        sweeps: &[(usize, Option<f64>)],
+        free: Option<Id>,
+    ) -> Result<(), SketchError> {
+        for &(i, before) in sweeps {
+            let Some(e) = self.elements.get(i) else {
                 continue;
-            }
-            let before = self.sweep(e);
-            next.check_geometry(e, before.is_some_and(|s| s >= 360.0))?;
+            };
+            self.check_geometry(e, before.is_some_and(|s| s >= 360.0))?;
             // The comparison also refuses a radius that is not a number.
-            let on_circle = next.end_error(&e.shape) <= SAME_MM;
+            let on_circle = self.end_error(&e.shape) <= SAME_MM;
             let same_sweep = Some(e.id) == free
-                || match (before, next.sweep(e)) {
+                || match (before, self.sweep(e)) {
                     (Some(a), Some(b)) => {
                         let d = (a - b).abs();
                         d.min(360.0 - d) <= SAME_SWEEP
@@ -216,13 +293,12 @@ impl Geometry {
                 ));
             }
         }
-        *self = next;
         Ok(())
     }
 
     /// The end of an arc on its circle. The stored end of an old file gives only the direction.
     fn visible_end(&self, e: &Element) -> Result<Point, SketchError> {
-        self.control_points(e.id)
+        self.control_points_of(e)
             .last()
             .map(|c| c.pos)
             .ok_or(SketchError::NotFound(e.id))
@@ -230,12 +306,13 @@ impl Geometry {
 
     /// The unlocked, not projected elements `ids`, in this sequence.
     pub(crate) fn editable(&self, ids: &[Id]) -> Result<Vec<&Element>, SketchError> {
+        let index = self.index();
         ids.iter()
             .map(|&id| {
-                let e = self.element(id).ok_or(SketchError::NotFound(id))?;
+                let e = index.element(id).ok_or(SketchError::NotFound(id))?;
                 if e.link.is_some() {
                     Err(SketchError::ReadOnly(id))
-                } else if self.is_locked(e) {
+                } else if index.is_locked(e) {
                     Err(SketchError::Refused(format!(
                         "The element \"{}\" is locked.",
                         e.name
@@ -277,8 +354,9 @@ impl Geometry {
                 }
             }
             if let Some((_, keep, gone)) = best {
-                next.merge(keep, gone)?;
+                next.merge(&mut Net::new(&next), keep, gone)?;
                 merged.push((gone, keep));
+                next.finish_join(&merged);
             }
         }
         if merged.is_empty() {
@@ -298,23 +376,22 @@ impl Geometry {
         before: &Geometry,
         members: &[Id],
     ) -> Result<Vec<(Id, Id)>, SketchError> {
+        let index = self.index();
         let ends: Vec<[Id; 2]> = members
             .iter()
-            .filter_map(|&id| self.element(id)?.shape.ends())
+            .filter_map(|&id| index.element(id)?.shape.ends())
             .collect();
         let merged = self.join_same(&ends)?;
         self.check_joined(before, &merged)?;
         // A small move of an arc end can move its centre, and a line can end there.
+        let kept: BTreeMap<Id, Id> = merged.iter().copied().collect();
         for id in before
             .elements
             .iter()
             .filter_map(|e| e.shape.ends())
             .flatten()
         {
-            let new = merged
-                .iter()
-                .find(|(gone, _)| *gone == id)
-                .map_or(id, |m| m.1);
+            let new = kept.get(&id).copied().unwrap_or(id);
             let at = |s: &Geometry, id| s.point(id).map(|p| p.pos).ok_or(SketchError::NotFound(id));
             if at(before, id)?.distance(at(self, new)?) > SAME_MM {
                 return Err(SketchError::BadValue(
@@ -328,87 +405,117 @@ impl Geometry {
     /// Joins the ends at the same position. An end joins the first end of its group only if it is
     /// near that end, so small gaps cannot add up (research R6).
     fn join_same(&mut self, ends: &[[Id; 2]]) -> Result<Vec<(Id, Id)>, SketchError> {
+        let mut net = Net::new(self);
+        let mut seen = BTreeSet::new();
         let mut kept: Vec<(Id, Point)> = Vec::new();
+        let mut squares: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
         let mut merged = Vec::new();
         for id in ends.iter().flatten().copied() {
-            if kept.iter().any(|k| k.0 == id) || merged.iter().any(|&(gone, _)| gone == id) {
+            if !seen.insert(id) {
                 continue;
             }
             let at = self.point(id).ok_or(SketchError::NotFound(id))?.pos;
             // The two ends of one short element stay apart.
-            let own = |k: Id| {
-                self.elements
-                    .iter()
-                    .any(|e| e.shape.uses(id) && e.shape.uses(k))
-            };
-            match kept
-                .iter()
-                .find(|(k, p)| p.distance(at) <= SAME_MM && !own(*k))
-            {
+            let own = |k: Id| net.users(self, id).any(|e| e.shape.uses(k));
+            let (x, y) = square(at);
+            let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)));
+            let first = near
+                .filter_map(|(dx, dy)| squares.get(&(x.saturating_add(dx), y.saturating_add(dy))))
+                .flatten()
+                .copied()
+                .filter(|&i| {
+                    let fits = |(k, p): &(Id, Point)| p.distance(at) <= SAME_MM && !own(*k);
+                    kept.get(i).is_some_and(fits)
+                })
+                .min();
+            match first.and_then(|i| kept.get(i)) {
                 Some(&(keep, _)) => {
-                    self.merge(keep, id)?;
+                    self.merge(&mut net, keep, id)?;
                     merged.push((id, keep));
                 }
-                None => kept.push((id, at)),
+                None => {
+                    squares.entry((x, y)).or_default().push(kept.len());
+                    kept.push((id, at));
+                }
             }
         }
+        self.finish_join(&merged);
         Ok(merged)
     }
 
-    /// Moves `gone` to `keep` and uses `keep` in its place. A Coincident constraint of the two
-    /// points goes away.
-    fn merge(&mut self, keep: Id, gone: Id) -> Result<(), SketchError> {
+    /// Moves `gone` to `keep` and uses `keep` in its place in the elements. After the last one,
+    /// [`Geometry::finish_join`] is necessary.
+    fn merge(&mut self, net: &mut Net, keep: Id, gone: Id) -> Result<(), SketchError> {
         let at = self.point(keep).ok_or(SketchError::NotFound(keep))?;
         if at.link.is_some() {
             return Err(SketchError::ReadOnly(keep));
         }
         let at = at.pos;
-        // Without an index: a join calls this for each point.
         let old_point = self.point(gone).ok_or(SketchError::NotFound(gone))?;
         if old_point.link.is_some() {
             return Err(SketchError::ReadOnly(gone));
         }
-        let mut users = self.elements.iter().filter(|e| e.shape.uses(gone));
-        if users.any(|e| self.is_locked(e)) {
+        if net.locked.contains(&gone) {
             return Err(LOCKED);
         }
         // An equal position needs no move, and an arc with a full turn would refuse it.
         if old_point.pos != at {
-            self.move_points(&[(gone, at)])?;
+            self.move_in(net, &[(gone, at)], None)?;
         }
-        for e in &mut self.elements {
-            e.shape.replace(gone, keep);
-        }
-        let (k, g) = (Ref::Point(keep), Ref::Point(gone));
-        self.constraints.retain(|c| {
-            c.kind != ConstraintKind::Coincident || !(c.refs.contains(&k) && c.refs.contains(&g))
-        });
-        for r in self.constraints.iter_mut().flat_map(|c| &mut c.refs) {
-            if *r == g {
-                *r = k;
+        let users = net.users.remove(&gone).unwrap_or_default();
+        for &i in &users {
+            if let Some(e) = self.elements.get_mut(i) {
+                e.shape.replace(gone, keep);
             }
         }
-        self.points.retain(|p| p.id != gone);
+        net.users.entry(keep).or_default().extend(users);
         Ok(())
+    }
+
+    /// Removes the points that are gone and uses the kept points in the constraints. A Coincident
+    /// constraint of two joined points goes away.
+    fn finish_join(&mut self, merged: &[(Id, Id)]) {
+        let kept: BTreeMap<Id, Id> = merged.iter().copied().collect();
+        self.constraints.retain_mut(|c| {
+            let mut changed = false;
+            for r in &mut c.refs {
+                if let Ref::Point(p) = r
+                    && let Some(&keep) = kept.get(p)
+                {
+                    *p = keep;
+                    changed = true;
+                }
+            }
+            let one_point = matches!(c.refs[..], [a, b] if a == b);
+            !(changed && one_point && c.kind == ConstraintKind::Coincident)
+        });
+        self.points.retain(|p| !kept.contains_key(&p.id));
     }
 
     /// The rules for the result of a join. `before` is the sketch before it (FR-006).
     fn check_joined(&self, before: &Geometry, merged: &[(Id, Id)]) -> Result<(), SketchError> {
-        let kept = |p: Id| merged.iter().any(|&(_, k)| k == p);
+        let kept: BTreeSet<Id> = merged.iter().map(|m| m.1).collect();
+        let line = |e: &Element| match e.shape {
+            Shape::Line { a, b } => Some((a.min(b), a.max(b))),
+            _ => None,
+        };
+        let mut lines: BTreeMap<(Id, Id), usize> = BTreeMap::new();
+        for ends in self.elements.iter().filter_map(line) {
+            *lines.entry(ends).or_default() += 1;
+        }
         for e in self
             .elements
             .iter()
-            .filter(|e| e.shape.points().into_iter().any(kept))
+            .filter(|e| e.shape.points().iter().any(|p| kept.contains(p)))
         {
             self.check_shape(&e.shape)?;
-            if let Shape::Line { a, b } = e.shape
-                && self.line_between(a, b, Some(e.id)).is_some()
-            {
+            if line(e).is_some_and(|ends| lines.get(&ends) > Some(&1)) {
                 return Err(SAME_LINE);
             }
         }
+        let index = self.index();
         for e in self.elements.iter().filter(|e| e.is_profile()) {
-            self.check_members(e.members())?;
+            index.check_members(e.members())?;
         }
         // A constraint of an element with its own end has no meaning.
         let own_end = |s: &Geometry, refs: &[Ref]| {
@@ -420,7 +527,13 @@ impl Geometry {
                 Ref::Point(_) => false,
             })
         };
-        for c in &self.constraints {
+        // The join changed only the constraints of a kept point.
+        let changed = |r: &Ref| matches!(r, Ref::Point(p) if kept.contains(p));
+        for c in self
+            .constraints
+            .iter()
+            .filter(|c| c.refs.iter().any(changed))
+        {
             let new = own_end(self, &c.refs)
                 && !before
                     .constraint(c.id)
@@ -435,11 +548,10 @@ impl Geometry {
         Ok(())
     }
 
-    /// The line that has the two ends `a` and `b`, other than `except`.
-    pub(crate) fn line_between(&self, a: Id, b: Id, except: Option<Id>) -> Option<Id> {
+    /// The line that has the two ends `a` and `b`.
+    pub(crate) fn line_between(&self, a: Id, b: Id) -> Option<Id> {
         self.elements
             .iter()
-            .filter(|e| Some(e.id) != except)
             .find(|e| {
                 matches!(e.shape, Shape::Line { a: p, b: q } if (p, q) == (a, b) || (p, q) == (b, a))
             })
@@ -641,6 +753,30 @@ mod tests {
         }
         // Everything is connected: nothing more to join.
         assert!(f.s.join(&lines).is_err());
+    }
+
+    /// Defect slow-join. The limit is wide, so that a debug build on a busy computer passes.
+    #[test]
+    fn a_join_of_many_arcs_with_small_gaps_is_fast() {
+        let mut f = Fix::default();
+        let n = 5000;
+        let all: Vec<Id> = (0..n)
+            .map(|i| {
+                let x = f64::from(i) * 10.0;
+                let (s, e) = (f.pt(x + 10.0, 0.0), f.pt(x + 0.0004, 0.0));
+                let c = f.pt(x + 5.0002, 0.0);
+                f.arc(c, s, e)
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let merged = f.s.join(&all).unwrap();
+        let time = start.elapsed();
+        assert_eq!(merged.len(), all.len() - 1);
+        assert!(f.arcs_ok());
+        for pair in all.windows(2) {
+            assert_eq!(f.ends(pair[0])[0], f.ends(pair[1])[1]);
+        }
+        assert!(time.as_secs_f64() < 3.0, "join: {time:?}");
     }
 
     #[test]

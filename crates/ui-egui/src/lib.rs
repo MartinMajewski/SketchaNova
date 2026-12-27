@@ -4950,9 +4950,6 @@ mod tests {
 
     /// The times with 10 000 selected elements (review of specification 021): 0.5 ms for the
     /// check and 3 ms for the deletion.
-    // shortcut: one frame with 10 000 selected elements takes about 2.7 s, because the control
-    // points and `actions` search the lists for each element. Add an index of the points and the
-    // elements when a user selects more than 1 000 elements.
     #[test]
     #[ignore = "timing, only useful in a release build"]
     fn large_selection_time() {
@@ -5058,6 +5055,45 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         let time = start.elapsed();
         assert!(time.as_secs_f64() < 3.0, "one frame: {time:?}");
+    }
+
+    /// Defect slow-join. Join with automatic profiles on 2 500 separate squares. The limit is wide,
+    /// so that a debug build on a busy computer passes.
+    #[test]
+    fn a_join_of_many_elements_does_not_stop_the_window() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Join");
+        let Project { pages, ids, .. } = &mut project;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        for i in 0..2500 {
+            let (x, y) = (f64::from(i % 50) * 3.0, f64::from(i / 50) * 3.0);
+            let q = [(x, y), (x + 1.0, y), (x + 1.0, y + 1.0), (x, y + 1.0)];
+            for k in 0..4 {
+                let [a, b] = [q[k], q[(k + 1) % 4]].map(|(x, y)| Point::new(x, y));
+                geometry.add_line(ids, a, b).unwrap();
+            }
+        }
+        let elements = geometry.elements.iter().map(|e| e.id);
+        let all = elements.map(|element| ElementRef { sketch, element });
+        let all: Vec<ElementRef> = all.collect();
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selection = all;
+        app.settings.auto_profile = true;
+        app_frame(&mut app, &ctx, None);
+        app.ribbon.start_command(catalogue::JOIN);
+        let start = std::time::Instant::now();
+        app_frame(&mut app, &ctx, None);
+        let time = start.elapsed();
+        println!("join: {:.1} ms", time.as_secs_f64() * 1e3);
+        let geometry = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        assert_eq!(geometry.points.len(), 10_000);
+        assert_eq!(geometry.elements.len(), 12_500);
+        assert!(time.as_secs_f64() < 5.0, "one frame: {time:?}");
     }
 
     #[test]
