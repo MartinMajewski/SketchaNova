@@ -16,7 +16,6 @@ The unit tests check Undo, the closed outline, Snap points off and Escape.
 
 ![Line series](evidence/1-line-series.webp)
 
-## Open
+## User test
 
-- The user test
-- An independent review. The change is small and has no effect on the project file.
+The user approved the merge on 2026-12-27.
