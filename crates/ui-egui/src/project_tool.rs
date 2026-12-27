@@ -538,8 +538,15 @@ pub struct Parents {
     pub sketches: Vec<Id>,
 }
 
-pub fn parents(page: &Page, hit: Hit) -> Parents {
-    let sketch = hit.part.0;
+impl Parents {
+    /// Opens the rows of the parents. They stay open.
+    pub fn open(self, closed_groups: &mut BTreeSet<Id>, expanded: &mut BTreeSet<Id>) {
+        closed_groups.retain(|id| !self.groups.contains(id));
+        expanded.extend(self.sketches);
+    }
+}
+
+pub fn parents(page: &Page, sketch: Id, element: Id) -> Parents {
     let mut out = Parents::default();
     let mut nodes = &page.layers[..];
     while let Some(g) = nodes.iter().find_map(|node| match node {
@@ -552,7 +559,7 @@ pub fn parents(page: &Page, hit: Hit) -> Parents {
     out.sketches.push(sketch);
     if let Some(s) = page.sketch(sketch) {
         out.sketches
-            .extend(s.geometry.profiles_of(hit.element).map(|p| p.id));
+            .extend(s.geometry.profiles_of(element).map(|p| p.id));
     }
     out
 }

@@ -701,6 +701,15 @@ impl Page {
         })
     }
 
+    /// The element nearest to `p` in all sketches, also if a lock applies to it (spec 028, FR-008).
+    pub fn pick_any(&self, p: Point, tolerance_mm: f64) -> Option<ElementRef> {
+        let (sketch, element) = self.nearest(p, tolerance_mm, |_| true, |_| true)?;
+        Some(ElementRef {
+            sketch: sketch.id,
+            element,
+        })
+    }
+
     /// The id and the name of a different sketch with geometry near `p`, for the tooltip of a
     /// reference sketch (FR-065).
     pub fn hit(&self, p: Point, tolerance_mm: f64, active: Id) -> Option<(Id, String)> {

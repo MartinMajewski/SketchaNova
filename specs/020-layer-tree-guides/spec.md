@@ -10,6 +10,8 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
 
+**Changed by [specification 028](../028-selected-row-highlight/spec.md)**, FR-006: a click on a closed row that contains a selected item only opens the row. The selection stays.
+
 **Input**: User description (2026-12-23):
 
 > 1. Make layer tree indents clearer by introducing a glowing vertical line left to the children outgoing from their parent. lines can run in parallel if needed.

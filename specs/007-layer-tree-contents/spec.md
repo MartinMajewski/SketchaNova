@@ -43,7 +43,7 @@ The user wants to add geometry to the active sketch while the layer structure st
 **Acceptance Scenarios**
 
 1. After three Line operations, the active sketch contains three additional lines. The layer count, order and active layer are the same.
-2. The layer stays collapsed while the user draws, selects or clears a selection on the canvas. Its item count increases to reflect the new lines.
+2. The layer stays collapsed while the user draws or clears a selection on the canvas. A selection on the canvas opens it ([specification 028](../028-selected-row-highlight/spec.md), FR-005). Its item count increases to reflect the new lines.
 3. When the active layer is open, a new line appears as an item under that layer. Other layers keep their current state.
 4. When the user chooses Add layer, a new layer row appears with its contents collapsed. Opening or closing a layer does not add or delete a layer.
 
