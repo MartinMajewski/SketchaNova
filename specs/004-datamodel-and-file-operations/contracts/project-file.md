@@ -1,5 +1,7 @@
 # Contract: Project file, format version 1
 
+**Changed by [specification 031](../../031-profile-kinds/plan.md)**: in format 4, `fill` is a part of the element and not of the profile shape. No profile has one circle or one polygon as its only element.
+
 **Changed by [specification 023](../../023-sketch-terms/contracts/project-file.md)**: format 3 changes three names.
 
 **Changed by specification 019**: the [contract for format 2](../../019-sketch-profiles/contracts/project-file.md) adds the profile, the migration step 1 → 2 and the rules 7 and 8. The example below is format 1.

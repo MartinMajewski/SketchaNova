@@ -169,7 +169,7 @@ impl Page {
             let (gone, stay): (Vec<_>, Vec<_>) = geometry
                 .elements
                 .iter()
-                .filter(|e| e.is_profile())
+                .filter(|e| e.is_composed())
                 .partition(|e| ids.contains(&e.id));
             let used: BTreeSet<Id> = stay.iter().flat_map(|p| p.members()).copied().collect();
             let members = gone.iter().flat_map(|p| p.members()).copied();
@@ -352,7 +352,7 @@ mod tests {
         let sketches = page.sketches();
         let elements = sketches.iter().flat_map(|v| &v.sketch.geometry.elements);
         (
-            elements.filter(|e| !e.is_profile()).count(),
+            elements.filter(|e| !e.is_composed()).count(),
             page.lost_projections().len(),
         )
     }

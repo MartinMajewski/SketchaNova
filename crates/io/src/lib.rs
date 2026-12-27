@@ -181,7 +181,7 @@ mod tests {
             .unwrap();
         let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 3);
+        assert_eq!(FORMAT_VERSION, 4);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -372,7 +372,7 @@ mod tests {
         let directory = dir("reordered-tree");
         let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 3);
+        assert_eq!(FORMAT_VERSION, 4);
         let mut reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -441,9 +441,10 @@ mod tests {
         &found.sketch.geometry
     }
 
-    /// Spec 019, FR-035: fills become profiles, and each arc end is on its circle.
+    /// Spec 019, FR-035 and spec 031, FR-016: closed shapes keep their fill and all states, and
+    /// each arc end is on its circle.
     #[test]
-    fn format_1_fills_become_profiles() {
+    fn format_1_fills_stay_on_their_shapes() {
         let text = include_str!("../tests/fixtures/format-1-fills.json");
         let opened = from_json(text).unwrap();
         assert_eq!(opened.upgraded_from, Some(1));
@@ -463,22 +464,21 @@ mod tests {
             .collect();
         let row = |kind, name: &str, state: bool| (kind, name.to_owned(), state, !state);
         assert_eq!(
-            order[..6],
+            order[..4],
             [
                 row("Line", "Back", true),
-                row("Profile", "Disc", true),
                 row("Circle", "Disc", true),
                 row("Line", "Front", true),
-                row("Profile", "Badge", false),
                 row("Polygon", "Badge", false),
             ]
         );
-        // The states belong to the profile now.
-        let badge = a.shapes().find(|e| e.name == "Badge").unwrap();
-        assert!(badge.visible && !badge.locked);
+        for name in ["Disc", "Badge"] {
+            let e = a.elements.iter().find(|e| e.name == name).unwrap();
+            assert!(e.is_natural() && e.fill.is_some(), "{name}");
+        }
         // The projected copy has no fill, and the projection of the old arc end does not move.
         let b = geometry(&p, "B");
-        assert!(b.elements.iter().all(|e| !e.is_profile()));
+        assert!(b.elements.iter().all(|e| !e.is_composed()));
         let at = |s: &Geometry, id: u64| s.point(sketchanova_sketch::Id(id)).unwrap().pos;
         assert_eq!((at(a, 18).y, at(b, 51).y), (70.0, 70.0));
         assert_eq!(at(a, 21).y, 140.0, "the neighbour keeps its end");
@@ -573,7 +573,7 @@ mod tests {
             nested,
         ] {
             let mut new: serde_json::Value = old.clone();
-            migrate(&mut new, 2, MIGRATIONS).unwrap();
+            migrate(&mut new, 2, &MIGRATIONS[..2]).unwrap();
             assert_ne!(new, old);
             assert!(!new.to_string().contains("\"Layer\":"));
             old_names(&mut new);
@@ -592,9 +592,7 @@ mod tests {
         let edge = page.sketch(outline).unwrap().geometry.elements[0].id;
         let id = page.create_profile(ids, outline, &[edge]).unwrap();
         let geometry = &mut page.sketch_mut(outline).unwrap().geometry;
-        if let Shape::Profile { fill, .. } = &mut geometry.element_mut(id).unwrap().shape {
-            *fill = Some([1, 2, 3, 4]);
-        }
+        geometry.element_mut(id).unwrap().fill = Some([1, 2, 3, 4]);
         let wrap = |project: &mut Project| {
             let id = project.ids.fresh();
             let children = std::mem::take(&mut project.pages[0].layers);
@@ -641,7 +639,9 @@ mod tests {
             format!("{element}/shape/Line"),
         ] {
             let mut bad = good.clone();
-            bad.pointer_mut(&path).unwrap()["fill"] = serde_json::json!(null);
+            // An element can have a fill, but its style and its shape cannot.
+            let key = if path == element { "area" } else { "fill" };
+            bad.pointer_mut(&path).unwrap()[key] = serde_json::json!(null);
             assert!(from_json(&bad.to_string()).is_err(), "{path}");
         }
         // A profile came with format 2.
@@ -839,7 +839,7 @@ mod tests {
         assert!(new.contains("\"app\": \"SketchaNova\""));
         let (old, new) = (from_json(old).unwrap(), from_json(new).unwrap());
         assert_eq!(old.project, new.project);
-        assert_eq!((old.upgraded_from, new.upgraded_from), (Some(1), None));
+        assert_eq!((old.upgraded_from, new.upgraded_from), (Some(1), Some(3)));
         let svg = |p: &Project| svg::to_svg(&p.pages[0], &svg::SvgOptions::default(), |_| {});
         assert_eq!(svg(&old.project), svg(&new.project));
     }
@@ -933,7 +933,7 @@ mod tests {
         project.validate().unwrap();
         let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 3);
+        assert_eq!(FORMAT_VERSION, 4);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);

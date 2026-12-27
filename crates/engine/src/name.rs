@@ -1,7 +1,7 @@
 //! The name of a step from the difference between two copies (spec 022, contract edit-menu.md).
 //! A command gives its own name. All other changes, for example a click on an eye, use this.
 use sketchanova_doc::{Id, Project, TreeNode};
-use sketchanova_sketch::{Element, Shape, Style};
+use sketchanova_sketch::{Element, Style};
 use std::collections::BTreeMap;
 
 /// A group, a sketch or an element, without its geometry.
@@ -21,15 +21,8 @@ impl Item<'_> {
         self.element.map(|e| &e.style)
     }
 
-    fn is_profile(&self) -> bool {
-        self.element.is_some_and(Element::is_profile)
-    }
-
     fn fill(&self) -> Option<sketchanova_doc::Rgba> {
-        match self.element?.shape {
-            Shape::Profile { fill, .. } => fill,
-            _ => None,
-        }
+        self.element?.fill
     }
 }
 
@@ -100,19 +93,11 @@ pub fn change_name(before: &Project, after: &Project) -> &'static str {
     let (old, new) = (items(before), items(after));
     let added = || new.iter().filter(|(id, _)| !old.contains_key(id));
     let removed = || old.iter().filter(|(id, _)| !new.contains_key(id));
-    // A fill in the properties panel makes the profile of a circle or a polygon.
-    let only_profiles = added().chain(removed()).all(|(_, i)| i.is_profile());
     if removed().next().is_some() {
-        return if only_profiles {
-            "Change Style"
-        } else {
-            "Delete"
-        };
+        return "Delete";
     }
     if added().next().is_some() {
-        return if only_profiles {
-            "Change Style"
-        } else if added().any(|(_, i)| i.element.is_none()) {
+        return if added().any(|(_, i)| i.element.is_none()) {
             "Add Sketch"
         } else {
             "Add"
@@ -180,15 +165,7 @@ mod tests {
                 sketch(p).geometry.elements[0].style.stroke_mm += 1.0;
             }),
             ("Change Style", |p| {
-                let mut e = sketch(p).geometry.elements[0].clone();
-                (e.id, e.shape) = (
-                    p.ids.fresh(),
-                    Shape::Profile {
-                        elements: vec![],
-                        fill: None,
-                    },
-                );
-                sketch(p).geometry.elements.push(e);
+                sketch(p).geometry.elements[0].fill = Some([1, 2, 3, 4]);
             }),
             ("Change Geometry", |p| {
                 sketch(p).geometry.points[0].pos.x += 1.0;

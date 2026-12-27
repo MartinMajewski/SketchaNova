@@ -94,11 +94,10 @@ pub enum Shape {
         sides: u32,
         rotation_deg: f64,
     },
-    /// An area. The elements stay independent; the loops follow from their common ends
-    /// (spec 019).
+    /// A composed profile: an area from other elements. They stay independent; the loops follow
+    /// from their common ends (spec 019).
     Profile {
         elements: Vec<Id>,
-        fill: Option<Rgba>,
     },
 }
 
@@ -126,6 +125,11 @@ impl Shape {
             _ => return None,
         }
         Some(s)
+    }
+
+    /// True if the shape has an area without other elements (spec 031, FR-002).
+    pub const fn is_closed(&self) -> bool {
+        matches!(self, Shape::Circle { .. } | Shape::Polygon { .. })
     }
 
     /// The value rules: radius > 0, sides >= 3, finite rotation (data-model.md, `Shape`).
@@ -172,6 +176,9 @@ pub struct Element {
     /// `Some(projection id)`: projected, read-only, not selectable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Id>,
+    /// The fill of an area. Only closed shapes and composed profiles have one (spec 031).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Rgba>,
 }
 
 /// A reference from a constraint or a projection.
@@ -408,6 +415,7 @@ impl Geometry {
             visible: true,
             locked: false,
             link: None,
+            fill: None,
         });
         Ok(id)
     }
@@ -468,6 +476,14 @@ impl Geometry {
 
     /// As [`Geometry::delete_element`] for many elements. On an error, the sketch stays the same.
     pub fn delete_elements(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
+        let mut next = self.clone();
+        next.delete_in(ids)?;
+        next.release_last_shapes()?;
+        *self = next;
+        Ok(())
+    }
+
+    fn delete_in(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
         let mut candidates = BTreeSet::new();
         let mut missing = ids.clone();
         for e in self.elements.iter().filter(|e| ids.contains(&e.id)) {
@@ -475,7 +491,7 @@ impl Geometry {
             if e.link.is_some() {
                 return Err(SketchError::ReadOnly(e.id));
             }
-            if e.is_profile() && e.locked {
+            if e.is_composed() && e.locked {
                 return Err(SketchError::BadValue("The profile is locked."));
             }
             candidates.extend(e.shape.points());
@@ -586,6 +602,7 @@ impl Geometry {
                 visible: true,
                 locked: false,
                 link: Some(id),
+                fill: None,
             });
         }
         self.projections.push(Projection {
@@ -952,6 +969,7 @@ mod tests {
                 visible: true,
                 locked: false,
                 link: None,
+                fill: None,
             }]
         );
 

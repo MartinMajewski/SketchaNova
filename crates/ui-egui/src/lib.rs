@@ -636,7 +636,9 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
     // A point has no line, so it cannot be a part of an outline.
     let mut points = selected.elements.iter();
     let points = points.any(|e| e.shape.kind() == "Point");
-    let can_create = only_elements && count > 0 && !points;
+    // One closed shape is a natural profile already (spec 031, FR-011).
+    let closed = matches!(selected.elements[..], [e] if e.shape.is_closed());
+    let can_create = only_elements && count > 0 && !points && !closed;
     let separate = index.is_some_and(|s| s.can_separate(&selected.ids()));
     let mut out = Actions::default();
     // The label, if the selection permits it, if the context menu shows it, and the reason.
@@ -645,7 +647,11 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
             catalogue::CREATE_PROFILE,
             can_create,
             can_create,
-            "Select one edge of an outline, or all its edges.",
+            if only_elements && closed {
+                "This shape is closed already. Select two or more elements for a composed profile."
+            } else {
+                "Select one edge of an outline, or all its edges."
+            },
         ),
         (
             catalogue::ADD_TO_PROFILE,
@@ -709,7 +715,7 @@ impl<'a> Selected<'a> {
         };
         let index = page.sketch(sketch).map(|l| l.geometry.index());
         let all = ids.iter().filter_map(|&id| index.as_ref()?.element(id));
-        let (profiles, elements) = all.partition(|e| e.is_profile());
+        let (profiles, elements) = all.partition(|e| e.is_composed());
         Self {
             sketch: Some(sketch),
             index,
@@ -2911,7 +2917,7 @@ mod tests {
                 app.place_draw_point(draw_tool::Spot { at, end });
             }
             let geometry = &app.tabs[0].project.pages[0].sketches()[0].sketch.geometry;
-            geometry.elements.iter().filter(|e| e.is_profile()).count()
+            geometry.elements.iter().filter(|e| e.is_composed()).count()
         })
     }
 
@@ -3109,11 +3115,7 @@ mod tests {
                 .collect();
             let profile = pages[0].create_profile(ids, sketch, &edges).unwrap();
             let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
-            if let sketchanova_sketch::Shape::Profile { fill, .. } =
-                &mut geometry.element_mut(profile).unwrap().shape
-            {
-                *fill = Some([50, 139, 211, 64]);
-            }
+            geometry.element_mut(profile).unwrap().fill = Some([50, 139, 211, 64]);
         }
         app.tabs[0] = Tab::new(project);
         app_frame(&mut app, &ctx, None);
@@ -3580,7 +3582,7 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         let elements = |app: &SketchApp| {
             let geometry = &app.tabs[0].project.pages[0].sketches()[0].sketch.geometry;
-            let profiles = geometry.elements.iter().filter(|e| e.is_profile()).count();
+            let profiles = geometry.elements.iter().filter(|e| e.is_composed()).count();
             (geometry.elements.len() - profiles, profiles)
         };
         let corners = [(0.0, 0.0), (20.0, 0.0), (0.0, 20.0), (0.0, 0.0)];
@@ -7134,7 +7136,7 @@ mod tests {
         let elements = |app: &SketchApp| {
             let sketches = app.tabs[0].project.pages[0].sketches();
             let all = sketches.iter().flat_map(|v| &v.sketch.geometry.elements);
-            all.filter(|e| !e.is_profile()).count()
+            all.filter(|e| !e.is_composed()).count()
         };
         let start = elements(&app);
         let start_project = app.tabs[0].project.clone();
@@ -8470,5 +8472,37 @@ mod tests {
         assert!(app.tabs[0].control_drag.is_some());
         assert_eq!(elements(&app), before);
         assert_eq!(app.tabs[0].selection, vec![target]);
+    }
+
+    /// Spec 031, FR-011: one circle is a profile already, and two circles can be a ring.
+    #[test]
+    fn create_profile_needs_two_closed_shapes() {
+        let mut project = Project::new("Ring");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let Project { pages, ids, .. } = &mut project;
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        let circles = [9.0, 4.0].map(|r| g.add_circle(ids, Point::default(), r).unwrap());
+        let line = g.add_line(ids, Point::default(), Point::new(1.0, 0.0));
+        let line = line.unwrap();
+        let mut tab = Tab::new(project);
+        for (ids, permitted) in [
+            (vec![circles[0]], false),
+            (circles.to_vec(), true),
+            (vec![line], true),
+        ] {
+            tab.selection = ids
+                .into_iter()
+                .map(|element| ElementRef { sketch, element })
+                .collect();
+            let actions = actions(&tab.project.pages[0], &tab.selection);
+            let refused = actions
+                .refused
+                .iter()
+                .find(|r| r.0 == catalogue::CREATE_PROFILE);
+            assert_eq!(refused.is_none(), permitted);
+            assert!(refused.is_none_or(|r| r.1.contains("closed already")));
+            let shown = actions.menu.contains(&catalogue::CREATE_PROFILE);
+            assert_eq!(shown, permitted);
+        }
     }
 }

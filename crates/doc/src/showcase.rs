@@ -212,18 +212,20 @@ fn engraving(ids: &mut Ids) -> R<Sketch> {
             rotation_deg: 30.0,
         },
     )?;
+    let hole = circle(s, ids, "Badge hole", c, 6.0)?;
     let l1 = line(s, ids, "Ray 1", o, p)?;
     let l2 = line(s, ids, "Ray 2", o, q)?;
     let hidden = circle(s, ids, "Hidden ring", h, 8.0)?;
     if let Some(e) = s.element_mut(hex) {
         e.style.stroke = [35, 110, 173, 255];
     }
-    let (badge, _) = s.create_profile(ids, &[hex])?;
+    if let Some(e) = s.element_mut(hole) {
+        e.fill = Some([210, 242, 74, 80]);
+    }
+    let (badge, _) = s.create_profile(ids, &[hex, hole])?;
     if let Some(e) = s.element_mut(badge) {
         e.name = "Badge".into();
-        if let Shape::Profile { fill, .. } = &mut e.shape {
-            *fill = Some([35, 110, 173, 80]);
-        }
+        e.fill = Some([35, 110, 173, 80]);
     }
     if let Some(e) = s.element_mut(hidden) {
         e.visible = false;
@@ -449,11 +451,7 @@ mod tests {
         let elements: Vec<_> = sketches.iter().flat_map(|s| &s.elements).collect();
         assert!(elements.iter().any(|e| !e.visible));
         assert!(elements.iter().any(|e| e.locked));
-        assert!(
-            elements
-                .iter()
-                .any(|e| matches!(e.shape, Shape::Profile { fill: Some(_), .. }))
-        );
+        assert!(elements.iter().any(|e| e.fill.is_some()));
         assert!(elements.iter().any(|e| e.style.construction));
         assert!(matches!(&p.pages[0].layers[1], TreeNode::Group(g)
             if g.children.iter().any(|n| matches!(n, TreeNode::Group(_)))));

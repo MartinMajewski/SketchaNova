@@ -191,7 +191,7 @@ impl ProjectTool {
                 continue;
             }
             for e in &v.sketch.geometry.elements {
-                if e.is_profile() {
+                if e.is_composed() {
                     profiles.insert(e.id, e.members());
                 } else if !done.contains(&(id, Ref::Element(e.id))) {
                     free.insert(e.id, id);
@@ -380,7 +380,7 @@ impl ProjectTool {
                         count = add(count, state);
                         out.insert(e.id, state);
                     }
-                    for p in s.geometry.elements.iter().filter(|e| e.is_profile()) {
+                    for p in s.geometry.elements.iter().filter(|e| e.is_composed()) {
                         let members = p.members().iter().filter_map(|m| out.get(m));
                         let (chosen, of) = members.fold((0, 0), |c, state| add(c, *state));
                         let state = refused.map_or(RowState::of(chosen, of), RowState::Refused);
@@ -428,7 +428,7 @@ impl ProjectTool {
                 let part = (v.sketch.id, Ref::Element(e.id));
                 let chosen = self.picked.contains(&part);
                 let pointed = pointed.contains(&part);
-                if !e.is_profile() && (chosen || pointed || (v.visible && item.visible)) {
+                if !e.is_composed() && (chosen || pointed || (v.visible && item.visible)) {
                     out.push(Shown {
                         sketch: v.sketch,
                         element: e,

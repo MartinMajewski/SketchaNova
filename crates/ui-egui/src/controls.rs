@@ -73,7 +73,12 @@ pub(crate) fn tri_checkbox(ui: &mut Ui, checked: &mut bool, mixed: bool, label: 
 
 /// A colour with an edge, so that a dark colour is visible on the card.
 pub(crate) fn colour(ui: &mut Ui, value: &mut [u8; 4]) -> Response {
-    let response = ui.color_edit_button_srgba_unmultiplied(value);
+    // egui rounds a transparent colour in each frame. Only a change of the user is an edit.
+    let mut new = *value;
+    let response = ui.color_edit_button_srgba_unmultiplied(&mut new);
+    if response.changed() {
+        *value = new;
+    }
     let edge = Stroke::new(1.0, T.border_control);
     ui.painter()
         .rect_stroke(response.rect, 6, edge, StrokeKind::Inside);

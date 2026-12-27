@@ -735,10 +735,7 @@ pub fn show(
         let under_pointer = with_members(geometry, v.sketch.id, hovered.as_slice());
         for item in geometry.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
-            if let sketchanova_sketch::Shape::Profile {
-                fill: Some([r, g, b, a]),
-                ..
-            } = e.shape
+            if let Some([r, g, b, a]) = e.fill
                 && let Some(rings) = geometry.rings(e, 96)
             {
                 let rings: Vec<Vec<Pos2>> = rings
@@ -794,7 +791,7 @@ pub fn show(
         let sketch = v.sketch;
         let profiles = sketch.geometry.elements.iter();
         profiles
-            .filter(|e| e.visible && e.is_profile())
+            .filter(|e| e.visible && e.is_composed())
             .map(move |e| (sketch, e))
     });
     for (sketch, e) in marked {
@@ -1573,13 +1570,8 @@ pub(crate) mod tests {
             center,
             radius: 20.0,
         };
-        let circle = g.add_element(&mut project.ids, "C", circle).unwrap();
-        let (profile, _) = g.create_profile(&mut project.ids, &[circle]).unwrap();
-        if let sketchanova_sketch::Shape::Profile { fill, .. } =
-            &mut g.element_mut(profile).unwrap().shape
-        {
-            *fill = Some([9, 9, 9, 255]);
-        }
+        let profile = g.add_element(&mut project.ids, "C", circle).unwrap();
+        g.element_mut(profile).unwrap().fill = Some([9, 9, 9, 255]);
         let page = &mut project.pages[0];
         page.sketch_mut(line.sketch).unwrap().name = "Back".into();
         page.layers.push(sketchanova_doc::TreeNode::Sketch(front));
@@ -1743,13 +1735,15 @@ pub(crate) mod tests {
         assert_eq!(fixture.tab.expanded_sketches, [line.sketch].into());
         assert_eq!(fixture.tab.scroll_row, Some(line.element));
         // The member of a profile opens also the profile.
-        let (mut fixture, _, front, profile, _) = inactive_case();
+        let (mut fixture, _, front, circle, _) = inactive_case();
+        let Project { pages, ids, .. } = &mut fixture.tab.project;
+        let g = &mut pages[0].sketch_mut(front).unwrap().geometry;
+        let hole = g.add_circle(ids, Point::new(20.0, 100.0), 2.0).unwrap();
+        let (ring, _) = g.create_profile(ids, &[circle.element, hole]).unwrap();
         let edge = fixture.screen(20.0, 120.0);
         click_with(&mut fixture, edge, Modifiers::NONE);
-        assert_eq!(fixture.tab.selection.len(), 1);
-        assert_ne!(fixture.tab.selection, [profile]);
-        let open = [front, profile.element].into();
-        assert_eq!(fixture.tab.expanded_sketches, open);
+        assert_eq!(fixture.tab.selection, [circle]);
+        assert_eq!(fixture.tab.expanded_sketches, [front, ring].into());
     }
 
     /// Spec 028, FR-012.
@@ -1770,9 +1764,7 @@ pub(crate) mod tests {
                 fixture.tab.hover_element
             };
             assert_eq!(at(spots[1]), Some(line));
-            let circle = at(edge).unwrap();
-            assert_eq!(circle.sketch, front);
-            assert_ne!(circle, profile);
+            assert_eq!(at(edge), Some(profile));
             // A locked fill does not react, as before.
             assert_eq!(at(fill), (!locked).then_some(profile));
             assert_eq!(at(empty), None);
@@ -1822,15 +1814,7 @@ pub(crate) mod tests {
     #[test]
     fn a_control_point_wins_against_an_inactive_sketch() {
         let (mut fixture, line, front, profile, _) = inactive_case();
-        let circle = fixture.tab.project.pages[0]
-            .element(profile)
-            .unwrap()
-            .1
-            .members()[0];
-        fixture.tab.selection = vec![ElementRef {
-            sketch: front,
-            element: circle,
-        }];
+        fixture.tab.selection = vec![profile];
         // The centre of the circle is on the end of the line.
         let centre = fixture.screen(20.0, 100.0);
         for _ in 0..4 {

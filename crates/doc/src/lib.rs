@@ -561,14 +561,14 @@ impl Page {
     /// Removes a profile and keeps its elements (FR-023).
     pub fn dissolve_profile(&mut self, sketch: Id, profile: Id) -> Result<(), SketchError> {
         let geometry = self.open_sketch(sketch)?;
-        let e = geometry.element(profile).filter(|e| e.is_profile());
+        let e = geometry.element(profile).filter(|e| e.is_composed());
         match e {
             Some(_) => geometry.delete_element(profile),
             None => Err(SketchError::NotFound(profile)),
         }
     }
 
-    /// The front profile of the sketch `active` with a visible fill at `p` (FR-042).
+    /// The front natural or composed profile of the sketch `active` with a visible fill at `p` (FR-042).
     pub fn pick_fill(&self, p: Point, active: Id) -> Option<ElementRef> {
         let view = self
             .sketches()
@@ -576,8 +576,8 @@ impl Page {
             .find(|v| v.sketch.id == active && v.visible && !v.locked)?;
         let geometry = &view.sketch.geometry;
         let hit = geometry.drawing().into_iter().rev().find(|item| {
-            let fill = matches!(item.element.shape, Shape::Profile { fill: Some(_), .. });
-            fill && item.visible
+            item.element.fill.is_some()
+                && item.visible
                 && !item.locked
                 && geometry
                     .rings(item.element, 96)
@@ -741,10 +741,7 @@ impl Page {
             .flat_map(|v| {
                 let s = &v.sketch.geometry;
                 // A fill shows also if the lines of its elements are hidden.
-                let filled = |e: &Element| {
-                    let fill = matches!(e.shape, Shape::Profile { fill: Some(_), .. });
-                    fill && s.loops(e.members()).is_closed()
-                };
+                let filled = |e: &Element| e.fill.is_some() && s.area(e).is_some();
                 s.drawing()
                     .into_iter()
                     .filter(|item| item.visible)
@@ -1824,7 +1821,8 @@ mod tests {
         assert_eq!(projected(&page), [to]);
     }
 
-    /// Spec 019: a visible fill counts also if the lines of its elements are hidden.
+    /// Spec 019: a visible fill counts also if the lines of its elements are hidden. Spec 031: the
+    /// circle in the composed profile keeps its own state.
     #[test]
     fn the_extent_has_the_visible_fills() {
         let mut p = Project::new("t");
@@ -1838,13 +1836,20 @@ mod tests {
             radius: 50.0,
         };
         let circle = geometry.add_element(ids, "C", shape).unwrap();
-        geometry.element_mut(circle).unwrap().visible = false;
-        let profile = page.create_profile(ids, sketch, &[circle]).unwrap();
+        let center = geometry.add_point(ids, Point::new(500.0, 470.0)).unwrap();
+        let shape = Shape::Circle {
+            center,
+            radius: 5.0,
+        };
+        let hole = geometry.add_element(ids, "H", shape).unwrap();
+        for e in [circle, hole] {
+            geometry.element_mut(e).unwrap().visible = false;
+        }
+        assert!(page.create_profile(ids, sketch, &[circle]).is_err());
+        let profile = page.create_profile(ids, sketch, &[circle, hole]).unwrap();
         assert!(page.extent().max.x < 500.0);
         let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
-        if let Shape::Profile { fill, .. } = &mut geometry.element_mut(profile).unwrap().shape {
-            *fill = Some([1, 2, 3, 255]);
-        }
+        geometry.element_mut(profile).unwrap().fill = Some([1, 2, 3, 255]);
         assert_eq!(page.extent().max.x, 550.0);
         // A click in the fill selects the profile. A lock or a hole stops it.
         let inside = Point::new(510.0, 500.0);
@@ -1854,6 +1859,17 @@ mod tests {
         };
         assert_eq!(page.pick_fill(inside, sketch), Some(r));
         assert_eq!(page.pick_fill(Point::new(560.0, 500.0), sketch), None);
+        // The hole has its own fill, and a click in it selects the hole.
+        let in_hole = Point::new(500.0, 470.0);
+        assert_eq!(page.pick_fill(in_hole, sketch), None);
+        let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let e = geometry.element_mut(hole).unwrap();
+        (e.visible, e.fill) = (true, Some([1, 2, 3, 255]));
+        let picked = |page: &Page| page.pick_fill(in_hole, sketch).map(|r| r.element);
+        assert_eq!(picked(page), Some(hole));
+        let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
+        geometry.element_mut(hole).unwrap().style.construction = true;
+        assert_eq!(picked(page), None, "construction geometry shows no fill");
         let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
         geometry.element_mut(profile).unwrap().locked = true;
         assert_eq!(page.pick_fill(inside, sketch), None);
