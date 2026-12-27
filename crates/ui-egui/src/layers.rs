@@ -166,6 +166,8 @@ struct BoxSpec {
     highlight: Highlight,
     /// The row is selected: the whole box gets the selection fill and glow (FR-010).
     selected: bool,
+    /// The row is closed and contains a selected item: only the look of a selection (spec 028).
+    holds_selected: bool,
     /// The state in the Project tool. A row in the choice has a check mark, and the candidate
     /// colour. A parent with a part of the choice has only the edge.
     state: Option<RowState>,
@@ -297,9 +299,10 @@ fn row_box(
         spec.highlight
     };
     let colours = highlight.colours();
+    let selected_look = spec.selected || spec.holds_selected;
     let fill = if chosen {
         T.candidate_fill
-    } else if spec.selected {
+    } else if selected_look {
         T.accent_soft
     } else {
         colours.map_or(T.panel, |c| c.0)
@@ -308,7 +311,7 @@ fn row_box(
         fill_slot,
         egui::Shape::rect_filled(box_rect, ROW_RADIUS, fill),
     );
-    if spec.selected || body.has_focus() {
+    if selected_look || body.has_focus() {
         ui.painter().set(
             glow_slot,
             egui::Shape::Vec(crate::theme::glow_rounded(box_rect, ROW_RADIUS)),
@@ -449,6 +452,15 @@ pub(crate) fn holds(nodes: &[TreeNode], id: Id) -> bool {
         TreeNode::Sketch(l) => l.id == id,
         TreeNode::Group(g) => holds(&g.children, id),
     })
+}
+
+/// True if one of the groups and sketches in `ids` is in `nodes`, at any depth.
+fn holds_any(nodes: &[TreeNode], ids: &BTreeSet<Id>) -> bool {
+    !ids.is_empty()
+        && nodes.iter().any(|n| match n {
+            TreeNode::Sketch(s) => ids.contains(&s.id),
+            TreeNode::Group(g) => ids.contains(&g.id) || holds_any(&g.children, ids),
+        })
 }
 
 /// The icon and the name of a row. The row body owns the input and the selection paint.
@@ -687,6 +699,9 @@ struct Rows<'a> {
     selection: BTreeSet<ElementRef>,
     /// The selected groups and sketches.
     selected_nodes: &'a BTreeSet<Id>,
+    /// The selected groups and sketches, and the sketches of the selected elements. A closed row
+    /// that contains one of them has the look of a selection (spec 028).
+    marked: BTreeSet<Id>,
     menu_target: Option<Item>,
     /// The sketch with the reference highlight: the reference sketch under the pointer, or the
     /// source of a selected projected element. It is visible and on this page.
@@ -828,6 +843,7 @@ fn sketch_ui(
     let order = sketch.geometry.rows();
     let count = order.len();
     let is_open = expanded_sketches.contains(&sketch.id);
+    let holds_selected = !is_open && rows.marked.contains(&sketch.id);
     let refused = rows
         .choose
         .as_ref()
@@ -851,6 +867,7 @@ fn sketch_ui(
                 Highlight::None
             },
             selected: rows.node_selected(sketch.id),
+            holds_selected,
             state: rows.state(sketch.id),
             open: (count > 0).then_some(is_open),
             depth,
@@ -883,7 +900,7 @@ fn sketch_ui(
             // The active sketch has a blue name. Its icon keeps the class colour.
             let name = if tint.is_none() && rows.active == Some(sketch.id) {
                 // The accent has a contrast of only 3.6:1 on the selection fill.
-                name.color(if rows.node_selected(sketch.id) {
+                name.color(if holds_selected || rows.node_selected(sketch.id) {
                     T.selection_edge
                 } else {
                     T.accent
@@ -993,6 +1010,12 @@ fn sketch_ui(
                 count: children.len(),
                 open,
                 expanded: expanded_sketches.contains(&id),
+                holds_selected: rows.states.is_none()
+                    && !expanded_sketches.contains(&id)
+                    && children.iter().any(|&element| {
+                        let sketch = sketch.id;
+                        rows.selection.contains(&ElementRef { sketch, element })
+                    }),
             });
             let row = GeometryRow {
                 sketch: sketch.id,
@@ -1059,6 +1082,7 @@ struct ProfileRow {
     count: usize,
     open: bool,
     expanded: bool,
+    holds_selected: bool,
 }
 
 struct GeometryRow {
@@ -1100,6 +1124,7 @@ fn geometry_row(
                 Highlight::None
             },
             selected: rows.states.is_none() && rows.selection.contains(&elem_ref),
+            holds_selected: row.profile.is_some_and(|p| p.holds_selected),
             state: rows.state(e.id),
             open: row.profile.map(|p| p.expanded),
             depth: row.depth,
@@ -1252,6 +1277,7 @@ fn nodes_ui(
                             Highlight::None
                         },
                         selected: rows.node_selected(g.id),
+                        holds_selected: !is_open && holds_any(&g.children, &rows.marked),
                         state: rows.state(g.id),
                         open: (count > 0).then_some(is_open),
                         depth,
@@ -1804,10 +1830,17 @@ pub fn show(
     let mut parents = reveal.map_or_else(Parents::default, |hit| parents(page, hit));
     parents.groups.retain(|id| closed_groups.remove(id));
     parents.sketches.retain(|&id| expanded_sketches.insert(id));
+    let marked = if states.is_none() {
+        let sketches = selection.iter().map(|r| r.sketch);
+        sketches.chain(selected_nodes.iter().copied()).collect()
+    } else {
+        BTreeSet::new()
+    };
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
         selected_nodes,
+        marked,
         menu_target: tree_menu.as_ref().map(|menu| menu.target),
         revealed,
         scroll_to,
@@ -4758,7 +4791,8 @@ mod tests {
         }];
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Outline"), T.reference_fill);
-        assert_eq!(panel.box_fill("Holes"), T.panel);
+        // The closed sketch of the selected element has the selection look (spec 028).
+        assert_eq!(panel.box_fill("Holes"), T.accent_soft);
         assert!(!underlined(&panel));
     }
 
@@ -4782,6 +4816,81 @@ mod tests {
         panel.tab.hover_sketch = Some(other);
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
+    }
+
+    /// Only the nearest visible row of a selected element has the selection look (spec 028).
+    #[test]
+    fn closed_parent_of_a_selected_element_has_the_selection_look() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_profile());
+        let sketches = project.pages[0].sketches();
+        let view = sketches.iter().find(|v| has_profile(v.sketch));
+        let id = view.expect("The sample has a profile").sketch.id;
+        let sketch = project.pages[0].sketch_mut(id).unwrap();
+        sketch.name = "Parent sketch".into();
+        let elements = &mut sketch.geometry.elements;
+        let profile = elements.iter_mut().find(|e| e.is_profile()).unwrap();
+        profile.name = "Parent profile".into();
+        let (profile_id, member) = (profile.id, profile.members()[0]);
+        let element = elements.iter_mut().find(|e| e.id == member).unwrap();
+        element.name = "Member".into();
+        let children = std::mem::take(&mut project.pages[0].layers);
+        let node = group(&mut project.ids, "Holder", children);
+        let TreeNode::Group(holder) = &node else {
+            unreachable!()
+        };
+        let holder = holder.id;
+        project.pages[0].layers.push(node);
+        let other = Sketch::new(&mut project.ids, "Other");
+        let other_id = other.id;
+        project.pages[0].layers.push(TreeNode::Sketch(other));
+
+        let mut panel = Panel::new(project);
+        panel.ctx.enable_accesskit();
+        panel.tab.expanded_sketches.clear();
+        panel.tab.closed_groups = BTreeSet::from([holder]);
+        panel.tab.selection = vec![ElementRef {
+            sketch: id,
+            element: member,
+        }];
+        // The hover on a different sketch keeps its own colour (FR-002).
+        panel.tab.hover_sketch = Some(other_id);
+        for marked in ["Holder", "Parent sketch", "Parent profile", "Member"] {
+            let open = (
+                panel.tab.closed_groups.clone(),
+                panel.tab.expanded_sketches.clone(),
+            );
+            panel.hover(AWAY);
+            assert_eq!(panel.box_fill(marked), T.accent_soft, "{marked}");
+            assert_eq!(panel.boxes_with(T.accent_soft), 1, "{marked}");
+            assert_eq!(panel.box_fill("Other"), T.reference_fill, "{marked}");
+            // Assistive technology reports only the element as selected (FR-004).
+            let update = panel.output.platform_output.accesskit_update.as_ref();
+            let nodes = &update.unwrap().nodes;
+            let row = nodes.iter().find(|(_, n)| n.label() == Some(marked));
+            let selected = row.unwrap().1.toggled() == Some(egui::accesskit::Toggled::True);
+            assert_eq!(selected, marked == "Member", "{marked}");
+            // The mark selects and opens nothing (FR-003, FR-005).
+            assert!(panel.tab.selected_nodes.is_empty());
+            assert_eq!(panel.tab.selection.len(), 1);
+            assert_eq!(open.0, panel.tab.closed_groups);
+            assert_eq!(open.1, panel.tab.expanded_sketches);
+            // Open the next level.
+            match marked {
+                "Holder" => panel.tab.closed_groups.clear(),
+                "Parent sketch" => set_member(&mut panel.tab.expanded_sketches, id, true),
+                _ => set_member(&mut panel.tab.expanded_sketches, profile_id, true),
+            }
+        }
+        // A selected sketch marks its closed group.
+        panel.tab.selection.clear();
+        panel.tab.selected_nodes = BTreeSet::from([id]);
+        panel.tab.closed_groups = BTreeSet::from([holder]);
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Holder"), T.accent_soft);
+        panel.tab.selected_nodes.clear();
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.accent_soft), 0);
     }
 
     #[test]
@@ -5001,7 +5110,7 @@ mod tests {
     }
 
     #[test]
-    fn a_collapsed_group_shows_no_selection_of_a_child() {
+    fn a_closed_group_marks_the_selection_of_a_child_but_is_not_selected() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
@@ -5016,10 +5125,12 @@ mod tests {
         let group = group.id;
         panel.tab.closed_groups.insert(group);
         panel.refresh();
-        assert_eq!(panel.boxes_with(T.accent_soft), 0);
+        assert_eq!(panel.box_fill("Reference"), T.accent_soft);
+        assert_eq!(panel.boxes_with(T.accent_soft), 1);
         assert!(!panel.group_selected());
         panel.tab.closed_groups.remove(&group);
         panel.refresh();
+        assert_eq!(panel.box_fill("Reference"), T.panel);
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
     }
 }
