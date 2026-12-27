@@ -166,6 +166,8 @@ struct BoxSpec {
     highlight: Highlight,
     /// The row is selected: the whole box gets the selection fill and glow (FR-010).
     selected: bool,
+    /// The row is closed and contains a selected item: only the look of a selection (spec 028).
+    holds_selected: bool,
     /// The state in the Project tool. A row in the choice has a check mark, and the candidate
     /// colour. A parent with a part of the choice has only the edge.
     state: Option<RowState>,
@@ -297,9 +299,10 @@ fn row_box(
         spec.highlight
     };
     let colours = highlight.colours();
+    let selected_look = spec.selected || spec.holds_selected;
     let fill = if chosen {
         T.candidate_fill
-    } else if spec.selected {
+    } else if selected_look {
         T.accent_soft
     } else {
         colours.map_or(T.panel, |c| c.0)
@@ -308,7 +311,7 @@ fn row_box(
         fill_slot,
         egui::Shape::rect_filled(box_rect, ROW_RADIUS, fill),
     );
-    if spec.selected || body.has_focus() {
+    if selected_look || body.has_focus() {
         ui.painter().set(
             glow_slot,
             egui::Shape::Vec(crate::theme::glow_rounded(box_rect, ROW_RADIUS)),
@@ -414,10 +417,10 @@ fn toggle(
 ) {
     let role = if *on { on_role } else { off_role };
     // Only the unusual states stand out.
-    let color = if matches!(role, Role::Hide | Role::Lock) {
-        T.text
-    } else {
-        T.text_dim
+    let color = match role {
+        Role::Lock => T.locked,
+        Role::Hide => T.text,
+        _ => T.text_dim,
     };
     let clicked = ui
         .add_enabled_ui(lock.is_none(), |ui| {
@@ -434,6 +437,98 @@ fn toggle(
     }
 }
 
+/// The lock of the row `id`. A closed lock is red, and it flashes after a click on the canvas that
+/// it blocks (spec 028, FR-008 and FR-010).
+fn lock_toggle(
+    ui: &mut egui::Ui,
+    on: &mut bool,
+    id: Id,
+    tip: &str,
+    rows: &Rows,
+    reserved: &mut Vec<egui::Rect>,
+) {
+    toggle(ui, on, Role::Lock, Role::Unlock, tip, rows.lock, reserved);
+    if rows.flash.contains(&id)
+        && let Some(&rect) = reserved.last()
+        && let Some(handle) = Role::Lock.texture(ui.ctx())
+    {
+        ui.painter().rect_filled(rect, T.widget_radius, T.locked);
+        let size = egui::Vec2::splat(crate::scene_tree_icons::SIZE);
+        let icon = egui::Rect::from_center_size(rect.center(), size);
+        crate::scene_tree_icons::paint(ui.painter(), icon, &handle, T.chrome);
+    }
+}
+
+/// The rows that flash for the closed locks of an element: the row of the lock, or the closed row
+/// that hides it. The tree does not open. The last row is the nearest to the element.
+pub(crate) fn lock_rows(
+    page: &sketchanova_doc::Page,
+    r: ElementRef,
+    closed_groups: &BTreeSet<Id>,
+    expanded: &BTreeSet<Id>,
+) -> Vec<Id> {
+    let mut out = Vec::new();
+    let mut hidden = None;
+    let mut nodes = &page.layers[..];
+    while let Some(g) = nodes.iter().find_map(|node| match node {
+        TreeNode::Group(g) if holds(&g.children, r.sketch) => Some(g),
+        _ => None,
+    }) {
+        out.extend(g.locked.then_some(hidden.unwrap_or(g.id)));
+        if closed_groups.contains(&g.id) {
+            hidden.get_or_insert(g.id);
+        }
+        nodes = &g.children;
+    }
+    if let Some(s) = page.sketch(r.sketch) {
+        out.extend(s.locked.then_some(hidden.unwrap_or(s.id)));
+        if !expanded.contains(&s.id) {
+            hidden.get_or_insert(s.id);
+        }
+        let mut profiles = s.geometry.profiles_of(r.element).peekable();
+        let mut parent = profiles.peek().map(|p| p.id);
+        for p in profiles {
+            out.extend(p.locked.then_some(hidden.unwrap_or(p.id)));
+            if expanded.contains(&p.id) {
+                parent = None;
+            }
+        }
+        if s.geometry.element(r.element).is_some_and(|e| e.locked) {
+            out.push(hidden.or(parent).unwrap_or(r.element));
+        }
+    }
+    out.dedup();
+    out
+}
+
+/// The rows that show the element under the pointer on the canvas: its own row, or the closed row
+/// that hides it (spec 028, FR-012).
+fn hover_rows(
+    page: &sketchanova_doc::Page,
+    r: ElementRef,
+    closed_groups: &BTreeSet<Id>,
+    expanded: &BTreeSet<Id>,
+) -> Vec<Id> {
+    let Parents { groups, sketches } = parents(page, r.sketch, r.element);
+    if let Some(&group) = groups.iter().find(|id| closed_groups.contains(id)) {
+        return vec![group];
+    }
+    if !expanded.contains(&r.sketch) {
+        return vec![r.sketch];
+    }
+    // The sketch is the first, and the profiles follow.
+    let profiles = &sketches[1..];
+    if profiles.is_empty() || profiles.iter().any(|id| expanded.contains(id)) {
+        vec![r.element]
+    } else {
+        profiles.to_vec()
+    }
+}
+
+/// The duration of the flash of a lock, and of one of its three parts, in seconds.
+const FLASH: f64 = 1.5;
+const FLASH_STEP: f64 = 0.5;
+
 /// True if the page tree holds the group or the sketch `id`.
 fn has_node(nodes: &[TreeNode], id: Id) -> bool {
     nodes.iter().any(|n| match n {
@@ -449,6 +544,15 @@ pub(crate) fn holds(nodes: &[TreeNode], id: Id) -> bool {
         TreeNode::Sketch(l) => l.id == id,
         TreeNode::Group(g) => holds(&g.children, id),
     })
+}
+
+/// True if one of the groups and sketches in `ids` is in `nodes`, at any depth.
+fn holds_any(nodes: &[TreeNode], ids: &BTreeSet<Id>) -> bool {
+    !ids.is_empty()
+        && nodes.iter().any(|n| match n {
+            TreeNode::Sketch(s) => ids.contains(&s.id),
+            TreeNode::Group(g) => ids.contains(&g.id) || holds_any(&g.children, ids),
+        })
 }
 
 /// The icon and the name of a row. The row body owns the input and the selection paint.
@@ -687,13 +791,21 @@ struct Rows<'a> {
     selection: BTreeSet<ElementRef>,
     /// The selected groups and sketches.
     selected_nodes: &'a BTreeSet<Id>,
+    /// The selected groups and sketches, and the sketches of the selected elements. A closed row
+    /// that contains one of them has the look of a selection (spec 028).
+    marked: BTreeSet<Id>,
+    /// The rows whose lock has the look of a flash in this frame.
+    flash: Vec<Id>,
     menu_target: Option<Item>,
     /// The sketch with the reference highlight: the reference sketch under the pointer, or the
     /// source of a selected projected element. It is visible and on this page.
     reference: Option<Id>,
+    /// The rows of the element under the pointer on the canvas. They replace `reference`.
+    hovered: Vec<Id>,
     /// The element under the pointer on the canvas, for the Project tool (spec 024, FR-021).
     revealed: Option<Id>,
-    /// The row that must be visible: `revealed`, or the element of the point under the pointer.
+    /// The row that must be visible: `revealed`, the element of the point under the pointer, or the
+    /// row of the last click on the canvas (spec 028).
     scroll_to: Option<Id>,
     /// While a tree tool waits for a sketch: each sketch, with the reason if it cannot be
     /// chosen (FR-035, FR-062).
@@ -780,6 +892,13 @@ impl Clicks {
         }
     }
 
+    /// Keeps the place of the row that must be visible.
+    fn place(&mut self, rows: &Rows, id: Id, row: &BoxOutcome) {
+        if rows.scroll_to == Some(id) {
+            self.scroll_to.get_or_insert(row.rect);
+        }
+    }
+
     /// Keeps the row for the context menu: a new right-click, or the row of the open menu.
     fn menu(&mut self, rows: &Rows, item: Item, row: &BoxOutcome) {
         let other = self.menu_row.as_ref();
@@ -828,6 +947,8 @@ fn sketch_ui(
     let order = sketch.geometry.rows();
     let count = order.len();
     let is_open = expanded_sketches.contains(&sketch.id);
+    let holds_selected =
+        !is_open && rows.marked.contains(&sketch.id) && !rows.node_selected(sketch.id);
     let refused = rows
         .choose
         .as_ref()
@@ -845,12 +966,13 @@ fn sketch_ui(
     let sketch_box = row_box(
         ui,
         BoxSpec {
-            highlight: if rows.reference == Some(sketch.id) {
+            highlight: if rows.reference == Some(sketch.id) || rows.hovered.contains(&sketch.id) {
                 Highlight::Reference
             } else {
                 Highlight::None
             },
             selected: rows.node_selected(sketch.id),
+            holds_selected,
             state: rows.state(sketch.id),
             open: (count > 0).then_some(is_open),
             depth,
@@ -862,15 +984,8 @@ fn sketch_ui(
             draw_all: rows.draw_all,
         },
         |ui, reserved| {
-            toggle(
-                ui,
-                &mut sketch.locked,
-                Role::Lock,
-                Role::Unlock,
-                "Lock / unlock sketch",
-                rows.lock,
-                reserved,
-            );
+            let tip = "Lock / unlock sketch";
+            lock_toggle(ui, &mut sketch.locked, sketch.id, tip, rows, reserved);
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             let name = RichText::new(&sketch.name).font(crate::theme::display(size + 1.0));
             let tint = if refused.is_some() {
@@ -883,7 +998,7 @@ fn sketch_ui(
             // The active sketch has a blue name. Its icon keeps the class colour.
             let name = if tint.is_none() && rows.active == Some(sketch.id) {
                 // The accent has a contrast of only 3.6:1 on the selection fill.
-                name.color(if rows.node_selected(sketch.id) {
+                name.color(if holds_selected || rows.node_selected(sketch.id) {
                     T.selection_edge
                 } else {
                     T.accent
@@ -920,6 +1035,7 @@ fn sketch_ui(
     sketch_box.body.clone().on_hover_text(tip);
     clicks.menu(rows, Item::Node(sketch.id), &sketch_box);
     clicks.point(Item::Node(sketch.id), &sketch_box);
+    clicks.place(rows, sketch.id, &sketch_box);
     clicks.order.push(Item::Node(sketch.id));
     if sketch_box.clicked() {
         match (&rows.choose, refused, rows.tool_active) {
@@ -932,6 +1048,13 @@ fn sketch_ui(
                 }
             }
             (Some(_), None, _) => clicks.choose = Some(sketch.id),
+            // The selection stays, so its row shows now (spec 028, FR-006).
+            (None, _, false)
+                if holds_selected
+                    && Pick::from(ui.input(|input| input.modifiers)) == Pick::Only =>
+            {
+                set_member(expanded_sketches, sketch.id, true);
+            }
             (None, _, false) => {
                 let pick = Pick::from(ui.input(|input| input.modifiers));
                 clicks.pick = Some((Item::Node(sketch.id), pick));
@@ -993,6 +1116,16 @@ fn sketch_ui(
                 count: children.len(),
                 open,
                 expanded: expanded_sketches.contains(&id),
+                holds_selected: rows.states.is_none()
+                    && !expanded_sketches.contains(&id)
+                    && children.iter().any(|&element| {
+                        let sketch = sketch.id;
+                        rows.selection.contains(&ElementRef { sketch, element })
+                    })
+                    && !rows.selection.contains(&ElementRef {
+                        sketch: sketch.id,
+                        element: id,
+                    }),
             });
             let row = GeometryRow {
                 sketch: sketch.id,
@@ -1059,6 +1192,7 @@ struct ProfileRow {
     count: usize,
     open: bool,
     expanded: bool,
+    holds_selected: bool,
 }
 
 struct GeometryRow {
@@ -1094,12 +1228,13 @@ fn geometry_row(
     let elem_box = row_box(
         ui,
         BoxSpec {
-            highlight: if rows.revealed == Some(e.id) {
+            highlight: if rows.revealed == Some(e.id) || rows.hovered.contains(&e.id) {
                 Highlight::Reference
             } else {
                 Highlight::None
             },
             selected: rows.states.is_none() && rows.selection.contains(&elem_ref),
+            holds_selected: row.profile.is_some_and(|p| p.holds_selected),
             state: rows.state(e.id),
             open: row.profile.map(|p| p.expanded),
             depth: row.depth,
@@ -1111,16 +1246,14 @@ fn geometry_row(
             draw_all: rows.draw_all,
         },
         |ui, reserved| {
-            if row.profile.is_some() {
-                toggle(
-                    ui,
-                    &mut e.locked,
-                    Role::Lock,
-                    Role::Unlock,
-                    "Lock / unlock profile",
-                    rows.lock,
-                    reserved,
-                );
+            // Only a file can lock an element that is not a profile. Its lock must show.
+            if row.profile.is_some() || e.locked {
+                let tip = if row.profile.is_some() {
+                    "Lock / unlock profile"
+                } else {
+                    "Unlock element"
+                };
+                lock_toggle(ui, &mut e.locked, e.id, tip, rows, reserved);
             }
             let hidden = (!(row.shown && e.visible)).then_some(T.text_dim);
             let tint = rows.refused_tint(e.id).or(hidden);
@@ -1164,16 +1297,16 @@ fn geometry_row(
     };
     let tip = rows.tip(e.id, project, normal);
     elem_box.body.clone().on_hover_text(tip);
-    if rows.scroll_to == Some(e.id) {
-        clicks.scroll_to.get_or_insert(elem_box.rect);
-    }
+    clicks.place(rows, e.id, &elem_box);
     clicks.order.push(item);
     clicks.menu(rows, item, &elem_box);
     clicks.point(item, &elem_box);
     if elem_box.clicked() {
         let pick = Pick::from(ui.input(|input| input.modifiers));
         let accepts = rows.accepts(e.id);
-        if !rows.tool_active || accepts {
+        // The selection stays, so its row shows now (spec 028, FR-006).
+        let only_open = pick == Pick::Only && row.profile.is_some_and(|p| p.holds_selected);
+        if accepts || !(rows.tool_active || only_open) {
             clicks.pick = Some((item, pick));
         }
         if !rows.tool_active {
@@ -1242,7 +1375,10 @@ fn nodes_ui(
                 let is_open = !closed_groups.contains(&g.id);
                 let count = g.children.len();
                 // The outermost visible collapsed group takes the highlight of a sketch inside.
-                let reference = !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
+                let reference = rows.hovered.contains(&g.id)
+                    || !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
+                let holds_selected =
+                    !is_open && holds_any(&g.children, &rows.marked) && !rows.node_selected(g.id);
                 let group_box = row_box(
                     ui,
                     BoxSpec {
@@ -1252,6 +1388,7 @@ fn nodes_ui(
                             Highlight::None
                         },
                         selected: rows.node_selected(g.id),
+                        holds_selected,
                         state: rows.state(g.id),
                         open: (count > 0).then_some(is_open),
                         depth,
@@ -1263,15 +1400,8 @@ fn nodes_ui(
                         draw_all: rows.draw_all,
                     },
                     |ui, reserved| {
-                        toggle(
-                            ui,
-                            &mut g.locked,
-                            Role::Lock,
-                            Role::Unlock,
-                            "Lock / unlock group",
-                            rows.lock,
-                            reserved,
-                        );
+                        let tip = "Lock / unlock group";
+                        lock_toggle(ui, &mut g.locked, g.id, tip, rows, reserved);
                         let size = egui::TextStyle::Body.resolve(ui.style()).size;
                         let name = RichText::new(&g.name).font(crate::theme::display(size));
                         name_and_trailing(
@@ -1311,13 +1441,16 @@ fn nodes_ui(
                 clicks.order.push(Item::Node(g.id));
                 clicks.menu(rows, Item::Node(g.id), &group_box);
                 clicks.point(Item::Node(g.id), &group_box);
+                clicks.place(rows, g.id, &group_box);
                 if group_box.clicked() {
                     // A tool keeps the selection. The click then only opens or closes the group,
                     // so that the user can reach a source sketch in it (spec 020, FR-017).
                     let accepts = rows.accepts(g.id);
                     let blocked = !accepts && (rows.tool_active || rows.choose.is_some());
                     let pick = Pick::from(ui.input(|input| input.modifiers));
-                    if !blocked {
+                    // The selection stays, so its row shows now (spec 028, FR-006).
+                    let only_open = holds_selected && pick == Pick::Only;
+                    if !blocked && !only_open {
                         clicks.pick = Some((Item::Node(g.id), pick));
                     }
                     if count > 0 && (blocked || pick == Pick::Only) {
@@ -1715,6 +1848,9 @@ pub fn show(
         tree_menu,
         tree_drag,
         hover_sketch,
+        hover_element,
+        scroll_row,
+        lock_flash,
         step_name,
         ..
     } = tab;
@@ -1798,28 +1934,56 @@ pub fn show(
         Some(TreeTool::Project(t)) => t.reveal,
         _ => None,
     };
-    let scroll_to = reveal.map(|hit| hit.element);
-    let revealed = scroll_to.filter(|&id| reveal.is_some_and(|hit| hit.part.1 == Ref::Element(id)));
+    let revealed = reveal.map(|hit| hit.element);
+    let scroll_to = revealed.or(scroll_row.take());
+    let revealed = revealed.filter(|&id| reveal.is_some_and(|hit| hit.part.1 == Ref::Element(id)));
     // Open only in this frame, so the tree closes when the pointer leaves the candidate.
-    let mut parents = reveal.map_or_else(Parents::default, |hit| parents(page, hit));
+    let mut parents = reveal.map_or_else(Parents::default, |hit| {
+        parents(page, hit.part.0, hit.element)
+    });
     parents.groups.retain(|id| closed_groups.remove(id));
     parents.sketches.retain(|&id| expanded_sketches.insert(id));
+    let marked = if states.is_none() {
+        let sketches = selection.iter().map(|r| r.sketch);
+        sketches.chain(selected_nodes.iter().copied()).collect()
+    } else {
+        BTreeSet::new()
+    };
+    let mut flash = Vec::new();
+    if let Some((ids, start)) = &*lock_flash {
+        let time = ui.input(|i| i.time) - start;
+        if time < FLASH {
+            if time % FLASH_STEP < FLASH_STEP / 2.0 {
+                flash.clone_from(ids);
+            }
+            let step = std::time::Duration::from_secs_f64(FLASH_STEP / 20.0);
+            ui.ctx().request_repaint_after(step);
+        } else {
+            *lock_flash = None;
+        }
+    }
+    let hovered = hover_element.map_or_else(Vec::new, |r| {
+        hover_rows(page, r, closed_groups, expanded_sketches)
+    });
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
         selected_nodes,
+        marked,
+        flash,
         menu_target: tree_menu.as_ref().map(|menu| menu.target),
         revealed,
         scroll_to,
         // Only one box has the highlight.
         reference: hover_sketch
             .or(source)
-            .filter(|_| revealed.is_none())
+            .filter(|_| revealed.is_none() && hovered.is_empty())
             .filter(|id| {
                 page.sketches()
                     .iter()
                     .any(|v| v.sketch.id == *id && v.visible)
             }),
+        hovered,
         choose,
         only,
         states,
@@ -1857,7 +2021,8 @@ pub fn show(
         Some(TreeTool::Project(t)) if t.reveal.is_some() => {
             ((!t.kept).then(|| before.unwrap_or(last)), next)
         }
-        _ => (None, before),
+        // A row of the last click on the canvas asks for `next` one time (spec 028).
+        _ => (None, before.or(next)),
     };
     if let Some(y) = now {
         area = area.vertical_scroll_offset(y);
@@ -4758,7 +4923,8 @@ mod tests {
         }];
         panel.hover(AWAY);
         assert_eq!(panel.box_fill("Outline"), T.reference_fill);
-        assert_eq!(panel.box_fill("Holes"), T.panel);
+        // The closed sketch of the selected element has the selection look (spec 028).
+        assert_eq!(panel.box_fill("Holes"), T.accent_soft);
         assert!(!underlined(&panel));
     }
 
@@ -4780,6 +4946,244 @@ mod tests {
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
         let other = panel.tab.project.pages[1].sketches()[0].sketch.id;
         panel.tab.hover_sketch = Some(other);
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.reference_fill), 0);
+    }
+
+    /// Only the nearest visible row of a selected element has the selection look (spec 028).
+    #[test]
+    fn closed_parent_of_a_selected_element_has_the_selection_look() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_profile());
+        let sketches = project.pages[0].sketches();
+        let view = sketches.iter().find(|v| has_profile(v.sketch));
+        let id = view.expect("The sample has a profile").sketch.id;
+        let sketch = project.pages[0].sketch_mut(id).unwrap();
+        sketch.name = "Parent sketch".into();
+        let elements = &mut sketch.geometry.elements;
+        let profile = elements.iter_mut().find(|e| e.is_profile()).unwrap();
+        profile.name = "Parent profile".into();
+        let (profile_id, member) = (profile.id, profile.members()[0]);
+        let element = elements.iter_mut().find(|e| e.id == member).unwrap();
+        element.name = "Member".into();
+        let children = std::mem::take(&mut project.pages[0].layers);
+        let node = group(&mut project.ids, "Holder", children);
+        let TreeNode::Group(holder) = &node else {
+            unreachable!()
+        };
+        let holder = holder.id;
+        project.pages[0].layers.push(node);
+        let other = Sketch::new(&mut project.ids, "Other");
+        let other_id = other.id;
+        project.pages[0].layers.push(TreeNode::Sketch(other));
+
+        let mut panel = Panel::new(project);
+        panel.ctx.enable_accesskit();
+        panel.tab.expanded_sketches.clear();
+        panel.tab.closed_groups = BTreeSet::from([holder]);
+        panel.tab.selection = vec![ElementRef {
+            sketch: id,
+            element: member,
+        }];
+        // The hover on a different sketch keeps its own colour (FR-002).
+        panel.tab.hover_sketch = Some(other_id);
+        for marked in ["Holder", "Parent sketch", "Parent profile", "Member"] {
+            let open = (
+                panel.tab.closed_groups.clone(),
+                panel.tab.expanded_sketches.clone(),
+            );
+            panel.hover(AWAY);
+            assert_eq!(panel.box_fill(marked), T.accent_soft, "{marked}");
+            assert_eq!(panel.boxes_with(T.accent_soft), 1, "{marked}");
+            assert_eq!(panel.box_fill("Other"), T.reference_fill, "{marked}");
+            // Assistive technology reports only the element as selected (FR-004).
+            let update = panel.output.platform_output.accesskit_update.as_ref();
+            let nodes = &update.unwrap().nodes;
+            let row = nodes.iter().find(|(_, n)| n.label() == Some(marked));
+            let selected = row.unwrap().1.toggled() == Some(egui::accesskit::Toggled::True);
+            assert_eq!(selected, marked == "Member", "{marked}");
+            // The mark selects and opens nothing (FR-003, FR-005).
+            assert!(panel.tab.selected_nodes.is_empty());
+            assert_eq!(panel.tab.selection.len(), 1);
+            assert_eq!(open.0, panel.tab.closed_groups);
+            assert_eq!(open.1, panel.tab.expanded_sketches);
+            // A click on the marked row only opens it (FR-006).
+            if marked != "Member" {
+                panel.press(panel.pos(marked));
+                assert!(panel.is_open(marked), "{marked}");
+                assert_eq!(panel.elements(), ["Member"], "{marked}");
+                assert!(panel.tab.selected_nodes.is_empty(), "{marked}");
+            }
+        }
+        // The row does not contain a hidden selection now, so a click selects it as before.
+        panel.press(panel.pos("Parent profile"));
+        assert_eq!(panel.elements(), ["Parent profile"]);
+        assert!(panel.tab.expanded_sketches.contains(&profile_id));
+        // A selected sketch marks its closed group.
+        panel.tab.selection.clear();
+        panel.tab.selected_nodes = BTreeSet::from([id]);
+        panel.tab.closed_groups = BTreeSet::from([holder]);
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Holder"), T.accent_soft);
+        panel.tab.selected_nodes.clear();
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.accent_soft), 0);
+    }
+
+    /// Spec 028, FR-005: the tree scrolls one time to the row of the last click on the canvas.
+    #[test]
+    fn the_tree_scrolls_one_time_to_the_selected_row() {
+        let mut project = sketchanova_doc::Project::sample("Panel");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let geometry = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        for i in 0..60 {
+            let [from, to] = [0.0, 9.0].map(|x| sketchanova_geom::Point::new(x, f64::from(i)));
+            let line = geometry.add_line(&mut project.ids, from, to);
+            line.unwrap();
+        }
+        let ids: Vec<Id> = geometry.elements.iter().map(|e| e.id).collect();
+        let mut panel = Panel::new(project);
+        panel.tab.expanded_sketches.insert(sketch);
+        panel.hover(AWAY);
+        for element in [ids[0], ids[ids.len() - 1]] {
+            panel.tab.selection = vec![ElementRef { sketch, element }];
+            assert_eq!(panel.boxes_with(T.accent_soft), 0);
+            panel.tab.scroll_row = Some(element);
+            panel.hover(AWAY);
+            let name = panel.elements()[0].clone();
+            assert_eq!(panel.box_fill(&name), T.accent_soft);
+            let rect = panel.row_box_rect(&name);
+            assert!(rect.top() >= 0.0 && rect.bottom() <= 600.0, "{rect:?}");
+            assert!(panel.tab.scroll_row.is_none());
+            // The user can scroll away.
+            panel.tab.selection.clear();
+            panel.refresh();
+        }
+    }
+
+    /// Spec 028, FR-008 to FR-010.
+    #[test]
+    fn a_closed_lock_is_red_and_flashes_three_times() {
+        let mut project = sketchanova_doc::Project::sample("Panel");
+        let view = project.pages[0].sketches()[0].sketch;
+        let (id, element) = (view.id, view.geometry.elements[0].id);
+        let sketch = project.pages[0].sketch_mut(id).unwrap();
+        sketch.name = "Inside".into();
+        sketch.locked = true;
+        let children = std::mem::take(&mut project.pages[0].layers);
+        let inner = group(&mut project.ids, "Inner", children);
+        let mut outer = group(&mut project.ids, "Outer", vec![inner]);
+        let TreeNode::Group(g) = &mut outer else {
+            unreachable!()
+        };
+        g.locked = true;
+        let outer_id = g.id;
+        let TreeNode::Group(inner) = &g.children[0] else {
+            unreachable!()
+        };
+        let inner_id = inner.id;
+        project.pages[0].layers.push(outer);
+        let r = ElementRef {
+            sketch: id,
+            element,
+        };
+        let rows = |closed: &[Id]| {
+            let closed = closed.iter().copied().collect();
+            lock_rows(&project.pages[0], r, &closed, &BTreeSet::new())
+        };
+        assert_eq!(rows(&[]), [outer_id, id]);
+        assert_eq!(rows(&[inner_id]), [outer_id, inner_id]);
+        assert_eq!(rows(&[outer_id, inner_id]), [outer_id]);
+
+        let mut panel = Panel::new(project.clone());
+        panel.tab.closed_groups = BTreeSet::from([inner_id]);
+        panel.hover(AWAY);
+        let red = |panel: &Panel| {
+            let id = Role::Lock.texture(&panel.ctx).unwrap().id();
+            let shapes = panel.output.shapes.iter();
+            shapes
+                .filter(|s| {
+                    matches!(&s.shape, egui::Shape::Mesh(m)
+                        if m.texture_id == id && m.vertices[0].color == T.locked)
+                })
+                .count()
+        };
+        assert_eq!(red(&panel), 1);
+        let fields = |panel: &Panel| {
+            let shapes = panel.output.shapes.iter();
+            shapes
+                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == T.locked))
+                .count()
+        };
+        let now = panel.ctx.input(|i| i.time);
+        panel.tab.lock_flash = Some((rows(&[inner_id]), now));
+        let (mut flashes, mut before) = (0, 0);
+        for _ in 0..40 {
+            panel.frame_dt(vec![], egui::Modifiers::NONE, 0.05);
+            let shown = fields(&panel);
+            assert!(shown == 0 || shown == 2);
+            flashes += usize::from(shown > before);
+            before = shown;
+        }
+        assert_eq!((flashes, before), (3, 0));
+        assert!(panel.tab.lock_flash.is_none());
+        // The tree and the project stay as they are.
+        assert_eq!(panel.tab.closed_groups, BTreeSet::from([inner_id]));
+        assert!(panel.tab.expanded_sketches.is_empty());
+        assert_eq!(panel.tab.project, project);
+    }
+
+    /// Spec 028, FR-012: the nearest visible row of the element under the canvas pointer.
+    #[test]
+    fn canvas_hover_highlights_the_element_or_its_closed_parent() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_profile());
+        let sketches = project.pages[0].sketches();
+        let view = sketches.iter().find(|v| has_profile(v.sketch));
+        let id = view.unwrap().sketch.id;
+        let sketch = project.pages[0].sketch_mut(id).unwrap();
+        sketch.name = "Parent sketch".into();
+        let elements = &mut sketch.geometry.elements;
+        let profile = elements.iter_mut().find(|e| e.is_profile()).unwrap();
+        profile.name = "Parent profile".into();
+        let (profile_id, member) = (profile.id, profile.members()[0]);
+        let element = elements.iter_mut().find(|e| e.id == member).unwrap();
+        element.name = "Member".into();
+        let children = std::mem::take(&mut project.pages[0].layers);
+        let node = group(&mut project.ids, "Holder", children);
+        let TreeNode::Group(holder) = &node else {
+            unreachable!()
+        };
+        let holder = holder.id;
+        project.pages[0].layers.push(node);
+        let mut panel = Panel::new(project);
+        for active in [true, false] {
+            let page = panel.tab.project.pages[0].id;
+            let views = panel.tab.project.pages[0].sketches();
+            let other = views.iter().find(|v| v.sketch.id != id).unwrap().sketch.id;
+            let sketch = if active { id } else { other };
+            panel.tab.active_sketches.insert(page, sketch);
+            panel.tab.expanded_sketches.clear();
+            panel.tab.closed_groups = BTreeSet::from([holder]);
+            panel.tab.hover_element = Some(ElementRef {
+                sketch: id,
+                element: member,
+            });
+            // The canvas gives also the sketch if it is inactive.
+            panel.tab.hover_sketch = (!active).then_some(id);
+            for row in ["Holder", "Parent sketch", "Parent profile", "Member"] {
+                panel.hover(AWAY);
+                assert_eq!(panel.box_fill(row), T.reference_fill, "{row}");
+                assert_eq!(panel.boxes_with(T.reference_fill), 1, "{row}");
+                match row {
+                    "Holder" => panel.tab.closed_groups.clear(),
+                    "Parent sketch" => set_member(&mut panel.tab.expanded_sketches, id, true),
+                    _ => set_member(&mut panel.tab.expanded_sketches, profile_id, true),
+                }
+            }
+        }
+        panel.tab.hover_element = None;
+        panel.tab.hover_sketch = None;
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
     }
@@ -5001,7 +5405,7 @@ mod tests {
     }
 
     #[test]
-    fn a_collapsed_group_shows_no_selection_of_a_child() {
+    fn a_closed_group_marks_the_selection_of_a_child_but_is_not_selected() {
         let mut panel = Panel::new(sketchanova_doc::Project::showcase("Panel"));
         panel.press(panel.pos("Centre lines"));
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
@@ -5016,10 +5420,12 @@ mod tests {
         let group = group.id;
         panel.tab.closed_groups.insert(group);
         panel.refresh();
-        assert_eq!(panel.boxes_with(T.accent_soft), 0);
+        assert_eq!(panel.box_fill("Reference"), T.accent_soft);
+        assert_eq!(panel.boxes_with(T.accent_soft), 1);
         assert!(!panel.group_selected());
         panel.tab.closed_groups.remove(&group);
         panel.refresh();
+        assert_eq!(panel.box_fill("Reference"), T.panel);
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
     }
 }

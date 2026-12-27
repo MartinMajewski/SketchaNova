@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification and the merge on 2026-12-27.
 
+**Changed by [specification 028](../028-selected-row-highlight/spec.md)**, FR-007 and FR-008: a click without the command key on an element of an inactive sketch keeps the selection. The command key on a locked element makes its lock flash.
+
 **Input**: User description (2026-12-27):
 
 > In SketchaNova a sketch element that does not belong to the currently active sketch, cannot be selected in any way

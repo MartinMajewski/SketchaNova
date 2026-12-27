@@ -3,7 +3,7 @@
 use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
 use crate::line_tool::{LineTool, Spot};
-use crate::project_tool::{Hit, Part, ProjectTool, Shown};
+use crate::project_tool::{Hit, Part, ProjectTool, Shown, parents};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
 use crate::{Tab, View, theme::DARK as T};
@@ -557,10 +557,17 @@ pub fn show(
     let inactive = at
         .filter(|_| own.is_none() && hot.is_none() && tool.is_none() && !tool_input)
         .and_then(|(p, tol, a)| page.pick_inactive(p, tol, a));
+    let command = ui.input(|i| i.modifiers.command);
+    // No unlocked line is below the pointer, so a lock applies to this one (spec 028, FR-008).
+    let blocked = at
+        .filter(|_| command && own.is_none() && inactive.is_none())
+        .filter(|_| hot.is_none() && tool.is_none() && !tool_input)
+        .and_then(|(p, tol, _)| page.pick_any(p, tol));
     // An element has priority over a fill (spec 019, FR-042).
-    let hovered = own
-        .or(inactive.filter(|_| ui.input(|i| i.modifiers.command)))
-        .or_else(|| at.and_then(|(p, _, a)| page.pick_fill(p, a)));
+    let hovered = own.or(inactive.filter(|_| command)).or_else(|| {
+        at.filter(|_| blocked.is_none())
+            .and_then(|(p, _, a)| page.pick_fill(p, a))
+    });
     let reference = inactive
         .and_then(|r| {
             let key = if ui.ctx().os().is_mac() {
@@ -606,6 +613,12 @@ pub fn show(
         })
         .or(reference);
     tab.hover_sketch = reference.as_ref().map(|(id, _)| *id);
+    // The Project tool shows its candidate in the tree.
+    tab.hover_element = at.filter(|_| project.is_none()).and_then(|(p, tol, _)| {
+        own.or(inactive)
+            .or(hovered)
+            .or_else(|| page.pick_any(p, tol))
+    });
     if let Some((_, name)) = &reference {
         response.clone().on_hover_text_at_pointer(name);
     }
@@ -618,9 +631,8 @@ pub fn show(
             tool.toggle(page, hit.part);
             // The tree is open to the candidate only for the pointer. A selection keeps it open.
             if tool.picked.contains(&hit.part) && tool.reveal.is_some() {
-                let parents = crate::project_tool::parents(page, hit);
-                tab.closed_groups.retain(|id| !parents.groups.contains(id));
-                tab.expanded_sketches.extend(parents.sketches);
+                parents(page, hit.part.0, hit.element)
+                    .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
                 tool.kept = true;
             }
             ui.ctx().request_repaint();
@@ -643,10 +655,20 @@ pub fn show(
             tab.active_sketches.insert(page.id, r.sketch);
             ui.ctx().request_repaint();
         }
+        let mut picked = false;
         if response.clicked() {
-            crate::select(&mut tab.selection, hovered, add);
-            if hovered.is_some() || !add {
+            if let Some(r) = blocked {
+                let rows =
+                    crate::layers::lock_rows(page, r, &tab.closed_groups, &tab.expanded_sketches);
+                tab.scroll_row = rows.last().copied();
+                tab.lock_flash = Some((rows, ui.input(|i| i.time)));
+                ui.ctx().request_repaint();
+            }
+            // A click on an element of an inactive sketch changes nothing (spec 028, FR-007).
+            if hovered.is_some() || (reference.is_none() && !add) {
+                crate::select(&mut tab.selection, hovered, add);
                 tab.selected_nodes.clear();
+                picked = true;
             }
         } else if response.secondary_clicked()
             && !hovered.is_some_and(|h| {
@@ -657,6 +679,14 @@ pub fn show(
         {
             crate::select(&mut tab.selection, hovered, false);
             tab.selected_nodes.clear();
+            picked = true;
+        }
+        // The tree opens down to the row of the element (spec 028, FR-005).
+        if let Some(r) = hovered.filter(|r| picked && tab.selection.contains(r)) {
+            parents(page, r.sketch, r.element)
+                .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
+            tab.scroll_row = Some(r.element);
+            ui.ctx().request_repaint();
         }
     }
     let selected_kind = tab
@@ -1650,6 +1680,128 @@ pub(crate) mod tests {
             assert_eq!(fixture.tab.active_sketch(), Some(front), "{case}");
             assert!(fixture.tab.selection.is_empty(), "{case}");
         }
+    }
+
+    /// Spec 028, FR-005 and FR-007.
+    #[test]
+    fn a_click_opens_the_tree_to_its_element_and_a_click_beside_changes_nothing() {
+        for locked in [false, true] {
+            for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+                for nodes in [false, true] {
+                    let (mut fixture, line, front, profile, spots) = inactive_case();
+                    let page = &mut fixture.tab.project.pages[0];
+                    page.sketch_mut(line.sketch).unwrap().locked = locked;
+                    if nodes {
+                        fixture.tab.selected_nodes.insert(front);
+                    } else {
+                        fixture.tab.selection = vec![profile];
+                    }
+                    let state = |tab: &Tab| (tab.selection.clone(), tab.selected_nodes.clone());
+                    let before = state(&fixture.tab);
+                    click_with(&mut fixture, spots[1], modifiers);
+                    assert_eq!(state(&fixture.tab), before);
+                    assert_eq!(fixture.tab.active_sketch(), Some(front));
+                    assert!(fixture.tab.expanded_sketches.is_empty());
+                    assert!(fixture.tab.lock_flash.is_none());
+                    // An empty position clears the selection.
+                    let empty = fixture.screen(50.0, 120.0);
+                    click_with(&mut fixture, empty, Modifiers::NONE);
+                    assert_eq!(state(&fixture.tab), Default::default());
+                }
+            }
+        }
+        let (mut fixture, line, _, _, spots) = inactive_case();
+        let project = &mut fixture.tab.project;
+        let children = std::mem::take(&mut project.pages[0].layers);
+        let group = project.ids.fresh();
+        let node = sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+            id: group,
+            name: "Holder".into(),
+            visible: true,
+            locked: false,
+            children,
+        });
+        project.pages[0].layers.push(node);
+        fixture.tab.closed_groups.insert(group);
+        click_with(&mut fixture, spots[1], Modifiers::COMMAND);
+        assert_eq!(fixture.tab.selection, [line]);
+        assert!(fixture.tab.closed_groups.is_empty());
+        assert_eq!(fixture.tab.expanded_sketches, [line.sketch].into());
+        assert_eq!(fixture.tab.scroll_row, Some(line.element));
+        // The member of a profile opens also the profile.
+        let (mut fixture, _, front, profile, _) = inactive_case();
+        let edge = fixture.screen(20.0, 120.0);
+        click_with(&mut fixture, edge, Modifiers::NONE);
+        assert_eq!(fixture.tab.selection.len(), 1);
+        assert_ne!(fixture.tab.selection, [profile]);
+        let open = [front, profile.element].into();
+        assert_eq!(fixture.tab.expanded_sketches, open);
+    }
+
+    /// Spec 028, FR-012.
+    #[test]
+    fn the_canvas_gives_the_element_under_the_pointer_in_each_sketch() {
+        for locked in [false, true] {
+            let (mut fixture, line, front, profile, spots) = inactive_case();
+            let page = &mut fixture.tab.project.pages[0];
+            for id in [line.sketch, front] {
+                page.sketch_mut(id).unwrap().locked = locked;
+            }
+            let edge = fixture.screen(20.0, 120.0);
+            let fill = fixture.screen(20.0, 110.0);
+            let empty = fixture.screen(50.0, 120.0);
+            let mut at = |pos| {
+                fixture.frame(vec![Event::PointerMoved(pos)], false);
+                fixture.frame(Vec::new(), false);
+                fixture.tab.hover_element
+            };
+            assert_eq!(at(spots[1]), Some(line));
+            let circle = at(edge).unwrap();
+            assert_eq!(circle.sketch, front);
+            assert_ne!(circle, profile);
+            // A locked fill does not react, as before.
+            assert_eq!(at(fill), (!locked).then_some(profile));
+            assert_eq!(at(empty), None);
+        }
+    }
+
+    /// Spec 028, FR-008, FR-009 and FR-011.
+    #[test]
+    fn a_blocked_click_flashes_the_lock_and_keeps_the_tree() {
+        for spot in 0..2 {
+            for element_lock in [false, true] {
+                let (mut fixture, line, front, profile, spots) = inactive_case();
+                let page = &mut fixture.tab.project.pages[0];
+                let sketch = page.sketch_mut(line.sketch).unwrap();
+                if element_lock {
+                    sketch.geometry.element_mut(line.element).unwrap().locked = true;
+                } else {
+                    sketch.locked = true;
+                }
+                fixture.tab.saved = fixture.tab.project.clone();
+                let selection = vec![profile];
+                fixture.tab.selection = selection.clone();
+                click_with(&mut fixture, spots[spot], Modifiers::COMMAND);
+                let tab = &fixture.tab;
+                // The closed sketch row shows also the lock of its element.
+                assert_eq!(tab.lock_flash.as_ref().unwrap().0, [line.sketch]);
+                assert_eq!(tab.scroll_row, Some(line.sketch));
+                assert_eq!(tab.selection, selection);
+                assert_eq!(tab.active_sketch(), Some(front));
+                assert!(tab.expanded_sketches.is_empty());
+                assert!(!tab.changed());
+            }
+        }
+        // A locked profile of the active sketch.
+        let (mut fixture, _, front, profile, _) = inactive_case();
+        let sketch = fixture.tab.project.pages[0].sketch_mut(front).unwrap();
+        sketch.geometry.element_mut(profile.element).unwrap().locked = true;
+        fixture.tab.expanded_sketches.insert(front);
+        let edge = fixture.screen(20.0, 120.0);
+        click_with(&mut fixture, edge, Modifiers::COMMAND);
+        let rows = &fixture.tab.lock_flash.as_ref().unwrap().0;
+        assert_eq!(rows, &[profile.element]);
+        assert!(fixture.tab.selection.is_empty());
     }
 
     /// Spec 026, FR-005: a control point keeps the press and shows no click.
