@@ -4154,6 +4154,17 @@ mod tests {
 
     #[test]
     fn flange_selection_moves_to_a_closed_sketch_in_a_group() {
+        fn circles(page: &sketchanova_doc::Page) -> Vec<String> {
+            let svg = sketchanova_io::svg::to_svg(page, &Default::default(), |_| {});
+            let mut rows: Vec<_> = svg
+                .lines()
+                .filter(|row| row.starts_with("<circle "))
+                .map(str::to_owned)
+                .collect();
+            rows.sort();
+            rows
+        }
+
         for selected in [true, false] {
             let project = sketchanova_io::from_json(crate::FLANGE_SAMPLE)
                 .unwrap()
@@ -4162,6 +4173,10 @@ mod tests {
             panel.toggle(panel.pos("Profile"));
             panel.press(panel.pos("Shaft"));
             panel.click(panel.pos("Bore"), egui::Modifiers::COMMAND);
+            panel.tab.record();
+            let before = panel.tab.project.clone();
+            let shapes = circles(&before.pages[0]);
+            assert_eq!(shapes.len(), 9);
             let name = if selected { "Bore" } else { "Outer edge" };
             panel.drag_start(panel.grab_pos(name));
             panel.drag_move(panel.pos("Guide"));
@@ -4201,6 +4216,18 @@ mod tests {
             }
             assert_eq!(panel.tab.step_name, Some("Move"));
             panel.tab.project.validate().unwrap();
+            assert_eq!(circles(&panel.tab.project.pages[0]), shapes);
+            let text = sketchanova_io::to_json(&panel.tab.project).unwrap();
+            assert_eq!(
+                sketchanova_io::from_json(&text).unwrap().project,
+                panel.tab.project
+            );
+            panel.tab.record();
+            panel.tab.step(false).unwrap();
+            assert!(sketchanova_engine::same_content(
+                &panel.tab.project,
+                &before
+            ));
         }
     }
 
