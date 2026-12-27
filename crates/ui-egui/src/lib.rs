@@ -1,5 +1,6 @@
 //! L5: the egui desktop front end. Layout: the menu bar, the project tab bar, then the canvas with floating
-//! cards: workspace button and ribbon (top), sketches (left), properties (right), page strip (bottom).
+//! cards: workspace button and ribbon (top), sketches (left), properties (right), view bar (bottom).
+//! The page tabs are on the top edge of the sketches card.
 mod canvas;
 mod cards;
 mod catalogue;
@@ -15,7 +16,7 @@ mod interface_size;
 mod layers;
 mod line_tool;
 mod menu_bar;
-mod page_strip;
+mod page_tabs;
 mod project_tool;
 mod properties;
 mod ribbon;
@@ -23,6 +24,7 @@ mod scene_tree_icons;
 mod search;
 mod settings;
 mod theme;
+mod view_bar;
 
 pub use scene_tree_icons::app_icon;
 
@@ -1586,7 +1588,7 @@ impl eframe::App for SketchApp {
             _ => None,
         };
         let mut delete_items = delete || out.clip == Some(canvas::Clip::Delete);
-        let layers = card(&ctx, "layers", c.layers, false, |ui| {
+        let (layers, page_action) = page_tabs::card(&ctx, c.layers, tab, blocked, |ui, tab| {
             delete_items |= layers::show(ui, tab, tool, blocked);
         });
         if let Some(width) = cards::layers_edge(&ctx, layers) {
@@ -1665,12 +1667,20 @@ impl eframe::App for SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        let mut delete_page = None;
-        let strip = card(&ctx, "page_strip", c.strip, true, |ui| {
-            delete_page = page_strip::show(ui, tab, blocked);
+        let strip = card(&ctx, "view_bar", c.strip, true, |ui| {
+            view_bar::show(ui, tab)
         });
-        if let Some(page) = delete_page {
-            self.delete_page(page);
+        match page_action {
+            Some(page_tabs::PageAction::Show(page)) => tab.show_page(page),
+            Some(page_tabs::PageAction::Add) => {
+                let page = tab.project.add_page();
+                tab.show_page(page);
+            }
+            Some(page_tabs::PageAction::Delete(page)) => self.delete_page(page),
+            None => {}
+        }
+        if page_action.is_some() {
+            ctx.request_repaint();
         }
         if delete_items {
             self.request_delete();
@@ -3355,7 +3365,7 @@ mod tests {
         app.tabs[0].selection.clear();
         frame_events(&mut app, &ctx, vec![]);
         let output = frame_events(&mut app, &ctx, vec![]);
-        // The name of the page is in the properties panel and in the page strip.
+        // The name of the page is in the properties panel and on its page tab.
         let name = &start.pages[0].name;
         let field = output.shapes.iter().find_map(|entry| match &entry.shape {
             egui::Shape::Text(t) if t.galley.text() == name && t.pos.x > 900.0 => {
@@ -3948,8 +3958,126 @@ mod tests {
     fn add_page_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
         let output = frame_events(app, ctx, vec![]);
         let adds = role_images(&output, ctx, scene_tree_icons::Role::Add);
-        let strip = adds.into_iter().filter(|p| p.y > 700.0);
-        strip.min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
+        // The project tabs, the page tabs and the layer panel have one each.
+        let layers = adds.into_iter().filter(|p| p.x < 300.0 && p.y > 100.0);
+        layers.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+    }
+
+    /// Spec 025, stories 1 and 2: the tabs, the list and the menu change the page.
+    #[test]
+    fn page_tabs_show_add_and_delete_pages() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        let settle = |app: &mut SketchApp, ctx: &egui::Context| {
+            (0..90)
+                .map(|_| frame_events(app, ctx, vec![]))
+                .last()
+                .unwrap()
+        };
+        let name = |app: &SketchApp, i: usize| app.tabs[0].project.pages[i].name.clone();
+        // The name of the page is also in the properties panel, at the right side.
+        let in_panel = |out: &egui::FullOutput, text: &str| {
+            let shapes = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            });
+            let mut tabs = shapes.filter(|p| p.y < 320.0);
+            tabs.find(|p| p.x > 12.0 && p.x < T.card_gap + cards::LAYERS_WIDTH)
+        };
+        let out = settle(&mut app, &ctx);
+        assert!(
+            role_images(&out, &ctx, scene_tree_icons::Role::Caret)
+                .iter()
+                .all(|p| p.x > 300.0 || p.y < 200.0)
+        );
+        let second = in_panel(&out, &name(&app, 1)).unwrap();
+        // The tabs are above the title of the panel.
+        assert!(second.y < text_pos(&out, "LAYERS").unwrap().y);
+        click_at(&mut app, &ctx, second);
+        let out = settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].page, 1);
+        let sketch = app.tabs[0].project.pages[1].sketches()[0]
+            .sketch
+            .name
+            .clone();
+        assert!(text_pos(&out, &sketch).is_some());
+
+        for count in 4..=20 {
+            let pos = add_page_pos(&mut app, &ctx);
+            click_at(&mut app, &ctx, pos);
+            assert_eq!(app.tabs[0].project.pages.len(), count);
+            assert_eq!(app.tabs[0].page, count - 1);
+        }
+        let out = settle(&mut app, &ctx);
+        assert!(
+            in_panel(&out, &name(&app, 19)).is_some(),
+            "the new tab is visible"
+        );
+        assert!(in_panel(&out, &name(&app, 0)).is_none());
+
+        // The list shows all pages and goes to the first one.
+        let list = role_images(&out, &ctx, scene_tree_icons::Role::Caret);
+        let y = second.y;
+        let list = list
+            .into_iter()
+            .find(|p| (p.y - y).abs() < 6.0 && p.x < 300.0);
+        click_at(&mut app, &ctx, list.unwrap());
+        let out = settle(&mut app, &ctx);
+        let first = name(&app, 0);
+        let entry = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == first && t.pos.x < 600.0 => {
+                Some(t.pos + t.galley.size() / 2.0).filter(|p| p.y > y + 10.0)
+            }
+            _ => None,
+        });
+        let entry = entry.unwrap();
+        click_at(&mut app, &ctx, entry);
+        let out = settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].page, 0);
+        let tab = in_panel(&out, &first).unwrap();
+
+        // The menu deletes the page of its tab, and Undo brings it back.
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: tab,
+                pressed,
+                button: egui::PointerButton::Secondary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(tab), click]);
+        }
+        let out = settle(&mut app, &ctx);
+        click_at(&mut app, &ctx, text_pos(&out, "Delete This Page").unwrap());
+        settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages.len(), 19);
+        assert_ne!(name(&app, 0), first);
+        undo_key(&mut app, &ctx);
+        assert_eq!(name(&app, 0), first);
+    }
+
+    /// Spec 025: a long name becomes shorter, and an empty name stays clickable.
+    #[test]
+    fn page_tabs_keep_their_space_with_long_and_empty_names() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::showcase("Names");
+        project.pages[0].name = "A very long name for one page of this project".into();
+        project.pages[1].name = String::new();
+        app.tabs = vec![Tab::new(project)];
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let long = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.elided && t.pos.x < 60.0 => Some(t.galley.size().x),
+            _ => None,
+        });
+        assert!(long.unwrap() <= 160.0 - 24.0);
+        click_at(&mut app, &ctx, text_pos(&out, "Page 2").unwrap());
+        assert_eq!(app.tabs[0].page, 1);
     }
 
     /// Finding A: Esc in the search does not touch a completed drag.
@@ -4668,9 +4796,9 @@ mod tests {
         let center = app.tabs[0].view.center;
         // The gap of 12 points is at the left side. The title row is in the card.
         let edge = |app: &SketchApp| 12.0 + app.layers_width;
-        let y = 280.0;
+        let y = 314.0;
         // Also after a click in the card, which brings the card to the front.
-        click_at(&mut app, &ctx, egui::pos2(60.0, 262.0));
+        click_at(&mut app, &ctx, egui::pos2(60.0, 296.0));
         let start = egui::pos2(edge(&app) + 1.0, y);
         let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(start)]);
         let output2 = frame_events(&mut app, &ctx, vec![]);
@@ -4738,9 +4866,18 @@ mod tests {
         assert_eq!(name(&app), " Bores");
         assert_eq!(text_count(&output, " Bores"), 2);
         // The frame of the field does not cover the count and the eye of its row.
-        let y = text_pos(&output, " Bores").unwrap().y;
+        // The name is also in the properties panel.
+        let row = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == " Bores" && t.pos.x < 280.0 => {
+                Some(t.pos.y + t.galley.size().y / 2.0)
+            }
+            _ => None,
+        });
+        let y = row.unwrap();
         let count = output.shapes.iter().find_map(|entry| match &entry.shape {
-            egui::Shape::Text(t) if t.galley.text() == "4" && (t.pos.y - y).abs() < 20.0 => {
+            egui::Shape::Text(t)
+                if t.galley.text() == "4" && (t.pos.y - y).abs() < 20.0 && t.pos.x < 300.0 =>
+            {
                 Some(t.pos.x)
             }
             _ => None,
@@ -4936,7 +5073,7 @@ mod tests {
                         start_x: 0.0,
                         target: None,
                     });
-                    events.insert(0, egui::Event::PointerMoved(egui::pos2(24.0, 330.0)));
+                    events.insert(0, egui::Event::PointerMoved(egui::pos2(24.0, 364.0)));
                 }
             }
             if case == "search" {
@@ -5544,7 +5681,7 @@ mod tests {
                         _ => None,
                     });
                 }
-                // The coordinates in the page strip are not a control (defect page-strip-overlap).
+                // The coordinates in the view bar are not a control (defect page-strip-overlap).
                 let position = position.unwrap();
                 assert!(screen.contains_rect(position), "{position} at {size:?}");
                 let rects: Vec<Vec<(egui::Rect, egui::Rect)>> = ctx.viewport(|v| {
@@ -5914,12 +6051,12 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         app_frame(&mut app, &ctx, None);
-        let card = egui::pos2(70.0, 270.0);
+        let card = egui::pos2(70.0, 304.0);
         // To the right of the hit area of the card edge.
-        let gap = egui::pos2(297.0, 270.0);
+        let gap = egui::pos2(297.0, 304.0);
         app.tabs[0].view.snap_grid = false;
         app.ribbon.start_command(LINE);
-        let pos = egui::pos2(300.0, 270.0);
+        let pos = egui::pos2(300.0, 304.0);
         let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
         assert_cursor(&output, Some(LINE), &ctx);
         let view = &mut app.tabs[0].view;

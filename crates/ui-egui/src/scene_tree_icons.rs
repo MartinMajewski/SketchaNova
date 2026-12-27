@@ -5,7 +5,7 @@ use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui
 use resvg::{tiny_skia, usvg};
 use std::collections::BTreeMap;
 
-/// The side of an icon in a panel, a menu and the page strip, in points (spec 017).
+/// The side of an icon in a panel, a menu and the view bar, in points (spec 017).
 pub(super) const SIZE: f32 = 18.0;
 pub(super) const RIBBON_SIZE: f32 = 24.0;
 pub(super) const WORKSPACE_SIZE: f32 = 32.0;
@@ -40,7 +40,7 @@ pub(super) enum Role {
     Add,
     Close,
     Grip,
-    /// The page strip, the menus and the search (spec 017).
+    /// The view bar, the menus and the search (spec 017).
     Remove,
     Fit,
     Grid,
@@ -96,8 +96,8 @@ impl Role {
             Self::Remove => phosphor!("minus"),
             Self::Fit => phosphor!("frame-corners"),
             Self::Grid => phosphor!("grid-four"),
-            Self::SnapGrid => phosphor!("magnet-straight"),
-            Self::SnapPoints => phosphor!("magnet"),
+            Self::SnapGrid => include_str!("../../../assets/icons/commands/snap-grid.svg"),
+            Self::SnapPoints => include_str!("../../../assets/icons/commands/snap-points.svg"),
             Self::Caret => phosphor!("caret-down"),
             Self::Current => phosphor!("check"),
             Self::Pin => phosphor!("push-pin"),
@@ -354,7 +354,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 68 + 45);
+        assert_eq!(svgs.len(), 1 + 66 + 47);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

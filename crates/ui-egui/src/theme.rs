@@ -32,7 +32,7 @@ pub struct Tokens {
     pub axis: Color32,
     pub selection: Color32,
     pub constraint: Color32,
-    /// The fill of a floating card (ribbon, side panels, page strip, menus).
+    /// The fill of a floating card (ribbon, side panels, view bar, menus).
     pub card: Color32,
     pub card_shadow: Color32,
     /// The gap between a card and the window edge, and between two cards, in points.

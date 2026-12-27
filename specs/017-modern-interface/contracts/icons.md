@@ -112,7 +112,7 @@ This contract is the source for the icon names in `catalogue.rs`. It has 88 comm
 | Pin | Phosphor `push-pin-fill` in ice blue for a pinned command, Phosphor `push-pin` in dim text for other commands. The tooltip names the action. |
 | Command search | Phosphor `magnifying-glass` |
 | Zoom out, Zoom in, Fit | Phosphor `minus`, Phosphor `plus`, Phosphor `frame-corners` |
-| Grid, Snap to grid, Snap to points | Phosphor `grid-four`, Phosphor `magnet-straight`, Phosphor `magnet` |
+| Grid, Snap to grid, Snap to points | Phosphor `grid-four`, `commands/snap-grid.svg`, `commands/snap-points.svg` (specification 025) |
 | Current entry in a list | Phosphor `check` |
 
-The page strip keeps the label beside the two snap icons, because the icons are similar.
+The view bar shows the snap icons without a label. A magnet above a grid or above a point shows the difference (specification 025).

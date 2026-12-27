@@ -2,7 +2,7 @@
 
 **Branch**: `025-page-tabs` | **Date**: 2026-12-27 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. The user must approve it. Stop after each step for the user test.
+**Status**: Approved. The user approved this plan on 2026-12-27. Stop after each step for the user test.
 
 ## Summary
 

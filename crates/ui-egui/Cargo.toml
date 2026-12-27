@@ -1,6 +1,6 @@
 [package]
 name = "sketchanova-ui-egui"
-description = "L5: the egui desktop front end (ribbon, layers, properties, canvas, page strip)."
+description = "L5: the egui desktop front end (ribbon, layers, properties, canvas, view bar)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
