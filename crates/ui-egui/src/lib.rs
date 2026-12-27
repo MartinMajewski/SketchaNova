@@ -1074,7 +1074,10 @@ impl SketchApp {
 
     /// The names of the steps for the Edit menu.
     fn step_names(&self) -> [Option<&'static str>; 2] {
-        let point = self.line_tool.as_ref().is_some_and(LineTool::has_first);
+        let point = self
+            .line_tool
+            .as_ref()
+            .is_some_and(LineTool::has_only_first);
         let history = self.tabs.get(self.active).map(|t| &t.history);
         [
             if point {
@@ -1086,9 +1089,13 @@ impl SketchApp {
         ]
     }
 
-    /// The first point of the Line tool is not in the project. Undo removes only this point.
+    /// The first point of the Line tool is not in the project. Undo removes only this point. The
+    /// line that Redo restores is not a part of the present series (spec 029).
     fn undo_or_redo(&mut self, redo: bool) {
-        let point = self.line_tool.as_mut().is_some_and(LineTool::drop_first);
+        let point = self
+            .line_tool
+            .as_mut()
+            .is_some_and(|t| (redo || t.has_only_first()) && t.end_series());
         if point && !redo {
             return;
         }
@@ -1775,11 +1782,15 @@ impl eframe::App for SketchApp {
         }
         self.sync_line_tool();
         if out.cancel_line {
-            self.stop_line(None);
+            // The first Escape ends the series, the second one stops the tool (spec 029, FR-003).
+            if !self.line_tool.as_mut().is_some_and(LineTool::end_series) {
+                self.stop_line(None);
+            }
         } else if let Some(point) = out.line_point {
             self.place_line_point(point);
         }
         if out.line_point.is_some()
+            || out.cancel_line
             || line_was_active != self.line_tool.is_some()
             || modal_before_canvas != self.modal.is_some()
         {
@@ -2156,6 +2167,7 @@ impl SketchApp {
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
                 let line = target.geometry.add_line(ids, a, b)?;
+                tool.add(line, &target.geometry);
                 if auto {
                     page.auto_profiles(ids, sketch, &Geometry::default(), &[line]);
                 }
@@ -2558,6 +2570,8 @@ mod tests {
             check(&app, index, &[selected]);
             app.place_line_point(Point::new(10.0, y));
             check(&app, index + 1, &[selected]);
+            // The next line is not a part of this series.
+            assert!(app.line_tool.as_mut().unwrap().end_series());
         }
         let before_cancel = app.tabs[0].project.clone();
         app.ribbon.start_command(LINE);
@@ -6045,25 +6059,95 @@ mod tests {
     }
 
     #[test]
-    fn undo_removes_the_first_point_then_the_last_line() {
+    fn undo_removes_the_last_line_then_the_first_point() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
         app.ribbon.start_command(LINE);
         app_frame(&mut app, &ctx, None);
         let start = app.tabs[0].project.clone();
-        app.place_line_point(Point::new(0.0, 0.0));
-        app.place_line_point(Point::new(5.0, 5.0));
+        let [a, b, c] = [(0.0, 0.0), (5.0, 5.0), (9.0, 0.0)].map(|(x, y)| Point::new(x, y));
+        let from = |app: &SketchApp| {
+            let line = app.line_tool.as_ref().unwrap();
+            line.preview(Point::default()).map(|p| p[0])
+        };
+        app.place_line_point(a);
+        assert_eq!(app.step_names()[0], Some("Point"));
+        app.place_line_point(b);
         app_frame(&mut app, &ctx, None);
         let line = app.tabs[0].project.clone();
-        app.place_line_point(Point::new(9.0, 0.0));
+        app.place_line_point(c);
         app_frame(&mut app, &ctx, None);
+        assert_eq!(app.step_names()[0], Some(LINE));
+        assert_eq!(from(&app), Some(c));
+        // The series continues after each Undo (spec 029, FR-005).
+        undo_key(&mut app, &ctx);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages, line.pages);
+        assert_eq!(from(&app), Some(b));
+        undo_key(&mut app, &ctx);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages, start.pages);
+        assert_eq!(from(&app), Some(a));
         assert_eq!(app.step_names()[0], Some("Point"));
         undo_key(&mut app, &ctx);
-        assert_eq!(app.tabs[0].project, line);
-        undo_key(&mut app, &ctx);
-        assert_eq!(app.tabs[0].project.pages, start.pages);
-        assert!(app.line_tool.as_ref().is_some_and(|t| !t.has_first()));
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(from(&app), None);
         assert_eq!(app.ribbon.tool, Some(LINE));
+        // A restored line is not a part of a series.
+        app.undo_or_redo(true);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages, line.pages);
+        assert_eq!(from(&app), None);
+    }
+
+    /// Spec 029, FR-002, FR-003 and FR-006.
+    #[test]
+    fn a_line_series_is_connected_and_escape_ends_it_before_the_tool() {
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        app.tabs[0].view.snap_points = false;
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        let at = [(0.0, 0.0), (5.0, 5.0), (9.0, 0.0), (3.0, -4.0)].map(|(x, y)| Point::new(x, y));
+        for p in at {
+            app.place_line_point(p);
+        }
+        app_frame(&mut app, &ctx, None);
+        let sketch = app.tabs[0].active_sketch().unwrap();
+        let ends = |app: &SketchApp| -> Vec<[Id; 2]> {
+            let geometry = &app.tabs[0].project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry;
+            let new = &geometry.elements[geometry.elements.len() - 3..];
+            new.iter().map(|e| e.shape.ends().unwrap()).collect()
+        };
+        let lines = ends(&app);
+        assert!(lines[0][1] == lines[1][0] && lines[1][1] == lines[2][0]);
+        // The same two end points again: no line, and the series keeps its last point.
+        let project = app.tabs[0].project.clone();
+        app.place_line_point(line_tool::Spot {
+            at: at[2],
+            end: Some(lines[1][1]),
+        });
+        assert_eq!(app.tabs[0].project, project);
+        assert!(app.ribbon.notice.is_some());
+        let preview = app.line_tool.as_ref().unwrap().preview(at[0]);
+        assert_eq!(preview, Some([at[3], at[0]]));
+
+        let escape = || egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_events(&mut app, &ctx, vec![escape()]);
+        assert_eq!(app.ribbon.tool, Some(LINE));
+        assert_eq!(app.line_tool.as_ref().unwrap().preview(at[0]), None);
+        frame_events(&mut app, &ctx, vec![escape()]);
+        assert_eq!(app.ribbon.tool, None);
+        assert_eq!(app.tabs[0].project, project);
     }
 
     #[test]
@@ -7555,9 +7639,9 @@ mod tests {
         app.place_line_point(b);
         assert!(app.tabs[0].changed());
         assert_eq!(app.tabs[0].selection, selection);
-        // Line stays active, and the next line starts with a new first point (spec 005, FR-009).
+        // Line stays active, and the next line starts at the end of the last line (spec 029).
         let next = app.line_tool.as_ref().unwrap();
-        assert_eq!(next.preview(a), None);
+        assert_eq!(next.preview(a), Some([b, a]));
         assert_eq!(app.ribbon.tool, Some(LINE));
         app.stop_tool();
         assert!(app.line_tool.is_none());
@@ -7580,9 +7664,8 @@ mod tests {
             app.ribbon.notice.as_deref(),
             Some("The project has no space for three new IDs.")
         );
-        // The next good line removes the message.
+        // The first point stays. The next good line removes the message.
         app.tabs[0].project.ids.next = 100;
-        app.place_line_point(Point::default());
         app.place_line_point(Point::new(1.0, 2.0));
         assert_ne!(app.tabs[0].project, before);
         assert_eq!(app.ribbon.notice, None);

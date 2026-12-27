@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back and Scroll forward are from 2026-12-27.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward and Line series are from 2026-12-27.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -33,6 +33,7 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | Term | Meaning | Note |
 |---|---|---|
 | **Profile** | A sketch element that connects other elements to one area. A closed profile can have a fill. | — |
+| **Line series** | Connected lines that the Line tool draws one after the other. Each line starts at the end of the line before it. | — |
 | **Construction geometry** | Elements that help you to draw. The canvas shows them with dashed lines. | — |
 | **Projection** | A linked copy of geometry from a different sketch of the same page. It follows its source. | — |
 | **Target** | The sketch that gets the projections while the Project tool is active. | — |

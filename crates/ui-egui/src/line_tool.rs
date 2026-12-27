@@ -1,7 +1,7 @@
 use crate::Tab;
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
-use sketchanova_sketch::LineEnd;
+use sketchanova_sketch::{Geometry, LineEnd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineTarget {
@@ -84,7 +84,12 @@ impl From<Spot> for LineEnd {
 
 pub struct LineTool {
     pub target: LineTarget,
-    first: Option<Spot>,
+    /// The first point of the series.
+    start: Option<Spot>,
+    /// The lines of the series (spec 029). The last line gives the start of the next line.
+    lines: Vec<Id>,
+    /// The start of the next line. `refresh` calculates it.
+    from: Option<Spot>,
     retry: bool,
 }
 
@@ -92,66 +97,95 @@ impl LineTool {
     pub fn new(target: LineTarget) -> Self {
         Self {
             target,
-            first: None,
+            start: None,
+            lines: Vec::new(),
+            from: None,
             retry: false,
         }
     }
 
+    /// Gives the ends of the next line. The series gets the line only in [`Self::add`].
     pub fn place(&mut self, position: impl Into<Spot>) -> Option<[Spot; 2]> {
         let position = position.into();
-        match self.first {
-            None => {
-                self.first = Some(position);
-                None
-            }
-            Some(first) if first.at == position.at => {
-                self.retry = true;
-                None
-            }
-            Some(first) => {
-                // The tool stays active for the next line (spec 005, FR-009).
-                (self.first, self.retry) = (None, false);
-                Some([first, position])
-            }
+        let from = self.from;
+        self.retry = from.is_some_and(|from| from.at == position.at);
+        if from.is_none() {
+            (self.start, self.from) = (Some(position), Some(position));
+        }
+        Some([from.filter(|_| !self.retry)?, position])
+    }
+
+    /// Continues the series after `line`. A line to the start of the series ends it (spec 029,
+    /// FR-004).
+    pub fn add(&mut self, line: Id, geometry: &Geometry) {
+        self.lines.push(line);
+        let ends = |id: Id| geometry.element(id)?.shape.ends();
+        let start = self.lines.first().and_then(|&id| ends(id)).map(|e| e[0]);
+        if start.is_some() && start == ends(line).map(|e| e[1]) {
+            self.end_series();
+        } else {
+            self.update(geometry);
         }
     }
 
-    /// Reads the position of a used end point again, because an edit can move it. `None`: the
-    /// point does not exist any more.
+    /// Reads the start of the next line again, because an edit can move or remove it. `None`: the
+    /// first point does not exist any more.
     pub fn refresh(&mut self, page: &Page) -> Option<()> {
-        if let Some(Spot { at, end: Some(id) }) = &mut self.first {
-            *at = self
-                .target
-                .sketch_view(page)?
-                .sketch
-                .geometry
-                .point(*id)?
-                .pos;
+        let sketch = self.target.sketch_view(page)?.sketch;
+        self.update(&sketch.geometry)
+    }
+
+    /// Undo and Delete can remove the last lines. The series then continues from the line before
+    /// them (spec 029, FR-005).
+    fn update(&mut self, geometry: &Geometry) -> Option<()> {
+        let spot = |id| {
+            let at = geometry.point(id)?.pos;
+            Some(Spot { at, end: Some(id) })
+        };
+        let end = |&id: &Id| spot(geometry.element(id)?.shape.ends()?[1]);
+        while let Some(line) = self.lines.last() {
+            self.from = end(line);
+            if self.from.is_some() {
+                return Some(());
+            }
+            self.lines.pop();
+            self.retry = false;
+        }
+        self.from = self.start;
+        if let Some(id) = self.start.and_then(|s| s.end) {
+            self.from = Some(spot(id)?);
         }
         Some(())
     }
 
     pub fn preview(&self, cursor: Point) -> Option<[Point; 2]> {
-        Some([self.first?.at, cursor])
+        Some([self.from?.at, cursor])
     }
 
-    pub fn has_first(&self) -> bool {
-        self.first.is_some()
+    /// True if there is a first point without a line. It is not in the project.
+    pub fn has_only_first(&self) -> bool {
+        self.start.is_some() && self.lines.is_empty()
     }
 
-    /// Removes the first point. True if there was one (spec 022).
-    pub fn drop_first(&mut self) -> bool {
-        self.retry = false;
-        self.first.take().is_some()
+    /// Removes the first point or ends the series. The lines stay in the sketch. False if there
+    /// was no point.
+    pub fn end_series(&mut self) -> bool {
+        self.lines.clear();
+        (self.from, self.retry) = (None, false);
+        self.start.take().is_some()
     }
 
     pub fn prompt(&self) -> &'static str {
-        if self.retry {
-            "Click a different second point. Press Escape to cancel."
-        } else if self.first.is_some() {
-            "Click the second point. Press Escape to cancel."
-        } else {
-            "Click the first point. Press Escape to cancel."
+        match (self.from, self.lines.is_empty(), self.retry) {
+            (None, ..) => "Click the first point. Press Escape to stop Line.",
+            (_, true, false) => "Click the second point. Press Escape to remove the first point.",
+            (_, true, true) => "Click a different point. Press Escape to remove the first point.",
+            (_, false, false) => {
+                "Click the next point. Press Escape or right-click to end the series."
+            }
+            (_, false, true) => {
+                "Click a different point. Press Escape or right-click to end the series."
+            }
         }
     }
 }
@@ -192,25 +226,76 @@ mod tests {
         let b = Point::new(2.0, -4.0);
         assert_eq!(
             tool.prompt(),
-            "Click the first point. Press Escape to cancel."
+            "Click the first point. Press Escape to stop Line."
         );
         assert_eq!(tool.preview(b), None);
         assert_eq!(tool.place(a), None);
         assert_eq!(
             tool.prompt(),
-            "Click the second point. Press Escape to cancel."
+            "Click the second point. Press Escape to remove the first point."
         );
         assert_eq!(tool.preview(b), Some([a, b]));
         assert_eq!(tool.place(a), None);
         assert_eq!(
             tool.prompt(),
-            "Click a different second point. Press Escape to cancel."
+            "Click a different point. Press Escape to remove the first point."
         );
         assert_eq!(tool.place(b), Some([a.into(), b.into()]));
     }
 
     use super::*;
-    use sketchanova_doc::{Group, Project, TreeNode};
+    use sketchanova_doc::{Group, Ids, Project, TreeNode};
+
+    /// Spec 029, FR-001, FR-004, FR-005 and FR-007.
+    #[test]
+    fn a_series_continues_steps_back_and_ends_at_its_start() {
+        let tab = Tab::new(Project::new("Test"));
+        let mut tool = LineTool::new(LineTarget::active(0, &tab).unwrap());
+        let (mut geometry, mut ids) = (Geometry::default(), Ids::default());
+        let at = [(0.0, 0.0), (9.0, 0.0), (9.0, 9.0)].map(|(x, y)| Point::new(x, y));
+        tool.place(at[0]);
+        let mut lines = Vec::new();
+        for p in &at[1..] {
+            let [a, b] = tool.place(*p).unwrap();
+            let line = geometry.add_line(&mut ids, a, b).unwrap();
+            tool.add(line, &geometry);
+            lines.push(line);
+            assert_eq!(tool.preview(at[0]), Some([*p, at[0]]));
+            assert!(!tool.has_only_first());
+        }
+        assert_eq!(
+            tool.prompt(),
+            "Click the next point. Press Escape or right-click to end the series."
+        );
+        assert_eq!(tool.place(at[2]), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a different point. Press Escape or right-click to end the series."
+        );
+        let ends = |g: &Geometry, i: usize| g.element(lines[i]).unwrap().shape.ends().unwrap();
+        assert_eq!(ends(&geometry, 0)[1], ends(&geometry, 1)[0]);
+
+        let full = geometry.clone();
+        geometry.elements.pop();
+        assert_eq!(tool.update(&geometry), Some(()));
+        assert_eq!(tool.preview(at[2]), Some([at[1], at[2]]));
+        assert_eq!(tool.update(&Geometry::default()), Some(()));
+        assert_eq!(tool.preview(at[2]), Some([at[0], at[2]]));
+        assert!(tool.has_only_first());
+
+        tool.lines = lines.clone();
+        geometry = full;
+        tool.update(&geometry);
+        let start = Spot {
+            at: at[0],
+            end: Some(ends(&geometry, 0)[0]),
+        };
+        let [a, b] = tool.place(start).unwrap();
+        let line = geometry.add_line(&mut ids, a, b).unwrap();
+        tool.add(line, &geometry);
+        assert_eq!(tool.preview(at[1]), None);
+        assert!(!tool.end_series());
+    }
 
     #[test]
     fn target_uses_tab_page_and_effective_sketch_access() {

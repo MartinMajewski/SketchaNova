@@ -12,6 +12,8 @@
 
 **Changed after the user test on 2026-12-22**: Line stays active after each line. It stops if the user presses Escape, clicks the right mouse button, starts another tool or clicks the active draw tool again. This changes story 1, FR-009, FR-011, FR-013 and the first assumption.
 
+**Changed by [specification 029](../029-line-series/spec.md)**: the end of a line starts the next line. The first Escape or right-click ends the series, and the second one stops the tool. This changes story 1, story 3, FR-009, FR-010, FR-013 and the first assumption.
+
 **Input**: "a Line tool that creates geometry in the active sketch and uses the existing grid snap"
 
 ## User Scenarios & Testing

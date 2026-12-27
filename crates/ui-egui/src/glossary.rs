@@ -95,6 +95,10 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "A sketch element that connects other elements to one area. A closed profile can have a fill.",
             ),
             term(
+                "Line series",
+                "Connected lines that the Line tool draws one after the other. Each line starts at the end of the line before it.",
+            ),
+            term(
                 "Construction geometry",
                 "Elements that help you to draw. The canvas shows them with dashed lines.",
             ),
@@ -205,7 +209,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 17);
+        assert_eq!(count, 18);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }
