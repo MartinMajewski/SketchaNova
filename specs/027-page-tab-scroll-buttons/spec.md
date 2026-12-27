@@ -103,6 +103,7 @@ The user clicks a page tab to select its page. The user then renames or deletes 
 - **FR-018**: If a page is selected, the command key with Backspace MUST do the same as Delete in the page menu, with the question of specification 025, FR-005b. This key MUST NOT delete elements at the same time.
 - **FR-019**: The lock rules of Rename and Delete in the page menu MUST also apply to the keys and to the click.
 - **FR-020**: The page menu MUST show the two keys beside Rename and Delete.
+- **FR-021**: Design rule for keyboard shortcuts: a space or a binding sign (`+` or `-`) MUST be between a key symbol and the next key symbol or key name. This rule applies to all shortcut texts of the application. A test MUST check it.
 - **FR-010**: The glossary and the Glossary window MUST contain the two terms.
 
 ### Changes to earlier specifications

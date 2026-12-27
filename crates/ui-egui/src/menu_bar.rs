@@ -213,7 +213,7 @@ fn add_entries(
                     None => Button::new(*label),
                 };
                 if let Some(s) = shortcut {
-                    button = button.shortcut_text(ui.ctx().format_shortcut(s));
+                    button = button.shortcut_text(crate::theme::shortcut_label(ui.ctx(), s));
                 }
                 let why = disabled(*a);
                 let response = ui

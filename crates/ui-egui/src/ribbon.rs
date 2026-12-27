@@ -491,10 +491,7 @@ impl RibbonState {
                 .align(egui::Align2::LEFT_CENTER)
                 .hint_text(format!(
                     "Search  {}",
-                    ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
-                        egui::Modifiers::COMMAND,
-                        egui::Key::K
-                    ))
+                    crate::canvas::command_key(ui, egui::Key::K)
                 ))
                 .desired_width(220.0),
         );

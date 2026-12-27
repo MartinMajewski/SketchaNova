@@ -4348,10 +4348,10 @@ mod tests {
         focus(&mut app, arrow);
         tap_key(&mut app, &ctx, Key::Enter);
         let out = frame_events(&mut app, &ctx, vec![]);
-        let shortcut = ctx.format_shortcut(&egui::KeyboardShortcut::new(
-            egui::Modifiers::COMMAND,
-            Key::Backspace,
-        ));
+        let shortcut = theme::shortcut_label(
+            &ctx,
+            &egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Backspace),
+        );
         assert!(text_pos(&out, "Enter").is_some() && text_pos(&out, &shortcut).is_some());
         assert!(app.tabs[0].name_edit.is_none() && app.tabs[0].page_is_selected());
         command_backspace(&mut app, &ctx);

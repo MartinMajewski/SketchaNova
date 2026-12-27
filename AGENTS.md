@@ -48,6 +48,7 @@ Rules:
 - Model values are f64 millimetres, y up. Convert only at the UI edge (`geom::Unit`).
 - UI colours come from `theme.rs` tokens; no inline `Color32` literals in panels (canvas axis colours excepted).
 - Give control text at least 8 points at the sides and 4 points at the top and bottom. Give menu entry text 12 and 6 points with `theme::menu_space`. Give the menu an 8-point margin (spec 027, FR-013).
+- Write a keyboard shortcut with `theme::shortcut_label`. Put a space or a binding sign (`+`) between a key symbol and the next part: "⌘ Backspace", not "⌘Backspace" (spec 027, FR-021).
 - Clean-room: no code/assets/text from commercial CAD; no GPL-family code, not even as reference. Permissive borrowings (e.g. from SolidCraft, MIT/Apache-2.0) get an `ATTRIBUTION.md` row.
 - Licence files must stay current (see table below). Never hand-edit `THIRD-PARTY-LICENSES.txt`.
 - Smallest complete change; no speculative abstractions. Known limits get `// shortcut: <limit>, <when to upgrade>`.

@@ -269,6 +269,19 @@ pub fn menu_space(ui: &mut egui::Ui) {
     ui.spacing_mut().button_padding = MENU_SPACE;
 }
 
+/// The text of a keyboard shortcut. A space or a binding sign is between a key symbol and the
+/// next part (spec 027, FR-021). egui writes the symbols of macOS with no space.
+pub(crate) fn shortcut_label(ctx: &egui::Context, shortcut: &egui::KeyboardShortcut) -> String {
+    space_symbols(ctx.format_shortcut(shortcut))
+}
+
+fn space_symbols(mut text: String) -> String {
+    for symbol in ["⌃", "⌥", "⇧", "⌘"] {
+        text = text.replace(symbol, &format!("{symbol} "));
+    }
+    text
+}
+
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
     let mut v = Visuals::dark();
     v.panel_fill = t.panel;
@@ -589,6 +602,17 @@ mod tests {
                     assert!(r.rect.top() >= rect.bottom() - 8.);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_shortcut_has_space_between_its_parts() {
+        for (text, expected) in [
+            ("⇧⌘Z", "⇧ ⌘ Z"),
+            ("⌘Backspace", "⌘ Backspace"),
+            ("Ctrl+Shift+Z", "Ctrl+Shift+Z"),
+        ] {
+            assert_eq!(space_symbols(text.to_owned()), expected);
         }
     }
 

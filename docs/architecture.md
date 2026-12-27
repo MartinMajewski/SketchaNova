@@ -40,7 +40,7 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 │ [Project A ×] [Project B ×] [+]                         lib.rs   │ project tab bar
 ├──────────────────────────────────────────────────────────────────┤
 │ ╭──────────╮ ╭─────────────────────────────────────────────────╮ │
-│ │ Sketching│ │ Sketch  Analyse  [Text]            [Search ⌘K]  │ │ workspace card + ribbon card
+│ │ Sketching│ │ Sketch  Analyse  [Text]            [Search ⌘ K] │ │ workspace card + ribbon card
 │ │    ▾     │ │ [Line][Rect][Circle][Arc] │ [Trim]… │ …         │ │ ribbon.rs, search.rs
 │ ╰──────────╯ │   Draw ▾      Modify ▾     Constrain ▾  Arrange ▾│ │
 │              ╰─────────────────────────────────────────────────╯ │
