@@ -558,7 +558,7 @@ fn holds_any(nodes: &[TreeNode], ids: &BTreeSet<Id>) -> bool {
 /// The icon and the name of a row. The row body owns the input and the selection paint.
 fn row_label(
     ui: &mut egui::Ui,
-    role: Role,
+    (role, class): (Role, egui::Color32),
     name: RichText,
     tint: Option<egui::Color32>,
 ) -> egui::Response {
@@ -566,13 +566,6 @@ fn row_label(
         Some(color) => name.color(color),
         None => name,
     });
-    let class = match role {
-        Role::Group => T.group_icon,
-        Role::Sketch => T.sketch_icon,
-        // As the commands that make it (spec 019, FR-030).
-        Role::Profile => T.modify_icon,
-        _ => T.geometry_icon,
-    };
     atoms.push_left(role.atom(ui, tint.or(Some(class))));
     egui::WidgetAtom::new(atoms)
         .sense(egui::Sense::empty())
@@ -601,7 +594,7 @@ fn name_and_trailing(
 /// edit.
 fn rename_field(
     ui: &mut egui::Ui,
-    role: Role,
+    icon: (Role, egui::Color32),
     item: Item,
     name: &mut String,
     edit: &mut Option<NameEdit>,
@@ -614,7 +607,7 @@ fn rename_field(
     else {
         return false;
     };
-    row_label(ui, role, RichText::new(""), None);
+    row_label(ui, icon, RichText::new(""), None);
     let response = crate::controls::name_field(ui, name, page, item, true, edit);
     // A click in the field is not a click on the row.
     reserved.push(response.rect);
@@ -1011,8 +1004,15 @@ fn sketch_ui(
                 reserved,
                 |ui, reserved| {
                     let (item, edit) = (Item::Node(sketch.id), &mut clicks.edit);
-                    if !rename_field(ui, Role::Sketch, item, &mut sketch.name, edit, reserved) {
-                        row_label(ui, Role::Sketch, name, tint);
+                    if !rename_field(
+                        ui,
+                        (Role::Sketch, T.sketch_icon),
+                        item,
+                        &mut sketch.name,
+                        edit,
+                        reserved,
+                    ) {
+                        row_label(ui, (Role::Sketch, T.sketch_icon), name, tint);
                     }
                 },
                 |ui, reserved| {
@@ -1101,7 +1101,7 @@ fn sketch_ui(
             let index = at.get(&id).copied().unwrap_or(usize::MAX);
             let e = sketch.geometry.elements.get(index);
             let loops = e
-                .filter(|e| e.is_profile())
+                .filter(|e| e.is_composed())
                 .map(|e| sketch.geometry.loops(e.members()));
             let children: Vec<Id> = loops.iter().flat_map(|l| l.sequence()).collect();
             let open = loops.is_some_and(|l| !l.is_closed());
@@ -1224,6 +1224,14 @@ fn geometry_row(
         profile: row.parent,
     };
     let kind = e.shape.kind();
+    // The colour of the commands that make profiles (spec 019, FR-030; spec 031, FR-012).
+    let class = if e.is_natural() || e.is_composed() {
+        T.modify_icon
+    } else {
+        T.geometry_icon
+    };
+    let natural = format!("{kind}, a natural profile");
+    let normal = if e.is_natural() { &natural } else { kind };
     let key = (row.sketch, row.parent, e.id);
     let elem_box = row_box(
         ui,
@@ -1246,9 +1254,11 @@ fn geometry_row(
             draw_all: rows.draw_all,
         },
         |ui, reserved| {
-            // Only a file can lock an element that is not a profile. Its lock must show.
-            if row.profile.is_some() || e.locked {
-                let tip = if row.profile.is_some() {
+            // Each profile has a lock (spec 031, FR-018). Only a file or a change to construction
+            // geometry gives a different locked element. Its lock must show.
+            let profile = e.is_composed() || e.is_natural();
+            if profile || e.locked {
+                let tip = if profile {
                     "Lock / unlock profile"
                 } else {
                     "Unlock element"
@@ -1257,10 +1267,10 @@ fn geometry_row(
             }
             let hidden = (!(row.shown && e.visible)).then_some(T.text_dim);
             let tint = rows.refused_tint(e.id).or(hidden);
-            let role = Role::for_kind(kind);
+            let icon = (Role::for_kind(kind), class);
             let label = |ui: &mut egui::Ui, reserved: &mut Vec<egui::Rect>| {
-                if !rename_field(ui, role, item, &mut e.name, &mut clicks.edit, reserved) {
-                    row_label(ui, role, RichText::new(&e.name), tint);
+                if !rename_field(ui, icon, item, &mut e.name, &mut clicks.edit, reserved) {
+                    row_label(ui, icon, RichText::new(&e.name), tint);
                 }
             };
             name_and_trailing(ui, reserved, label, |ui, reserved| {
@@ -1287,13 +1297,13 @@ fn geometry_row(
     let (project, normal) = match row.profile.map(|p| p.expanded) {
         Some(true) => (
             "Project all elements of this profile",
-            "Profile. Click it again to hide the elements.",
+            "Composed profile. Click it again to hide the elements.",
         ),
         Some(false) => (
             "Project all elements of this profile",
-            "Profile. Click to show the elements.",
+            "Composed profile. Click to show the elements.",
         ),
-        None => ("Project this element", kind),
+        None => ("Project this element", normal),
     };
     let tip = rows.tip(e.id, project, normal);
     elem_box.body.clone().on_hover_text(tip);
@@ -1409,9 +1419,20 @@ fn nodes_ui(
                             reserved,
                             |ui, reserved| {
                                 let (item, edit) = (Item::Node(g.id), &mut clicks.edit);
-                                if !rename_field(ui, Role::Group, item, &mut g.name, edit, reserved)
-                                {
-                                    row_label(ui, Role::Group, name, rows.refused_tint(g.id));
+                                if !rename_field(
+                                    ui,
+                                    (Role::Group, T.group_icon),
+                                    item,
+                                    &mut g.name,
+                                    edit,
+                                    reserved,
+                                ) {
+                                    row_label(
+                                        ui,
+                                        (Role::Group, T.group_icon),
+                                        name,
+                                        rows.refused_tint(g.id),
+                                    );
                                 }
                             },
                             |ui, reserved| {
@@ -3414,7 +3435,7 @@ mod tests {
         assert_eq!(panel.name_colour("Hole A"), T.text);
         assert_eq!(
             panel.icon_tint("Hole A"),
-            egui::Color32::from_rgb(159, 224, 255)
+            egui::Color32::from_rgb(0xd2, 0xf2, 0x4a)
         );
         panel.press(panel.control("Holes", "👁"));
         panel.press(panel.control("Holes", "·"));
@@ -4425,7 +4446,7 @@ mod tests {
         for id in sketches {
             let sketch = project.pages[0].sketch_mut(id).unwrap();
             for e in &mut sketch.geometry.elements {
-                if e.is_profile() && names.is_empty() {
+                if e.is_composed() && names.is_empty() {
                     e.name = "One profile".into();
                     names = vec![sketch.name.clone(), e.name.clone()];
                 }
@@ -4472,7 +4493,7 @@ mod tests {
                     .geometry
                     .elements
                     .iter_mut()
-                    .find(|e| e.is_profile())
+                    .find(|e| e.is_composed())
                     .map(|e| {
                         e.name = "One profile".into();
                         sketch_name
@@ -4610,13 +4631,13 @@ mod tests {
         let sketch = project.pages[0]
             .sketches()
             .iter()
-            .find(|v| v.sketch.geometry.elements.iter().any(|e| e.is_profile()))
+            .find(|v| v.sketch.geometry.elements.iter().any(|e| e.is_composed()))
             .map(|v| v.sketch.id);
         let sketch = sketch.expect("The sample has a profile");
         let view = project.pages[0].sketch_mut(sketch).unwrap();
         view.name = "Parent sketch".into();
         for e in &mut view.geometry.elements {
-            if e.is_profile() {
+            if e.is_composed() {
                 e.name = "Parent profile".into();
                 break;
             }
@@ -4954,14 +4975,14 @@ mod tests {
     #[test]
     fn closed_parent_of_a_selected_element_has_the_selection_look() {
         let mut project = sketchanova_doc::Project::showcase("Panel");
-        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_profile());
+        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_composed());
         let sketches = project.pages[0].sketches();
         let view = sketches.iter().find(|v| has_profile(v.sketch));
         let id = view.expect("The sample has a profile").sketch.id;
         let sketch = project.pages[0].sketch_mut(id).unwrap();
         sketch.name = "Parent sketch".into();
         let elements = &mut sketch.geometry.elements;
-        let profile = elements.iter_mut().find(|e| e.is_profile()).unwrap();
+        let profile = elements.iter_mut().find(|e| e.is_composed()).unwrap();
         profile.name = "Parent profile".into();
         let (profile_id, member) = (profile.id, profile.members()[0]);
         let element = elements.iter_mut().find(|e| e.id == member).unwrap();
@@ -5137,14 +5158,14 @@ mod tests {
     #[test]
     fn canvas_hover_highlights_the_element_or_its_closed_parent() {
         let mut project = sketchanova_doc::Project::showcase("Panel");
-        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_profile());
+        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_composed());
         let sketches = project.pages[0].sketches();
         let view = sketches.iter().find(|v| has_profile(v.sketch));
         let id = view.unwrap().sketch.id;
         let sketch = project.pages[0].sketch_mut(id).unwrap();
         sketch.name = "Parent sketch".into();
         let elements = &mut sketch.geometry.elements;
-        let profile = elements.iter_mut().find(|e| e.is_profile()).unwrap();
+        let profile = elements.iter_mut().find(|e| e.is_composed()).unwrap();
         profile.name = "Parent profile".into();
         let (profile_id, member) = (profile.id, profile.members()[0]);
         let element = elements.iter_mut().find(|e| e.id == member).unwrap();
@@ -5427,5 +5448,51 @@ mod tests {
         panel.refresh();
         assert_eq!(panel.box_fill("Reference"), T.panel);
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
+    }
+
+    /// Spec 031, FR-012: the symbol of the shape, in the colour of its type.
+    #[test]
+    fn the_icon_colour_shows_a_profile() {
+        let mut project = sketchanova_doc::Project::new("Types");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let sketchanova_doc::Project { pages, ids, .. } = &mut project;
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        let at = |x: f64| sketchanova_geom::Point::new(x, 0.0);
+        let line = g.add_line(ids, at(0.0), at(9.0)).unwrap();
+        let [disc, helper, outer, hole] =
+            [5.0, 6.0, 8.0, 7.0].map(|r| g.add_circle(ids, at(50.0), r).unwrap());
+        for (id, name) in [(line, "Edge"), (disc, "Disc"), (helper, "Helper")] {
+            g.element_mut(id).unwrap().name = name.into();
+        }
+        g.element_mut(helper).unwrap().style.construction = true;
+        let (ring, _) = g.create_profile(ids, &[outer, hole]).unwrap();
+        g.element_mut(ring).unwrap().name = "Ring".into();
+        let mut panel = Panel::new(project);
+        if !panel.is_open("Sketch 1") {
+            panel.toggle(panel.pos("Sketch 1"));
+        }
+        for (name, role, colour) in [
+            ("Edge", Role::Line, T.geometry_icon),
+            ("Disc", Role::Circle, T.modify_icon),
+            ("Helper", Role::Circle, T.geometry_icon),
+            ("Ring", Role::Profile, T.modify_icon),
+        ] {
+            assert_eq!(panel.icon_tint(name), colour, "{name}");
+            let texture = role.texture(&panel.ctx).unwrap().id();
+            assert_eq!(panel.image(name).texture_id, texture, "{name}");
+            // Each profile has a lock (FR-018).
+            let y = Some(panel.pos(name).y);
+            let lock = panel.role_pos(Role::Unlock, y);
+            assert_eq!(lock.is_some(), colour == T.modify_icon, "{name}");
+        }
+        let y = Some(panel.pos("Disc").y);
+        panel.press(panel.role_pos(Role::Unlock, y).unwrap());
+        let locked = |panel: &Panel| {
+            let views = panel.tab.project.pages[0].sketches();
+            views[0].sketch.geometry.element(disc).unwrap().locked
+        };
+        assert!(locked(&panel));
+        panel.press(panel.role_pos(Role::Lock, y).unwrap());
+        assert!(!locked(&panel));
     }
 }

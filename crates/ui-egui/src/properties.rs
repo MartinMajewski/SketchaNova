@@ -12,7 +12,7 @@ use crate::{Tab, TreeTool, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
 use sketchanova_doc::{ElementRef, Page};
 use sketchanova_geom::{Point, Unit};
-use sketchanova_sketch::{Entity, Id, Ids, Ref, Shape, SketchError};
+use sketchanova_sketch::{Entity, Id, Ref, Shape};
 
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
@@ -239,7 +239,7 @@ pub fn show(
                     ui.label(format!("{} items selected", more + 1));
                 }
             },
-            [r] => ask = element(ui, page, &mut project.ids, r, unit, name_edit),
+            [r] => ask = element(ui, page, r, unit, name_edit),
             _ => {
                 heading(ui, "Selection");
                 ui.label(format!("{} elements selected", selection.len()));
@@ -337,56 +337,6 @@ fn fill_controls(ui: &mut egui::Ui, fill: &mut Option<sketchanova_doc::Rgba>) {
     });
 }
 
-/// The fill of a circle or a polygon belongs to its profile (spec 019, FR-029). The first fill
-/// makes the profile.
-fn element_fill(
-    ui: &mut egui::Ui,
-    geometry: &mut sketchanova_doc::Geometry,
-    ids: &mut Ids,
-    id: Id,
-) -> Result<(), SketchError> {
-    let profiles: Vec<Id> = geometry.profiles_of(id).map(|p| p.id).collect();
-    let own = match profiles[..] {
-        [] => None,
-        [p] if geometry.element(p).is_some_and(|p| p.members().len() == 1) => Some(p),
-        _ => {
-            let front = profiles.last().and_then(|&p| geometry.element(p));
-            let name = front.map_or("", |p| p.name.as_str());
-            ui.label(RichText::new(format!("In profile \"{name}\"")).color(T.text_dim));
-            return Ok(());
-        }
-    };
-    let mut fill = None;
-    if let Some(Shape::Profile { fill: f, .. }) = own
-        .and_then(|p| geometry.element(p))
-        .map(|p| p.shape.clone())
-    {
-        fill = f;
-    }
-    let before = fill;
-    fill_controls(ui, &mut fill);
-    if fill == before {
-        return Ok(());
-    }
-    let profile = match own {
-        Some(p) => p,
-        None => {
-            let (p, _) = geometry.create_profile(ids, &[id])?;
-            let name = geometry.element(id).map(|e| e.name.clone());
-            if let (Some(p), Some(name)) = (geometry.element_mut(p), name) {
-                p.name = name;
-            }
-            p
-        }
-    };
-    if let Some(Shape::Profile { fill: f, .. }) =
-        geometry.element_mut(profile).map(|p| &mut p.shape)
-    {
-        *f = fill;
-    }
-    Ok(())
-}
-
 /// The fill of a profile, and Stroke and Construction of all its elements (spec 019, FR-044). The
 /// controls show the first element, or the mixed state.
 fn appearance(
@@ -413,10 +363,7 @@ fn appearance(
     let locked = members.iter().any(|e| index.is_locked(e));
     let mut new = first;
     let mut changed = [false; 3];
-    let mut fill = match profile.shape {
-        Shape::Profile { fill, .. } => fill,
-        _ => None,
-    };
+    let mut fill = profile.fill;
     Grid::new("profile_style")
         .num_columns(2)
         .spacing([12.0, 8.0])
@@ -437,10 +384,8 @@ fn appearance(
                 });
             });
         });
-    if let Some(Shape::Profile { fill: f, .. }) =
-        geometry.element_mut(profile.id).map(|p| &mut p.shape)
-    {
-        *f = fill;
+    if let Some(p) = geometry.element_mut(profile.id) {
+        p.fill = fill;
     }
     if locked && !profile.locked {
         let text = "An element of the profile is locked, so its line cannot change.";
@@ -470,7 +415,7 @@ fn profile(
     sketch_locked: bool,
     name: impl FnOnce(&mut egui::Ui, &mut String),
 ) {
-    heading(ui, "Profile");
+    heading(ui, "Composed profile");
     let closed = geometry.loops(e.members()).is_closed();
     ui.scope(|ui| {
         if e.locked || sketch_locked {
@@ -508,7 +453,6 @@ fn profile(
 fn element(
     ui: &mut egui::Ui,
     page: &mut Page,
-    ids: &mut Ids,
     r: ElementRef,
     unit: Unit,
     edit: &mut Option<NameEdit>,
@@ -544,7 +488,7 @@ fn element(
     let Some(e) = geometry.element(r.element).cloned() else {
         return Ask::Nothing;
     };
-    if e.is_profile() {
+    if e.is_composed() {
         profile(ui, geometry, &e, sketch_locked, name);
         return Ask::Nothing;
     }
@@ -650,17 +594,15 @@ fn element(
             });
 
         heading(ui, "Appearance");
-        let area = matches!(e.shape, Shape::Circle { .. } | Shape::Polygon { .. });
-        let mut style = e.style.clone();
+        let area = e.shape.is_closed() && e.link.is_none();
+        let (mut style, mut fill) = (e.style.clone(), e.fill);
         Grid::new("style")
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
-                if area && e.link.is_none() {
+                if area {
                     row(ui, "Fill", |ui| {
-                        if let Err(e) = element_fill(ui, geometry, ids, e.id) {
-                            ask = Ask::Refused(e.to_string());
-                        }
+                        ui.add_enabled_ui(!style.construction, |ui| fill_controls(ui, &mut fill));
                     });
                 }
                 row(ui, "Stroke", |ui| {
@@ -674,9 +616,14 @@ fn element(
                 });
             });
         if let Some(el) = geometry.element_mut(e.id) {
-            el.style = style;
+            (el.style, el.fill) = (style, fill);
         }
     });
+
+    if e.style.construction && e.shape.is_closed() && e.link.is_none() {
+        ui.add_space(4.0);
+        ui.label(RichText::new("Construction geometry shows no fill.").color(T.text_dim));
+    }
 
     heading(ui, "Constraints");
     let own: Vec<Ref> = std::iter::once(Ref::Element(e.id))
@@ -792,7 +739,7 @@ mod tests {
         ctx.set_fonts(crate::theme::fonts(&[]));
         crate::theme::apply(&ctx, &T);
         let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
-        // A circle with a fill: the fill belongs to its profile.
+        // A circle with a fill.
         let sketch_id = tab.project.pages[0].sketches()[1].sketch.id;
         let elem_id = tab.project.pages[0]
             .sketch(sketch_id)
@@ -813,15 +760,10 @@ mod tests {
                 .element_mut(elem_id)
                 .unwrap();
             el.style.construction = true;
-        }
-        let sketchanova_doc::Project { pages, ids, .. } = &mut tab.project;
-        let profile = pages[0].create_profile(ids, sketch_id, &[elem_id]).unwrap();
-        let geometry = &mut pages[0].sketch_mut(sketch_id).unwrap().geometry;
-        if let Shape::Profile { fill, .. } = &mut geometry.element_mut(profile).unwrap().shape {
-            *fill = Some(FILL);
+            el.fill = Some(FILL);
         }
 
-        // Two checked controls (Fill and Construction) each show one filled box.
+        // Construction is checked. The checked Fill has no effect, so it is dim (spec 031, FR-014).
         let checked = |out: &egui::FullOutput| {
             out.shapes
                 .iter()
@@ -829,10 +771,10 @@ mod tests {
                 .count()
         };
         let both = props_frame(&ctx, vec![], &mut tab, None);
-        assert_eq!(checked(&both), 2);
+        assert_eq!(checked(&both), 1);
         assert_eq!(count_strokes(&both, T.text), 0);
 
-        // Clear one checked control: only the remaining box keeps its fill.
+        // Without Construction, the box of Fill is active.
         tab.project.pages[0]
             .sketch_mut(sketch_id)
             .unwrap()
@@ -1041,6 +983,65 @@ mod tests {
             for e in &edges {
                 assert_eq!(geometry.element(*e).unwrap().style.stroke_mm, want);
             }
+        }
+    }
+
+    /// Spec 031, FR-003 and FR-014: a click on Fill changes only the circle.
+    #[test]
+    fn the_fill_of_a_circle_adds_no_element() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        let mut project = sketchanova_doc::Project::new("Fill");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let sketchanova_doc::Project { pages, ids, .. } = &mut project;
+        let geometry = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        let at = sketchanova_geom::Point::new(10.0, 10.0);
+        let circle = geometry.add_circle(ids, at, 5.0).unwrap();
+        let mut tab = Tab::new(project);
+        tab.selection = vec![ElementRef {
+            sketch,
+            element: circle,
+        }];
+        let text = |out: &egui::FullOutput, label: &str| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+        };
+        const HINT: &str = "Construction geometry shows no fill.";
+        for construction in [false, true] {
+            let geometry = |tab: &mut Tab| {
+                let page = &mut tab.project.pages[0];
+                page.sketch_mut(sketch).unwrap().geometry.clone()
+            };
+            let page = &mut tab.project.pages[0];
+            let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+            let e = g.element_mut(circle).unwrap();
+            (e.fill, e.style.construction) = (None, construction);
+            props_frame(&ctx, vec![], &mut tab, None);
+            let out = props_frame(&ctx, vec![], &mut tab, None);
+            assert_eq!(text(&out, HINT).is_some(), construction);
+            // The checkbox is in the column of the stroke colour.
+            let fill = text(&out, "Fill").unwrap();
+            let stroke = text(&out, "Construction").unwrap();
+            let pos = egui::pos2(stroke.right() + 12.0 + 8.0, fill.center().y);
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                props_frame(
+                    &ctx,
+                    vec![egui::Event::PointerMoved(pos), click],
+                    &mut tab,
+                    None,
+                );
+            }
+            let g = geometry(&mut tab);
+            assert_eq!(g.elements.len(), 1);
+            assert_eq!(g.elements[0].fill, (!construction).then_some(FILL));
         }
     }
 }

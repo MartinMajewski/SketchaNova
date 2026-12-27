@@ -662,7 +662,7 @@ impl Geometry {
             }
         }
         let index = self.index();
-        for e in self.elements.iter().filter(|e| e.is_profile()) {
+        for e in self.elements.iter().filter(|e| e.is_composed()) {
             index.check_members(e.members())?;
         }
         // A constraint of an element with its own end has no meaning.

@@ -89,14 +89,17 @@ fn items<'a>(geometry: &'a Geometry, options: &SvgOptions) -> Vec<Item<'a>> {
     let mut out = Vec::new();
     for d in &drawing {
         let e = d.element;
-        let Shape::Profile { elements, fill } = &e.shape else {
-            if options.takes(e, d.visible) && !done.contains(&e.id) {
+        let own_fill = |e: &Element| e.fill.filter(|_| options.fills && e.is_natural());
+        let Shape::Profile { elements } = &e.shape else {
+            // A fill without a line leaves nothing if the export has no fills.
+            let empty = e.shape.is_closed() && own_fill(e).is_none() && e.style.stroke[3] == 0;
+            if options.takes(e, d.visible) && !done.contains(&e.id) && !empty {
                 out.push(Item {
                     element: e,
                     visible: d.visible,
                     loops: Vec::new(),
                     line: Some(e),
-                    fill: None,
+                    fill: own_fill(e),
                 });
             }
             continue;
@@ -110,12 +113,15 @@ fn items<'a>(geometry: &'a Geometry, options: &SvgOptions) -> Vec<Item<'a>> {
             .filter_map(|&m| geometry.element(m))
             .collect();
         let construction = members.iter().any(|m| m.style.construction);
-        let fill = fill.filter(|_| options.fills && (options.construction || !construction));
+        let fill = e
+            .fill
+            .filter(|_| options.fills && (options.construction || !construction));
         let first = members.first().copied();
         let one_shape = first.is_some_and(|first| {
             members.iter().all(|m| {
                 let visible = states.get(&m.id) == Some(&d.visible);
                 visible
+                    && own_fill(m).is_none()
                     && options.takes(m, d.visible)
                     && shared.get(&m.id) == Some(&1)
                     && m.style.stroke == first.style.stroke
@@ -543,11 +549,14 @@ mod tests {
     }
 
     fn profile(p: &mut Project, sketch: Id, members: &[Id], color: Option<Rgba>) -> Id {
-        let Project { ids, pages, .. } = p;
-        let id = pages[0].create_profile(ids, sketch, members).unwrap();
-        if let Shape::Profile { fill, .. } = &mut element(p, sketch, id).shape {
-            *fill = color;
-        }
+        let one = members[0];
+        let id = if members.len() == 1 && element(p, sketch, one).shape.is_closed() {
+            one
+        } else {
+            let Project { ids, pages, .. } = p;
+            pages[0].create_profile(ids, sketch, members).unwrap()
+        };
+        element(p, sketch, id).fill = color;
         id
     }
 
@@ -1172,5 +1181,70 @@ mod tests {
         }
         let count = |i: usize| sketches[i].sketch.geometry.elements.len();
         assert_eq!([count(0), count(1), count(2), count(3)], [4, 6, 6, 7]);
+    }
+
+    /// The pixels of a file, with 4 pixels for each mm.
+    fn image(text: &str) -> resvg::tiny_skia::Pixmap {
+        let tree = parse(text);
+        let scale = 4.0 / PX_PER_MM;
+        let (w, h) = (tree.size().width() * scale, tree.size().height() * scale);
+        let mut image = resvg::tiny_skia::Pixmap::new(w.ceil() as u32, h.ceil() as u32).unwrap();
+        let view = resvg::tiny_skia::Transform::from_scale(scale, scale);
+        resvg::render(&tree, view, &mut image.as_mut());
+        image
+    }
+
+    /// Spec 031, SC-002. The SVG file is from the version that wrote the project.
+    #[test]
+    fn a_file_of_format_3_keeps_its_look() {
+        let old = include_str!("../tests/fixtures/format-3-fills.svg");
+        let file = crate::from_json(include_str!("../tests/fixtures/format-3-fills.json"));
+        let new = svg(&file.unwrap().project.pages[0], &SvgOptions::default());
+        let (old, new) = (image(old), image(&new));
+        assert!(old.pixels().iter().any(|p| p.alpha() > 0));
+        let far = old.pixels().iter().zip(new.pixels()).filter(|(a, b)| {
+            let parts = |p: &resvg::tiny_skia::PremultipliedColorU8| {
+                [p.red(), p.green(), p.blue(), p.alpha()]
+            };
+            let pairs = parts(a).into_iter().zip(parts(b));
+            pairs.into_iter().any(|(a, b)| a.abs_diff(b) > 2)
+        });
+        assert_eq!(far.count(), 0);
+        // The shape with a hidden line gives no part without the fills.
+        let file = crate::from_json(include_str!("../tests/fixtures/format-3-fills.json"));
+        let options = SvgOptions {
+            fills: false,
+            ..SvgOptions::default()
+        };
+        assert!(!svg(&file.unwrap().project.pages[0], &options).contains("stroke-opacity"));
+    }
+
+    /// Spec 031, FR-009 and FR-017: both fills, and each line one time.
+    #[test]
+    fn a_hole_with_its_own_fill_has_two_fills_and_one_line() {
+        let (mut p, l) = empty();
+        let mut disc = |radius: f64| {
+            add(&mut p, l, &[(50.0, 50.0)], |i| Shape::Circle {
+                center: i[0],
+                radius,
+            })
+        };
+        let ring = [disc(20.0), disc(8.0)];
+        profile(&mut p, l, &ring, Some([255, 0, 0, 255]));
+        let text = svg(&p.pages[0], &SvgOptions::default());
+        assert_eq!((count(&text, "<path"), count(&text, "<circle")), (1, 0));
+        element(&mut p, l, ring[1]).fill = Some([0, 0, 255, 255]);
+        let text = svg(&p.pages[0], &SvgOptions::default());
+        assert_eq!((count(&text, "<path"), count(&text, "<circle")), (1, 2));
+        assert_eq!(count(&text, "stroke-width"), 2);
+        let (red, blue) = (text.find("#ff0000").unwrap(), text.find("#0000ff").unwrap());
+        assert!(red < blue, "the composed profile is behind the hole");
+        // Construction geometry shows no fill, also if the export has it.
+        element(&mut p, l, ring[1]).style.construction = true;
+        let options = SvgOptions {
+            construction: true,
+            ..SvgOptions::default()
+        };
+        assert!(!svg(&p.pages[0], &options).contains("#0000ff"));
     }
 }

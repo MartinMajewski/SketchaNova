@@ -1,5 +1,7 @@
 # Contract: project file format 2
 
+**Changed by [specification 031](../../031-profile-kinds/plan.md)**: in format 4, `fill` is a part of the element and not of the profile shape. No profile has one circle or one polygon as its only element.
+
 **Changed by [specification 023](../../023-sketch-terms/contracts/project-file.md)**: format 3 changes three names.
 
 This contract adds to the [project file contract](../../004-datamodel-and-file-operations/contracts/project-file.md) of specification 004.

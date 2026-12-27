@@ -136,12 +136,18 @@ fn check_page(page: &Page) -> Result<(), String> {
                     format!("the element \"{}\" uses a point of a projection.", e.name),
                 ));
             }
-            if e.is_profile() {
+            if e.is_composed() {
                 if e.link.is_some() {
                     return Err(at(7, format!("the profile \"{}\" is projected.", e.name)));
                 }
                 s.check_members(e.members())
                     .map_err(|err| at(7, format!("the profile \"{}\": {err}", e.name)))?;
+            }
+            if e.fill.is_some() && !e.can_fill() {
+                return Err(at(
+                    7,
+                    format!("the element \"{}\" cannot have a fill.", e.name),
+                ));
             }
             if s.end_error(&e.shape) > SAME_MM || s.end_error(&e.shape).is_nan() {
                 return Err(at(
@@ -183,7 +189,7 @@ fn check_page(page: &Page) -> Result<(), String> {
                 .sketch(p.source_sketch)
                 .is_some_and(|src| match p.source {
                     Ref::Point(id) => src.geometry.point(id).is_some(),
-                    Ref::Element(id) => src.geometry.element(id).is_some_and(|e| !e.is_profile()),
+                    Ref::Element(id) => src.geometry.element(id).is_some_and(|e| !e.is_composed()),
                 });
             if !found {
                 return Err(at(

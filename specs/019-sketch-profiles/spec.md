@@ -10,6 +10,8 @@
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-014: Delete of a profile also deletes its elements. Dissolve Profile keeps them.
 
+**Changed by [specification 031](../031-profile-kinds/spec.md)**: a circle and a polygon are natural profiles with their own fill. This changes FR-012, FR-015, FR-029, FR-030, FR-035 and story 2, scenario 7.
+
 **Changed by [specification 022](../022-undo-redo/spec.md)**, FR-001: Undo is the way back for each profile command, Join and Separate.
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.

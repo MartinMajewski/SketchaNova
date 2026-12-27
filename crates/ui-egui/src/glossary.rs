@@ -79,7 +79,7 @@ const GLOSSARY: &[(&str, &[Term])] = &[
             ),
             Term {
                 note: "Other name: element.",
-                symbol: Some((Role::Circle, T.geometry_icon)),
+                symbol: Some((Role::Geometry, T.geometry_icon)),
                 ..term(
                     "Sketch element",
                     "One part of a sketch, for example a line, a circle or an arc.",
@@ -92,8 +92,29 @@ const GLOSSARY: &[(&str, &[Term])] = &[
         &[
             term(
                 "Profile",
-                "A sketch element that connects other elements to one area. A closed profile can have a fill.",
+                "The common name for a natural profile and a composed profile.",
             ),
+            Term {
+                symbol: Some((Role::Circle, T.modify_icon)),
+                ..term(
+                    "Natural profile",
+                    "A sketch element that is closed by its shape, for example a circle or a polygon. It can have a fill.",
+                )
+            },
+            Term {
+                symbol: Some((Role::Profile, T.modify_icon)),
+                ..term(
+                    "Composed profile",
+                    "A sketch element that connects two or more other elements to one area. If it is closed, it can have a fill.",
+                )
+            },
+            Term {
+                symbol: Some((Role::Line, T.geometry_icon)),
+                ..term(
+                    "Open element",
+                    "A sketch element that has no area of its own, for example a line, an arc or a point.",
+                )
+            },
             term(
                 "Line series",
                 "Connected lines that the Line tool draws one after the other. Each line starts at the end of the line before it.",
@@ -209,7 +230,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 18);
+        assert_eq!(count, 21);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward and Line series are from 2026-12-27.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -32,7 +32,10 @@ If a term changes or is new, change this file first. The Help menu of the applic
 
 | Term | Meaning | Note |
 |---|---|---|
-| **Profile** | A sketch element that connects other elements to one area. A closed profile can have a fill. | — |
+| **Profile** | The common name for a natural profile and a composed profile. | — |
+| **Natural profile** | A sketch element that is closed by its shape, for example a circle or a polygon. It can have a fill. | — |
+| **Composed profile** | A sketch element that connects two or more other elements to one area. If it is closed, it can have a fill. | — |
+| **Open element** | A sketch element that has no area of its own, for example a line, an arc or a point. | — |
 | **Line series** | Connected lines that the Line tool draws one after the other. Each line starts at the end of the line before it. | — |
 | **Construction geometry** | Elements that help you to draw. The canvas shows them with dashed lines. | — |
 | **Projection** | A linked copy of geometry from a different sketch of the same page. It follows its source. | — |
@@ -56,12 +59,12 @@ Layer tree
       └─ Hole 02      sketch element
 ```
 
-In the tree, a group has a folder symbol. A sketch has the symbol of a sheet of paper. A sketch element has the symbol of its shape.
+In the tree, a group has a folder symbol. A sketch has the symbol of a sheet of paper. A sketch element has the symbol of its shape. The symbol of a natural profile and of a composed profile has the profile colour.
 
 ## Rules
 
 - "Layers" is the name of the full panel. Do not use "layer" for one sketch. A test refuses such texts in the application.
-- A profile is the only sketch element with rows below it.
+- A composed profile is the only sketch element with rows below it.
 - In the ribbon, a set of commands is a **category**, not a group.
 - In an exported SVG file, a sketch is a layer of Inkscape. This is the word of that application.
 
