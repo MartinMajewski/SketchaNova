@@ -2,6 +2,7 @@
 use crate::{Ids, Page, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Geometry, Id, Ref, Shape, SketchError};
+use std::collections::BTreeMap;
 
 /// The positions and the shape that a projection of `source` copies, or `None` if the source
 /// is gone (research D16).
@@ -131,7 +132,7 @@ impl Page {
         let mut any = false;
         // A projection of a projection needs one pass per link; there are no loops (FR-024).
         for _ in 0..=self.sketches().len() {
-            let updates: Vec<(Id, Id, SourceGeometry)> = self
+            let updates: Vec<(Id, bool, Id, SourceGeometry)> = self
                 .sketches()
                 .iter()
                 .flat_map(|v| {
@@ -139,15 +140,27 @@ impl Page {
                         let at = self
                             .sketch(p.source_sketch)
                             .and_then(|s| source_geometry(&s.geometry, p.source));
-                        (v.sketch.id, p.id, at)
+                        (v.sketch.id, v.locked, p.id, at)
                     })
                 })
                 .collect();
             let mut changed = false;
-            for (sketch, id, at) in updates {
+            let mut moved: BTreeMap<Id, Vec<(Id, Point)>> = BTreeMap::new();
+            for (sketch, locked, id, at) in updates {
                 if let Some(l) = self.sketch_mut(sketch) {
                     let at = at.as_ref().map(|(p, s)| (p.as_slice(), s.as_ref()));
-                    changed |= l.geometry.update_projection(id, at);
+                    let mut points = Vec::new();
+                    changed |= l.geometry.update_projection(id, at, &mut points);
+                    // A locked sketch keeps its own points (spec 030, FR-014).
+                    if !locked && !points.is_empty() {
+                        moved.entry(sketch).or_default().extend(points);
+                    }
+                }
+            }
+            // After all projections, because a line can connect two of them.
+            for (sketch, points) in moved {
+                if let Some(l) = self.sketch_mut(sketch) {
+                    l.geometry.follow_projected(&points);
                 }
             }
             if !changed {
@@ -305,6 +318,39 @@ mod tests {
         assert_eq!(center(&page, 0), Point::new(20.0, 5.0));
         assert_eq!(center(&page, 1), Point::new(10.0, 0.0));
         assert!(!page.refresh_projections());
+    }
+
+    /// Spec 030, FR-014: review findings 1 and 2. The first end moves to the old position of the
+    /// second end, so the ends cannot follow one after the other.
+    #[test]
+    fn a_line_between_two_projected_points_follows_in_one_move() {
+        for locked in [false, true] {
+            let (mut page, mut ids, a, b, line) = page();
+            let ends = page.sketch(a).unwrap().geometry.element(line).unwrap();
+            let ends = ends.shape.ends().unwrap();
+            let s = &mut page.sketch_mut(b).unwrap().geometry;
+            let (from, to) = (Point::new(0.0, 0.0), Point::new(10.0, 0.0));
+            let own = s.add_line(&mut ids, from, to).unwrap();
+            let own = s.element(own).unwrap().shape.ends().unwrap();
+            // Two projections, one for each end.
+            for i in 0..2 {
+                let pr = page.project(&mut ids, b, a, Ref::Point(ends[i])).unwrap();
+                let s = &mut page.sketch_mut(b).unwrap().geometry;
+                let refs = vec![Ref::Point(s.projection_points(pr)[0]), Ref::Point(own[i])];
+                s.add_constraint(&mut ids, ConstraintKind::Coincident, refs)
+                    .unwrap();
+            }
+            page.sketch_mut(b).unwrap().locked = locked;
+            let new = [Point::new(10.0, 0.0), Point::new(20.0, 0.0)];
+            let s = &mut page.sketch_mut(a).unwrap().geometry;
+            s.move_points(&[(ends[0], new[0]), (ends[1], new[1])])
+                .unwrap();
+            assert!(page.refresh_projections());
+            assert!(!page.refresh_projections());
+            let s = &page.sketch(b).unwrap().geometry;
+            let expected = if locked { [from, to] } else { new };
+            assert_eq!(own.map(|id| s.point(id).unwrap().pos), expected);
+        }
     }
 
     #[test]

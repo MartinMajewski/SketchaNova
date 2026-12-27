@@ -1,7 +1,7 @@
 use crate::Tab;
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
-use sketchanova_sketch::{Geometry, LineEnd};
+use sketchanova_sketch::{Geometry, LineEnd, SAME_MM};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawTarget {
@@ -138,23 +138,25 @@ impl DrawTool {
     pub fn place(&mut self, position: impl Into<Spot>) -> Option<[Spot; 2]> {
         let position = position.into();
         let from = self.from;
-        self.retry = from.is_some_and(|from| from.at == position.at);
+        // The visible end of an arc can be beside its stored point.
+        self.retry = from.is_some_and(|from| from.at.distance(position.at) <= SAME_MM);
         if from.is_none() {
             (self.start, self.from) = (Some(position), Some(position));
         }
         Some([from.filter(|_| !self.retry)?, position])
     }
 
-    /// True if a line to the point `id` closes the outline of the series.
-    pub fn closes(&self, id: Id, page: &Page) -> bool {
-        let first = self.lines.first().zip(self.target.sketch_view(page));
-        first
-            .and_then(|(&line, view)| view.sketch.geometry.element(line)?.shape.ends())
-            .is_some_and(|ends| ends[0] == id)
+    /// The start point of the series, if a line to `at` closes the outline. A different point can
+    /// be at the same position, so the position decides.
+    pub fn closing(&self, at: Point, page: &Page) -> Option<Id> {
+        let geometry = &self.target.sketch_view(page)?.sketch.geometry;
+        let start = geometry.element(*self.lines.first()?)?.shape.ends()?[0];
+        let near = geometry.point(start)?.pos.distance(at) <= SAME_MM;
+        near.then_some(start)
     }
 
-    /// Continues the series after `line`. A circle ends its series. A line to the start of the series ends it (spec 029,
-    /// FR-004).
+    /// Continues the series after `line`. A circle ends its series. A line to the start of the
+    /// series ends it (spec 029, FR-004).
     pub fn add(&mut self, line: Id, geometry: &Geometry) {
         if self.kind == DrawKind::Circle {
             self.end_series();

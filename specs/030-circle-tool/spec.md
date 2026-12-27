@@ -60,7 +60,7 @@ The user puts the centre and the circumference on the grid or on existing geomet
 1. **Given** Snap grid is on, **When** the user clicks, **Then** the position is the nearest grid intersection.
 2. **Given** Snap points is on, **When** the user clicks within 6 screen points of the end point of a line or an arc, **Then** the position is this end point. A mark shows it before the click.
 3. **Given** Snap points is on, **When** the user clicks near the centre of a circle, an arc or a polygon, **Then** the position is this centre. Circles with a common centre thus need no grid.
-4. **Given** a new circle at the position of an existing point, **When** the user moves the existing element, **Then** the new circle stays at its position.
+4. **Given** the setting of story 4 is off and a new circle is at the position of an existing point, **When** the user moves the existing element, **Then** the new circle stays at its position.
 
 ### User Story 3 - Cancel and correct (Priority: P1)
 
@@ -102,7 +102,7 @@ While a draw tool is active, the properties panel shows the checkbox **Connect t
 - **Second click on the centre**: The app adds no circle and asks for a different position.
 - **Failure of a circle**: The project does not change, the app gives the reason, and the centre stays.
 - **Pan or zoom with a centre**: The centre stays at its position in the sketch.
-- **Change of the tool, the active sketch, the page or the project**: Circle stops. The preview goes away.
+- **Change of the tool, the active sketch, the page or the project**: Circle stops. The preview goes away. Undo and Redo are an exception: if they show a different page, the tool continues there without a point, as Line does (FR-009).
 - **Pointer over a card or outside the canvas**: The preview does not show.
 
 ## Requirements

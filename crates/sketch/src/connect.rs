@@ -86,6 +86,60 @@ fn place(to: &mut BTreeMap<Id, Point>, id: Id, p: Point) -> Result<(), SketchErr
     }
 }
 
+/// The points that Coincident constraints connect, directly or through other points (spec 030,
+/// FR-014). All points of a group have one position.
+#[derive(Default)]
+pub(crate) struct Groups {
+    of: BTreeMap<Id, usize>,
+    lists: Vec<Vec<Id>>,
+}
+
+impl Groups {
+    pub(crate) fn new(s: &Geometry) -> Self {
+        let mut out = Self::default();
+        for c in &s.constraints {
+            if let (ConstraintKind::Coincident, &[Ref::Point(a), Ref::Point(b)]) =
+                (&c.kind, &c.refs[..])
+            {
+                out.connect(a, b);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn of(&self, p: Id) -> Option<usize> {
+        self.of.get(&p).copied()
+    }
+
+    pub(crate) fn points(&self, group: usize) -> &[Id] {
+        self.lists.get(group).map_or(&[], Vec::as_slice)
+    }
+
+    fn connect(&mut self, a: Id, b: Id) {
+        let [a, b] = [a, b].map(|p| {
+            *self.of.entry(p).or_insert_with(|| {
+                self.lists.push(vec![p]);
+                self.lists.len() - 1
+            })
+        });
+        if a == b {
+            return;
+        }
+        // The small group goes into the large one, so a long chain stays fast.
+        let (large, small) = if self.points(a).len() < self.points(b).len() {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        let points = self.lists.get_mut(small).map(std::mem::take);
+        let points = points.unwrap_or_default();
+        self.of.extend(points.iter().map(|&p| (p, large)));
+        if let Some(list) = self.lists.get_mut(large) {
+            list.extend(points);
+        }
+    }
+}
+
 /// The elements at each point while points move and connect. It follows the connections, so one
 /// step of a join needs no search in the complete sketch (`docs/defects/slow-join.md`).
 struct Net {
@@ -93,8 +147,7 @@ struct Net {
     users: BTreeMap<Id, BTreeSet<usize>>,
     /// The points that a locked element uses. A join refuses them, so the set does not change.
     locked: BTreeSet<Id>,
-    /// As [`Geometry::coincident`].
-    coincident: BTreeMap<Id, Vec<Id>>,
+    groups: Groups,
 }
 
 impl Net {
@@ -106,11 +159,10 @@ impl Net {
             }
         }
         let locked = s.index().locked_points;
-        let coincident = s.coincident();
         Self {
             users,
             locked,
-            coincident,
+            groups: Groups::new(s),
         }
     }
 
@@ -133,20 +185,6 @@ fn square(p: Point) -> (i64, i64) {
 }
 
 impl Geometry {
-    /// The points with a Coincident constraint to each point (spec 030, FR-014).
-    pub(crate) fn coincident(&self) -> BTreeMap<Id, Vec<Id>> {
-        let mut out: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
-        for c in &self.constraints {
-            if let (ConstraintKind::Coincident, &[Ref::Point(a), Ref::Point(b)]) =
-                (&c.kind, &c.refs[..])
-            {
-                out.entry(a).or_default().push(b);
-                out.entry(b).or_default().push(a);
-            }
-        }
-        out
-    }
-
     fn sweep(&self, e: &Element) -> Option<f64> {
         match self.resolve(e)? {
             crate::Entity::Arc { sweep_deg, .. } => Some(sweep_deg),
@@ -194,6 +232,28 @@ impl Geometry {
         self.move_in(&Net::new(self), moves, free)
     }
 
+    /// Moves the points that are coincident with the projected points `moved`. Their source moved
+    /// them already and does not wait, so a locked point stays, and so does a group that cannot
+    /// follow (spec 030, FR-014).
+    pub fn follow_projected(&mut self, moved: &[(Id, Point)]) {
+        let mut net = Net::new(self);
+        for list in &mut net.groups.lists {
+            list.retain(|p| !net.locked.contains(p));
+        }
+        let follow = |&(p, at): &(Id, Point)| -> Vec<(Id, Point)> {
+            let group = net.groups.of(p).map_or(&[][..], |g| net.groups.points(g));
+            let own = |id: &&Id| self.point(**id).is_some_and(|p| p.link.is_none());
+            group.iter().filter(own).map(|&id| (id, at)).collect()
+        };
+        let lists: Vec<_> = moved.iter().map(follow).collect();
+        // One move, because the steps between can be impossible, for example a line of length 0.
+        if self.move_in(&net, &lists.concat(), None).is_err() {
+            for list in &lists {
+                let _ = self.move_in(&net, list, None);
+            }
+        }
+    }
+
     /// Changes only the points in its result, and nothing on an error.
     fn move_in(
         &mut self,
@@ -206,24 +266,24 @@ impl Geometry {
         let points = touched(|p| net.users(self, p), &ids);
         check_free(self, &net.locked, &points)?;
 
-        // Each round adds the coincident points of the round before it.
+        // Each round adds the groups of the points of the round before it.
         // shortcut: a follower keeps its first position. If a later round moves its partner again, the app refuses the move. The constraint solver removes this limit.
         let to = loop {
             let to = self.new_positions(net, &listed, free)?;
-            let mut followers = BTreeMap::new();
-            for (id, &at) in &to {
-                for &other in net.coincident.get(id).into_iter().flatten() {
-                    let same = |p: Point| p.distance(at) <= SAME_CENTRE;
-                    match to.get(&other).or_else(|| followers.get(&other)) {
-                        Some(&p) if !same(p) => return Err(TWO_PLACES),
-                        Some(_) => {}
-                        None => {
-                            if self.point(other).is_some_and(|p| p.pos != at) {
-                                followers.insert(other, at);
-                            }
-                        }
-                    }
+            let mut places: BTreeMap<usize, Point> = BTreeMap::new();
+            for (&id, &at) in &to {
+                if let Some(group) = net.groups.of(id)
+                    && places.entry(group).or_insert(at).distance(at) > SAME_CENTRE
+                {
+                    return Err(TWO_PLACES);
                 }
+            }
+            let mut followers = BTreeMap::new();
+            for (&group, &at) in &places {
+                let moves = |id: &Id| self.point(*id).is_some_and(|p| p.pos != at);
+                let points = net.groups.points(group).iter().copied();
+                let new = points.filter(|id| !to.contains_key(id) && moves(id));
+                followers.extend(new.map(|id| (id, at)));
             }
             if followers.is_empty() {
                 break to;
@@ -530,6 +590,10 @@ impl Geometry {
             }
         }
         net.users.entry(keep).or_default().extend(users);
+        // The next merges must also move the points that are coincident with `gone`.
+        if net.groups.of(gone).is_some() {
+            net.groups.connect(keep, gone);
+        }
         Ok(())
     }
 
@@ -719,6 +783,92 @@ mod tests {
 
     fn near(a: Point, b: Point) -> bool {
         a.distance(b) < 1e-9
+    }
+
+    /// Spec 030, FR-014: review finding 4.
+    #[test]
+    fn a_point_at_the_new_position_does_not_stop_a_chain() {
+        let mut f = Fix::default();
+        let [a, b, c] = [0.0, 1.0, 2.0].map(|x| f.pt(x, 0.0));
+        for (a, b) in [(a, b), (b, c)] {
+            f.bind(
+                ConstraintKind::Coincident,
+                vec![Ref::Point(a), Ref::Point(b)],
+            );
+        }
+        let last =
+            f.s.add_element(&mut f.ids, "P", Shape::Point { p: c })
+                .unwrap();
+        let before = f.s.clone();
+        f.s.move_point(a, p(1.0, 0.0)).unwrap();
+        assert_eq!([a, b, c].map(|id| f.at(id)), [p(1.0, 0.0); 3]);
+        f.s = before;
+        f.s.element_mut(last).unwrap().locked = true;
+        assert_eq!(f.s.move_point(a, p(1.0, 0.0)), Err(LOCKED));
+    }
+
+    /// Spec 030, FR-014: review finding 3. The second connection of one command moves the point
+    /// that the first connection kept.
+    #[test]
+    fn a_circle_follows_each_step_of_a_join() {
+        for (locked, profile) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut f = Fix::default();
+            let first = f.free((0.0, 10.0), (0.0, 0.0));
+            let second = f.free((0.0, 0.0), (10.0005, 0.0));
+            let (kept, gone) = (f.ends(first)[1], f.ends(second)[0]);
+            let circle = f.s.add_circle(&mut f.ids, LineEnd::Shared(gone), 2.0);
+            let circle = circle.unwrap();
+            f.s.element_mut(circle).unwrap().locked = locked;
+            let (start, end) = (f.pt(10.0, 0.0), f.pt(0.0, 10.0));
+            let arc = f.arc(kept, start, end);
+            let members = [first, second, arc];
+            let before = f.s.clone();
+            let done = if profile {
+                f.s.create_profile(&mut f.ids, &members).map(|_| ())
+            } else {
+                f.s.join(&members).map(|_| ())
+            };
+            if locked {
+                assert!(done.is_err() && f.s == before);
+                continue;
+            }
+            done.unwrap();
+            let center = f.s.element(circle).unwrap().shape.points()[0];
+            assert!(f.at(kept) != p(0.0, 0.0));
+            assert_eq!(f.at(center), f.at(kept));
+        }
+    }
+
+    /// `cargo test --release -p sketchanova-sketch 5000 -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a time measurement"]
+    fn a_chain_of_5000_points() {
+        let mut f = Fix::default();
+        let ids: Vec<Id> = (0..5000).map(|_| f.pt(0.0, 0.0)).collect();
+        let shapes = ids.iter().map(|&center| Shape::Circle {
+            center,
+            radius: 1.0,
+        });
+        let circles: Vec<Id> = shapes
+            .map(|c| f.s.add_element(&mut f.ids, "C", c).unwrap())
+            .collect();
+        for w in ids.windows(2) {
+            f.bind(
+                ConstraintKind::Coincident,
+                vec![Ref::Point(w[0]), Ref::Point(w[1])],
+            );
+        }
+        let key = crate::ControlKey::Point(ids[0]);
+        for (locked, to) in [(false, p(1.0, 1.0)), (true, p(2.0, 1.0))] {
+            f.s.element_mut(circles[4999]).unwrap().locked = locked;
+            let index = f.s.index();
+            let t = std::time::Instant::now();
+            assert_eq!(index.can_drag(circles[0], key), !locked);
+            let check = t.elapsed();
+            let t = std::time::Instant::now();
+            assert_eq!(f.s.move_point(ids[0], to).is_ok(), !locked);
+            println!("locked {locked}: check {check:?}, move {:?}", t.elapsed());
+        }
     }
 
     /// Spec 030, FR-005, FR-008, FR-012 and FR-014.

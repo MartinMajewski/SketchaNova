@@ -1,9 +1,9 @@
 //! A temporary index of one sketch, for the questions that a large selection asks for each
 //! element (`docs/defects/large-selection.md`).
-use crate::connect::LOCKED;
+use crate::connect::{Groups, LOCKED};
 use crate::profile::check_members;
 use crate::{ControlKey, Element, Geometry, Id, Loops, Shape, SketchError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Finds the elements, the users of a point and the profiles of an element without a search in
 /// the complete lists. It borrows the sketch, so it can never be out of date.
@@ -17,8 +17,7 @@ pub struct Index<'a> {
     locked_members: BTreeSet<Id>,
     /// The points that a locked element uses.
     pub(crate) locked_points: BTreeSet<Id>,
-    /// As [`Geometry::coincident`].
-    coincident: BTreeMap<Id, Vec<Id>>,
+    groups: Groups,
     /// No point is locked or projected, so no drag can touch one.
     all_free: bool,
 }
@@ -54,7 +53,7 @@ impl Geometry {
             profiles,
             locked_members,
             locked_points: BTreeSet::new(),
-            coincident: self.coincident(),
+            groups: Groups::new(self),
             all_free: false,
         };
         let locked = self.elements.iter().filter(|e| index.is_locked(e));
@@ -110,27 +109,29 @@ impl<'a> Index<'a> {
     }
 
     /// Refuses the move of the points `listed` of one element, as [`check_free`] of
-    /// [`touched`]. Coincident points follow (spec 030, FR-014).
+    /// [`touched`]. Coincident points follow (spec 030, FR-014), but not those of the point `fixed`,
+    /// which keeps its position.
     /// shortcut: with a locked or projected point in the sketch, all arcs on one shared centre look
     /// at each other. Keep them together when a sketch has more than 1 000 arcs on one centre.
-    pub(crate) fn check_move(&self, listed: &[Id]) -> Result<(), SketchError> {
+    pub(crate) fn check_move(&self, listed: &[Id], fixed: Option<Id>) -> Result<(), SketchError> {
         if self.all_free {
             return Ok(());
         }
         let mut listed = listed.to_vec();
+        let mut seen = BTreeSet::new();
         loop {
             let points = touched(|p| self.users(p), &listed);
             check_free(self.geometry, &self.locked_points, &points)?;
-            let partners = points.iter().filter_map(|p| self.coincident.get(p));
-            let new: BTreeSet<Id> = partners
-                .flatten()
-                .copied()
-                .filter(|p| !points.contains(p))
-                .collect();
-            if new.is_empty() {
+            let moved = points.iter().filter(|&&p| Some(p) != fixed);
+            let groups = moved.filter_map(|&p| self.groups.of(p));
+            let before = listed.len();
+            for group in groups.filter(|&g| seen.insert(g)) {
+                let new = self.groups.points(group).iter();
+                listed.extend(new.filter(|p| !points.contains(p)));
+            }
+            if listed.len() == before {
                 return Ok(());
             }
-            listed.extend(new);
         }
     }
 }
@@ -267,7 +268,7 @@ mod tests {
                 for b in &s.points {
                     let listed = [a.id, b.id];
                     let same = free(&s, &listed);
-                    assert_eq!(index.check_move(&listed).is_ok(), same, "{locked:?}");
+                    assert_eq!(index.check_move(&listed, None).is_ok(), same, "{locked:?}");
                     let points = touched(|p| index.users(p), &listed);
                     let locked = &index.locked_points;
                     assert_eq!(check_free(&s, locked, &points).is_ok(), same);

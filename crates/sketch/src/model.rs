@@ -612,8 +612,14 @@ impl Geometry {
 
     /// Copies the source positions and shape values (radius, sides, rotation) into a
     /// projection. `None`, or a source that no longer agrees with the copy, marks it lost.
-    /// Returns true if a position, a value or the lost state changed.
-    pub fn update_projection(&mut self, id: Id, at: Option<(&[Point], Option<&Shape>)>) -> bool {
+    /// Returns true if a position, a value or the lost state changed. `moved` gets the points with
+    /// a new position, for [`Geometry::follow_projected`].
+    pub fn update_projection(
+        &mut self,
+        id: Id,
+        at: Option<(&[Point], Option<&Shape>)>,
+        moved: &mut Vec<(Id, Point)>,
+    ) -> bool {
         let owned = self.projection_points(id);
         let shape = match at {
             Some((pos, src)) if pos.len() == owned.len() => match src {
@@ -640,7 +646,6 @@ impl Geometry {
         } else {
             at.map_or(&[][..], |(p, _)| p)
         };
-        let mut moved = Vec::new();
         for (pid, &pos) in owned.iter().zip(positions) {
             if let Some(p) = self.points.iter_mut().find(|p| p.id == *pid)
                 && p.pos != pos
@@ -648,16 +653,6 @@ impl Geometry {
                 p.pos = pos;
                 changed = true;
                 moved.push((*pid, pos));
-            }
-        }
-        // The coincident points follow (spec 030, FR-014). A locked point stays, because the
-        // source is in a different sketch and does not wait for it.
-        if !moved.is_empty() {
-            let coincident = self.coincident();
-            for (pid, pos) in moved {
-                for &other in coincident.get(&pid).into_iter().flatten() {
-                    let _ = self.move_point(other, pos);
-                }
             }
         }
         changed

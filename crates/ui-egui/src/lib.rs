@@ -2168,13 +2168,11 @@ impl SketchApp {
             .draw_tool
             .as_ref()
             .and_then(|t| self.draw_page(t.target));
-        let closes = |id| {
-            let tool = self.draw_tool.as_ref().zip(page);
-            tool.is_some_and(|(tool, page)| tool.closes(id, page))
-        };
+        let tool = self.draw_tool.as_ref().zip(page);
+        let closing = tool.and_then(|(tool, page)| tool.closing(point.at, page));
         // The lines of a series always connect to each other (spec 030, plan, decision 8).
         let connect = self.settings.connect_points;
-        point.end = point.end.filter(|&id| connect || closes(id));
+        point.end = point.end.and_then(|id| closing.or(connect.then_some(id)));
         let Some(tool) = &mut self.draw_tool else {
             return;
         };
@@ -6195,12 +6193,37 @@ mod tests {
         let g = geometry(&app);
         let start = g.elements[3].shape.ends().unwrap()[0];
         assert_ne!(start, line[1]);
-        app.place_draw_point(draw_tool::Spot {
-            at: center.at,
-            end: Some(start),
-        });
+        // The snap gives the older point at this position (review finding 7).
+        app.place_draw_point(center);
         assert_eq!(geometry(&app).elements[5].shape.ends().unwrap()[1], start);
         assert!(!app.draw_tool.as_mut().unwrap().end_series());
+    }
+
+    /// Spec 030, FR-008: review finding 8. The stored end of this arc is beside its visible end.
+    #[test]
+    fn two_clicks_on_a_visible_arc_end_make_no_circle() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Test");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let at = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0005)];
+        let [center, start, end] =
+            at.map(|(x, y)| g.add_point(&mut project.ids, Point::new(x, y)).unwrap());
+        let arc = sketchanova_sketch::Shape::Arc { center, start, end };
+        g.add_element(&mut project.ids, "Arc", arc).unwrap();
+        app.tabs[0] = Tab::new(project.clone());
+        app.ribbon.start_command(CIRCLE);
+        app_frame(&mut app, &ctx, None);
+        let page = &app.tabs[0].project.pages[0];
+        let (at, end) = page
+            .snap_end(Point::new(0.0, 10.0), 0.2, sketch, true)
+            .unwrap();
+        for _ in 0..2 {
+            app.place_draw_point(draw_tool::Spot { at, end });
+            app_frame(&mut app, &ctx, None);
+        }
+        assert_eq!(app.tabs[0].project, project);
     }
 
     /// Spec 030, FR-002, FR-004, FR-006 and FR-011.
