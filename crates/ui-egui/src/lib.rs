@@ -2060,7 +2060,8 @@ impl SketchApp {
                 .and_then(|p| page.add_to_profile(sketch, p, &elements)),
             catalogue::REMOVE_FROM_PROFILE => target
                 .ok_or_else(missing)
-                .and_then(|p| page.remove_from_profile(sketch, p, &elements)),
+                .and_then(|p| page.remove_from_profile(sketch, p, &elements))
+                .map(|_| ()),
             catalogue::DISSOLVE_PROFILE => profile
                 .ok_or_else(missing)
                 .and_then(|p| page.dissolve_profile(sketch, p)),

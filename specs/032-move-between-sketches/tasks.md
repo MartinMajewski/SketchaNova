@@ -11,11 +11,11 @@ Complete each phase before the next phase. Test one line first. Then test the ot
 
 ## Phase 2 — doc
 
-- [ ] T004 [US1] Calculate the move on a copy in `crates/doc/src/move_elements.rs`. Test the target position and locks.
-- [ ] T005 [US2] Move a selection in sequence in `crates/doc/src/move_elements.rs`. Test shared elements and whole profiles.
-- [ ] T006 [US3] Update projections in `crates/doc/src/move_elements.rs`. Test points, loops and lost sources.
-- [ ] T007 [US4] Add elements to a profile in `crates/doc/src/move_elements.rs`. Test both sketches and refusals.
-- [ ] T008 [US5] Use the same rule for Remove from Profile in `crates/doc/src/lib.rs`. Test the effects for one and two profiles.
+- [X] T004 [US1] Calculate the move on a copy in `crates/doc/src/move_elements.rs`. Test the target position and locks.
+- [X] T005 [US2] Move a selection in sequence in `crates/doc/src/move_elements.rs`. Test shared elements and whole profiles.
+- [X] T006 [US3] Update projections in `crates/doc/src/move_elements.rs`. Test points, loops and lost sources.
+- [X] T007 [US4] Add elements to a profile in `crates/doc/src/move_elements.rs`. Test both sketches and refusals.
+- [X] T008 [US5] Use the same rule for Remove from Profile in `crates/doc/src/lib.rs`. Test the effects for one and two profiles.
 
 ## Phase 3 — ui-egui
 
