@@ -42,6 +42,13 @@ impl Loops {
     }
 }
 
+/// The question needs the names. The target gap needs the old profile of each new row.
+#[derive(Default)]
+pub struct ProfileChanges {
+    pub dissolved: Vec<String>,
+    pub places: BTreeMap<Id, Id>,
+}
+
 /// A closed shape that replaces its composed profiles. See [`Geometry::releases`].
 struct Release {
     profiles: Vec<Id>,
@@ -698,7 +705,7 @@ impl Geometry {
     pub fn take_from_profiles(
         &mut self,
         parts: &BTreeMap<Id, Vec<Id>>,
-    ) -> Result<Vec<String>, SketchError> {
+    ) -> Result<ProfileChanges, SketchError> {
         let mut next = self.clone();
         let mut dissolved = Vec::new();
         for (&profile, elements) in parts {
@@ -713,7 +720,7 @@ impl Geometry {
             members.retain(|m| !elements.contains(m));
             next.set_members(profile, members);
         }
-        next.release_last_shapes()?;
+        let mut places = next.release_last_shapes()?;
 
         // A shared element stays with its other profile. If both go away, use
         // the position of the front profile that shows the element.
@@ -731,18 +738,21 @@ impl Geometry {
                 .filter(|p| !gone.contains(&p.id))
                 .flat_map(|p| p.members().iter().copied())
                 .collect();
-            let mut home = BTreeMap::new();
+            let mut shown = BTreeSet::new();
             for p in next.elements.iter().filter(|p| gone.contains(&p.id)) {
                 for &id in p.members().iter().filter(|id| !stay.contains(id)) {
-                    if p.visible || !home.contains_key(&id) {
-                        home.insert(id, p.id);
+                    if p.visible || !shown.contains(&id) {
+                        places.insert(id, p.id);
+                    }
+                    if p.visible {
+                        shown.insert(id);
                     }
                 }
             }
             let mut released = BTreeMap::<Id, Vec<Element>>::new();
             let mut rows = Vec::new();
             for e in next.elements {
-                if let Some(&profile) = home.get(&e.id) {
+                if let Some(&profile) = places.get(&e.id).filter(|p| gone.contains(p)) {
                     released.entry(profile).or_default().push(e);
                 } else {
                     rows.push(e);
@@ -759,12 +769,16 @@ impl Geometry {
             }
         }
         *self = next;
-        Ok(dissolved)
+        Ok(ProfileChanges { dissolved, places })
     }
 
-    pub fn remove_from_profile(&mut self, profile: Id, elements: &[Id]) -> Result<(), SketchError> {
+    pub fn remove_from_profile(
+        &mut self,
+        profile: Id,
+        elements: &[Id],
+    ) -> Result<Vec<String>, SketchError> {
         self.take_from_profiles(&[(profile, elements.to_vec())].into())
-            .map(|_| ())
+            .map(|change| change.dissolved)
     }
 
     /// The shapes that replace their composed profile if the elements `gone` go away (spec 031,
@@ -829,7 +843,8 @@ impl Geometry {
     }
 
     /// A composed profile with only one closed shape goes away. See [`Geometry::releases`].
-    pub(crate) fn release_last_shapes(&mut self) -> Result<(), SketchError> {
+    pub(crate) fn release_last_shapes(&mut self) -> Result<BTreeMap<Id, Id>, SketchError> {
+        let mut places = BTreeMap::new();
         for Release {
             profiles,
             shape,
@@ -839,6 +854,7 @@ impl Geometry {
             let id = shape.id;
             match place {
                 Some(place) => {
+                    places.insert(id, place);
                     self.elements.retain(|e| e.id != id);
                     if let Some(p) = self.element_mut(place) {
                         *p = shape;
@@ -852,7 +868,7 @@ impl Geometry {
             }
             self.elements.retain(|e| !profiles.contains(&e.id));
         }
-        Ok(())
+        Ok(places)
     }
 
     /// Changes the style of all elements of a profile (FR-044). A locked element refuses it.
@@ -1016,7 +1032,7 @@ mod tests {
         let names = s
             .take_from_profiles(&[(profile, vec![edges[1]])].into())
             .unwrap();
-        assert_eq!(names.len(), 1);
+        assert_eq!(names.dissolved.len(), 1);
         assert!(s.element(profile).is_none());
         assert_eq!(s.rows(), [edges[1], edges[0], edges[2], edges[3], front]);
         let (profile, _) = s
@@ -1035,7 +1051,7 @@ mod tests {
         s.element_mut(profile).unwrap().locked = false;
         // Without the last element, the profile goes away.
         let names = s.take_from_profiles(&[(profile, edges)].into()).unwrap();
-        assert_eq!(names.len(), 1);
+        assert_eq!(names.dissolved.len(), 1);
         assert_eq!((s.element(profile), s.elements.len()), (None, 5));
     }
 
@@ -1452,7 +1468,7 @@ mod tests {
 
         for by_command in [true, false] {
             let remove = |s: &mut Geometry| match by_command {
-                true => s.remove_from_profile(ring, &[hole]),
+                true => s.remove_from_profile(ring, &[hole]).map(|_| ()),
                 false => s.delete_element(hole),
             };
             let mut s = base.clone();

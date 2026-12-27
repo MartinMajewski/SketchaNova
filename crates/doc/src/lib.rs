@@ -557,7 +557,7 @@ impl Page {
         elements: &[Id],
     ) -> Result<Vec<String>, SketchError> {
         self.open_sketch(sketch)?
-            .take_from_profiles(&[(profile, elements.to_vec())].into())
+            .remove_from_profile(profile, elements)
     }
 
     /// Removes a profile and keeps its elements (FR-023).

@@ -145,8 +145,8 @@ impl Page {
             }
             moving.push(id);
         }
-        let dissolved = if parts.is_empty() {
-            Vec::new()
+        let changes = if parts.is_empty() {
+            Default::default()
         } else {
             source_geometry.take_from_profiles(&parts)?
         };
@@ -179,14 +179,10 @@ impl Page {
             .collect();
         // Count the rows that stay behind the gap. A profile can become several
         // rows or one natural profile. A row in the selection can itself be the anchor.
-        let old = &self
-            .sketch(target.sketch)
-            .ok_or(SketchError::NotFound(target.sketch))?
-            .geometry;
         let mut back: BTreeSet<_> = behind.iter().copied().collect();
-        for id in behind.iter().filter(|id| !current.contains(id)) {
-            if let Some(e) = old.element(*id) {
-                back.extend(e.members());
+        for (row, old_profile) in changes.places {
+            if back.contains(&old_profile) {
+                back.insert(row);
             }
         }
         place(g, &after, &moving, &back, target.profile.is_some());
@@ -214,7 +210,7 @@ impl Page {
             page,
             ids,
             selection,
-            dissolved,
+            dissolved: changes.dissolved,
             removed,
         })
     }
@@ -474,6 +470,22 @@ mod tests {
         let out = drag(&p, a, Some(chain), &[v], a, None, 2).unwrap();
         assert_eq!(out.dissolved.len(), 1);
         assert_eq!(out.page.sketch(a).unwrap().geometry.rows(), [ring, u, w, v]);
+    }
+
+    #[test]
+    fn a_gap_between_two_profiles_follows_the_owner_of_a_shared_edge() {
+        let (mut p, a, _, _) = project();
+        let [x, y, z] = [1., 2., 3.].map(|x| line(&mut p, a, x));
+        let first = profile(&mut p, a, &[x, y]);
+        let second = profile(&mut p, a, &[y, z]);
+        assert_eq!(geometry(&mut p, a).rows(), [first, second]);
+        // Both profiles dissolve. The front profile gives the shared edge its position.
+        let out = drag(&p, a, Some(first), &[x, z], a, None, 1).unwrap();
+        assert_eq!(out.dissolved.len(), 2);
+        assert_eq!(out.page.sketch(a).unwrap().geometry.rows(), [x, z, y]);
+        geometry(&mut p, a).element_mut(second).unwrap().visible = false;
+        let out = drag(&p, a, Some(first), &[x, z], a, None, 1).unwrap();
+        assert_eq!(out.page.sketch(a).unwrap().geometry.rows(), [y, x, z]);
     }
 
     #[test]

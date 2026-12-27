@@ -18,4 +18,4 @@ pub use entity::Entity;
 pub use error::SketchError;
 pub use index::Index;
 pub use model::{Element, Geometry, Id, Ids, Projection, Ref, Rgba, Shape, SketchPoint, Style};
-pub use profile::{Drawn, Edge, Loops, contains};
+pub use profile::{Drawn, Edge, Loops, ProfileChanges, contains};
