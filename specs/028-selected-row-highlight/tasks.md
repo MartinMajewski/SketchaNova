@@ -19,4 +19,4 @@
 
 ## Step 2: Completion
 
-- [ ] T010 Set the specification status and ask the user for the merge approval.
+- [x] T010 Set the specification status and ask the user for the merge approval.

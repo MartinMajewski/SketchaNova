@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Approved. The user approved this specification on 2026-12-27: fill the closed row. The user requested User Stories 2 to 4 after the first user test. The user approved them on 2026-12-27, with one change: a blocked click does not open or close the tree.
+**Status**: Implemented. The user approved the merge on 2026-12-27. The user approved this specification on 2026-12-27: fill the closed row. The user requested User Stories 2 to 4 after the first user test. The user approved them on 2026-12-27, with one change: a blocked click does not open or close the tree.
 
 **Input**: User description (2026-12-27), with two screenshots:
 
