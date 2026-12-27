@@ -63,6 +63,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) {
                 unit.suffix()
             ))
             .show_ui(ui, |ui| {
+                crate::theme::menu_space(ui);
                 for step in GRID_STEPS_MM {
                     let response = ui.selectable_value(
                         &mut view.grid_mm,

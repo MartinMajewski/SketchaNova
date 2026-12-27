@@ -258,6 +258,30 @@ pub fn line_glow(line: egui::Rect, colour: Color32) -> Vec<egui::Shape> {
     shapes
 }
 
+/// The smallest space between a text and the edge of its control (spec 027, FR-013).
+pub(crate) const TEXT_SPACE: egui::Vec2 = egui::vec2(8.0, 4.0);
+/// The space between a text and the edge of a menu entry (spec 027, FR-013).
+const MENU_SPACE: egui::Vec2 = egui::vec2(12.0, 6.0);
+
+/// Gives the entries of a menu their space. Call it first in each menu, because the menu style
+/// of egui has only 2 points.
+pub fn menu_space(ui: &mut egui::Ui) {
+    ui.spacing_mut().button_padding = MENU_SPACE;
+}
+
+/// The text of a keyboard shortcut. A space or a binding sign is between a key symbol and the
+/// next part (spec 027, FR-021). egui writes the symbols of macOS with no space.
+pub(crate) fn shortcut_label(ctx: &egui::Context, shortcut: &egui::KeyboardShortcut) -> String {
+    space_symbols(ctx.format_shortcut(shortcut))
+}
+
+fn space_symbols(mut text: String) -> String {
+    for symbol in ["⌃", "⌥", "⇧", "⌘"] {
+        text = text.replace(symbol, &format!("{symbol} "));
+    }
+    text
+}
+
 pub fn apply(ctx: &egui::Context, t: &Tokens) {
     let mut v = Visuals::dark();
     v.panel_fill = t.panel;
@@ -306,6 +330,7 @@ pub fn apply(ctx: &egui::Context, t: &Tokens) {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 4.0);
         s.spacing.interact_size = egui::vec2(40.0, 30.0);
+        s.spacing.menu_margin = egui::Margin::same(8);
         // The scroll bar does not cover the controls.
         s.spacing.scroll.floating_allocated_width = s.spacing.scroll.bar_width;
     });
@@ -577,6 +602,17 @@ mod tests {
                     assert!(r.rect.top() >= rect.bottom() - 8.);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_shortcut_has_space_between_its_parts() {
+        for (text, expected) in [
+            ("⇧⌘Z", "⇧ ⌘ Z"),
+            ("⌘Backspace", "⌘ Backspace"),
+            ("Ctrl+Shift+Z", "Ctrl+Shift+Z"),
+        ] {
+            assert_eq!(space_symbols(text.to_owned()), expected);
         }
     }
 

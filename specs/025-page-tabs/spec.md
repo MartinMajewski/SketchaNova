@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification and the merge on 2026-12-27.
 
+**Changed by [specification 027](../027-page-tab-scroll-buttons/spec.md)** (FR-004, FR-005c and FR-006). If the tabs do not fit, Scroll back and Scroll forward show at the ends of the tabs (FR-001). The page list button and Add page always show at the right end, in this sequence (FR-011). A click on a page tab selects its page. A second click or Enter starts Rename. Command+Backspace opens the question to delete the selected page (FR-015 to FR-020).
+
 **Input**: User description (2026-12-27):
 
 > 1. The page list is not optimal. I would rather use a more visual and process driven approach: We have projects at the very top as tabs. We have layers underneath in the layer tree. Pages should sit in-between to symbolize the hierarchy of the file structure. Perhaps the page selector should be a tab or scroller on top of the layer panel so that the user sees that those layers belong to that page.

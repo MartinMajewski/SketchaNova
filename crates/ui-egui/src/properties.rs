@@ -291,6 +291,7 @@ fn page_view(ui: &mut egui::Ui, page: &mut Page, unit: &mut Unit, edit: &mut Opt
                 let units = egui::ComboBox::from_id_salt("units")
                     .selected_text(unit.suffix())
                     .show_ui(ui, |ui| {
+                        crate::theme::menu_space(ui);
                         for u in Unit::ALL {
                             let entry = ui.selectable_value(unit, u, u.suffix());
                             crate::theme::decorate(ui, &entry, *unit == u);

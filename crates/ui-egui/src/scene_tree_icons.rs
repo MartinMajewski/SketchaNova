@@ -52,6 +52,8 @@ pub(super) enum Role {
     SnapGrid,
     SnapPoints,
     Caret,
+    ScrollBack,
+    ScrollForward,
     Current,
     Pin,
     Pinned,
@@ -109,6 +111,8 @@ impl Role {
             Self::SnapGrid => include_str!("../../../assets/icons/commands/snap-grid.svg"),
             Self::SnapPoints => include_str!("../../../assets/icons/commands/snap-points.svg"),
             Self::Caret => phosphor!("caret-down"),
+            Self::ScrollBack => phosphor!("caret-left"),
+            Self::ScrollForward => phosphor!("caret-right"),
             Self::Current => phosphor!("check"),
             Self::Pin => phosphor!("push-pin"),
             Self::Pinned => phosphor!("push-pin-fill"),
@@ -364,7 +368,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 71 + 47);
+        assert_eq!(svgs.len(), 1 + 73 + 47);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

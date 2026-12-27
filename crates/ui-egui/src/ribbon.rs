@@ -436,6 +436,7 @@ impl RibbonState {
         // The card is already the frame of this button.
         let button = egui::Button::new(atom).frame_when_inactive(false);
         let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+            crate::theme::menu_space(ui);
             let size = egui::TextStyle::Button.resolve(ui.style()).size;
             for (i, w) in CATALOGUE.iter().enumerate() {
                 let current = i == self.workspace;
@@ -490,10 +491,7 @@ impl RibbonState {
                 .align(egui::Align2::LEFT_CENTER)
                 .hint_text(format!(
                     "Search  {}",
-                    ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
-                        egui::Modifiers::COMMAND,
-                        egui::Key::K
-                    ))
+                    crate::canvas::command_key(ui, egui::Key::K)
                 ))
                 .desired_width(220.0),
         );
@@ -524,6 +522,8 @@ impl RibbonState {
                 .fixed_pos(field.rect.right_bottom() + egui::vec2(0.0, 6.0))
                 .show(ui.ctx(), |ui| {
                     crate::cards::card_frame().show(ui, |ui| {
+                        // The results are the entries of a menu (spec 027, FR-013).
+                        crate::theme::menu_space(ui);
                         ui.set_width(340.0);
                         if hits.is_empty() {
                             ui.label(RichText::new("No command found").color(T.text_dim));
@@ -535,7 +535,7 @@ impl RibbonState {
                                 let r = ui
                                     .add_enabled(
                                         disabled.is_none(),
-                                        self.command_row(ui, h.command).frame(false),
+                                        self.command_row(ui, h.command).frame_when_inactive(false),
                                     )
                                     .on_disabled_hover_text(disabled.unwrap_or_default());
                                 let active = self.tool == Some(h.command.label)
@@ -726,6 +726,7 @@ impl RibbonState {
     }
 
     fn category_menu_rows(&mut self, ui: &mut egui::Ui, key: &str, cat: &'static Category) {
+        crate::theme::menu_space(ui);
         let pinned: Vec<_> = self.promoted(key, cat).iter().map(|c| c.label).collect();
         let mut heading = None;
         for cmd in cat.commands {

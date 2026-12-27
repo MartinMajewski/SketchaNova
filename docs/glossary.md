@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab and view bar are from 2026-12-27.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back and Scroll forward are from 2026-12-27.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -14,6 +14,8 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Project** | All pages of one drawing. A project is one file. | — |
 | **Page** | A sheet with its own size and its own layer tree. | — |
 | **Page tab** | The tab of a page on the top edge of the layer tree. A click shows the page. | — |
+| **Scroll back** | The button that shows the hidden page tabs on the left. | — |
+| **Scroll forward** | The button that shows the hidden page tabs on the right. | — |
 | **View bar** | The card at the bottom with the zoom, the grid, the snap settings and the coordinates. | Earlier name: page strip. |
 
 ### The layer tree
