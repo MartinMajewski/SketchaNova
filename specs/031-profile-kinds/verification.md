@@ -37,6 +37,6 @@ No second review examined these corrections. The random comparison ran after the
 
 The colour button changed a transparent colour a little when the panel showed it. It now writes a value only after an edit.
 
-## Open
+## User test
 
-- The user test
+The user approved the merge on 2026-12-28.
