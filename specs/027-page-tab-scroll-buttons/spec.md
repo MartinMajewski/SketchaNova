@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Approved. The user approved this specification on 2026-12-27: one tab for each click, hold to continue.
+**Status**: Implemented. The user approved this specification and the merge on 2026-12-27.
 
 **Input**: User description (2026-12-27):
 
@@ -87,7 +87,7 @@ The user clicks a page tab to select its page. The user then renames or deletes 
 - **FR-001**: If the page tabs do not have sufficient space, the row MUST show Scroll back at the left end of the tabs and Scroll forward at the right end. If not, the two buttons MUST NOT show.
 - **FR-002**: A click MUST scroll the tabs until the nearest tab that is not fully visible on this side is fully visible.
 - **FR-003**: If the user holds a button, the scroll MUST continue tab by tab. It MUST stop at the release or at the last tab on this side.
-- **FR-004**: If no tab is hidden on one side, the button of this side MUST be disabled and dimmed. It MUST keep its position, so that the tabs do not move.
+- **FR-004**: If no tab is hidden on one side, the button of this side MUST be disabled and dimmed. It MUST keep its position, so that the tabs do not move. If the button has the keyboard focus, it MUST keep the focus. It then stays dimmed, does nothing and has the accessible state "disabled".
 - **FR-005**: The two buttons MUST NOT change the active page, the selection or the project.
 - **FR-006**: The scroll MUST be a short movement, so that the user sees the direction.
 - **FR-007**: Each button MUST have a tooltip and an accessible name: "Scroll back" and "Scroll forward". Tab, Enter and Space MUST also operate them.
@@ -98,7 +98,7 @@ The user clicks a page tab to select its page. The user then renames or deletes 
 - **FR-013**: Design rule for the space of a text: in each control, a text MUST have a minimum of 8 points to the left and right edge and 4 points to the upper and lower edge of the control. In a menu entry, it MUST have 12 points and 6 points. A menu MUST have 8 points between its edge and its entries.
 - **FR-014**: The rule of FR-013 MUST apply to all menus, lists and buttons of the application. A test MUST measure it, so that a new menu cannot break it unnoticed.
 - **FR-015**: A click on a page tab MUST select its page. It MUST clear the selection of elements, sketches and groups. The tab MUST show this state, and not only with a colour. The selected look MUST fill the full tab. Its glow MUST follow the edge of the tab and MUST join the line at the upper edge, without a gap or a second frame.
-- **FR-016**: The page MUST stay selected until the user clicks outside its tab, selects something else, starts a tool, or changes the page or the project. A window or a menu of this page, Scroll back and Scroll forward (FR-005) MUST NOT end it.
+- **FR-016**: The page MUST stay selected until the user presses a pointer button outside its tab, selects something else, starts a tool, or changes the page or the project. Thus, a drag at a different place also ends it. The question and the menu of this page, Scroll back and Scroll forward (FR-005) MUST NOT end it. A different window MUST end it at a press.
 - **FR-017**: If a page is selected, Enter or a click on its tab MUST start Rename with the rules of specification 025, FR-005e. If a different control has the keyboard focus, Enter MUST operate this control.
 - **FR-018**: If a page is selected, the command key with Backspace MUST do the same as Delete in the page menu, with the question of specification 025, FR-005b. This key MUST NOT delete elements at the same time.
 - **FR-019**: The lock rules of Rename and Delete in the page menu MUST also apply to the keys and to the click.
