@@ -39,6 +39,17 @@ The tabs are already in a horizontal scroll area that can move a tab into view w
 6. **Active tab**: the present rule scrolls it into view only after a change of the page, the project, its name or a width. Thus, it does not work against the buttons.
 7. **Icons**: `caret-left.svg` and `caret-right.svg` from Phosphor.
 
+## Addition for User Story 2
+
+1. **State**: each project tab stores if its page is selected. It is not in the project file and makes no undo step. The properties panel already shows the page if nothing else is selected.
+2. **End of the state**: one place clears it. It looks for a click outside the tab, a selection, a tool, and a change of the page or the project.
+3. **Keys**: they are beside the present code for the Delete key, with the same conditions for text fields, windows and drags. The page has priority for the command key with Backspace.
+4. **Actions**: Rename and Delete use the present functions of the page menu, with the present lock rules and the present question.
+5. **Look**: the tab of a selected page gets the frame that a tree row has when it is selected.
+6. **Tests**: each scenario and each edge case of User Story 2 gets a check with events on the full application.
+
+The class of the implementation is tactical. A worker does it, and the coordinator evaluates the result.
+
 ## Project Structure
 
 | File | Change |

@@ -16,6 +16,13 @@
 - [x] T008 Give each menu its space with one shared function, and add the test that measures it (FR-013, FR-014).
 - [x] T009 Add the design rule to `AGENTS.md`. Do the workspace checks, take screenshots, commit and build. Stop for the user test.
 
+## Step 1c: Story 2 - Keys for the selected page (P1)
+
+- [ ] T010 [US2] Add the selected state of a page, its look and its end (FR-015, FR-016).
+- [ ] T011 [US2] Add Enter, the second click and the command key with Backspace, with the lock rules (FR-017 to FR-019).
+- [ ] T012 [US2] Show the keys in the page menu (FR-020). Add the tests.
+- [ ] T013 Do the workspace checks, take screenshots, commit and build. Stop for the user test.
+
 ## Step 2: Completion
 
 - [ ] T006 Set the specification status and ask the user for the merge approval.

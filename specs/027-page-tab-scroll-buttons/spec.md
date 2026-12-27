@@ -49,7 +49,30 @@ The user sees at each end of the tabs if there are more pages. The user scrolls 
 5. **Given** a click on one of the two buttons, **Then** the active page, the layer tree and the canvas do not change.
 6. **Given** sufficient space for all tabs, **When** the user looks at the row, **Then** the two buttons do not show. The page list button and Add page stay at the right end of the row.
 
+### User Story 2 - Rename and delete the selected page with a key (Priority: P1)
+
+The user clicks a page tab to select its page. The user then renames or deletes this page without its menu.
+
+**Why this priority**: The user requested it on 2026-12-27, after the second user test.
+
+**Independent Test**: Click a page tab, press Enter, write a name and press Enter. Press Command+Backspace and confirm the question.
+
+**Acceptance Scenarios**:
+
+1. **Given** a page tab, **When** the user clicks it, **Then** its page shows and is selected. The tab shows this state, no element, sketch or group is selected, and the properties panel shows the page.
+2. **Given** a selected page, **When** the user presses Enter or clicks its tab again, **Then** the text field for the name opens on the tab.
+3. **Given** a selected page, **When** the user presses Command+Backspace (Control+Backspace on Windows and Linux), **Then** the question for the deletion of this page opens.
+4. **Given** a selected page, **When** the user clicks a different place, for example the canvas or the layer tree, **Then** the page is not selected any more, and the two keys do not apply to it.
+5. **Given** an active page that is not selected, **When** the user clicks its tab, **Then** the page is selected and the text field does not open. The next click opens it.
+
 ### Edge Cases
+
+- **Active text field or open window**: the two keys do not apply to the page.
+- **Enter that accepts a new name**: it does not open the text field again. The page stays selected.
+- **Active Project or Insert from Sketch tool**: Rename and Delete stay locked, also for the keys and the second click.
+- **Only one page**: Command+Backspace does nothing, because Delete is disabled.
+- **After the deletion of a page**: no page is selected. A second Command+Backspace thus does nothing.
+- **Backspace or Delete without Command**: they do nothing to a page.
 
 - **Active tab outside the visible part**: the user can scroll it out of view. It scrolls into view again after a change of the page (specification 025, FR-007).
 - **Active tool that locks the other pages**: the two buttons stay enabled, because they change only the view.
@@ -74,12 +97,19 @@ The user sees at each end of the tabs if there are more pages. The user scrolls 
 - **FR-012**: With one page, the page list MUST show this page with its mark.
 - **FR-013**: Design rule for the space of a text: in each control, a text MUST have a minimum of 8 points to the left and right edge and 4 points to the upper and lower edge of the control. In a menu entry, it MUST have 12 points and 6 points. A menu MUST have 8 points between its edge and its entries.
 - **FR-014**: The rule of FR-013 MUST apply to all menus, lists and buttons of the application. A test MUST measure it, so that a new menu cannot break it unnoticed.
+- **FR-015**: A click on a page tab MUST select its page. It MUST clear the selection of elements, sketches and groups. The tab MUST show this state, and not only with a colour.
+- **FR-016**: The page MUST stay selected until the user clicks outside its tab, selects something else, starts a tool, or changes the page or the project. A window or a menu of this page MUST NOT end it.
+- **FR-017**: If a page is selected, Enter or a click on its tab MUST start Rename with the rules of specification 025, FR-005e. If a different control has the keyboard focus, Enter MUST operate this control.
+- **FR-018**: If a page is selected, the command key with Backspace MUST do the same as Delete in the page menu, with the question of specification 025, FR-005b. This key MUST NOT delete elements at the same time.
+- **FR-019**: The lock rules of Rename and Delete in the page menu MUST also apply to the keys and to the click.
+- **FR-020**: The page menu MUST show the two keys beside Rename and Delete.
 - **FR-010**: The glossary and the Glossary window MUST contain the two terms.
 
 ### Changes to earlier specifications
 
 | Specification | Rule | Change |
 |---|---|---|
+| 025 | FR-004, a click on the active tab has no effect | FR-015 and FR-017 select the page and start Rename |
 | 025 | FR-005c, sequence at the right end | Scroll forward is before the page list button |
 | 025 | FR-005c, Add page beside the last tab | FR-011 puts it at the right end at all times |
 | 025 | FR-006, scroll of the tabs and the page list button | FR-001 adds the two buttons. FR-011 shows the page list button at all times. |
