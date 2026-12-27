@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft
+**Status**: Approved. The user approved this specification on 2026-12-27.
 
 **Input**: User description (2026-12-27):
 
@@ -18,6 +18,9 @@
 
 - Q: Can Snap points use the centres of circles, arcs and polygons? → A: Yes, but only for Circle.
 - Q: Does a new circle share its centre point with an existing point? → A: No. It has its own centre. The new checkbox specifies if a Coincident constraint connects the two points.
+
+- Q: What does the checkbox create? → A: A line uses the common end point. A circle centre gets a Coincident constraint, and coincident points follow each other.
+- Q: What is the first state of the checkbox? → A: On.
 
 ## Terms
 
