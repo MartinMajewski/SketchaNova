@@ -4,11 +4,18 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft
+**Status**: Approved. The user approved this specification on 2026-12-27.
 
 **Input**: User description (2026-12-27):
 
 > After the endpoint is selected, stay in the active line tool and use the last endpoint as a active starting point. The next click will select the next endpoint. goal is to create lines in succession without having to click on the last endpoint as start point all over again. A right click or pressing ESC will end the series of line drawings.
+
+## Clarifications
+
+### Session 2026-12-27
+
+- Q: What does the first Escape or right-click do after some lines? → A: It ends the series. The tool stays active. A second Escape or right-click stops the tool.
+- Q: What happens if a click closes the outline at the start point of the series? → A: The series ends. The tool stays active.
 
 ## Terms
 
