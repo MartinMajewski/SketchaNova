@@ -27,6 +27,6 @@ Complete each phase before the next phase. Test one line first. Then test the ot
 
 ## Phase 4 — documents and checks
 
-- [ ] T014 [P] Update `docs/architecture.md` and the references in `specs/{011-reorder-layer-tree,019-sketch-profiles,022-undo-redo}/spec.md`.
-- [ ] T015 [P] Test random pages and Undo. Record the results in `specs/032-move-between-sketches/verification.md`.
-- [ ] T016 Run the workspace checks and the release build. Record the results and limits in `specs/032-move-between-sketches/verification.md`.
+- [X] T014 [P] Update `docs/architecture.md` and the references in `specs/{011-reorder-layer-tree,019-sketch-profiles,022-undo-redo}/spec.md`.
+- [X] T015 [P] Test random pages and Undo. Record the results in `specs/032-move-between-sketches/verification.md`.
+- [X] T016 Run the workspace checks and the release build. Record the results and limits in `specs/032-move-between-sketches/verification.md`.

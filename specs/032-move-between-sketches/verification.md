@@ -1,0 +1,87 @@
+# Verification of specification 032
+
+The checks used macOS and Rust 1.99.1 on 2026-12-28.
+The dispatch confirmed approval of the [plan](plan.md). Its status line still says Draft.
+
+## Commits under test
+
+| Commit | Change |
+|---|---|
+| `9fd9c22` | Transfer of parts and release of profile elements |
+| `0d532b1` | Page operation and projections |
+| `74fd260` | Panel, questions, notices and history |
+| `0fe0ec1` | Transparent highlight and screenshot |
+| `d509796` | Position of a shared edge after two profiles dissolve |
+| `92d5c0a` | Flange 01 SVG, file and Undo checks |
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Passed |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --workspace` | 562 passed, 0 failed, 5 ignored |
+| `cargo build --release -p sketchanova` | Passed |
+| `cargo run -p sketchanova` with temporary input and screenshot code | The target name and controls stay visible |
+| Flange 01 in the panel test | All nine SVG circles have the same attributes after the move. The project file round trip and Undo passed. |
+
+The tests used `target`. Clippy used `target/clippy`. The panel tests and the application also ran in `target/rest`.
+The release build used `target/rel`. No dependency or file format changed.
+
+![A drag of Bore to the closed sketch Holes in Flange 01](evidence/flange-drop.png)
+
+## Test coverage
+
+| Requirement | Tests and results |
+|---|---|
+| FR-001 to FR-004, FR-009 | The panel tests move a selection or an unselected row to a closed sketch in a group. An empty hidden sketch also accepts the drop. |
+| FR-005, FR-006 | The transfer test checks common points and constraints on both sides. One panel test shows two removed constraints and one lost projection together. |
+| FR-007 | The page tests check point and element sources, a join, a projection in the target sketch and a loop. |
+| FR-003, FR-008 | The lock tests cover the source, target, element, profile and group. A late refusal preserves the project, ids, active sketch and selection. |
+| FR-010, FR-011 | The panel tests check the grip, order and depth. The sketch and page tests compare the area and holes before and after the move. |
+| FR-012 | The page tests add from both sketches. They refuse a point, a composed profile, a third edge and locked or projected geometry. |
+| FR-013, FR-014 | The tests cover an edge, a bore, a ring, an open profile, shared elements and the removal of all members. Two profiles can dissolve together. |
+| FR-015 | Both questions have tests for confirmation, Cancel and Escape. A change of project, page or tab cancels the question. |
+| FR-008, SC-003 | The app tests check the step name, Undo and Redo for a drag and Remove from Profile. The random test checks each change. |
+
+## Temporary random test
+
+The test used seed `0x20261228` and 8,000 pages. Each page had three sketches.
+The test varied rectangle dimensions, common edges, profile members, locks, visibility, projections, selections and target gaps.
+It used constraints on points and elements. It compared each resolved shape, position, name and style as a set.
+A shared edge can give two equal shapes. The set counts these once.
+
+| Result | Count |
+|---|---:|
+| Changes | 4,797 |
+| Accepted requests without a change | 95 |
+| Refusals | 3,108 |
+| Moves between sketches | 3,243 |
+| Moves that dissolved at least one profile | 2,937 |
+| Moves that used new ids | 2,655 |
+| Constraints checked inside the moved parts | 29,716 |
+| Projections that lost their source | 1,197 |
+
+All checks passed before and after the correction for a shared edge.
+Each result passed project validation. Each refusal left the input project and ids unchanged.
+Each change passed Undo and Redo. The test found no change of shape or position and no missing internal constraint.
+The temporary test and capture code are outside the commits.
+
+## Findings and decisions
+
+- The first screenshot showed an opaque highlight over the name of the target. A transparent tint and an outline keep the name visible.
+- A separate test found a wrong gap between two profiles that released a common edge.
+  The front visible profile gives the edge its position. If both are hidden, the front profile gives the position.
+  The move now uses the actual position of each released row.
+- The selection uses the drawing order of the rows. A selected profile includes its selected members once.
+  A projection of a common point or edge stays with the original id when the moved part gets a copy.
+- Undo compares project content with `same_content`, as in specification 022.
+  The next free id stays at its highest value. Redo restores the complete project, including this value.
+- The question keeps a copy of the original project for the comparison. The app calculates the result again after confirmation.
+
+## Open points
+
+The independent review, the user test and merge approval remain open.
+The checks did not include Windows, Linux or the ignored time measurements.
+The SVG comparison covers Flange 01. The random test compares model geometry.
+The panel checks a third edge only after release. A closed sketch stays closed during the drag.
