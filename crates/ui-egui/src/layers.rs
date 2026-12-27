@@ -501,6 +501,30 @@ pub(crate) fn lock_rows(
     out
 }
 
+/// The rows that show the element under the pointer on the canvas: its own row, or the closed row
+/// that hides it (spec 028, FR-012).
+fn hover_rows(
+    page: &sketchanova_doc::Page,
+    r: ElementRef,
+    closed_groups: &BTreeSet<Id>,
+    expanded: &BTreeSet<Id>,
+) -> Vec<Id> {
+    let Parents { groups, sketches } = parents(page, r.sketch, r.element);
+    if let Some(&group) = groups.iter().find(|id| closed_groups.contains(id)) {
+        return vec![group];
+    }
+    if !expanded.contains(&r.sketch) {
+        return vec![r.sketch];
+    }
+    // The sketch is the first, and the profiles follow.
+    let profiles = &sketches[1..];
+    if profiles.is_empty() || profiles.iter().any(|id| expanded.contains(id)) {
+        vec![r.element]
+    } else {
+        profiles.to_vec()
+    }
+}
+
 /// The duration of the flash of a lock, and of one of its three parts, in seconds.
 const FLASH: f64 = 1.5;
 const FLASH_STEP: f64 = 0.5;
@@ -776,6 +800,8 @@ struct Rows<'a> {
     /// The sketch with the reference highlight: the reference sketch under the pointer, or the
     /// source of a selected projected element. It is visible and on this page.
     reference: Option<Id>,
+    /// The rows of the element under the pointer on the canvas. They replace `reference`.
+    hovered: Vec<Id>,
     /// The element under the pointer on the canvas, for the Project tool (spec 024, FR-021).
     revealed: Option<Id>,
     /// The row that must be visible: `revealed`, the element of the point under the pointer, or the
@@ -940,7 +966,7 @@ fn sketch_ui(
     let sketch_box = row_box(
         ui,
         BoxSpec {
-            highlight: if rows.reference == Some(sketch.id) {
+            highlight: if rows.reference == Some(sketch.id) || rows.hovered.contains(&sketch.id) {
                 Highlight::Reference
             } else {
                 Highlight::None
@@ -1202,7 +1228,7 @@ fn geometry_row(
     let elem_box = row_box(
         ui,
         BoxSpec {
-            highlight: if rows.revealed == Some(e.id) {
+            highlight: if rows.revealed == Some(e.id) || rows.hovered.contains(&e.id) {
                 Highlight::Reference
             } else {
                 Highlight::None
@@ -1349,7 +1375,8 @@ fn nodes_ui(
                 let is_open = !closed_groups.contains(&g.id);
                 let count = g.children.len();
                 // The outermost visible collapsed group takes the highlight of a sketch inside.
-                let reference = !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
+                let reference = rows.hovered.contains(&g.id)
+                    || !is_open && rows.reference.is_some_and(|u| holds(&g.children, u));
                 let holds_selected =
                     !is_open && holds_any(&g.children, &rows.marked) && !rows.node_selected(g.id);
                 let group_box = row_box(
@@ -1821,6 +1848,7 @@ pub fn show(
         tree_menu,
         tree_drag,
         hover_sketch,
+        hover_element,
         scroll_row,
         lock_flash,
         step_name,
@@ -1934,6 +1962,9 @@ pub fn show(
             *lock_flash = None;
         }
     }
+    let hovered = hover_element.map_or_else(Vec::new, |r| {
+        hover_rows(page, r, closed_groups, expanded_sketches)
+    });
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
@@ -1946,12 +1977,13 @@ pub fn show(
         // Only one box has the highlight.
         reference: hover_sketch
             .or(source)
-            .filter(|_| revealed.is_none())
+            .filter(|_| revealed.is_none() && hovered.is_empty())
             .filter(|id| {
                 page.sketches()
                     .iter()
                     .any(|v| v.sketch.id == *id && v.visible)
             }),
+        hovered,
         choose,
         only,
         states,
@@ -5099,6 +5131,61 @@ mod tests {
         assert_eq!(panel.tab.closed_groups, BTreeSet::from([inner_id]));
         assert!(panel.tab.expanded_sketches.is_empty());
         assert_eq!(panel.tab.project, project);
+    }
+
+    /// Spec 028, FR-012: the nearest visible row of the element under the canvas pointer.
+    #[test]
+    fn canvas_hover_highlights_the_element_or_its_closed_parent() {
+        let mut project = sketchanova_doc::Project::showcase("Panel");
+        let has_profile = |s: &Sketch| s.geometry.elements.iter().any(|e| e.is_profile());
+        let sketches = project.pages[0].sketches();
+        let view = sketches.iter().find(|v| has_profile(v.sketch));
+        let id = view.unwrap().sketch.id;
+        let sketch = project.pages[0].sketch_mut(id).unwrap();
+        sketch.name = "Parent sketch".into();
+        let elements = &mut sketch.geometry.elements;
+        let profile = elements.iter_mut().find(|e| e.is_profile()).unwrap();
+        profile.name = "Parent profile".into();
+        let (profile_id, member) = (profile.id, profile.members()[0]);
+        let element = elements.iter_mut().find(|e| e.id == member).unwrap();
+        element.name = "Member".into();
+        let children = std::mem::take(&mut project.pages[0].layers);
+        let node = group(&mut project.ids, "Holder", children);
+        let TreeNode::Group(holder) = &node else {
+            unreachable!()
+        };
+        let holder = holder.id;
+        project.pages[0].layers.push(node);
+        let mut panel = Panel::new(project);
+        for active in [true, false] {
+            let page = panel.tab.project.pages[0].id;
+            let views = panel.tab.project.pages[0].sketches();
+            let other = views.iter().find(|v| v.sketch.id != id).unwrap().sketch.id;
+            let sketch = if active { id } else { other };
+            panel.tab.active_sketches.insert(page, sketch);
+            panel.tab.expanded_sketches.clear();
+            panel.tab.closed_groups = BTreeSet::from([holder]);
+            panel.tab.hover_element = Some(ElementRef {
+                sketch: id,
+                element: member,
+            });
+            // The canvas gives also the sketch if it is inactive.
+            panel.tab.hover_sketch = (!active).then_some(id);
+            for row in ["Holder", "Parent sketch", "Parent profile", "Member"] {
+                panel.hover(AWAY);
+                assert_eq!(panel.box_fill(row), T.reference_fill, "{row}");
+                assert_eq!(panel.boxes_with(T.reference_fill), 1, "{row}");
+                match row {
+                    "Holder" => panel.tab.closed_groups.clear(),
+                    "Parent sketch" => set_member(&mut panel.tab.expanded_sketches, id, true),
+                    _ => set_member(&mut panel.tab.expanded_sketches, profile_id, true),
+                }
+            }
+        }
+        panel.tab.hover_element = None;
+        panel.tab.hover_sketch = None;
+        panel.hover(AWAY);
+        assert_eq!(panel.boxes_with(T.reference_fill), 0);
     }
 
     #[test]
