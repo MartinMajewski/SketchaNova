@@ -19,7 +19,7 @@ All new selection state belongs to the project tab in `crates/ui-egui/src/lib.rs
 - A group selection excludes selected layers and elements. Existing layer and element selections can coexist when no group is selected.
 - Clear the group on a replacement selection, a clear action, a page change or removal of the group. Check canvas, paste and layer menu paths.
 - A tab switch preserves the state of each tab. Closing a tab discards its state.
-- A collapsed group has no selection glow from a child. It can still carry the existing reference cue.
+- A collapsed group has the selection glow of a child, but it is not selected ([specification 028](../028-selected-row-highlight/spec.md), FR-001). It can still carry the existing reference cue.
 - A group click closes obsolete layer menus. A context action must validate the current page and current layer IDs again.
 - A group double-click performs disclosure. Avoid a second selection transition on the second click.
 - Eye, lock and disclosure actions cannot create a row selection. Keep existing tool guards and inherited locks.
