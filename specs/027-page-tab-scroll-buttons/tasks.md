@@ -22,6 +22,8 @@
 - [x] T011 [US2] Add Enter, the second click and the command key with Backspace, with the lock rules (FR-017 to FR-019).
 - [x] T012 [US2] Show the keys in the page menu (FR-020). Add the tests.
 - [x] T013 Do the workspace checks, take screenshots, commit and build. Stop for the user test.
+
+- [x] T014 [US2] Make the selected look and the tab one shape (FR-015, finding of the user test).
 - [x] T015 Put a space between a key symbol and a key name in all shortcut texts (FR-021, request of the user).
 
 ## Step 2: Completion

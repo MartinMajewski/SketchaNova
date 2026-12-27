@@ -36,7 +36,7 @@
 
 | State | Look |
 |---|---|
-| Selected | The fill and the inner glow of a selected row in the layer tree |
+| Selected | The shape of the active tab, soft accent fill, ice blue line at three sides with an inner glow, open to the card ([specification 027](../../027-page-tab-scroll-buttons/spec.md), FR-015) |
 | Active | Card fill, border at three sides, ice blue line at the upper edge, bright SemiBold name |
 | Not active | No fill, quiet name |
 | Pointer or focus | The look of other quiet buttons |

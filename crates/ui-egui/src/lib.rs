@@ -4256,6 +4256,12 @@ mod tests {
         assert_eq!(app.tabs[0].selected_page, Some(start.pages[0].id));
         assert!(app.tabs[0].selection.is_empty() && app.tabs[0].name_edit.is_none());
         assert!(selected_frame(&out, first));
+        // The selected fill covers the tab from the upper line down to the card (FR-015).
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape,
+            egui::Shape::Rect(r) if r.fill == T.accent_soft && r.rect.contains(first)
+                && r.rect.top() <= first.y - 14.5 && r.rect.bottom() >= first.y + 17.0)
+        }));
         assert!(text_pos(&out, "PAGE").is_some());
         assert_eq!(name_of_step(&app), None);
 
@@ -4568,7 +4574,7 @@ mod tests {
             let field = field.unwrap().interact_rect;
             assert!(field.width() > 100.0, "{field}");
             assert!(
-                (10.0..24.0).contains(&(menus[2].x - field.right())),
+                (10.0..=24.0).contains(&(menus[2].x - field.right())),
                 "{field} {menus:?}"
             );
             type_text(&mut app, &ctx, text);

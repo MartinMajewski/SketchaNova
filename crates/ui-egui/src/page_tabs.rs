@@ -283,7 +283,7 @@ fn tabs(
                         if edit.as_ref().is_some_and(|e| e.start) {
                             ui.scroll_to_rect(rect, None);
                         }
-                        let (id, field) = (page.id, response.rect.shrink2(vec2(3.0, 2.0)));
+                        let (id, field) = (page.id, response.rect.shrink(4.0));
                         ui.scope_builder(UiBuilder::new().max_rect(field).layout(layout), |ui| {
                             name_field(ui, &mut page.name, id, Item::Node(id), true, &mut edit)
                         });
@@ -470,19 +470,28 @@ fn page_tab(
     };
     if active {
         // The border at three sides, the line at the top, and the fill down over the card border.
-        painter.rect_filled(rect, round, T.border);
+        // A selected tab has the ice blue line at all three sides (spec 027, FR-015).
+        let (edge, face) = match selected {
+            true => (T.selection_edge, T.accent_soft),
+            false => (T.border, T.card),
+        };
+        painter.rect_filled(rect, round, edge);
         let line = Rect::from_min_size(rect.min, vec2(rect.width(), f32::from(RADIUS)));
         let top = painter.with_clip_rect(line.intersect(ui.clip_rect()));
         top.rect_filled(rect, round, T.selection_edge);
         let fill = Rect::from_min_max(rect.min + vec2(1.0, 2.0), rect.max + vec2(-1.0, 1.0));
-        painter.rect_filled(fill, round, T.card);
+        painter.rect_filled(fill, round, face);
     } else if response.hovered() {
         painter.rect_filled(rect.shrink2(vec2(0.0, 3.0)), 6, T.row_hover_fill);
     }
     if selected {
-        let frame = rect.shrink2(vec2(0.0, 3.0));
-        painter.rect_filled(frame, RADIUS - 1, T.accent_soft);
-        painter.extend(crate::theme::glow_rounded(frame, f32::from(RADIUS - 1)));
+        // The clip removes the lower edge of the glow, so the tab stays open to the card. The glow
+        // starts on the second row of the upper line, so there is no second line.
+        let frame = Rect::from_min_max(rect.min + vec2(0.0, 1.0), rect.max + vec2(0.0, HEIGHT));
+        // As low as the fill, which covers the card border by one point.
+        painter
+            .with_clip_rect(rect.with_max_y(rect.bottom() + 1.0))
+            .extend(crate::theme::glow_rounded(frame, f32::from(RADIUS)));
     }
     if response.has_focus() {
         painter.rect_stroke(
