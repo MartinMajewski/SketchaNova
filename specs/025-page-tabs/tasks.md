@@ -23,7 +23,7 @@
 
 ## Step 3: Completion
 
-- [ ] T007 Get the independent review from an Orca worker. Correct the findings.
+- [x] T007 Get the independent review from an Orca worker. Correct the findings.
 - [x] T008 [P] Update `docs/architecture.md`, `docs/defects/page-strip-overlap.md` and the specifications 001, 004 and 017.
-- [ ] T009 Do the quickstart. Record the results in `verification.md`.
+- [x] T009 Do the quickstart. Record the results in `verification.md`.
 - [ ] T010 Set the specification status and ask the user for the merge approval.

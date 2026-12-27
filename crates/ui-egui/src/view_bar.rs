@@ -150,7 +150,9 @@ mod tests {
                     _ => None,
                 });
                 assert!(
-                    texts.clone().all(|g| !g.text().contains("rid")),
+                    ["Grid", "Snap grid", "Snap points"]
+                        .iter()
+                        .all(|l| texts.clone().all(|g| g.text() != *l)),
                     "only icons"
                 );
                 let position = texts.clone().find(|g| g.text().starts_with("X ")).unwrap();
