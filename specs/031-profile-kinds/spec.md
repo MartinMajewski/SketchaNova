@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft. It waits for the approval of the user.
+**Status**: Approved. The user approved this specification on 2026-12-27.
 
 **Input**: User description (2026-12-27):
 
@@ -155,7 +155,7 @@ The user opens a project from before this feature. The drawing has the same look
 
 ## Out of scope
 
-- **An arc in a box whose ends are on the edges of the box.** The ends of the arc are not end points of the edges. The app must first find these contacts and use only a part of an edge. This function also applies to lines that cross each other. It needs its own specification, "Areas from contacts and crossings". The model of this feature permits it: such an area is also a composed profile.
+- **An arc in a box whose ends are on the edges of the box.** The ends of the arc are not end points of the edges. The app must first find these contacts and use only a part of an edge. This function also applies to lines that cross each other. It needs its own specification, "Areas from contacts and crossings". The user decided on 2026-12-27 that this feature comes after the draw tools. The model of this feature permits it: such an area is also a composed profile.
 - **Boolean operations and a Ring tool.** Their results are composed profiles with locked rules. This concept needs its own specification.
 - Ellipses, slots, splines, text and open polygons. FR-002 applies when they exist.
 
