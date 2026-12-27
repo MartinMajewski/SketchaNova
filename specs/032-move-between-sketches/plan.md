@@ -2,7 +2,7 @@
 
 **Branch**: `032-move-between-sketches` | **Date**: 2026-12-28 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. It waits for the approval of the user.
+**Status**: Approved. The user approved this plan on 2026-12-28.
 
 ## Summary
 

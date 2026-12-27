@@ -1,9 +1,9 @@
 # Verification of specification 032
 
 The checks used macOS and Rust 1.99.1 on 2026-12-28.
-The dispatch confirmed approval of the [plan](plan.md). Its status line still says Draft.
+The user approved the [plan](plan.md) on 2026-12-28.
 
-## Commits under test
+## Initial implementation commits
 
 | Commit | Change |
 |---|---|
@@ -20,7 +20,7 @@ The dispatch confirmed approval of the [plan](plan.md). Its status line still sa
 |---|---|
 | `cargo fmt --all --check` | Passed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Passed |
-| `cargo test --workspace` | 562 passed, 0 failed, 5 ignored |
+| `cargo test --workspace` | 568 passed, 0 failed, 5 ignored |
 | `cargo build --release -p sketchanova` | Passed |
 | `cargo run -p sketchanova` with temporary input and screenshot code | The target name and controls stay visible |
 | Flange 01 in the panel test | All nine SVG circles have the same attributes after the move. The project file round trip and Undo passed. |
@@ -43,6 +43,24 @@ The release build used `target/rel`. No dependency or file format changed.
 | FR-013, FR-014 | The tests cover an edge, a bore, a ring, an open profile, shared elements and the removal of all members. Two profiles can dissolve together. |
 | FR-015 | Both questions have tests for confirmation, Cancel and Escape. A change of project, page or tab cancels the question. |
 | FR-008, SC-003 | The app tests check the step name, Undo and Redo for a drag and Remove from Profile. The random test checks each change. |
+
+## Correction to FR-010
+
+The first panel tests reproduced the incorrect target for a composed profile.
+The panel now checks the dragged row and its selection at the start of the drag.
+If they include a composed profile, the bar goes above or below the complete target profile.
+
+- The closed profile test checks both halves of the middle of the row.
+- The open profile test checks the first and last child rows.
+- A drop on the same profile changes nothing and gives no notice, even with a locked member.
+- A selected line moves with the selected composed profile. An unselected line can still enter a profile.
+- The page test still refuses a composed profile in another profile.
+- The id limit test confirmed that the notice showed the rule number. The move now uses the same notice as other changes.
+
+The native window test used a temporary copy of Flange 01 with two composed profiles in Holes.
+The pointer is over Hole 01. The bar is above the complete profile.
+
+![A drag of Holes 04 to 06 over Hole 01](evidence/profile-drop.png)
 
 ## Temporary random test
 

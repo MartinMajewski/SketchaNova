@@ -222,9 +222,7 @@ impl Tab {
             && let Err(why) = self.project.validate()
         {
             self.restore(self.history.current().clone(), before);
-            // The number of the rule has no meaning for the user.
-            let why = why.split_once(": ").map_or(why.as_str(), |(_, text)| text);
-            return Some(format!("{REFUSED}: {why}"));
+            return Some(validation_notice(&why));
         }
         self.history.record(&self.project, name, before, now);
         None
@@ -573,6 +571,12 @@ fn pointer_busy(ctx: &egui::Context) -> bool {
 /// The start of the notice for a change that breaks a rule of the project file.
 const REFUSED: &str = "The change is not possible";
 
+/// The number of the validation rule has no meaning for the user.
+fn validation_notice(why: &str) -> String {
+    let text = why.split_once(": ").map_or(why, |(_, text)| text);
+    format!("{REFUSED}: {text}")
+}
+
 /// The notice after a deletion that took the source of other projections (spec 022, FR-020).
 fn lost_notice(before: &Page, after: &Page) -> Option<String> {
     let old = before.lost_projections();
@@ -665,7 +669,7 @@ fn change_rows(
     if let Err(why) = tab.project.validate() {
         tab.project.pages[tab.page] = old_page;
         tab.project.ids = old_ids;
-        *notice = Some(format!("{REFUSED}. {why}"));
+        *notice = Some(validation_notice(&why));
         return;
     }
     let removed = match change.removed {

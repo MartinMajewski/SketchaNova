@@ -30,3 +30,9 @@ Complete each phase before the next phase. Test one line first. Then test the ot
 - [X] T014 [P] Update `docs/architecture.md` and the references in `specs/{011-reorder-layer-tree,019-sketch-profiles,022-undo-redo}/spec.md`.
 - [X] T015 [P] Test random pages and Undo. Record the results in `specs/032-move-between-sketches/verification.md`.
 - [X] T016 Run the workspace checks and the release build. Record the results and limits in `specs/032-move-between-sketches/verification.md`.
+
+## Correction after review
+
+- [X] T017 [US2] Test and correct drops of composed profiles in `crates/ui-egui/src/layers.rs`.
+- [X] T018 [US1] Use the same validation notice for moves and other changes in `crates/ui-egui/src/lib.rs`.
+- [X] T019 Repeat the workspace checks and release build. Update `specs/032-move-between-sketches/verification.md`.
