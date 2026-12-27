@@ -236,6 +236,21 @@ pub struct Page {
     pub layers: Vec<TreeNode>,
 }
 
+/// The first name "Group N" that no row of `siblings` has.
+fn free_group_name(siblings: &[TreeNode]) -> Result<String, SketchError> {
+    let names: BTreeSet<_> = siblings
+        .iter()
+        .map(|node| match node {
+            TreeNode::Sketch(sketch) => sketch.name.as_str(),
+            TreeNode::Group(group) => group.name.as_str(),
+        })
+        .collect();
+    (1..=siblings.len() + 1)
+        .map(|number| format!("Group {number}"))
+        .find(|name| !names.contains(name.as_str()))
+        .ok_or(SketchError::BadValue("No group name is available."))
+}
+
 impl Page {
     /// An empty A4 landscape page with one sketch.
     pub fn new(ids: &mut Ids, name: impl Into<String>) -> Self {
@@ -376,17 +391,7 @@ impl Page {
             };
             siblings = &mut group.children;
         }
-        let names: BTreeSet<_> = siblings
-            .iter()
-            .map(|node| match node {
-                TreeNode::Sketch(sketch) => sketch.name.as_str(),
-                TreeNode::Group(group) => group.name.as_str(),
-            })
-            .collect();
-        let name = (1..=siblings.len() + 1)
-            .map(|number| format!("Group {number}"))
-            .find(|name| !names.contains(name.as_str()))
-            .ok_or(SketchError::BadValue("No group name is available."))?;
+        let name = free_group_name(siblings)?;
         let next = ids
             .next
             .checked_add(1)
@@ -415,6 +420,23 @@ impl Page {
         );
         *siblings = remaining;
         ids.next = next;
+        Ok(id)
+    }
+
+    /// Adds an empty group in front of the other rows (spec 025, FR-009b).
+    pub fn add_group(&mut self, ids: &mut Ids) -> Result<Id, SketchError> {
+        let name = free_group_name(&self.layers)?;
+        ids.next
+            .checked_add(1)
+            .ok_or(SketchError::BadValue("No project ID is available."))?;
+        let id = ids.fresh();
+        self.layers.push(TreeNode::Group(Group {
+            id,
+            name,
+            visible: true,
+            locked: false,
+            children: Vec::new(),
+        }));
         Ok(id)
     }
 
@@ -750,6 +772,24 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_new_group_is_empty_and_has_a_free_name() {
+        let mut project = Project::sample("Groups");
+        let Project { pages, ids, .. } = &mut project;
+        let first = pages[0].add_group(ids).unwrap();
+        let second = pages[0].add_group(ids).unwrap();
+        for (id, name) in [(first, "Group 1"), (second, "Group 2")] {
+            assert_eq!(pages[0].node_name_mut(id).unwrap(), name);
+        }
+        let sketch = pages[0].sketches()[0].sketch.id;
+        assert_eq!(pages[0].move_node(sketch, Some(first), 0), Ok(true));
+        let layers = pages[0].layers.clone();
+        let mut full = Ids { next: u64::MAX };
+        assert!(pages[0].add_group(&mut full).is_err());
+        assert_eq!((&pages[0].layers, full.next), (&layers, u64::MAX));
+        assert!(project.validate().is_ok());
+    }
 
     #[test]
     fn only_direct_sibling_sketches_are_eligible() {

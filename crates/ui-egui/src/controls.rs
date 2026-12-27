@@ -225,12 +225,30 @@ pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
     response
 }
 
-/// A text field of one line.
-pub(crate) fn text(ui: &mut Ui, value: &mut String) -> Response {
-    let field = egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER);
-    let response = ui.add(field);
+/// Gives all entries of a context menu the frame of a button (spec 025, FR-005d). The menu style
+/// of egui has no frame at rest, so an entry looks like a label.
+pub(crate) fn menu_buttons(ui: &mut Ui) {
+    ui.spacing_mut().button_padding.x = 8.0;
+    ui.spacing_mut().item_spacing.y = 6.0;
+    let widgets = &mut ui.visuals_mut().widgets;
+    for (state, fill, edge) in [
+        (&mut widgets.inactive, T.panel_raised, T.border_control),
+        (&mut widgets.hovered, T.row_hover_fill, T.accent),
+        (&mut widgets.active, T.row_hover_fill, T.accent),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::new(1.0, edge);
+    }
+}
+
+/// The Rename row of a context menu. `why` is the reason if it is disabled. True after a click.
+pub(crate) fn rename_entry(ui: &mut Ui, why: Option<&str>) -> bool {
+    let icon = crate::scene_tree_icons::Role::Rename.atom(ui, None);
+    let response = ui
+        .add_enabled(why.is_none(), egui::Button::new((icon, "Rename")))
+        .on_disabled_hover_text(why.unwrap_or_default());
     decorate(ui, &response, false);
-    response
+    response.clicked()
 }
 
 /// An edit of a name (spec 021, FR-018 to FR-021). The text goes directly into the project, so
@@ -238,10 +256,11 @@ pub(crate) fn text(ui: &mut Ui, value: &mut String) -> Response {
 #[derive(Clone, Debug)]
 pub(crate) struct NameEdit {
     pub page: Id,
+    /// The page itself is `Item::Node` with the id of the page.
     pub item: Item,
     /// The name before the edit. Esc and an empty name restore it.
     pub before: String,
-    /// The field is in the row of the tree, not in the properties panel.
+    /// The field is in the row of the tree or on the page tab, not in the properties panel.
     pub in_tree: bool,
     /// The field gets the focus and selects its text in the next frame.
     pub start: bool,

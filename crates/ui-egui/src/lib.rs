@@ -1,5 +1,6 @@
 //! L5: the egui desktop front end. Layout: the menu bar, the project tab bar, then the canvas with floating
-//! cards: workspace button and ribbon (top), sketches (left), properties (right), page strip (bottom).
+//! cards: workspace button and ribbon (top), sketches (left), properties (right), view bar (bottom).
+//! The page tabs are on the top edge of the sketches card.
 mod canvas;
 mod cards;
 mod catalogue;
@@ -15,7 +16,7 @@ mod interface_size;
 mod layers;
 mod line_tool;
 mod menu_bar;
-mod page_strip;
+mod page_tabs;
 mod project_tool;
 mod properties;
 mod ribbon;
@@ -23,6 +24,7 @@ mod scene_tree_icons;
 mod search;
 mod settings;
 mod theme;
+mod view_bar;
 
 pub use scene_tree_icons::app_icon;
 
@@ -307,6 +309,7 @@ impl Tab {
 fn end_name(edit: &controls::NameEdit, project: &mut Project) {
     let page = project.pages.iter_mut().find(|p| p.id == edit.page);
     let name = page.and_then(|page| match edit.item {
+        layers::Item::Node(id) if id == page.id => Some(&mut page.name),
         layers::Item::Node(id) => page.node_name_mut(id),
         layers::Item::Element { r, .. } => page
             .sketch_mut(r.sketch)
@@ -412,6 +415,12 @@ pub(crate) enum Modal {
     ConfirmClose {
         tab: usize,
     },
+    /// Delete a page (spec 025, FR-005b). Two projects can have the same page ids, so `tab` is
+    /// the [`Tab::uid`] of its project.
+    DeletePage {
+        tab: u64,
+        page: Id,
+    },
     /// Quit with projects that have changes that are not saved (research D15).
     ConfirmQuit,
     /// Save over a file of an older format version (FR-054).
@@ -495,9 +504,33 @@ pub(crate) fn delete_button(
         0 | 1 => "Delete".to_owned(),
         n => format!("Delete {n} Items"),
     };
-    ui.add_enabled(why.is_none(), egui::Button::new(label).shortcut_text("Del"))
-        .on_disabled_hover_text(why.unwrap_or_default())
-        .clicked()
+    delete_entry(ui, &label, Some("Del"), why.as_deref())
+}
+
+/// A Delete row of a context menu. `why` is the reason if it is disabled. True after a click.
+pub(crate) fn delete_entry(
+    ui: &mut egui::Ui,
+    label: &str,
+    shortcut: Option<&str>,
+    why: Option<&str>,
+) -> bool {
+    let icon = scene_tree_icons::Role::Delete.atom(ui, why.is_none().then_some(T.danger));
+    let mut entry = egui::Button::new((icon, label));
+    if let Some(shortcut) = shortcut {
+        entry = entry.shortcut_text(shortcut);
+    }
+    let response = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for state in [&mut widgets.hovered, &mut widgets.active] {
+                state.bg_stroke.color = T.danger;
+            }
+            ui.add_enabled(why.is_none(), entry)
+        })
+        .inner
+        .on_disabled_hover_text(why.unwrap_or_default());
+    theme::decorate(ui, &response, false);
+    response.clicked()
 }
 
 /// True during a click or a drag. A command must not become a part of it.
@@ -981,7 +1014,7 @@ impl SketchApp {
             }
             DeletePage => {
                 if let Some(t) = self.tabs.get(self.active) {
-                    self.delete_page(t.page);
+                    self.ask_delete_page(t.page);
                 }
             }
             CloseProject => self.request_close(self.active),
@@ -1586,7 +1619,7 @@ impl eframe::App for SketchApp {
             _ => None,
         };
         let mut delete_items = delete || out.clip == Some(canvas::Clip::Delete);
-        let layers = card(&ctx, "layers", c.layers, false, |ui| {
+        let (layers, page_action) = page_tabs::card(&ctx, c.layers, tab, blocked, |ui, tab| {
             delete_items |= layers::show(ui, tab, tool, blocked);
         });
         if let Some(width) = cards::layers_edge(&ctx, layers) {
@@ -1665,12 +1698,20 @@ impl eframe::App for SketchApp {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
         };
-        let mut delete_page = None;
-        let strip = card(&ctx, "page_strip", c.strip, true, |ui| {
-            delete_page = page_strip::show(ui, tab, blocked);
+        let strip = card(&ctx, "view_bar", c.strip, true, |ui| {
+            view_bar::show(ui, tab)
         });
-        if let Some(page) = delete_page {
-            self.delete_page(page);
+        match page_action {
+            Some(page_tabs::PageAction::Show(page)) => tab.show_page(page),
+            Some(page_tabs::PageAction::Add) => {
+                let page = tab.project.add_page();
+                tab.show_page(page);
+            }
+            Some(page_tabs::PageAction::Delete(page)) => self.ask_delete_page(page),
+            None => {}
+        }
+        if page_action.is_some() {
+            ctx.request_repaint();
         }
         if delete_items {
             self.request_delete();
@@ -1702,6 +1743,8 @@ impl eframe::App for SketchApp {
             && !control_open
             && let Some(cursor) = cursor
         {
+            // With the row of the page tabs.
+            let layers = egui::Rect::from_min_max(c.layers.min, layers.max);
             let cards = [ribbon, workspace, layers, properties, strip];
             if let Some(command) = self
                 .cursor_command()
@@ -1853,6 +1896,21 @@ impl SketchApp {
     }
 
     /// Deletes page `index` of the active project (spec 004, FR-040).
+    fn ask_delete_page(&mut self, index: usize) {
+        if let Some(tab) = self.tabs.get(self.active)
+            && let Some(page) = tab.project.pages.get(index)
+        {
+            let (tab, page) = (tab.uid, page.id);
+            self.modal = Some(Modal::DeletePage { tab, page });
+        }
+    }
+
+    /// The index of a page of the question, if its project is still the active one.
+    fn page_to_delete(&self, tab: u64, page: Id) -> Option<usize> {
+        let tab = self.tabs.get(self.active).filter(|t| t.uid == tab)?;
+        tab.project.pages.iter().position(|p| p.id == page)
+    }
+
     fn delete_page(&mut self, index: usize) {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
@@ -2072,6 +2130,12 @@ impl SketchApp {
     }
 
     fn show_modal(&mut self, ctx: &egui::Context) {
+        // A fast click can change the project before the question shows.
+        if let Some(Modal::DeletePage { tab, page }) = self.modal
+            && self.page_to_delete(tab, page).is_none()
+        {
+            self.modal = None;
+        }
         let Some(modal) = &self.modal else {
             return;
         };
@@ -2095,6 +2159,18 @@ impl SketchApp {
                 format!("Save the changes to \"{}\"?", name(*tab)),
                 &["Save", "Discard", "Cancel"],
             ),
+            Modal::DeletePage { tab, page } => {
+                let index = self.page_to_delete(*tab, *page);
+                let tab = self.tabs.get(self.active);
+                let name = tab.zip(index).map(|(t, i)| page_tabs::title(t, i));
+                (
+                    format!(
+                        "Delete the page \"{}\" with all its sketches?\nUndo brings it back.",
+                        name.unwrap_or_default()
+                    ),
+                    &["Delete", "Cancel"],
+                )
+            }
             Modal::ConfirmQuit => (
                 std::iter::once("These projects have changes that are not saved:".to_owned())
                     .chain(
@@ -2123,13 +2199,16 @@ impl SketchApp {
         };
         let response = egui::Modal::new(egui::Id::unique("modal")).show(ctx, |ui| {
             ui.set_max_width(360.0);
-            ui.label(text);
+            // The buttons stay in the window also with a very long name.
+            egui::ScrollArea::vertical()
+                .max_height(ctx.content_rect().height() * 0.5)
+                .show(ui, |ui| ui.label(text));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let mut choice = None;
                 for &b in buttons {
                     let response = match b {
-                        "Discard" | "Discard All" => controls::danger_button(ui, b),
+                        "Delete" | "Discard" | "Discard All" => controls::danger_button(ui, b),
                         "Cancel" => {
                             let response = ui.button(b);
                             theme::decorate(ui, &response, false);
@@ -2163,6 +2242,11 @@ impl SketchApp {
                 }
             }
             (Modal::ConfirmClose { tab }, "Discard") => self.close_project(tab),
+            (Modal::DeletePage { tab, page }, "Delete") => {
+                if let Some(index) = self.page_to_delete(tab, page) {
+                    self.delete_page(index);
+                }
+            }
             (Modal::ConfirmQuit, "Save All") => {
                 let changed: Vec<usize> = (0..self.tabs.len())
                     .filter(|&i| self.tabs[i].changed())
@@ -3307,20 +3391,7 @@ mod tests {
         type_text(&mut app, &ctx, " New ");
         let pages = app.tabs[0].project.pages.len();
         // The Add page button ends the edit and adds a page.
-        let output = frame_events(&mut app, &ctx, vec![]);
-        let tab = text_pos(&output, &start.pages[pages - 1].name).unwrap();
-        let add = ctx.viewport(|v| {
-            let widgets = v.prev_pass.widgets.layers();
-            let at = widgets.flat_map(|(_, w)| w.iter()).filter(|w| {
-                w.sense.senses_click()
-                    && w.rect.y_range().contains(tab.y)
-                    && w.rect.left() > tab.x
-                    && w.rect.height() < 60.0
-            });
-            at.map(|w| w.rect.center())
-                .min_by(|a, b| a.x.total_cmp(&b.x))
-                .unwrap()
-        });
+        let add = add_page_pos(&mut app, &ctx);
         click_at(&mut app, &ctx, add);
         app_frame(&mut app, &ctx, None);
         assert_eq!(app.tabs[0].project.pages.len(), pages + 1);
@@ -3355,7 +3426,7 @@ mod tests {
         app.tabs[0].selection.clear();
         frame_events(&mut app, &ctx, vec![]);
         let output = frame_events(&mut app, &ctx, vec![]);
-        // The name of the page is in the properties panel and in the page strip.
+        // The name of the page is in the properties panel and on its page tab.
         let name = &start.pages[0].name;
         let field = output.shapes.iter().find_map(|entry| match &entry.shape {
             egui::Shape::Text(t) if t.galley.text() == name && t.pos.x > 900.0 => {
@@ -3948,8 +4019,335 @@ mod tests {
     fn add_page_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
         let output = frame_events(app, ctx, vec![]);
         let adds = role_images(&output, ctx, scene_tree_icons::Role::Add);
-        let strip = adds.into_iter().filter(|p| p.y > 700.0);
-        strip.min_by(|a, b| a.x.total_cmp(&b.x)).unwrap()
+        // The project tabs, the page tabs and the layer panel have one each.
+        let layers = adds.into_iter().filter(|p| p.x < 300.0 && p.y > 100.0);
+        layers.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+    }
+
+    /// Spec 025, stories 1 and 2: the tabs, the list and the menu change the page.
+    #[test]
+    fn page_tabs_show_add_and_delete_pages() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        let settle = |app: &mut SketchApp, ctx: &egui::Context| {
+            (0..90)
+                .map(|_| frame_events(app, ctx, vec![]))
+                .last()
+                .unwrap()
+        };
+        let name = |app: &SketchApp, i: usize| app.tabs[0].project.pages[i].name.clone();
+        // The name of the page is also in the properties panel, at the right side.
+        let in_panel = |out: &egui::FullOutput, text: &str| {
+            let shapes = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.pos + t.galley.size() / 2.0)
+                }
+                _ => None,
+            });
+            let mut tabs = shapes.filter(|p| p.y < 320.0);
+            tabs.find(|p| p.x > 12.0 && p.x < T.card_gap + cards::LAYERS_WIDTH)
+        };
+        let out = settle(&mut app, &ctx);
+        assert!(role_images(&out, &ctx, scene_tree_icons::Role::List).is_empty());
+        let second = in_panel(&out, &name(&app, 1)).unwrap();
+        // The tabs are above the title of the panel.
+        assert!(second.y < text_pos(&out, "LAYERS").unwrap().y);
+        click_at(&mut app, &ctx, second);
+        let out = settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].page, 1);
+        let sketch = app.tabs[0].project.pages[1].sketches()[0]
+            .sketch
+            .name
+            .clone();
+        assert!(text_pos(&out, &sketch).is_some());
+
+        for count in 4..=20 {
+            let pos = add_page_pos(&mut app, &ctx);
+            click_at(&mut app, &ctx, pos);
+            assert_eq!(app.tabs[0].project.pages.len(), count);
+            assert_eq!(app.tabs[0].page, count - 1);
+        }
+        let out = settle(&mut app, &ctx);
+        assert!(
+            in_panel(&out, &name(&app, 19)).is_some(),
+            "the new tab is visible"
+        );
+        assert!(in_panel(&out, &name(&app, 0)).is_none());
+
+        // The list shows all pages and goes to the first one.
+        let list = role_images(&out, &ctx, scene_tree_icons::Role::List);
+        let y = second.y;
+        let list = list
+            .into_iter()
+            .find(|p| (p.y - y).abs() < 6.0 && p.x < 300.0);
+        click_at(&mut app, &ctx, list.unwrap());
+        let out = settle(&mut app, &ctx);
+        let first = name(&app, 0);
+        let entry = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == first && t.pos.x < 600.0 => {
+                Some(t.pos + t.galley.size() / 2.0).filter(|p| p.y > y + 10.0)
+            }
+            _ => None,
+        });
+        let entry = entry.unwrap();
+        click_at(&mut app, &ctx, entry);
+        let out = settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].page, 0);
+        let tab = in_panel(&out, &first).unwrap();
+
+        // The menu deletes the page of its tab, and Undo brings it back.
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: tab,
+                pressed,
+                button: egui::PointerButton::Secondary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(tab), click]);
+        }
+        let out = settle(&mut app, &ctx);
+        click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
+        let out = settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages.len(), 20);
+        click_at(&mut app, &ctx, text_pos(&out, "Delete").unwrap());
+        settle(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages.len(), 19);
+        assert_ne!(name(&app, 0), first);
+        undo_key(&mut app, &ctx);
+        assert_eq!(name(&app, 0), first);
+    }
+
+    /// Spec 025, FR-005a, FR-005c, FR-009a and FR-009b.
+    #[test]
+    fn the_menu_of_a_page_tab_renames_and_deletes_and_the_title_row_adds_a_group() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        let icons = |app: &mut SketchApp, role| {
+            frame_events(app, &ctx, vec![]);
+            let out = frame_events(app, &ctx, vec![]);
+            let mut found = role_images(&out, &ctx, role);
+            // Not the project tabs and the view bar.
+            found.retain(|p| p.x < 300.0 && (250.0..400.0).contains(&p.y));
+            found.sort_by(|a, b| a.x.total_cmp(&b.x));
+            found
+        };
+        let menus = icons(&mut app, Role::Caret);
+        assert_eq!(menus.len(), 3);
+        assert!(icons(&mut app, Role::Close).is_empty());
+        let add = icons(&mut app, Role::Add);
+        assert_eq!(add.len(), 1);
+        // The next target after the last menu button.
+        assert!((20.0..36.0).contains(&(add[0].x - menus[2].x)));
+
+        // The menu of a page that is not active.
+        let choose = |app: &mut SketchApp, entry: &str| {
+            let menus = icons(app, Role::Caret);
+            click_at(app, &ctx, menus[2]);
+            frame_events(app, &ctx, vec![]);
+            let out = frame_events(app, &ctx, vec![]);
+            click_at(app, &ctx, text_pos(&out, entry).unwrap());
+            frame_events(app, &ctx, vec![]);
+            assert_eq!(app.tabs[0].page, 0, "the page does not change");
+        };
+        let last = app.tabs[0].project.pages[2].id;
+        let old = app.tabs[0].project.pages[2].name.clone();
+        choose(&mut app, "Delete");
+        assert!(matches!(app.modal, Some(Modal::DeletePage { page, .. }) if page == last));
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].project.pages.len(), 3);
+
+        // Esc restores the name, an empty name also, and Enter accepts a new one.
+        for (text, key, name, step) in [
+            ("Other", egui::Key::Escape, old.as_str(), None),
+            (" ", egui::Key::Enter, old.as_str(), None),
+            (" Cover ", egui::Key::Enter, "Cover", Some("Rename")),
+        ] {
+            choose(&mut app, "Rename");
+            assert!(ctx.text_edit_focused());
+            // The field has its own space, and the menu button of its tab stays.
+            for _ in 0..60 {
+                frame_events(&mut app, &ctx, vec![]);
+            }
+            let menus = icons(&mut app, Role::Caret);
+            let field = ctx
+                .memory(|m| m.focused())
+                .and_then(|id| ctx.read_response(id));
+            let field = field.unwrap().interact_rect;
+            assert!(field.width() > 100.0, "{field}");
+            assert!(
+                (10.0..24.0).contains(&(menus[2].x - field.right())),
+                "{field} {menus:?}"
+            );
+            type_text(&mut app, &ctx, text);
+            assert_eq!(app.tabs[0].project.pages[2].name, text);
+            for pressed in [true, false] {
+                app_frame(&mut app, &ctx, Some((key, pressed)));
+            }
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(app.tabs[0].project.pages[2].name, name);
+            assert!(app.tabs[0].name_edit.is_none());
+            assert_eq!(name_of_step(&app), step);
+        }
+        undo_key(&mut app, &ctx);
+        assert_eq!(app.tabs[0].project.pages[2].name, old);
+        app.tabs[0].show_page(0);
+
+        let group = icons(&mut app, Role::AddGroup)[0];
+        click_at(&mut app, &ctx, group);
+        app_frame(&mut app, &ctx, None);
+        assert!(matches!(
+            app.tabs[0].project.pages[0].layers.last(),
+            Some(sketchanova_doc::TreeNode::Group(g)) if g.children.is_empty()
+        ));
+        assert_eq!(name_of_step(&app), Some("Add Group"));
+        let sketch = icons(&mut app, Role::AddSketch)[0];
+        assert!(sketch.x > group.x && (sketch.y - group.y).abs() < 1.0);
+
+        // The last page keeps its menu, because Rename is possible.
+        app.delete_page(2);
+        app.delete_page(1);
+        assert_eq!(icons(&mut app, Role::Caret).len(), 1);
+    }
+
+    /// Review of spec 025, finding 1: two projects can have the same page ids.
+    #[test]
+    fn a_fast_change_of_the_project_cancels_the_deletion_of_a_page() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![
+            Tab::new(Project::showcase("A")),
+            Tab::new(Project::showcase("B")),
+        ];
+        app_frame(&mut app, &ctx, None);
+        app.ask_delete_page(0);
+        app.activate_project(1);
+        frame_events(&mut app, &ctx, vec![]);
+        assert!(app.modal.is_none());
+        // Also if the project changes while the question is open.
+        app.ask_delete_page(0);
+        let mut output = frame_events(&mut app, &ctx, vec![]);
+        for _ in 0..3 {
+            output = frame_events(&mut app, &ctx, vec![]);
+        }
+        app.activate_project(0);
+        click_at(&mut app, &ctx, text_pos(&output, "Delete").unwrap());
+        assert!(app.modal.is_none());
+        assert!(app.tabs.iter().all(|t| t.project.pages.len() == 3));
+    }
+
+    /// Review of spec 025, findings 2, 3, 5 and 7.
+    #[test]
+    fn the_menu_button_of_a_page_tab_is_safe_and_visible() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        let menus = |app: &mut SketchApp| {
+            let mut out = frame_events(app, &ctx, vec![]);
+            for _ in 0..70 {
+                out = frame_events(app, &ctx, vec![]);
+            }
+            let mut found = role_images(&out, &ctx, Role::Caret);
+            found.retain(|p| (250.0..290.0).contains(&p.y));
+            found.sort_by(|a, b| a.x.total_cmp(&b.x));
+            found
+        };
+        let right = T.card_gap + cards::LAYERS_WIDTH;
+
+        // While a tool is active, the menu opens, but its entries do nothing.
+        app.ribbon.start_command(INSERT);
+        let second = menus(&mut app)[1];
+        assert!(app.tree_tool.is_some());
+        let before = app.tabs[0].project.clone();
+        for entry in ["Rename", "Delete"] {
+            click_at(&mut app, &ctx, second);
+            menus(&mut app);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            click_at(&mut app, &ctx, text_pos(&output, entry).unwrap());
+            assert!(app.modal.is_none() && app.tabs[0].name_edit.is_none());
+            assert_eq!((app.tabs[0].page, &app.tabs[0].project), (0, &before));
+            egui::Popup::close_all(&ctx);
+            menus(&mut app);
+        }
+        click_at(&mut app, &ctx, second - egui::vec2(40.0, 0.0));
+        assert_eq!(app.tabs[0].page, 1);
+        app.ribbon.stop_tool();
+        app.tabs[0].show_page(0);
+
+        // The buttons of the question stay in the window with a very long name.
+        app.tabs[0].project.pages[0].name = "W".repeat(3000);
+        menus(&mut app);
+        app.ask_delete_page(0);
+        menus(&mut app);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        for button in ["Delete", "Cancel"] {
+            let at = text_pos(&output, button).unwrap();
+            assert!((0.0..800.0).contains(&at.y), "{button} at {at}");
+        }
+        app.modal = None;
+
+        // A longer name of the active tab, and the focus on the menu button of a tab that is not visible.
+        app.tabs[0].project.pages[0].name = "First".into();
+        while app.tabs[0].project.pages.len() < 30 {
+            app.tabs[0].project.add_page();
+        }
+        app.tabs[0].show_page(10);
+        menus(&mut app);
+        app.tabs[0].project.pages[10].name = "A much longer name".into();
+        let x = menus(&mut app)[10].x;
+        assert!((12.0..right - 60.0).contains(&x), "{x}");
+        // A short name also has a sufficient part to click.
+        app.tabs[0].project.pages[0].name = "i".into();
+        app.tabs[0].show_page(0);
+        let before = menus(&mut app);
+        assert!(before[29].x > 1000.0);
+        let name = before[0].x - scene_tree_icons::TARGET / 2.0 - T.card_gap;
+        assert!(name >= scene_tree_icons::TARGET - 0.1, "{name}");
+        // Shift+Tab from Add page: the page list button, then the menu button of the last tab.
+        let add = add_page_pos(&mut app, &ctx);
+        let id = ctx.viewport(|v| {
+            let widgets = v.prev_pass.widgets.layers();
+            let mut all = widgets.flat_map(|(_, w)| w.iter());
+            all.find(|w| w.rect.contains(add) && w.sense.senses_click() && w.rect.width() < 30.0)
+                .map(|w| w.id)
+        });
+        ctx.memory_mut(|m| m.request_focus(id.unwrap()));
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                let mut tab = key_event(egui::Key::Tab, pressed);
+                if let egui::Event::Key { modifiers, .. } = &mut tab {
+                    *modifiers = egui::Modifiers::SHIFT;
+                }
+                frame_events(&mut app, &ctx, vec![tab]);
+            }
+        }
+        assert!(menus(&mut app)[29].x < right);
+    }
+
+    /// Spec 025: a long name becomes shorter, and an empty name stays clickable.
+    #[test]
+    fn page_tabs_keep_their_space_with_long_and_empty_names() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::showcase("Names");
+        project.pages[0].name = "A very long name for one page of this project".into();
+        project.pages[1].name = String::new();
+        app.tabs = vec![Tab::new(project)];
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let out = frame_events(&mut app, &ctx, vec![]);
+        // The menu button ends the tab.
+        let close = role_images(&out, &ctx, scene_tree_icons::Role::Caret);
+        let close = close.into_iter().filter(|p| p.y > 250.0).map(|p| p.x);
+        let right = close.fold(f32::MAX, f32::min) + scene_tree_icons::TARGET / 2.0;
+        assert!((100.0..=160.0).contains(&(right - T.card_gap)), "{right}");
+        click_at(&mut app, &ctx, text_pos(&out, "Page 2").unwrap());
+        assert_eq!(app.tabs[0].page, 1);
     }
 
     /// Finding A: Esc in the search does not touch a completed drag.
@@ -4668,9 +5066,9 @@ mod tests {
         let center = app.tabs[0].view.center;
         // The gap of 12 points is at the left side. The title row is in the card.
         let edge = |app: &SketchApp| 12.0 + app.layers_width;
-        let y = 280.0;
+        let y = 314.0;
         // Also after a click in the card, which brings the card to the front.
-        click_at(&mut app, &ctx, egui::pos2(60.0, 262.0));
+        click_at(&mut app, &ctx, egui::pos2(60.0, 296.0));
         let start = egui::pos2(edge(&app) + 1.0, y);
         let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(start)]);
         let output2 = frame_events(&mut app, &ctx, vec![]);
@@ -4738,9 +5136,18 @@ mod tests {
         assert_eq!(name(&app), " Bores");
         assert_eq!(text_count(&output, " Bores"), 2);
         // The frame of the field does not cover the count and the eye of its row.
-        let y = text_pos(&output, " Bores").unwrap().y;
+        // The name is also in the properties panel.
+        let row = output.shapes.iter().find_map(|entry| match &entry.shape {
+            egui::Shape::Text(t) if t.galley.text() == " Bores" && t.pos.x < 280.0 => {
+                Some(t.pos.y + t.galley.size().y / 2.0)
+            }
+            _ => None,
+        });
+        let y = row.unwrap();
         let count = output.shapes.iter().find_map(|entry| match &entry.shape {
-            egui::Shape::Text(t) if t.galley.text() == "4" && (t.pos.y - y).abs() < 20.0 => {
+            egui::Shape::Text(t)
+                if t.galley.text() == "4" && (t.pos.y - y).abs() < 20.0 && t.pos.x < 300.0 =>
+            {
                 Some(t.pos.x)
             }
             _ => None,
@@ -4936,7 +5343,7 @@ mod tests {
                         start_x: 0.0,
                         target: None,
                     });
-                    events.insert(0, egui::Event::PointerMoved(egui::pos2(24.0, 330.0)));
+                    events.insert(0, egui::Event::PointerMoved(egui::pos2(24.0, 364.0)));
                 }
             }
             if case == "search" {
@@ -5320,9 +5727,9 @@ mod tests {
         assert_eq!(app.tabs[0].project.pages, start.pages);
     }
 
-    /// Spec 022, Story 4, scenario 3.
+    /// Spec 025, FR-005b. Undo is the way back (spec 022, Story 4).
     #[test]
-    fn a_page_goes_away_without_a_question_and_comes_back() {
+    fn a_page_goes_away_after_a_question_and_comes_back() {
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
         let mut project = Project::sample("Test");
@@ -5330,10 +5737,17 @@ mod tests {
         let len = project.pages.len();
         app.tabs[0] = Tab::new(project.clone());
         app_frame(&mut app, &ctx, None);
-        app.apply(menu_bar::MenuAction::DeletePage, &ctx);
-        app_frame(&mut app, &ctx, None);
-        assert!(app.modal.is_none());
-        assert_eq!(app.tabs[0].project.pages.len(), len - 1);
+        for (button, pages) in [("Cancel", len), ("Delete", len - 1)] {
+            app.apply(menu_bar::MenuAction::DeletePage, &ctx);
+            assert!(matches!(app.modal, Some(Modal::DeletePage { .. })));
+            frame_events(&mut app, &ctx, vec![]);
+            let output = frame_events(&mut app, &ctx, vec![]);
+            assert_eq!(app.tabs[0].project.pages.len(), len);
+            click_at(&mut app, &ctx, text_pos(&output, button).unwrap());
+            app_frame(&mut app, &ctx, None);
+            assert!(app.modal.is_none());
+            assert_eq!(app.tabs[0].project.pages.len(), pages);
+        }
         assert_eq!(name_of_step(&app), Some("Delete Page"));
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, project.pages);
@@ -5507,14 +5921,19 @@ mod tests {
     fn hit_areas_are_large_and_separate() {
         use eframe::App;
         for size in [[960.0, 600.0], [1440.0, 900.0]] {
-            for (workspace, tab, tool) in [
-                (0, 0, None),
-                (0, 1, None),
-                (1, 0, None),
-                (1, 0, Some("SVG")),
+            for (workspace, tab, tool, pages) in [
+                (0, 0, None, 1),
+                (0, 1, None, 1),
+                (1, 0, None, 1),
+                (1, 0, Some("SVG"), 1),
+                (0, 0, None, 3),
+                (0, 0, None, 30),
             ] {
                 let ctx = egui::Context::default();
                 let mut app = SketchApp::new(&ctx, None);
+                while app.tabs[0].project.pages.len() < pages {
+                    app.tabs[0].project.add_page();
+                }
                 // The text selection of a label is not a control.
                 ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
                 app.ribbon.set_workspace(workspace);
@@ -5523,16 +5942,29 @@ mod tests {
                     app.ribbon.start_command(tool);
                 }
                 let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+                let mut position = None;
+                // The coordinates show numbers with the pointer on the canvas.
+                let canvas = egui::pos2(size[0] / 2.0, size[1] * 0.7);
                 for _ in 0..4 {
                     let input = egui::RawInput {
+                        events: vec![egui::Event::PointerMoved(canvas)],
                         screen_rect: Some(screen),
                         ..Default::default()
                     };
                     let mut frame = eframe::Frame::_new_kittest();
-                    ctx.run_ui(input, |ui| app.ui(ui, &mut frame))
-                        .textures_delta
-                        .clear();
+                    let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                    out.textures_delta.clear();
+                    position = out.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with("X ") => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    });
                 }
+                // The coordinates in the view bar are not a control (defect page-strip-overlap).
+                let position = position.unwrap();
+                assert!(screen.contains_rect(position), "{position} at {size:?}");
+                assert!(position.width() > 80.0, "no numbers in {position}");
                 let rects: Vec<Vec<(egui::Rect, egui::Rect)>> = ctx.viewport(|v| {
                     v.prev_pass
                         .widgets
@@ -5549,6 +5981,11 @@ mod tests {
                 assert!(rects.iter().flatten().count() > 20);
                 for sketch in rects {
                     for (i, (full, a)) in sketch.iter().enumerate() {
+                        // The cards and the canvas are not controls of the strip.
+                        assert!(
+                            !a.intersects(position) || a.width() > 290.0,
+                            "{a} covers the coordinates at {size:?} with {pages} pages, {tool:?}"
+                        );
                         // The count pill and the row grip have one side of 22 points (FR-009).
                         // The scroll bar and the edge of the Layers card are exceptions.
                         let side = full.width().min(full.height());
@@ -5564,6 +6001,11 @@ mod tests {
                             screen.x_range().contains(full.left())
                                 && screen.x_range().contains(full.right()),
                             "{full} is outside {size:?}"
+                        );
+                        assert!(
+                            screen.y_range().contains(a.top())
+                                && screen.y_range().contains(a.bottom()),
+                            "{a} is above or below {size:?}"
                         );
                         // A scroll area cuts the part that is not visible.
                         for (_, b) in &sketch[i + 1..] {
@@ -5892,32 +6334,35 @@ mod tests {
 
     #[test]
     fn snap_centre_under_a_card_leaves_the_system_pointer_visible() {
-        let ctx = egui::Context::default();
-        let mut app = plate_app(&ctx, None);
-        app_frame(&mut app, &ctx, None);
-        let card = egui::pos2(70.0, 270.0);
-        // To the right of the hit area of the card edge.
-        let gap = egui::pos2(297.0, 270.0);
-        app.tabs[0].view.snap_grid = false;
-        app.ribbon.start_command(LINE);
-        let pos = egui::pos2(300.0, 270.0);
-        let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
-        assert_cursor(&output, Some(LINE), &ctx);
-        let view = &mut app.tabs[0].view;
-        let raw = view.cursor_mm.unwrap();
-        let delta = card - pos;
-        view.center -= egui::vec2(
-            raw.x as f32 + delta.x / view.zoom,
-            raw.y as f32 - delta.y / view.zoom,
-        );
-        view.grid_mm = 1000.0;
-        view.snap_grid = true;
-        assert_cursor(
-            &frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(gap)]),
-            None,
-            &ctx,
-        );
-        assert_eq!(app.tabs[0].view.cursor_mm, Some(Point::default()));
+        // The row of the page tabs, and the panel.
+        for y in [271.0, 304.0] {
+            let ctx = egui::Context::default();
+            let mut app = plate_app(&ctx, None);
+            app_frame(&mut app, &ctx, None);
+            let card = egui::pos2(70.0, y);
+            // To the right of the hit area of the card edge.
+            let gap = egui::pos2(297.0, y);
+            app.tabs[0].view.snap_grid = false;
+            app.ribbon.start_command(LINE);
+            let pos = egui::pos2(300.0, y);
+            let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+            assert_cursor(&output, Some(LINE), &ctx);
+            let view = &mut app.tabs[0].view;
+            let raw = view.cursor_mm.unwrap();
+            let delta = card - pos;
+            view.center -= egui::vec2(
+                raw.x as f32 + delta.x / view.zoom,
+                raw.y as f32 - delta.y / view.zoom,
+            );
+            view.grid_mm = 1000.0;
+            view.snap_grid = true;
+            assert_cursor(
+                &frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(gap)]),
+                None,
+                &ctx,
+            );
+            assert_eq!(app.tabs[0].view.cursor_mm, Some(Point::default()));
+        }
     }
 
     #[test]

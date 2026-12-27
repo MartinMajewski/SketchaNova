@@ -30,6 +30,17 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "All pages of one drawing. A project is one file.",
             ),
             term("Page", "A sheet with its own size and its own layer tree."),
+            term(
+                "Page tab",
+                "The tab of a page on the top edge of the layer tree. A click shows the page.",
+            ),
+            Term {
+                note: "Earlier name: page strip.",
+                ..term(
+                    "View bar",
+                    "The card at the bottom with the zoom, the grid, the snap settings and the coordinates.",
+                )
+            },
         ],
     ),
     (
@@ -186,7 +197,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 13);
+        assert_eq!(count, 15);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

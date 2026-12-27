@@ -40,7 +40,7 @@ The code is from commit `3ff8476`.
 
 ## Known points
 
-- At 960 × 600, the coordinates in the page strip cover the end of the Snap points button. This feature does not change the page strip.
+- At 960 × 600, the coordinates in the page strip cover the end of the Snap points button. This feature does not change the page strip. Corrected on 2026-12-27: `docs/defects/page-strip-overlap.md`.
 - The baseline picture in `assets/samples/` shows the interface of specification 018.
 
 ## Open checks

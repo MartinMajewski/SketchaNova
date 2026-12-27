@@ -650,6 +650,7 @@ pub fn show(
                 .max_height(height)
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
+                    crate::controls::menu_buttons(ui);
                     clip = context_menu(ui, ribbon, selected_kind, &menu);
                     if !tab.selection.is_empty()
                         && crate::delete_button(ui, page, &tab.selected_nodes, &tab.selection, None)
@@ -771,7 +772,7 @@ pub fn show(
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
 
-    // Use the tool position for the page strip coordinates.
+    // Use the tool position for the view bar coordinates.
     let cancel_line = line.is_some()
         && !menu_open
         && (response.secondary_clicked()
@@ -1544,7 +1545,7 @@ pub(crate) mod tests {
             let points = fixture.line_points();
             assert!(near(points[0], want), "{points:?}");
             assert!(near(points[1], Point::new(60.0, 100.0)));
-            // The page strip shows the drag position.
+            // The view bar shows the drag position.
             assert!(near(fixture.tab.view.cursor_mm.unwrap(), want));
             assert_eq!(fixture.cursor, egui::CursorIcon::Grabbing);
         }

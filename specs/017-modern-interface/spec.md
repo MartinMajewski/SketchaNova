@@ -156,7 +156,7 @@ A maker with a large or dense screen makes the complete interface larger or smal
 
 - **FR-009**: Each hit area must measure 28 × 28 points or more. Three controls have an exception: the count pill (22 points high), the row grip (22 points wide) and the scroll bar (10 points wide, the wheel has the same function).
 - **FR-010**: The sizes and distances must agree with the size table.
-- **FR-011**: The window must stay usable at 960 × 600 points. If the ribbon does not have space for all labels, it must hide them from the right, one category at a time. Only then does it change categories into single buttons. This changes specification 002, FR-011.
+- **FR-011**: The window must stay usable at 960 × 600 points. If the ribbon does not have space for all labels, it must hide them from the right, one category at a time. Only then does it change categories into single buttons. This changes specification 002, FR-011. The page tabs and the view bar follow [specification 025](../025-page-tabs/spec.md), FR-006 and FR-011.
 - **FR-012** (extended after the user test on 2026-12-22): Each level of the layer tree must keep the indentation of 4 points (specification 015, FR-013). A row must agree with the study of revision 01.5: the count pill is at the right end beside the grip, the visibility and lock controls have no gap, and the row has round corners. A long name must become shorter before the pill moves. A group name is upright. The tooltip of an element shows its type.
 
 **Icons (Story 3)**
