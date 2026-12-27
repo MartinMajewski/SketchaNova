@@ -1,5 +1,5 @@
 //! The page tabs on the top edge of the layer panel (spec 025). They show that the layer tree
-//! belongs to one page.
+//! belongs to one page. Two buttons scroll them if they do not fit (spec 027).
 use crate::controls::{NameEdit, menu_buttons, name_field, rename_entry};
 use crate::layers::Item;
 use crate::scene_tree_icons::{Role, TARGET, icon_button};
@@ -16,6 +16,74 @@ const GAP: f32 = 2.0;
 const RADIUS: u8 = 8;
 /// The height of the page list before it scrolls.
 const LIST_HEIGHT: f32 = 320.0;
+/// A held scroll button makes its second step after this time, and then one for each `REPEAT`.
+const HOLD: f64 = 0.4;
+const REPEAT: f64 = 0.2;
+/// The longest scroll animation of egui.
+const ANIMATION: f64 = 0.3;
+
+/// The state of the scroll buttons between two frames (spec 027).
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Scroll {
+    /// The nearest tab on the left and on the right that is not fully visible.
+    hidden: [Option<usize>; 2],
+    /// The tab that the next frame scrolls into view.
+    reveal: Option<usize>,
+    /// The tab of the last step, its side, and the end of its animation.
+    last: Option<(usize, usize, f64)>,
+    /// The time of the next step of a held button.
+    repeat: f64,
+}
+
+/// A button that scrolls the tabs to one `side`: 0 is left and 1 is right.
+fn scroll_button(ui: &mut egui::Ui, side: usize, count: usize, scroll: &mut Scroll) {
+    let (role, name) = [
+        (Role::ScrollBack, "Scroll back"),
+        (Role::ScrollForward, "Scroll forward"),
+    ][side];
+    let hidden = scroll.hidden[side];
+    let response = ui
+        .add_enabled_ui(hidden.is_some(), |ui| icon_button(ui, role, T.text, name))
+        .inner
+        .on_hover_text(name)
+        .on_disabled_hover_text(name);
+    let (now, pressed, down, released) = ui.input(|i| {
+        let p = &i.pointer;
+        (
+            i.time,
+            p.primary_pressed(),
+            p.primary_down(),
+            p.any_released(),
+        )
+    });
+    let step = if down && response.is_pointer_button_down_on() {
+        let step = pressed || now >= scroll.repeat;
+        if step {
+            scroll.repeat = now + if pressed { HOLD } else { REPEAT };
+        }
+        let wait = (scroll.repeat - now).max(0.0);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        step
+    } else {
+        // The press made the step of the pointer. This is a key or a screen reader.
+        response.clicked() && !released
+    };
+    let Some(hidden) = hidden.filter(|_| step) else {
+        return;
+    };
+    // During the animation of the last step, continue from its tab.
+    let tab = match scroll.last {
+        Some((tab, s, end)) if s == side && now < end => match side {
+            0 => hidden.min(tab.saturating_sub(1)),
+            _ => hidden.max(tab + 1).min(count.saturating_sub(1)),
+        },
+        _ => hidden,
+    };
+    scroll.reveal = Some(tab);
+    scroll.last = Some((tab, side, now + ANIMATION));
+    ui.ctx().request_repaint();
+}
 
 /// A change of the pages. The caller makes it after all cards, so one frame shows one page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,7 +160,7 @@ fn tabs(
             display(12.),
         )
     };
-    // The exact widths give the space for the page list button in the same frame.
+    // The exact widths give the space for the other buttons in the same frame.
     let button = TARGET;
     // A tab with the text field for a new name has the full width.
     let edited = edit.as_ref().filter(|e| e.in_tree);
@@ -107,7 +175,9 @@ fn tabs(
     let widths = (0..count).map(|i| width(i, &text(i, MAX_WIDTH), MAX_WIDTH) + GAP);
     let total: f32 = widths.sum();
     let overflow = total > row.width() - button;
-    let space = row.width() - button - if overflow { button + GAP } else { 0.0 };
+    // The two scroll buttons and the page list button.
+    let more = if overflow { 3.0 * (button + GAP) } else { 0.0 };
+    let space = row.width() - button - more;
     let names: Vec<_> = (0..count)
         .map(|i| {
             let name = text(i, space.min(MAX_WIDTH));
@@ -123,8 +193,22 @@ fn tabs(
     let scroll = ui.data(|d| d.get_temp::<(u64, Option<Id>, u32, u32)>(key)) != Some(shown);
     ui.data_mut(|d| d.insert_temp(key, shown));
 
-    let view = Rect::from_min_size(row.min, vec2(total.min(space), HEIGHT));
     let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let scroll_key = egui::Id::unique("page_tabs_scroll").with(tab.uid);
+    let before: Scroll = ui.data(|d| d.get_temp(scroll_key)).unwrap_or_default();
+    let mut state = before;
+    let mut start = row.min;
+    if overflow {
+        let place = row.with_max_x(row.left() + button);
+        ui.scope_builder(UiBuilder::new().max_rect(place).layout(layout), |ui| {
+            scroll_button(ui, 0, count, &mut state);
+        });
+        start.x += button + GAP;
+    }
+    let reveal = state.reveal.take();
+    let widths: Vec<f32> = names.iter().map(|n| n.0).collect();
+    let view = Rect::from_min_size(start, vec2(total.min(space), HEIGHT));
+    let mut offset = 0.0;
     ui.scope_builder(UiBuilder::new().max_rect(view).layout(layout), |ui| {
         // The usual wheel also moves the tabs.
         ui.style_mut().always_scroll_the_only_direction = true;
@@ -135,6 +219,7 @@ fn tabs(
             .max_width(view.width())
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
+                offset = ui.clip_rect().left() - ui.max_rect().left();
                 for (i, (width, galley)) in names.into_iter().enumerate() {
                     let active = i == tab.page;
                     let lock = other.filter(|_| !active);
@@ -150,7 +235,7 @@ fn tabs(
                     if active {
                         active_left = Some(rect.left().max(view.left()));
                     }
-                    if response.gained_focus() || (active && scroll) {
+                    if response.gained_focus() || (active && scroll) || reveal == Some(i) {
                         ui.scroll_to_rect(rect, None);
                     }
                     if response.clicked() && !active {
@@ -213,10 +298,24 @@ fn tabs(
             });
     });
 
+    // The tabs that are not fully visible, for the scroll buttons of the next frame.
+    state.hidden = [None; 2];
+    let mut left = 0.0;
+    for (i, width) in widths.into_iter().enumerate().filter(|_| overflow) {
+        if left < offset - 0.5 {
+            state.hidden[0] = Some(i);
+        }
+        if left + width > offset + view.width() + 0.5 {
+            state.hidden[1].get_or_insert(i);
+        }
+        left += width + GAP;
+    }
+
     let right = Rect::from_min_max(pos2(view.right(), row.top()), row.max);
     ui.scope_builder(UiBuilder::new().max_rect(right).layout(layout), |ui| {
         ui.spacing_mut().item_spacing.x = GAP;
         if overflow {
+            scroll_button(ui, 1, count, &mut state);
             let list = icon_button(ui, Role::List, T.text, "Page list");
             egui::Popup::menu(&list).show(|ui| {
                 egui::ScrollArea::vertical()
@@ -257,6 +356,10 @@ fn tabs(
             action = Some(PageAction::Add);
         }
     });
+    if state.hidden != before.hidden {
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|d| d.insert_temp(scroll_key, state));
     tab.name_edit = edit;
     (action, active_left)
 }

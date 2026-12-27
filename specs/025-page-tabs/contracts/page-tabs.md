@@ -24,6 +24,7 @@
 | Rename | A text field on the tab. Enter accepts, Esc restores. |
 | Delete | The question "Delete the page …?" with Delete and Cancel |
 | Wheel or trackpad on the tabs | The tabs scroll |
+| Click on Scroll back or Scroll forward ([specification 027](../../027-page-tab-scroll-buttons/spec.md)) | The next hidden tab on this side becomes visible. The active page does not change. |
 | Click on Add page | A new page at the end becomes active |
 | Click on the page list button | The list of all pages opens |
 | Pointer on a tab with a shorter name | The tooltip shows the full name |

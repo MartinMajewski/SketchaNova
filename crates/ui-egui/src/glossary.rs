@@ -34,6 +34,14 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "Page tab",
                 "The tab of a page on the top edge of the layer tree. A click shows the page.",
             ),
+            term(
+                "Scroll back",
+                "The button that shows the hidden page tabs on the left.",
+            ),
+            term(
+                "Scroll forward",
+                "The button that shows the hidden page tabs on the right.",
+            ),
             Term {
                 note: "Earlier name: page strip.",
                 ..term(
@@ -197,7 +205,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 15);
+        assert_eq!(count, 17);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }
@@ -230,7 +238,7 @@ mod tests {
         run(egui::Vec2::ZERO, vec![]);
         for size in [egui::vec2(1280.0, 1200.0), egui::vec2(480.0, 300.0)] {
             // The window finds its size in the first frames.
-            for _ in 0..8 {
+            for _ in 0..30 {
                 run(size, vec![]);
             }
             let (texts, _) = run(size, vec![]);

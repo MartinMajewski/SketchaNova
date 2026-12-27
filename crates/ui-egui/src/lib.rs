@@ -2871,7 +2871,7 @@ mod tests {
         click_at(&mut app, &ctx, text_pos(&output, "Glossary").unwrap());
         assert!(app.glossary_open && app.window_open());
         let output = frame_events(&mut app, &ctx, vec![]);
-        assert_eq!(text_count(&output, "Sketch element"), 1);
+        assert_eq!(text_count(&output, "View bar"), 1);
         app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
         app_frame(&mut app, &ctx, None);
         assert!(!app.glossary_open);
@@ -4307,7 +4307,8 @@ mod tests {
         assert!(before[29].x > 1000.0);
         let name = before[0].x - scene_tree_icons::TARGET / 2.0 - T.card_gap;
         assert!(name >= scene_tree_icons::TARGET - 0.1, "{name}");
-        // Shift+Tab from Add page: the page list button, then the menu button of the last tab.
+        // Shift+Tab from Add page: the page list button, Scroll forward, then the menu button of
+        // the last tab.
         let add = add_page_pos(&mut app, &ctx);
         let id = ctx.viewport(|v| {
             let widgets = v.prev_pass.widgets.layers();
@@ -4316,7 +4317,7 @@ mod tests {
                 .map(|w| w.id)
         });
         ctx.memory_mut(|m| m.request_focus(id.unwrap()));
-        for _ in 0..2 {
+        for _ in 0..3 {
             for pressed in [true, false] {
                 let mut tab = key_event(egui::Key::Tab, pressed);
                 if let egui::Event::Key { modifiers, .. } = &mut tab {
@@ -4326,6 +4327,123 @@ mod tests {
             }
         }
         assert!(menus(&mut app)[29].x < right);
+    }
+
+    /// Spec 027: the two buttons scroll the tabs and change nothing else.
+    #[test]
+    fn the_scroll_buttons_move_the_page_tabs_one_by_one() {
+        use scene_tree_icons::Role;
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::showcase("Pages"))];
+        let idle = |app: &mut SketchApp, frames: usize| {
+            let mut out = frame_events(app, &ctx, vec![]);
+            for _ in 1..frames {
+                out = frame_events(app, &ctx, vec![]);
+            }
+            out
+        };
+        let icon = |out: &egui::FullOutput, role| role_images(out, &ctx, role).first().copied();
+        let out = idle(&mut app, 30);
+        assert!(
+            icon(&out, Role::ScrollBack).is_none() && icon(&out, Role::ScrollForward).is_none()
+        );
+
+        while app.tabs[0].project.pages.len() < 10 {
+            app.tabs[0].project.add_page();
+        }
+        app.tabs[0].show_page(9);
+        let before = app.tabs[0].project.clone();
+        let out = idle(&mut app, 60);
+        let back = icon(&out, Role::ScrollBack).unwrap();
+        let forward = icon(&out, Role::ScrollForward).unwrap();
+        let list = icon(&out, Role::List).unwrap();
+        let add = add_page_pos(&mut app, &ctx);
+        assert!(back.x < forward.x && forward.x < list.x && list.x < add.x);
+        // The tabs that are fully visible, from the positions of their menu buttons.
+        let visible = |out: &egui::FullOutput| -> Vec<usize> {
+            let mut menus = role_images(out, &ctx, Role::Caret);
+            menus.retain(|p| (p.y - back.y).abs() < 6.0);
+            menus.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert_eq!(menus.len(), 10);
+            let half = scene_tree_icons::TARGET / 2.0;
+            let (from, to) = (back.x + half, forward.x - half);
+            (0..10)
+                .filter(|&i| {
+                    // The end of the tab before it is the start of a tab.
+                    let start = if i == 0 {
+                        menus[0].x - half
+                    } else {
+                        menus[i - 1].x + half
+                    };
+                    start >= from - 0.5 && menus[i].x + half <= to + 0.5
+                })
+                .collect()
+        };
+        let enabled = |pos: egui::Pos2| {
+            ctx.viewport(|v| {
+                let widgets = v.prev_pass.widgets.layers();
+                let mut all = widgets.flat_map(|(_, w)| w.iter());
+                all.any(|w| {
+                    w.enabled
+                        && w.sense.senses_click()
+                        && w.rect.width() < 30.0
+                        && w.rect.contains(pos)
+                })
+            })
+        };
+        assert_eq!(visible(&out).last(), Some(&9));
+        assert!(enabled(back) && !enabled(forward));
+
+        // One tab for each click, to the first tab and back to the last one.
+        let mut first = visible(&out)[0];
+        while first > 0 {
+            click_at(&mut app, &ctx, back);
+            let out = idle(&mut app, 60);
+            assert_eq!(visible(&out)[0], first - 1);
+            first -= 1;
+        }
+        let out = idle(&mut app, 2);
+        assert!(!enabled(back) && enabled(forward));
+        assert_eq!(icon(&out, Role::ScrollBack), Some(back));
+        assert_eq!(icon(&out, Role::ScrollForward), Some(forward));
+        let last = *visible(&out).last().unwrap();
+        click_at(&mut app, &ctx, forward);
+        assert_eq!(visible(&idle(&mut app, 60)).last(), Some(&(last + 1)));
+
+        // Two fast clicks are two steps.
+        click_at(&mut app, &ctx, forward);
+        click_at(&mut app, &ctx, forward);
+        assert_eq!(visible(&idle(&mut app, 60)).last(), Some(&(last + 3)));
+
+        // A held button continues, and its release adds no step.
+        frame_events(&mut app, &ctx, click_events(back, true));
+        idle(&mut app, 50);
+        frame_events(&mut app, &ctx, click_events(back, false));
+        let held = visible(&idle(&mut app, 60))[0];
+        frame_events(&mut app, &ctx, click_events(back, true));
+        idle(&mut app, 180);
+        frame_events(&mut app, &ctx, click_events(back, false));
+        assert_eq!(visible(&idle(&mut app, 60))[0], 0, "from {held}");
+        assert!(!enabled(back));
+
+        // Enter makes one step.
+        let id = ctx.viewport(|v| {
+            let widgets = v.prev_pass.widgets.layers();
+            let mut all = widgets.flat_map(|(_, w)| w.iter());
+            all.find(|w| {
+                w.rect.contains(forward) && w.sense.senses_click() && w.rect.width() < 30.0
+            })
+            .map(|w| w.id)
+        });
+        ctx.memory_mut(|m| m.request_focus(id.unwrap()));
+        for pressed in [true, false] {
+            frame_events(&mut app, &ctx, vec![key_event(egui::Key::Enter, pressed)]);
+        }
+        assert_eq!(visible(&idle(&mut app, 60)).last(), Some(&(last + 1)));
+
+        assert_eq!(app.tabs[0].page, 9);
+        assert_eq!(app.tabs[0].project, before);
     }
 
     /// Spec 025: a long name becomes shorter, and an empty name stays clickable.
@@ -4345,7 +4463,16 @@ mod tests {
         let close = role_images(&out, &ctx, scene_tree_icons::Role::Caret);
         let close = close.into_iter().filter(|p| p.y > 250.0).map(|p| p.x);
         let right = close.fold(f32::MAX, f32::min) + scene_tree_icons::TARGET / 2.0;
-        assert!((100.0..=160.0).contains(&(right - T.card_gap)), "{right}");
+        // The tabs do not fit, so Scroll back is before them.
+        let back = role_images(&out, &ctx, scene_tree_icons::Role::ScrollBack)[0];
+        let left = back.x + scene_tree_icons::TARGET / 2.0;
+        assert!((100.0..=160.0).contains(&(right - left)), "{right}");
+        let forward = role_images(&out, &ctx, scene_tree_icons::Role::ScrollForward)[0];
+        click_at(&mut app, &ctx, forward);
+        for _ in 0..60 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let out = frame_events(&mut app, &ctx, vec![]);
         click_at(&mut app, &ctx, text_pos(&out, "Page 2").unwrap());
         assert_eq!(app.tabs[0].page, 1);
     }
@@ -5921,16 +6048,19 @@ mod tests {
     fn hit_areas_are_large_and_separate() {
         use eframe::App;
         for size in [[960.0, 600.0], [1440.0, 900.0]] {
-            for (workspace, tab, tool, pages) in [
-                (0, 0, None, 1),
-                (0, 1, None, 1),
-                (1, 0, None, 1),
-                (1, 0, Some("SVG"), 1),
-                (0, 0, None, 3),
-                (0, 0, None, 30),
+            let wide = cards::LAYERS_WIDTH;
+            for (workspace, tab, tool, pages, layers) in [
+                (0, 0, None, 1, wide),
+                (0, 1, None, 1, wide),
+                (1, 0, None, 1, wide),
+                (1, 0, Some("SVG"), 1, wide),
+                (0, 0, None, 3, wide),
+                (0, 0, None, 30, wide),
+                (0, 0, None, 30, 240.0),
             ] {
                 let ctx = egui::Context::default();
                 let mut app = SketchApp::new(&ctx, None);
+                app.layers_width = layers;
                 while app.tabs[0].project.pages.len() < pages {
                     app.tabs[0].project.add_page();
                 }
