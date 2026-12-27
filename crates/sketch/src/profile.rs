@@ -678,27 +678,93 @@ impl Geometry {
         Ok(merged)
     }
 
-    /// Removes `elements` from a profile. They stay in the sketch. A profile without elements
-    /// goes away (FR-024).
-    pub fn remove_from_profile(&mut self, profile: Id, elements: &[Id]) -> Result<(), SketchError> {
-        let mut members = self.members_for_edit(profile)?;
-        if elements.is_empty() {
-            return Err(NO_ELEMENT);
-        }
-        self.editable(elements)?;
-        if let Some(&id) = elements.iter().find(|e| !members.contains(e)) {
-            return Err(SketchError::NotFound(id));
-        }
-        members.retain(|m| !elements.contains(m));
+    /// The rows in a composed profile, back to front. The loops have their own sequence.
+    pub fn profile_rows(&self, profile: Id) -> Result<Vec<Id>, SketchError> {
+        let p = self
+            .element(profile)
+            .filter(|p| p.is_composed())
+            .ok_or(NOT_A_PROFILE)?;
+        let members: BTreeSet<_> = p.members().iter().copied().collect();
+        Ok(self
+            .elements
+            .iter()
+            .filter(|e| members.contains(&e.id))
+            .map(|e| e.id)
+            .collect())
+    }
+
+    /// Take elements out of profiles in one step. Return the names for the question
+    /// before the change (spec 032). Deletion has a different rule.
+    pub fn take_from_profiles(
+        &mut self,
+        parts: &BTreeMap<Id, Vec<Id>>,
+    ) -> Result<Vec<String>, SketchError> {
         let mut next = self.clone();
-        if members.is_empty() {
-            next.elements.retain(|e| e.id != profile);
-        } else {
+        let mut dissolved = Vec::new();
+        for (&profile, elements) in parts {
+            let mut members = self.members_for_edit(profile)?;
+            if elements.is_empty() {
+                return Err(NO_ELEMENT);
+            }
+            self.editable(elements)?;
+            if let Some(&id) = elements.iter().find(|e| !members.contains(e)) {
+                return Err(SketchError::NotFound(id));
+            }
+            members.retain(|m| !elements.contains(m));
             next.set_members(profile, members);
         }
         next.release_last_shapes()?;
+
+        // A shared element stays with its other profile. If both go away, use
+        // the position of the front profile that shows the element.
+        let mut gone = BTreeSet::new();
+        for e in &next.elements {
+            if parts.contains_key(&e.id) && next.area(e).is_none() {
+                gone.insert(e.id);
+                dissolved.push(e.name.clone());
+            }
+        }
+        if !gone.is_empty() {
+            let stay: BTreeSet<_> = next
+                .elements
+                .iter()
+                .filter(|p| !gone.contains(&p.id))
+                .flat_map(|p| p.members().iter().copied())
+                .collect();
+            let mut home = BTreeMap::new();
+            for p in next.elements.iter().filter(|p| gone.contains(&p.id)) {
+                for &id in p.members().iter().filter(|id| !stay.contains(id)) {
+                    if p.visible || !home.contains_key(&id) {
+                        home.insert(id, p.id);
+                    }
+                }
+            }
+            let mut released = BTreeMap::<Id, Vec<Element>>::new();
+            let mut rows = Vec::new();
+            for e in next.elements {
+                if let Some(&profile) = home.get(&e.id) {
+                    released.entry(profile).or_default().push(e);
+                } else {
+                    rows.push(e);
+                }
+            }
+            next.elements = Vec::new();
+            for e in rows {
+                if gone.contains(&e.id) {
+                    next.elements
+                        .extend(released.remove(&e.id).unwrap_or_default());
+                } else {
+                    next.elements.push(e);
+                }
+            }
+        }
         *self = next;
-        Ok(())
+        Ok(dissolved)
+    }
+
+    pub fn remove_from_profile(&mut self, profile: Id, elements: &[Id]) -> Result<(), SketchError> {
+        self.take_from_profiles(&[(profile, elements.to_vec())].into())
+            .map(|_| ())
     }
 
     /// The shapes that replace their composed profile if the elements `gone` go away (spec 031,
@@ -930,6 +996,11 @@ mod tests {
         all.extend(square(&mut s, &mut ids, (0.0, 0.0), 10.0));
         let (profile, _) = s.create_profile(&mut ids, &all).unwrap();
         let rings = s.rings(get(&s, profile), 96).unwrap();
+        let mut rows = s.profile_rows(profile).unwrap();
+        s.elements.reverse();
+        rows.reverse();
+        assert_eq!(s.profile_rows(profile).unwrap(), rows);
+        assert_eq!(s.rings(get(&s, profile), 96).unwrap(), rings);
         // The outer loop is first, also if the circle was selected first.
         assert_eq!((rings[0].len(), rings[1].len()), (4, 96));
         assert!(contains(&rings, p(1.0, 1.0)));
@@ -937,11 +1008,20 @@ mod tests {
     }
 
     #[test]
-    fn remove_and_add_open_and_close_a_profile() {
+    fn removal_dissolves_an_open_profile_and_add_can_close_one() {
         let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
-        s.remove_from_profile(profile, &edges[1..2]).unwrap();
+        let front = circle(&mut s, &mut ids, 15., 15., 1.);
+        let names = s
+            .take_from_profiles(&[(profile, vec![edges[1]])].into())
+            .unwrap();
+        assert_eq!(names.len(), 1);
+        assert!(s.element(profile).is_none());
+        assert_eq!(s.rows(), [edges[1], edges[0], edges[2], edges[3], front]);
+        let (profile, _) = s
+            .create_profile(&mut ids, &[edges[0], edges[2], edges[3]])
+            .unwrap();
         assert!(s.rings(get(&s, profile), 96).is_none());
         let mut ends = s.open_ends(get(&s, profile));
         ends.sort_by(|a, b| a.y.total_cmp(&b.y));
@@ -954,8 +1034,9 @@ mod tests {
         assert!(s.remove_from_profile(profile, &edges[..1]).is_err());
         s.element_mut(profile).unwrap().locked = false;
         // Without the last element, the profile goes away.
-        s.remove_from_profile(profile, &edges).unwrap();
-        assert_eq!((s.element(profile), s.elements.len()), (None, 4));
+        let names = s.take_from_profiles(&[(profile, edges)].into()).unwrap();
+        assert_eq!(names.len(), 1);
+        assert_eq!((s.element(profile), s.elements.len()), (None, 5));
     }
 
     #[test]

@@ -8,6 +8,8 @@ mod error;
 mod index;
 mod model;
 mod profile;
+mod transfer;
+pub use transfer::Transfer;
 
 pub use connect::{LineEnd, SAME_MM};
 pub use constraint::{Constraint, ConstraintKind, check_refs};
