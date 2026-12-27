@@ -11,6 +11,6 @@
 
 ## Step 2: Completion
 
-- [ ] T005 Merge the new state of `025-page-tabs`. Do the workspace checks and take a screenshot with Flange 01.
-- [ ] T006 Make a local build. Stop for the user test.
+- [x] T005 Merge the new state of `025-page-tabs`. Do the workspace checks and take a screenshot with Flange 01.
+- [x] T006 Make a local build. Stop for the user test.
 - [ ] T007 Set the specification status and ask the user for the merge approval. Merge 025 first.
