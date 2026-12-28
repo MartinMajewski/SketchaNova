@@ -553,13 +553,14 @@ impl Geometry {
         }
         let mut new: BTreeMap<Option<Id>, Vec<Element>> = BTreeMap::new();
         let mut new_ids = Vec::new();
+        let first = self.next_number("Profile");
         for (i, elements) in lists.into_iter().enumerate() {
             let id = ids.fresh();
             new_ids.push(id);
             let front = fronts.get(&i).copied().flatten();
             new.entry(front).or_default().push(Element {
                 id,
-                name: "Profile".to_owned(),
+                name: format!("Profile {}", first + i as u128),
                 shape: Shape::Profile { elements },
                 style: Style::default(),
                 visible: true,

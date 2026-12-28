@@ -363,7 +363,9 @@ impl Geometry {
         };
         let line = end(ends[0])
             .and_then(|a| Ok((a, end(ends[1])?)))
-            .and_then(|(a, b)| self.add_element(&mut next, "Line", Shape::Line { a, b }));
+            .and_then(|(a, b)| {
+                self.add_element(&mut next, self.next_name("Line"), Shape::Line { a, b })
+            });
         match line {
             Ok(_) => *ids = next,
             Err(_) => self.points.truncate(old_points),
@@ -408,7 +410,7 @@ impl Geometry {
         let (profile, _) = next.create_profile(&mut new_ids, &[ab, bc, cd, da])?;
         next.element_mut(profile)
             .ok_or(SketchError::NotFound(profile))?
-            .name = "Rectangle".into();
+            .name = next.next_name("Rectangle");
         (*ids, *self) = (new_ids, next);
         Ok(profile)
     }
@@ -433,13 +435,40 @@ impl Geometry {
         ))?;
         let (mut new_ids, mut next) = (ids.clone(), self.clone());
         let center = next.add_point(&mut new_ids, at)?;
-        let circle = next.add_element(&mut new_ids, "Circle", Shape::Circle { center, radius })?;
+        let circle = next.add_element(
+            &mut new_ids,
+            next.next_name("Circle"),
+            Shape::Circle { center, radius },
+        )?;
         if let Some(on) = on {
             let refs = vec![Ref::Point(center), Ref::Point(on)];
             next.add_constraint(&mut new_ids, ConstraintKind::Coincident, refs)?;
         }
         (*ids, *self) = (new_ids, next);
         Ok(circle)
+    }
+
+    pub fn numbered_name(name: &str) -> Option<(&str, u64)> {
+        let (base, digits) = name.rsplit_once(' ')?;
+        if digits.starts_with('0') || !digits.bytes().all(|d| d.is_ascii_digit()) {
+            return None;
+        }
+        Some((base, digits.parse().ok()?))
+    }
+
+    pub(crate) fn next_number(&self, base: &str) -> u128 {
+        let last = self
+            .elements
+            .iter()
+            .filter_map(|e| Self::numbered_name(&e.name))
+            .filter_map(|(name, n)| (name == base).then_some(n))
+            .max()
+            .unwrap_or_default();
+        u128::from(last) + 1
+    }
+
+    pub fn next_name(&self, base: &str) -> String {
+        format!("{base} {}", self.next_number(base))
     }
 
     pub fn add_element(
@@ -1027,7 +1056,7 @@ mod tests {
             let c = Point::new(x, y);
             let id = g.add_rectangle(&mut ids, a, c).unwrap();
             let profile = g.element(id).unwrap();
-            assert_eq!(profile.name, "Rectangle");
+            assert_eq!(profile.name, "Rectangle 1");
             assert_eq!(profile.fill, None);
             assert_eq!(
                 (
@@ -1168,6 +1197,27 @@ mod tests {
     use super::*;
 
     /// A square of four lines that share their corners.
+    #[test]
+    fn new_names_use_only_decimal_suffixes() {
+        let (mut g, mut ids, _, _) = square();
+        for (e, name) in g.elements.iter_mut().zip([
+            "Line 2",
+            "Line 06",
+            "Line +8",
+            "Line 99999999999999999999999",
+        ]) {
+            e.name = name.into();
+        }
+        assert_eq!(g.next_name("Line"), "Line 3");
+        let p = g
+            .add_rectangle(&mut ids, Point::default(), Point::new(8., 9.))
+            .unwrap();
+        assert_eq!(g.element(p).unwrap().name, "Rectangle 1");
+        assert_eq!(g.next_name("Line"), "Line 7");
+        let c = g.add_circle(&mut ids, Point::default(), 1.).unwrap();
+        assert_eq!(g.element(c).unwrap().name, "Circle 1");
+    }
+
     fn square() -> (Geometry, Ids, [Id; 4], [Id; 4]) {
         let mut ids = Ids::default();
         let mut s = Geometry::default();
