@@ -6955,6 +6955,39 @@ mod tests {
     }
 
     #[test]
+    fn rectangle_preview_shows_both_lengths_without_a_project_change() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        app.ribbon.start_command(RECTANGLE);
+        app_frame(&mut app, &ctx, None);
+        let before = app.tabs[0].project.clone();
+        let pos = egui::pos2(640., 400.);
+        frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        let at = app.tabs[0].view.cursor_mm.unwrap();
+        for (x, y) in [(40., 20.), (0.01, 0.02)] {
+            app.place_draw_point(Point::new(at.x - x, at.y - y));
+            let out = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+            let [w, h] = [x, y].map(|mm| {
+                let label = format!("{mm:.2} mm");
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => Some(
+                            egui::Rect::from_min_size(t.pos, t.galley.size())
+                                .expand2(egui::vec2(5., 2.)),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap()
+            });
+            assert!(!w.intersects(h));
+            assert_eq!(app.tabs[0].project, before);
+            app.draw_tool.as_mut().unwrap().end_series();
+        }
+    }
+
+    #[test]
     fn rectangle_cancellation_keeps_the_project() {
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);
@@ -7194,7 +7227,7 @@ mod tests {
             &frame_events(&mut app, &ctx, vec![]),
             properties::CONNECT
         ));
-        for tool in [LINE, CIRCLE] {
+        for tool in [LINE, RECTANGLE, CIRCLE] {
             app.ribbon.start_command(tool);
             frame_events(&mut app, &ctx, vec![]);
             assert!(has(
@@ -8480,7 +8513,7 @@ mod tests {
             &ctx,
         );
         assert!(app.tree_tool.is_none());
-        for label in [INSERT, "Rectangle", "Arc"] {
+        for label in [INSERT, "Arc"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));
             assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);

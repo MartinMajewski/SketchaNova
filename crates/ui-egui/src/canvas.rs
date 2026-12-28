@@ -195,13 +195,17 @@ fn draw_item(
 }
 
 /// A cosmetic dimension label for the selection. Driving dimensions come with the solver spec.
+fn length_text(unit: sketchanova_geom::Unit, mm: f64) -> String {
+    format!("{:.2} {}", unit.from_mm(mm), unit.suffix())
+}
+
 fn dimension_label(
     painter: &egui::Painter,
     cam: &Camera,
     entity: &Entity,
     unit: sketchanova_geom::Unit,
 ) {
-    let f = |mm: f64| format!("{:.2} {}", unit.from_mm(mm), unit.suffix());
+    let f = |mm| length_text(unit, mm);
     let (anchor, text) = match *entity {
         Entity::Line { a, b } => (
             Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0),
@@ -224,8 +228,12 @@ fn dimension_label(
         Entity::Point(p) => (p, format!("{}, {}", f(p.x), f(p.y))),
     };
     let pos = cam.to_screen(anchor) + vec2(0.0, -14.0);
+    paint_dimension(painter, pos, Align2::CENTER_CENTER, text);
+}
+
+fn paint_dimension(painter: &egui::Painter, pos: Pos2, align: Align2, text: String) {
     let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
-    let bg = Rect::from_center_size(pos, galley.size() + vec2(10.0, 4.0));
+    let bg = align.anchor_size(pos, galley.size() + vec2(10.0, 4.0));
     painter.rect_filled(bg, 4, T.constraint);
     painter.galley(bg.min + vec2(5.0, 2.0), galley, Color32::WHITE);
 }
@@ -993,6 +1001,24 @@ pub fn show(
         match kind {
             DrawKind::Line => {
                 painter.line_segment(ends, stroke);
+            }
+            DrawKind::Rectangle => {
+                let rect = Rect::from_two_pos(ends[0], ends[1]);
+                painter.rect_stroke(rect, 0, stroke, StrokeKind::Middle);
+                // Keep the labels above and to the right, even for a one-pixel preview.
+                let unit = tab.project.unit;
+                paint_dimension(
+                    &painter,
+                    rect.center_top() - vec2(0., 5.),
+                    Align2::CENTER_BOTTOM,
+                    length_text(unit, (a.x - b.x).abs()),
+                );
+                paint_dimension(
+                    &painter,
+                    pos2(rect.right() + 5., rect.center().y.max(rect.top() + 12.)),
+                    Align2::LEFT_CENTER,
+                    length_text(unit, (a.y - b.y).abs()),
+                );
             }
             DrawKind::Circle if a != b => {
                 painter.circle_stroke(ends[0], ends[0].distance(ends[1]), stroke);
