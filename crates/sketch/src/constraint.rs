@@ -360,6 +360,59 @@ impl Geometry {
         }
     }
 
+    /// Solve `next` with its new or changed constraint `id`. `rules` are the other active
+    /// constraints. A refusal gives the cause: a conflict, or a constraint without a new rule.
+    pub(crate) fn enforce(
+        &self,
+        next: &mut Geometry,
+        rules: &std::collections::BTreeSet<Id>,
+        id: Id,
+        hold: Ref,
+    ) -> Result<(), SketchError> {
+        let c = next.constraint(id).ok_or(SketchError::NotFound(id))?;
+        let (kind, parts) = (c.kind.clone(), c.refs.clone());
+        let parts = parts.as_slice();
+        let mut with = rules.clone();
+        with.insert(id);
+        let mut budget = crate::solver::Budget::command();
+        let result = crate::solver::add_rule(next, &with, parts, hold, &mut budget);
+        if let Err(reason) = result {
+            if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
+                return Err(reason);
+            }
+            let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
+            return Err(self.constraint_refusal(&kind, parts, id, causes));
+        }
+        let before = crate::solver::degrees_of_freedom(next, rules, parts)?;
+        let after = crate::solver::degrees_of_freedom(next, &with, parts)?;
+        if after >= before && !crate::solver::separates(next, rules, id, &mut budget)? {
+            let projected = parts.iter().all(|&part| match part {
+                Ref::Point(id) => self.point(id).is_some_and(|p| p.link.is_some()),
+                Ref::Element(id) => self.element(id).is_some_and(|e| e.link.is_some()),
+            });
+            return Err(SketchError::ConstraintRefused {
+                text: format!(
+                    "{} adds no new rule for {}.{}",
+                    kind.name(),
+                    parts
+                        .iter()
+                        .map(|&r| self.ref_name(r))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if projected {
+                        Self::PROJECTION_LIMIT
+                    } else {
+                        ""
+                    }
+                ),
+                constraints: vec![],
+                locked: vec![],
+                projected: vec![],
+            });
+        }
+        Ok(())
+    }
+
     /// Add all the constraints as one change. A refusal also preserves the next id.
     pub fn constrain(
         &mut self,
@@ -428,45 +481,10 @@ impl Geometry {
                     "The project has no space for a new ID.",
                 ));
             }
-            let id = next.add_constraint(&mut next_ids, kind.clone(), parts.to_vec())?;
+            let id = next.add_constraint(&mut next_ids, kind, parts.to_vec())?;
             let mut with = rules.clone();
             with.insert(id);
-            let mut budget = crate::solver::Budget::command();
-            let result = crate::solver::add_rule(&mut next, &with, parts, hold, &mut budget);
-            if let Err(reason) = result {
-                if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
-                    return Err(reason);
-                }
-                let causes = crate::solver::conflict_ids(&next, &with, parts, &[], &mut budget);
-                return Err(self.constraint_refusal(&kind, parts, id, causes));
-            }
-            let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
-            let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
-            if after >= before && !crate::solver::separates(&next, &rules, id, &mut budget)? {
-                let projected = parts.iter().all(|&part| match part {
-                    Ref::Point(id) => self.point(id).is_some_and(|p| p.link.is_some()),
-                    Ref::Element(id) => self.element(id).is_some_and(|e| e.link.is_some()),
-                });
-                return Err(SketchError::ConstraintRefused {
-                    text: format!(
-                        "{} adds no new rule for {}.{}",
-                        kind.name(),
-                        parts
-                            .iter()
-                            .map(|&r| self.ref_name(r))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        if projected {
-                            Self::PROJECTION_LIMIT
-                        } else {
-                            ""
-                        }
-                    ),
-                    constraints: vec![],
-                    locked: vec![],
-                    projected: vec![],
-                });
-            }
+            self.enforce(&mut next, &rules, id, hold)?;
             added.push(id);
             rules = with;
         }
