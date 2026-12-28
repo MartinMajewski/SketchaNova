@@ -826,6 +826,47 @@ pub(crate) fn settle(
     )
 }
 
+// Fix the first line and the pivot. The two possible positions of the
+// other end preserve the length. Try the nearer one first.
+fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id, [Point; 2])> {
+    let [Ref::Element(first), Ref::Element(second)] = *seeds else {
+        return None;
+    };
+    let [a, b] = line(g, first)?;
+    let [s, t] = line(g, second)?;
+    let part = Part::new(g, rules, seeds);
+    let classes = Classes::local(g, &part).ok()?;
+    let shared = |p| {
+        [a, b].iter().any(|&q| {
+            classes.root(X(p)) == classes.root(X(q)) && classes.root(Y(p)) == classes.root(Y(q))
+        })
+    };
+    let (pivot, tip) = if shared(t) && !shared(s) {
+        (t, s)
+    } else {
+        (s, t)
+    };
+    let a = g.point(a)?.pos;
+    let b = g.point(b)?.pos;
+    let p = g.point(pivot)?.pos;
+    let q = g.point(tip)?.pos;
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let cross = dx * (q.y - p.y) - dy * (q.x - p.x);
+    let dot = dx * (q.x - p.x) + dy * (q.y - p.y);
+    // For parallel lines turn the outgoing segment counter-clockwise.
+    let sign = if cross.abs() <= f64::EPSILON * dot.abs() * 8. {
+        dot.signum()
+    } else {
+        cross.signum()
+    };
+    let scale = sign * p.distance(q) / a.distance(b);
+    Some((
+        pivot,
+        tip,
+        [scale, -scale].map(|d| Point::new(p.x - d * dy, p.y + d * dx)),
+    ))
+}
+
 /// Release the preferred hold before a change of radius.
 pub(crate) fn add_rule(
     g: &mut Geometry,
@@ -845,6 +886,24 @@ pub(crate) fn add_rule(
             return Err(LIMIT);
         }
         return Err(CONFLICT);
+    }
+    if let Some((pivot, tip, targets)) = turn_targets(g, rules, seeds) {
+        let fixed = &[hold, Ref::Point(pivot)][..];
+        for p in targets {
+            let exact = [(X(tip), p.x), (Y(tip), p.y)];
+            match attempts(
+                g,
+                rules,
+                seeds,
+                &exact,
+                &[(fixed, FixedSweep), (fixed, FreeSweep)],
+                budget,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+                Err(_) => {}
+            }
+        }
     }
     let held = &[hold][..];
     attempts(
