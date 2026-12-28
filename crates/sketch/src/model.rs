@@ -467,8 +467,20 @@ impl Geometry {
         u128::from(last) + 1
     }
 
+    pub(crate) fn take_name(&self, base: &str, number: &mut u128) -> String {
+        loop {
+            let name = format!("{base} {number}");
+            let in_range = *number <= u128::from(u64::MAX);
+            *number += 1;
+            // An oversized suffix does not set the maximum, but its name can exist.
+            if in_range || !self.elements.iter().any(|e| e.name == name) {
+                return name;
+            }
+        }
+    }
+
     pub fn next_name(&self, base: &str) -> String {
-        format!("{base} {}", self.next_number(base))
+        self.take_name(base, &mut self.next_number(base))
     }
 
     pub fn add_element(
@@ -1184,7 +1196,7 @@ mod tests {
             geometry.elements,
             [Element {
                 id: Id(3),
-                name: "Line".into(),
+                name: "Line 1".into(),
                 shape: Shape::Line { a: Id(1), b: Id(2) },
                 style: Style::default(),
                 visible: true,
@@ -1222,6 +1234,14 @@ mod tests {
         ]) {
             e.name = name.into();
         }
+        g.elements[1].name = format!("Circle {}", u64::MAX);
+        g.elements[2].name = format!("Circle {}", u128::from(u64::MAX) + 1);
+        assert_eq!(
+            g.next_name("Circle"),
+            format!("Circle {}", u128::from(u64::MAX) + 2)
+        );
+        g.elements[1].name = "Line 06".into();
+        g.elements[2].name = "Line +8".into();
         assert_eq!(g.next_name("Line"), "Line 3");
         let p = g
             .add_rectangle(&mut ids, Point::default(), Point::new(8., 9.))
