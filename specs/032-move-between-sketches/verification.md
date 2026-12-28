@@ -130,7 +130,7 @@ All 8,000 command checks passed. Each change passed project validation, the shap
 
 ## Open points
 
-The user test and the merge approval remain open. The independent review is only partial.
+The independent review is only partial. The user approved the merge on 2026-12-28.
 The checks did not include Windows, Linux or the ignored time measurements.
 The SVG comparison covers Flange 01. The random test compares model geometry.
 The panel checks a third edge only after release. A closed sketch stays closed during the drag.
