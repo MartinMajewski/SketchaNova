@@ -18,3 +18,5 @@ The user found this defect. The code is from specification 019, FR-041.
 6. If the profile or one of its elements is locked, the app does not ask and makes no profile.
 7. If more than one open profile has a part of the outline, the question is for the front one. The others do not change.
 8. The dialog opens at the pointer, as the warning for a constraint does (specification 037, FR-006). The Line tool stays active.
+
+The user tested the correction and approved the merge on 2026-12-28.
