@@ -259,7 +259,7 @@ fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
     let before = f.g.clone();
     assert!(settle(&mut f.g, &rules, &[E(a)], &[], &[]).is_err());
     assert_eq!(
-        conflict_names(&f.g, &rules, &[E(a)], &[]),
+        conflict_names(&f.g, &rules, &[E(a)], &[], &mut Budget::command()),
         ["Horizontal (Line 3)", "Vertical (Line 3)"]
     );
     assert_eq!(f.g, before);
@@ -490,7 +490,7 @@ fn refusal_time() {
     .concat();
     let start = std::time::Instant::now();
     assert!(settle(&mut f.g.clone(), &rules, &[], &exact, &[]).is_err());
-    let names = conflict_names(&f.g, &rules, &[], &exact);
+    let names = conflict_names(&f.g, &rules, &[], &exact, &mut Budget::command());
     let elapsed = start.elapsed();
     println!("Refusal took {elapsed:?}");
     assert!(!names.is_empty());
@@ -1197,8 +1197,12 @@ fn the_rank_check_does_not_depend_on_a_pause() {
     f.rule(K::Coincident, &[P(p), E(l)]);
     let rules = active(&f.g);
     let id = f.rule(K::Coincident, &[P(p), E(circle)]);
-    let start = Instant::now() - Duration::from_secs(2);
-    assert_eq!(separates(&f.g, &rules, id, start), Ok(true));
+    let mut first = Budget::command();
+    let mut second = Budget::command();
+    assert_eq!(separates(&f.g, &rules, id, &mut first), Ok(true));
+    assert_eq!(separates(&f.g, &rules, id, &mut second), Ok(true));
+    assert_eq!(first.0, second.0);
+    assert_eq!(separates(&f.g, &rules, id, &mut Budget(0)), Err(WORK_LIMIT));
 }
 
 #[test]
@@ -1276,5 +1280,26 @@ fn tangency_and_redundancy_at_different_scales() {
                 "{r} {offset} {why}"
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "Measure a numerical refusal in a release build."]
+fn numerical_refusal_near_the_limit() {
+    for count in [49, 99, 149, 199] {
+        let (mut f, lines) = zigzag(count, 0);
+        let point = f.point(2., 2.);
+        f.lock_point(point);
+        f.g.element_mut(lines[0]).unwrap().locked = true;
+        let before = f.g.clone();
+        let now = std::time::Instant::now();
+        let why =
+            f.g.constrain(&mut f.ids, Command::Coincident, &[P(point), E(lines[0])])
+                .unwrap_err();
+        let elapsed = now.elapsed();
+        println!("Numerical refusal, {count} lines in {elapsed:?}: {why}");
+        assert!(elapsed.as_secs_f64() < 1.);
+        assert_eq!(f.g, before);
+        assert!(!why.to_string().contains("Perpendicular"));
     }
 }

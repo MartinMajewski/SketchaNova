@@ -354,13 +354,13 @@ impl Geometry {
             let id = next.add_constraint(&mut next_ids, kind.clone(), parts.to_vec())?;
             let mut with = rules.clone();
             with.insert(id);
-            let start = std::time::Instant::now();
-            let result = crate::solver::add_rule(&mut next, &with, parts, hold);
+            let mut budget = crate::solver::Budget::command();
+            let result = crate::solver::add_rule(&mut next, &with, parts, hold, &mut budget);
             if let Err(reason) = result {
-                if reason == crate::solver::LIMIT || start.elapsed().as_millis() > 350 {
+                if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
                     return Err(reason);
                 }
-                let names = crate::solver::conflict_names(&next, &with, parts, &[]);
+                let names = crate::solver::conflict_names(&next, &with, parts, &[], &mut budget);
                 if names.is_empty() {
                     return Err(reason);
                 }
@@ -371,7 +371,7 @@ impl Geometry {
             }
             let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
             let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
-            if after >= before && !crate::solver::separates(&next, &rules, id, start)? {
+            if after >= before && !crate::solver::separates(&next, &rules, id, &mut budget)? {
                 return Err(SketchError::Refused(format!(
                     "{} adds no new rule for {}.",
                     kind.name(),

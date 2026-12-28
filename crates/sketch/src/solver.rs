@@ -3,7 +3,6 @@ use crate::linalg::{Mat, rref, solve};
 use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ref, Shape, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap as Map, BTreeSet as Set, VecDeque};
-use std::time::{Duration, Instant};
 
 const ACCEPT: f64 = 1e-6;
 const CONFLICT: SketchError =
@@ -311,7 +310,24 @@ impl Part {
     }
 }
 
-const TIME_LIMIT: SketchError = SketchError::BadValue("The solver reached the time limit.");
+pub(crate) const WORK_LIMIT: SketchError =
+    SketchError::BadValue("The solver reached the calculation limit.");
+
+/// One command shares this work allowance across all trials and the conflict search.
+/// Use u64 on all targets so the limit is the same on 32-bit and 64-bit machines.
+pub(crate) struct Budget(u64);
+
+impl Budget {
+    pub(crate) fn command() -> Self {
+        Self(10_000_000_000)
+    }
+
+    fn charge(&mut self, cost: u64) -> Result<(), SketchError> {
+        self.0 = self.0.checked_sub(cost).ok_or(WORK_LIMIT)?;
+        Ok(())
+    }
+}
+
 pub(crate) const LIMIT: SketchError =
     SketchError::BadValue("The connected part has more than 400 unknowns.");
 
@@ -624,32 +640,34 @@ impl System {
     }
 
     fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
-        self.correct_until(x, iterations, None)
+        self.correct_with(x, iterations, &mut Budget(u64::MAX))
+            .unwrap_or(false)
     }
-    fn correct_until(
+
+    fn correct_with(
         &self,
         x: &mut Vec<f64>,
         iterations: usize,
-        deadline: Option<Instant>,
-    ) -> bool {
+        budget: &mut Budget,
+    ) -> Result<bool, SketchError> {
         let n = self.weight.len();
         let mut lambda = 1e-3;
         let mut r = self.residuals(x);
         for _ in 0..iterations {
             if r.iter().all(|v| v.abs() < 1e-10) {
-                return true;
+                return Ok(true);
             }
             let cost = norm2(&r);
             if !cost.is_finite() || n == 0 {
                 break;
             }
+            let square = (n as u64).saturating_pow(2);
+            budget.charge(square.saturating_mul(r.len() as u64))?;
             let mut gradient = vec![0.; n];
             let a = normal_equations(&self.jacobian(x), &r, n, &mut gradient);
             let mut improved = false;
             for _ in 0..16 {
-                if deadline.is_some_and(|end| Instant::now() >= end) {
-                    return false;
-                }
+                budget.charge(square.saturating_mul(n as u64))?;
                 let mut m = a.clone();
                 for (i, w) in self.weight.iter().enumerate() {
                     m.add(i, i, lambda * w + 1e-12);
@@ -676,7 +694,7 @@ impl System {
                 break;
             }
         }
-        r.iter().all(|v| v.abs() <= ACCEPT)
+        Ok(r.iter().all(|v| v.abs() <= ACCEPT))
     }
 
     fn result(&self, g: &Geometry, part: &Part, x: &[f64]) -> Result<Geometry, SketchError> {
@@ -804,7 +822,7 @@ pub(crate) fn settle(
         seeds,
         exact,
         &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
-        None,
+        &mut Budget(u64::MAX),
     )
 }
 
@@ -814,8 +832,20 @@ pub(crate) fn add_rule(
     rules: &Set<Id>,
     seeds: &[Ref],
     hold: Ref,
+    budget: &mut Budget,
 ) -> Result<(), SketchError> {
     use Freedom::*;
+    if direction_conflict(g, rules).is_some() {
+        // The size limit takes priority over a direction conflict.
+        let part = Part::new(g, rules, seeds);
+        if matches!(
+            System::new(g, &part, &[], &[hold], FixedSweep, &[]),
+            Err(LIMIT)
+        ) {
+            return Err(LIMIT);
+        }
+        return Err(CONFLICT);
+    }
     let held = &[hold][..];
     attempts(
         g,
@@ -830,7 +860,7 @@ pub(crate) fn add_rule(
             (held, FreeRadii),
             (&[], FreeRadii),
         ],
-        Some(Instant::now() + Duration::from_millis(850)),
+        budget,
     )
 }
 
@@ -840,7 +870,7 @@ fn attempts(
     seeds: &[Ref],
     exact: &[(Var, f64)],
     options: &[(&[Ref], Freedom)],
-    deadline: Option<Instant>,
+    budget: &mut Budget,
 ) -> Result<(), SketchError> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
@@ -857,9 +887,6 @@ fn attempts(
     }
     let mut reason = CONFLICT;
     for &(held, freedom) in options {
-        if deadline.is_some_and(|end| Instant::now() >= end) {
-            return Err(TIME_LIMIT);
-        }
         if (!arc && matches!(freedom, Freedom::FreeSweep))
             || (!circle && matches!(freedom, Freedom::FreeRadii))
         {
@@ -873,15 +900,8 @@ fn attempts(
                 continue;
             }
         };
-        if deadline.is_some()
-            && matches!(freedom, Freedom::FixedSweep)
-            && !held.is_empty()
-            && direction_conflict(g, &part.rules).is_some()
-        {
-            return Err(CONFLICT);
-        }
         let mut x = sys.start();
-        if sys.correct_until(&mut x, 64, deadline) {
+        if sys.correct_with(&mut x, 64, budget)? {
             match sys.result(g, &part, &x) {
                 Ok(out) => {
                     *g = out;
@@ -890,9 +910,6 @@ fn attempts(
                 Err(error) => reason = error,
             }
         }
-    }
-    if deadline.is_some_and(|end| Instant::now() >= end) {
-        return Err(TIME_LIMIT);
     }
     Err(reason)
 }
@@ -1263,9 +1280,8 @@ pub(crate) fn separates(
     g: &Geometry,
     rules: &Set<Id>,
     id: Id,
-    start: Instant,
+    budget: &mut Budget,
 ) -> Result<bool, SketchError> {
-    let deadline = start + Duration::from_millis(850);
     let new = g.constraint(id).ok_or(SketchError::NotFound(id))?;
     let part = Part::new(g, rules, &new.refs);
     let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
@@ -1296,10 +1312,8 @@ pub(crate) fn separates(
             for (v, d) in x.iter_mut().zip(&delta) {
                 *v += sign * step * d;
             }
-            if Instant::now() >= deadline {
-                return Err(TIME_LIMIT);
-            }
-            if sys.correct_until(&mut x, 12, Some(deadline))
+            budget.charge((j.cols as u64).saturating_pow(2))?;
+            if sys.correct_with(&mut x, 12, budget)?
                 && let Ok(trial) = sys.result(g, &part, &x)
                 && !satisfied(&trial, new)
             {
@@ -1387,10 +1401,11 @@ pub(crate) fn conflict_names(
     rules: &Set<Id>,
     seeds: &[Ref],
     exact: &[(Var, f64)],
+    budget: &mut Budget,
 ) -> Vec<String> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
-    let start = Instant::now();
+
     if exact.is_empty()
         && let Some(ids) = direction_conflict(g, rules)
     {
@@ -1412,10 +1427,17 @@ pub(crate) fn conflict_names(
     };
     let forced = collapse(&part.rules);
     let mut remaining = part.rules;
-    let fails = |ids: &Set<Id>| -> Option<bool> {
-        if start.elapsed() > Duration::from_millis(450) {
-            return None;
-        }
+    let mut fails = |ids: &Set<Id>| -> Option<bool> {
+        // A trial also builds the index and the connected part, even with no equations.
+        budget
+            .charge(
+                2_000_000_u64.saturating_add(
+                    (part.refs.len() as u64)
+                        .saturating_pow(2)
+                        .saturating_mul(32),
+                ),
+            )
+            .ok()?;
         if forced {
             return Some(collapse(ids));
         }
@@ -1426,9 +1448,9 @@ pub(crate) fn conflict_names(
             seeds,
             exact,
             &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
-            Some(start + Duration::from_millis(450)),
+            budget,
         ) {
-            Err(LIMIT) | Err(TIME_LIMIT) => None,
+            Err(LIMIT) | Err(WORK_LIMIT) => None,
             result => Some(result.is_err()),
         }
     };
