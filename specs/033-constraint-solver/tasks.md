@@ -57,3 +57,9 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] Use the size of the connected part for the tangent test. Check four radii at two positions and the fourth right angle.
 - [x] Check the core crates for clocks. Repeat the workspace checks and the release build.
 - [x] Run the release measurements and the three random tests in sequence after compilation.
+
+## Correction after the user test
+
+- [ ] T020 [US2] Keep the length of the second line of Perpendicular and turn it around the correct point.
+- [ ] T021 [US3] Return the ids of the constraints and of the locked elements that prevent a new constraint. Separate the texts.
+- [ ] T022 [US3] Show the warning on the canvas and let the symbols or the lock blink (FR-025).

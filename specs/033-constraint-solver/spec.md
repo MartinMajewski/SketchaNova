@@ -21,6 +21,12 @@
 - Q: How does the ribbon show Horizontal and Vertical? → A: One command. The app selects the direction that is nearer to the present direction of the line.
 - Q: Where can the user see and delete constraints? → A: Symbols on the canvas beside the selected elements and the element under the pointer. The properties panel lists the constraints, each with a delete button.
 
+### User test, 2026-12-28
+
+- The user asked for the meaning of "Not satisfied" and gave this rule: "When I place a constraint the satisfaction should be enforced. […] The second line should be forced into a 90 degree position relative to the first one. If it cannot be forced, because of another constraint holding it back, a warning that the currently applied constraint cannot be applied should show. The constraint holding the current one back should blink."
+- A command thus never adds a constraint that is not satisfied. FR-018 and FR-025 give the warning and the blinking symbols.
+- "Not satisfied" is possible only without a command: in an old project, or if the source of a projection moves and the geometry cannot follow.
+
 "A 90 degrees solver" is the constraint Perpendicular between two lines.
 
 ## Terms
@@ -84,7 +90,7 @@ The user adds a constraint that contradicts the others or adds nothing.
 
 **Acceptance Scenarios**:
 
-1. **Given** constraints that contradict the new one, **When** the user adds it, **Then** the project does not change, and the notice names the constraints of the conflict.
+1. **Given** constraints that contradict the new one, **When** the user adds it, **Then** the project does not change. A warning says that the new constraint cannot apply and names the constraints that prevent it. The symbols of these constraints blink on the canvas.
 2. **Given** three right angles in a closed outline of four lines, **When** the user adds the fourth, **Then** the app refuses it, because the others already give this rule.
 3. **Given** geometry that is locked or projected, **When** the new constraint needs a movement of it, **Then** the other geometry moves. If it cannot, the app refuses the constraint with the reason.
 
@@ -138,10 +144,10 @@ The user finds out why a line does not move as expected and deletes the constrai
 - **FR-012**: Horizontal / Vertical, Coincident and Perpendicular MUST be available in the category Constrain, at their present location.
 - **FR-013**: If the selection is applicable, a click on the command MUST add the constraint immediately and MUST NOT start a tool. If not, the command MUST become the active tool.
 - **FR-014**: Horizontal / Vertical as a tool MUST accept a click on a line, or clicks on two points.
-- **FR-015**: For a new constraint between two parts, the first part of Coincident and the second part of Perpendicular MUST move, if the constraints permit it. For Horizontal / Vertical, the start point of the line MUST stay, if the constraints permit it.
+- **FR-015**: For a new constraint between two parts, the first part of Coincident and the second part of Perpendicular MUST move, if the constraints permit it. For Horizontal / Vertical, the start point of the line MUST stay, if the constraints permit it. For Perpendicular, the second line MUST keep its length and MUST turn around the point that it has in common with the first line, or else around its start point, if the constraints permit it.
 - **FR-016**: The tools MUST obey the common rules: they stay active, Escape and a right-click go back one level, and a prompt shows the next action.
 - **FR-017**: Each new or deleted constraint MUST be one step with the name of the command. All lines of one selection are one step.
-- **FR-018**: The app MUST refuse a constraint that contradicts the others and MUST name the constraints of the conflict. It MUST also refuse a constraint that adds no new rule. If one line of a selection fails, no line gets the constraint.
+- **FR-018**: The app MUST refuse a constraint that contradicts the others and MUST name the constraints of the conflict. It MUST also refuse a constraint that adds no new rule. If one line of a selection fails, no line gets the constraint. The text MUST separate the new constraint from the constraints that prevent it. If locked or projected geometry prevents it, the text MUST say this and name the elements.
 - **FR-019**: The tools MUST react to locked, hidden and missing active sketches as the draw tools do (specification 030, FR-009).
 
 **Display**
@@ -150,6 +156,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 - **FR-021**: The symbols MUST use the present icons of the commands and the constraint colour. A constraint that is not satisfied MUST have the warning colour and a tooltip with the reason.
 - **FR-022**: The SVG export MUST NOT contain constraint symbols.
 - **FR-023**: The properties panel MUST list each constraint with its name, its other parts, its state and a delete button. If the element or the sketch is locked, the button MUST be disabled with the reason.
+- **FR-025** (added after the user test): If other constraints prevent a new constraint, a warning MUST show on the canvas. The symbols of these constraints MUST blink for 1.5 seconds, as a lock does (specification 028). They MUST show also if their elements are not selected. The warning and the symbols MUST stay until the next click, command, Escape or change of the project. If a locked element prevents the constraint, its lock in the layer tree MUST blink.
 - **FR-024**: The text "Solver status: not implemented (mock)" MUST go away.
 
 ### Changes to earlier specifications
