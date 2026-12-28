@@ -18,6 +18,15 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Scroll forward** | The button that shows the hidden page tabs on the right. | — |
 | **View bar** | The card at the bottom with the zoom, the grid, the snap settings and the coordinates. | Earlier name: page strip. |
 
+### Constraints
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Constraint** | A rule that the geometry must obey, for example Horizontal. | — |
+| **Coincident** | The constraint that keeps a point on a different point, a line, a circle or an arc. | — |
+| **Perpendicular** | The constraint that keeps two lines at an angle of 90 degrees. | — |
+| **Constraint symbol** | The small symbol on the canvas that shows a constraint. | — |
+
 ### The layer tree
 
 | Term | Meaning | Note |

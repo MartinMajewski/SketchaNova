@@ -52,6 +52,27 @@ const GLOSSARY: &[(&str, &[Term])] = &[
         ],
     ),
     (
+        "Constraints",
+        &[
+            term(
+                "Constraint",
+                "A rule that the geometry must obey, for example Horizontal.",
+            ),
+            term(
+                "Coincident",
+                "The constraint that keeps a point on a different point, a line, a circle or an arc.",
+            ),
+            term(
+                "Perpendicular",
+                "The constraint that keeps two lines at an angle of 90 degrees.",
+            ),
+            term(
+                "Constraint symbol",
+                "The small symbol on the canvas that shows a constraint.",
+            ),
+        ],
+    ),
+    (
         "The layer tree",
         &[
             Term {
@@ -230,7 +251,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 21);
+        assert_eq!(count, 25);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

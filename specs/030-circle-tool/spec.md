@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved the merge on 2026-12-27.
 
+**Changed by [specification 033](../033-constraint-solver/spec.md)**. The solver replaces the rule for coincident points in FR-014. If the solver finds a solution, the points can move.
+
 **Input**: User description (2026-12-27):
 
 > Start implementing all sketching tools. […] After this, implement the Circle tool.

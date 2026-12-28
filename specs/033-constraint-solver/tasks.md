@@ -30,6 +30,6 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 
 ## Phase 4 - documents and checks
 
-- [ ] T017 [P] Update the glossary (two files), `docs/architecture.md`, `README.md` and the references in specifications 004, 012, 019 and 030.
+- [x] T017 [P] Update the glossary (two files), `docs/architecture.md`, `README.md` and the references in specifications 004, 012, 019 and 030.
 - [ ] T018 Run the workspace checks and the release build. Take screenshots of a rectangle with its symbols and of a refusal. Record the results and limits in `verification.md`.
 - [ ] T019 Independent review by a model of a different provider. Correct the accepted findings.
