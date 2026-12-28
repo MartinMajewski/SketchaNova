@@ -29,4 +29,4 @@
 
 ## Notes
 
-The review covers the requirements only. The user chose the dashed icon. Specification approval is open.
+The review covers the requirements only. The user chose the dashed icon. The user approved the specification on 2026-12-28.
