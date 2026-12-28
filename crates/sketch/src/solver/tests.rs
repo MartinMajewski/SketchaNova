@@ -1591,3 +1591,140 @@ fn a_value_outside_the_limits_has_no_effect() {
         assert_eq!(f.g.constraint_state(c), crate::ConstraintState::NoEffect);
     }
 }
+
+/// Add the dimension as a command does.
+fn dimension(f: &mut Fixture, kind: K, refs: &[Ref]) -> Result<Id, SketchError> {
+    let mut rules = active(&f.g);
+    let id = f.rule(kind, refs);
+    rules.insert(id);
+    add_dimension(&mut f.g, &rules, id, &mut Budget::command())?;
+    Ok(id)
+}
+
+fn close(a: Point, b: Point) -> bool {
+    a.distance(b) <= ACCEPT
+}
+
+#[test]
+fn a_new_value_moves_only_the_second_part() {
+    // A length: the start point and the direction stay.
+    let mut f = Fixture::default();
+    let (a, b) = (f.point(1., 1.), f.point(4., 5.));
+    f.line(a, b);
+    dimension(&mut f, K::Distance(10.), &[P(a), P(b)]).unwrap();
+    assert_eq!(f.at(a), Point::new(1., 1.));
+    assert!(close(f.at(b), Point::new(7., 9.)), "{:?}", f.at(b));
+
+    // A point and a line: the second part moves and stays on its side.
+    for point_first in [false, true] {
+        let (mut f, [a, b, p, q], [base, _]) = dimension_fixture(-3.);
+        let refs = if point_first {
+            [P(p), E(base)]
+        } else {
+            [E(base), P(p)]
+        };
+        dimension(&mut f, K::Distance(5.), &refs).unwrap();
+        let (moved, stayed): (Point, Point) = (f.at(if point_first { a } else { p }), f.at(q));
+        assert_eq!(stayed, Point::new(10., -6.));
+        if point_first {
+            assert_eq!(f.at(p), Point::new(4., -3.));
+            assert!(close(moved, Point::new(0., 2.)), "{moved:?}");
+            assert!(close(f.at(b), Point::new(10., 2.)));
+        } else {
+            assert_eq!(f.at(a), Point::default());
+            assert!(close(moved, Point::new(4., -5.)), "{moved:?}");
+        }
+    }
+}
+
+#[test]
+fn a_radius_keeps_the_centre_and_the_sweep() {
+    let mut f = Fixture::default();
+    let center = f.point(1., 1.);
+    let start = f.point(3., 1.);
+    let end = f.point(1., 3.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    dimension(&mut f, K::Radius(5.), &[E(arc)]).unwrap();
+    assert_eq!(f.at(center), Point::new(1., 1.));
+    assert!(close(f.at(start), Point::new(6., 1.)));
+    assert!(close(f.at(end), Point::new(1., 6.)));
+}
+
+#[test]
+fn an_angle_turns_the_second_line_and_keeps_its_length() {
+    for reversed in [false, true] {
+        for (from, to) in [(5_f64, 175_f64), (175., 5.), (-40., 30.), (90., 30.)] {
+            let mut f = Fixture::default();
+            let a = f.point(0., 0.);
+            let b = f.point(10., 0.);
+            let first = f.line(a, b);
+            let (sin, cos) = from.to_radians().sin_cos();
+            let tip = f.point(4. * cos, 4. * sin);
+            // The common point is the start or the end of the second line.
+            let second = if reversed {
+                f.line(tip, a)
+            } else {
+                f.line(a, tip)
+            };
+            let flip = if reversed { -1. } else { 1. };
+            let now = (flip * sin).atan2(flip * cos);
+            let id = dimension(&mut f, K::Angle(to), &[E(first), E(second)]).unwrap();
+            assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
+            assert_eq!((f.at(a), f.at(b)), (Point::default(), Point::new(10., 0.)));
+            let want = to.to_radians() * now.signum();
+            let want = Point::new(flip * 4. * want.cos(), flip * 4. * want.sin());
+            assert!(
+                close(f.at(tip), want),
+                "{reversed} {from} {to} {:?}",
+                f.at(tip)
+            );
+        }
+    }
+    // Without a common point the second line turns about its start point.
+    let (mut f, [_, _, p, q], [base, other]) = dimension_fixture(3.);
+    let length = f.at(p).distance(f.at(q));
+    dimension(&mut f, K::Angle(30.), &[E(base), E(other)]).unwrap();
+    assert_eq!(f.at(p), Point::new(4., 3.));
+    assert!((f.at(p).distance(f.at(q)) - length).abs() <= ACCEPT);
+}
+
+#[test]
+fn a_rectangle_side_and_a_parallel_line_move_as_a_whole() {
+    let mut f = Fixture::default();
+    let ([a, b, c, d], [l, m, n, o]) = f.rectangle();
+    for (kind, e) in [
+        (K::Horizontal, l),
+        (K::Vertical, m),
+        (K::Horizontal, n),
+        (K::Vertical, o),
+    ] {
+        f.rule(kind, &[E(e)]);
+    }
+    dimension(&mut f, K::Distance(8.), &[P(a), P(b)]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(8., 0.));
+    assert_eq!(f.at(c), Point::new(8., 3.));
+    assert_eq!(f.at(d), Point::new(0., 3.));
+    // The distance of the two horizontal sides.
+    dimension(&mut f, K::Distance(5.), &[E(l), P(c)]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(c), Point::new(8., 5.));
+    assert_eq!(f.at(d), Point::new(0., 5.));
+
+    // Without a constraint, the two ends of the parallel line move.
+    let mut f = Fixture::default();
+    let (_, [base, _, top, _]) = f.rectangle();
+    let [c, d] = line(&f.g, top).unwrap();
+    dimension(&mut f, K::Distance(7.), &[E(base), P(c)]).unwrap();
+    assert!(close(f.at(c), Point::new(4., 7.)) && close(f.at(d), Point::new(0., 7.)));
+}
+
+#[test]
+fn a_new_dimension_with_the_present_value_moves_nothing() {
+    let (mut f, [a, _, p, _], [base, _]) = dimension_fixture(3.);
+    let before = f.g.points.clone();
+    let value = measure(&f.g, &K::Distance(1.), &[P(a), P(p)]).unwrap();
+    dimension(&mut f, K::Distance(value), &[P(a), P(p)]).unwrap();
+    dimension(&mut f, K::Distance(3.), &[E(base), P(p)]).unwrap();
+    assert_eq!(f.g.points, before);
+}

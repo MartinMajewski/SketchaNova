@@ -54,6 +54,26 @@ impl ConstraintKind {
         )
     }
 
+    /// The value of a dimension, in millimetres or degrees.
+    pub const fn value(&self) -> Option<f64> {
+        match *self {
+            ConstraintKind::Distance(v) | ConstraintKind::Radius(v) | ConstraintKind::Angle(v) => {
+                Some(v)
+            }
+            _ => None,
+        }
+    }
+
+    /// The same kind with a different value. A kind without a value does not change.
+    pub fn with_value(&self, v: f64) -> Self {
+        match self {
+            ConstraintKind::Distance(_) => ConstraintKind::Distance(v),
+            ConstraintKind::Radius(_) => ConstraintKind::Radius(v),
+            ConstraintKind::Angle(_) => ConstraintKind::Angle(v),
+            other => other.clone(),
+        }
+    }
+
     /// True if the solver obeys the constraint. A dimension needs a value in the limits of
     /// specification 039, FR-005. A file can contain other values.
     pub const fn has_effect(&self) -> bool {
@@ -387,7 +407,11 @@ impl Geometry {
         let mut with = rules.clone();
         with.insert(id);
         let mut budget = crate::solver::Budget::command();
-        let result = crate::solver::add_rule(next, &with, parts, hold, &mut budget);
+        let result = if kind.is_dimension() {
+            crate::solver::add_dimension(next, &with, id, &mut budget)
+        } else {
+            crate::solver::add_rule(next, &with, parts, hold, &mut budget)
+        };
         if let Err(reason) = result {
             if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
                 return Err(reason);
