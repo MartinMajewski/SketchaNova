@@ -1187,3 +1187,94 @@ fn reachable_arc_targets(n: usize) {
         assert_eq!(active(&f.g).len(), 1);
     }
 }
+
+#[test]
+fn the_rank_check_does_not_depend_on_a_pause() {
+    let (mut f, _, p, _, l, circle) = tangent();
+    for e in [l, circle] {
+        f.g.element_mut(e).unwrap().locked = true;
+    }
+    f.rule(K::Coincident, &[P(p), E(l)]);
+    let rules = active(&f.g);
+    let id = f.rule(K::Coincident, &[P(p), E(circle)]);
+    let start = Instant::now() - Duration::from_secs(2);
+    assert_eq!(separates(&f.g, &rules, id, start), Ok(true));
+}
+
+#[test]
+fn repeated_commands_near_the_limit() {
+    let (mut f, lines) = zigzag(199, 0);
+    for p in &mut f.g.points {
+        let Point { x, y } = p.pos;
+        p.pos = Point::new(x - 0.02 * y, y + 0.02 * x);
+    }
+    let run = |accept| {
+        let mut g = f.g.clone();
+        let mut ids = f.ids.clone();
+        let result = if accept {
+            g.constrain(&mut ids, Command::HorizontalVertical, &[E(lines[0])])
+        } else {
+            g.constrain(
+                &mut ids,
+                Command::Perpendicular,
+                &[E(lines[0]), E(lines[2])],
+            )
+        };
+        let text = result.as_ref().err().map(ToString::to_string);
+        assert_eq!(result.is_ok(), accept, "{text:?}");
+        if accept {
+            assert_ne!(g.points, f.g.points);
+            assert_eq!(active(&g).len(), 199);
+        } else {
+            assert_eq!(g, f.g);
+            assert!(text.as_ref().unwrap().contains("L0, L2"));
+        }
+        (g, ids, result, text)
+    };
+    for accept in [false, true] {
+        assert_eq!(run(accept), run(accept));
+    }
+}
+
+#[test]
+fn tangency_and_redundancy_at_different_scales() {
+    for r in [1., 50., 1000., 100000.] {
+        for offset in [0., 10000.] {
+            let (mut f, _, p, _, line, circle) = tangent();
+            for point in &mut f.g.points {
+                point.pos =
+                    Point::new(offset + point.pos.x * r / 5., offset + point.pos.y * r / 5.);
+            }
+            if let Shape::Circle { radius, .. } = &mut f.g.element_mut(circle).unwrap().shape {
+                *radius = r;
+            }
+            for e in [line, circle] {
+                f.g.element_mut(e).unwrap().locked = true;
+            }
+            f.rule(K::Coincident, &[P(p), E(line)]);
+            let result =
+                f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(circle)]);
+            assert!(result.is_ok(), "{r} {offset} {result:?}");
+            let mut f = Fixture::default();
+            let (_, edges) = f.rectangle();
+            for point in &mut f.g.points {
+                point.pos =
+                    Point::new(offset + point.pos.x * r / 4., offset + point.pos.y * r / 4.);
+            }
+            for pair in edges.windows(2) {
+                f.rule(K::Perpendicular, &[E(pair[0]), E(pair[1])]);
+            }
+            let why =
+                f.g.constrain(
+                    &mut f.ids,
+                    Command::Perpendicular,
+                    &[E(edges[3]), E(edges[0])],
+                )
+                .unwrap_err();
+            assert!(
+                why.to_string().contains("no new rule"),
+                "{r} {offset} {why}"
+            );
+        }
+    }
+}
