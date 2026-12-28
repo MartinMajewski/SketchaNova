@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved this specification on 2026-12-22, tested the three stages and requested the merge on 2026-12-23.
 
+**Changed by [specification 033](../033-constraint-solver/spec.md)**. FR-009 permits a change of the sweep angle if the constraints require it.
+
 **Changed by [specification 020](../020-layer-tree-guides/spec.md)**, FR-007 to FR-013: a profile row has a plain count and no disclosure pill. A click on the row opens and closes the profile. This changes FR-030.
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-014: Delete of a profile also deletes its elements. Dissolve Profile keeps them.

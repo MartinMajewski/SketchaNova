@@ -13,7 +13,7 @@ Request permission through https://github.com/MartinMajewski/SketchaNova/issues.
 Third-party material
 
 Software dependencies are listed in Cargo.lock; their licences are in THIRD-PARTY-LICENSES.txt
-(regenerate with scripts/third-party-licenses.sh). Borrowed ideas, values and templates are
+(regenerate with scripts/third-party-licenses.sh). Borrowed code, ideas, values and templates are
 listed per file in ATTRIBUTION.md, including SolidCraft (https://github.com/tangency-labs/solidcraft,
 MIT OR Apache-2.0) and GitHub Spec Kit (https://github.com/github/spec-kit, MIT).
 Phosphor Icons 2.1.1 (MIT) are in assets/icons/phosphor/. Their licence is in that folder.

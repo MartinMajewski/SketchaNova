@@ -1,0 +1,1638 @@
+//! The constraint solver for one connected part of a sketch (specification 033).
+use crate::linalg::{Mat, rref, solve};
+use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ref, Shape, SketchError};
+use sketchanova_geom::Point;
+use std::collections::{BTreeMap as Map, BTreeSet as Set, VecDeque};
+
+const ACCEPT: f64 = 1e-6;
+const CONFLICT: SketchError =
+    SketchError::BadValue("The geometry cannot satisfy these constraints.");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Var {
+    X(Id),
+    Y(Id),
+    Radius(Id),
+}
+use Var::*;
+
+impl Var {
+    fn reference(self) -> Ref {
+        match self {
+            X(p) | Y(p) => Ref::Point(p),
+            Radius(e) => Ref::Element(e),
+        }
+    }
+    fn value(self, g: &Geometry) -> Option<f64> {
+        match self {
+            X(p) => Some(g.point(p)?.pos.x),
+            Y(p) => Some(g.point(p)?.pos.y),
+            Radius(e) => match g.element(e)?.shape {
+                Shape::Circle { radius, .. } => Some(radius),
+                _ => None,
+            },
+        }
+    }
+}
+
+fn line(g: &Geometry, id: Id) -> Option<[Id; 2]> {
+    if let Shape::Line { a, b } = g.element(id)?.shape {
+        Some([a, b])
+    } else {
+        None
+    }
+}
+
+fn equal(g: &Geometry, c: &Constraint) -> Option<Vec<(Var, Var)>> {
+    let [a, b] = match c.refs.as_slice() {
+        [Ref::Point(a), Ref::Point(b)] => [*a, *b],
+        [Ref::Element(e)] => line(g, *e)?,
+        _ => return None,
+    };
+    match c.kind {
+        K::Horizontal => Some(vec![(Y(a), Y(b))]),
+        K::Vertical => Some(vec![(X(a), X(b))]),
+        K::Coincident => Some(vec![(X(a), X(b)), (Y(a), Y(b))]),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Rule {
+    Perpendicular,
+    Line,
+    Circle,
+    Arc,
+    Direction(f64, f64),
+    CentreX(f64),
+    CentreY(f64),
+}
+
+impl Rule {
+    // Each pair of entries gives the coordinates of one point.
+    fn error(self, v: &[f64; 8]) -> f64 {
+        let p = |i: usize| Point::new(v[i], v[i + 1]);
+        let (a, b) = (p(0), p(2));
+        let c = p(4);
+        let (x, y) = (b.x - a.x, b.y - a.y);
+        match self {
+            Self::Perpendicular => {
+                let d = p(6);
+                (x * (d.x - c.x) + y * (d.y - c.y)) / (a.distance(b) * c.distance(d))
+            }
+            Self::Line => (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b),
+            Self::Circle => a.distance(b) - v[4],
+            Self::Arc => a.distance(b) - a.distance(c),
+            Self::Direction(dx, dy) => dx * y - dy * x,
+            Self::CentreX(k) => x * 0.5 - (c.y - b.y) * k + (c.x - a.x) * 0.5,
+            Self::CentreY(k) => (b.y - a.y) * 0.5 + (c.y - a.y) * 0.5 + (c.x - b.x) * k,
+        }
+    }
+}
+
+fn equation(g: &Geometry, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
+    use Ref::{Element, Point};
+    let pair = |p| [X(p), Y(p)];
+    match (&c.kind, c.refs.as_slice()) {
+        (K::Perpendicular, [Element(l), Element(m)]) => Some((
+            Rule::Perpendicular,
+            line(g, *l)?
+                .into_iter()
+                .chain(line(g, *m)?)
+                .flat_map(pair)
+                .collect(),
+        )),
+        (K::Coincident, [Point(p), Element(e)]) => Some(match g.element(*e)?.shape {
+            Shape::Line { a, b } => (Rule::Line, [a, b, *p].into_iter().flat_map(pair).collect()),
+            Shape::Circle { center, .. } => (
+                Rule::Circle,
+                vec![X(center), Y(center), X(*p), Y(*p), Radius(*e)],
+            ),
+            Shape::Arc { center, start, .. } => (
+                Rule::Arc,
+                [center, *p, start].into_iter().flat_map(pair).collect(),
+            ),
+            _ => return None,
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) fn satisfied(g: &Geometry, c: &Constraint) -> bool {
+    if let (K::Coincident, [Ref::Point(a), Ref::Point(b)]) = (&c.kind, c.refs.as_slice()) {
+        return g
+            .point(*a)
+            .zip(g.point(*b))
+            .is_some_and(|(a, b)| a.pos.distance(b.pos) <= ACCEPT);
+    }
+    if let Some(pairs) = equal(g, c) {
+        return pairs.iter().all(|&(a, b)| {
+            a.value(g)
+                .zip(b.value(g))
+                .is_some_and(|(x, y)| (x - y).abs() <= ACCEPT)
+        });
+    }
+    equation(g, c).is_some_and(|(rule, vars)| {
+        let mut values = [0.; 8];
+        for (slot, v) in values.iter_mut().zip(vars) {
+            let Some(value) = v.value(g) else {
+                return false;
+            };
+            *slot = value;
+        }
+        rule.error(&values).abs() <= ACCEPT
+    })
+}
+
+pub(crate) fn active(g: &Geometry) -> Set<Id> {
+    g.constraints
+        .iter()
+        .filter(|c| satisfied(g, c))
+        .map(|c| c.id)
+        .collect()
+}
+
+#[derive(Default)]
+pub(crate) struct Classes {
+    parent: Map<Var, Var>,
+    fixed: Map<Var, f64>,
+    upper: Map<Var, f64>,
+    protected: Set<Var>,
+}
+
+fn full_turn(g: &Geometry, e: &crate::Element) -> bool {
+    matches!(g.resolve(e),Some(crate::Entity::Arc{sweep_deg,..}) if sweep_deg>=360.)
+}
+
+impl Classes {
+    pub(crate) fn new(g: &Geometry, rules: &Set<Id>) -> Result<Self, SketchError> {
+        Self::build(g, rules, None)
+    }
+    pub(crate) fn local(g: &Geometry, part: &Part) -> Result<Self, SketchError> {
+        Self::build(g, &part.rules, Some(&part.refs))
+    }
+    fn build(g: &Geometry, rules: &Set<Id>, refs: Option<&Set<Ref>>) -> Result<Self, SketchError> {
+        let contains = |r| refs.is_none_or(|set| set.contains(&r));
+        let mut classes = Self::default();
+        for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            for (a, b) in equal(g, c).unwrap_or_default() {
+                let (a, b) = (classes.root(a), classes.root(b));
+                if a != b {
+                    classes.parent.insert(a.max(b), a.min(b));
+                }
+            }
+        }
+        for e in g.elements.iter().filter(|e| contains(Ref::Element(e.id))) {
+            if let Shape::Arc { start, end, .. } = e.shape
+                && full_turn(g, e)
+            {
+                for (a, b) in [(X(start), X(end)), (Y(start), Y(end))] {
+                    let (a, b) = (classes.root(a), classes.root(b));
+                    if a != b {
+                        classes.parent.insert(a.max(b), a.min(b));
+                    }
+                }
+            }
+        }
+        let index = g.index();
+        for p in g.points.iter().filter(|p| contains(Ref::Point(p.id))) {
+            if p.link.is_some() || index.locked_points.contains(&p.id) {
+                classes.pin(X(p.id), p.pos.x)?;
+                classes.pin(Y(p.id), p.pos.y)?;
+            }
+        }
+        for e in g.elements.iter().filter(|e| contains(Ref::Element(e.id))) {
+            if (e.link.is_some() || index.is_locked(e))
+                && let Shape::Circle { radius, .. } = e.shape
+            {
+                classes.pin(Radius(e.id), radius)?;
+            }
+        }
+        Ok(classes)
+    }
+    pub(crate) fn root(&self, mut v: Var) -> Var {
+        while let Some(&next) = self.parent.get(&v) {
+            v = next;
+        }
+        v
+    }
+    pub(crate) fn constant(&self, v: Var) -> bool {
+        self.fixed.contains_key(&self.root(v))
+    }
+    fn pin(&mut self, v: Var, value: f64) -> Result<(), SketchError> {
+        self.protected.insert(v);
+        let root = self.root(v);
+        let lo = self.fixed.entry(root).or_insert(value);
+        let hi = self.upper.entry(root).or_insert(value);
+        *lo = lo.min(value);
+        *hi = hi.max(value);
+        if !value.is_finite() || *hi - *lo > ACCEPT {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn active_refs(g: &Geometry, rules: &Set<Id>) -> Set<Ref> {
+    let seeds: Vec<_> = g
+        .constraints
+        .iter()
+        .filter(|c| rules.contains(&c.id))
+        .flat_map(|c| c.refs.iter().copied())
+        .collect();
+    if seeds.is_empty() {
+        Set::new()
+    } else {
+        Part::new(g, rules, &seeds).refs
+    }
+}
+
+pub(crate) struct Active {
+    pub(crate) rules: Set<Id>,
+    pub(crate) refs: Set<Ref>,
+    pub(crate) classes: Result<Classes, SketchError>,
+}
+impl Active {
+    pub(crate) fn new(g: &Geometry) -> Self {
+        let rules = active(g);
+        let refs = active_refs(g, &rules);
+        let classes = if rules.is_empty() {
+            Ok(Classes::default())
+        } else {
+            Classes::new(g, &rules)
+        };
+        Self {
+            rules,
+            refs,
+            classes,
+        }
+    }
+}
+
+pub(crate) struct Part {
+    pub(crate) refs: Set<Ref>,
+    pub(crate) rules: Set<Id>,
+}
+
+impl Part {
+    pub(crate) fn new(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Self {
+        let mut edges = Map::<Ref, Vec<Ref>>::new();
+        let mut connect = |a, b| {
+            edges.entry(a).or_default().push(b);
+            edges.entry(b).or_default().push(a);
+        };
+        for e in &g.elements {
+            for p in e.shape.points() {
+                connect(Ref::Element(e.id), Ref::Point(p));
+            }
+        }
+        for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            for pair in c.refs.windows(2) {
+                connect(pair[0], pair[1]);
+            }
+        }
+        let mut refs = Set::new();
+        let mut stack = seeds.to_vec();
+        while let Some(r) = stack.pop() {
+            if refs.insert(r)
+                && let Some(next) = edges.get(&r)
+            {
+                stack.extend(next);
+            }
+        }
+        let rules = g
+            .constraints
+            .iter()
+            .filter(|c| rules.contains(&c.id) && c.refs.iter().any(|r| refs.contains(r)))
+            .map(|c| c.id)
+            .collect();
+        Self { refs, rules }
+    }
+}
+
+pub(crate) const WORK_LIMIT: SketchError =
+    SketchError::BadValue("The solver reached the calculation limit.");
+
+/// One command shares this work allowance across all trials and the conflict search.
+/// Use u64 on all targets so the limit is the same on 32-bit and 64-bit machines.
+pub(crate) struct Budget(u64);
+
+impl Budget {
+    pub(crate) fn command() -> Self {
+        Self(10_000_000_000)
+    }
+
+    fn charge(&mut self, cost: u64) -> Result<(), SketchError> {
+        self.0 = self.0.checked_sub(cost).ok_or(WORK_LIMIT)?;
+        Ok(())
+    }
+}
+
+pub(crate) const LIMIT: SketchError =
+    SketchError::BadValue("The connected part has more than 400 unknowns.");
+
+fn variables(g: &Geometry, r: Ref) -> Result<Vec<Var>, SketchError> {
+    match r {
+        Ref::Point(p) if g.point(p).is_some() => Ok(vec![X(p), Y(p)]),
+        Ref::Element(id) => {
+            let e = g.element(id).ok_or(SketchError::UnknownRef(r))?;
+            let mut vars: Vec<_> = e
+                .shape
+                .points()
+                .into_iter()
+                .flat_map(|p| [X(p), Y(p)])
+                .collect();
+            if matches!(e.shape, Shape::Circle { .. }) {
+                vars.push(Radius(id));
+            }
+            Ok(vars)
+        }
+        _ => Err(SketchError::UnknownRef(r)),
+    }
+}
+
+struct Row {
+    rule: Rule,
+    slots: Vec<usize>,
+}
+impl Row {
+    fn error(&self, x: &[f64]) -> f64 {
+        let mut v = [0.; 8];
+        for (value, &i) in v.iter_mut().zip(&self.slots) {
+            *value = x[i];
+        }
+        self.rule.error(&v)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Freedom {
+    FixedSweep,
+    FreeEnd(Id),
+    FreeSweep,
+    FreeRadii,
+    // A rank check includes the radii that the solution kept constant.
+    Rank,
+}
+
+impl Freedom {
+    fn keeps(self, id: Id) -> bool {
+        match self {
+            Self::FixedSweep => true,
+            Self::FreeEnd(e) => e != id,
+            _ => false,
+        }
+    }
+}
+
+struct System {
+    slots: Map<Var, usize>,
+    initial: Vec<f64>,
+    // The free coordinates precede the constants.
+    weight: Vec<f64>,
+    rows: Vec<Row>,
+    freedom: Freedom,
+    protected: Set<Var>,
+}
+
+impl System {
+    fn new(
+        g: &Geometry,
+        part: &Part,
+        exact: &[(Var, f64)],
+        held: &[Ref],
+        freedom: Freedom,
+        targets: &[Var],
+    ) -> Result<Self, SketchError> {
+        let mut classes = Classes::local(g, part)?;
+        for &r in held {
+            for v in variables(g, r)? {
+                classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
+            }
+        }
+        let mut given = Map::new();
+        for &(v, value) in exact {
+            let old = v.value(g).ok_or(SketchError::UnknownRef(v.reference()))?;
+            if classes.protected.contains(&v) && value != old {
+                return Err(crate::connect::LOCKED);
+            }
+            let root = classes.root(v);
+            if given
+                .insert(root, value)
+                .is_some_and(|prior| prior != value)
+            {
+                return Err(crate::connect::TWO_PLACES);
+            }
+            if classes.constant(v)
+                && classes
+                    .fixed
+                    .get(&root)
+                    .is_some_and(|prior| (prior - value).abs() > ACCEPT)
+            {
+                return Err(crate::connect::LOCKED);
+            }
+            if !value.is_finite() {
+                return Err(CONFLICT);
+            }
+            classes.fixed.insert(root, value);
+        }
+        let mut vars = Set::new();
+        let mut equations = Vec::new();
+        let mut slide = Set::new();
+        for &r in &part.refs {
+            match r {
+                Ref::Point(p) => {
+                    vars.extend([X(p), Y(p)]);
+                }
+                Ref::Element(id) => {
+                    let e = g.element(id).ok_or(SketchError::NotFound(id))?;
+                    match e.shape {
+                        Shape::Circle { radius, .. } => {
+                            let v = Radius(id);
+                            vars.insert(v);
+                            if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
+                                && !targets.contains(&v)
+                                && !exact.iter().any(|&(target, _)| target == v)
+                            {
+                                classes.pin(v, radius)?;
+                            }
+                        }
+                        Shape::Arc { .. } if full_turn(g, e) => {}
+                        Shape::Arc { center, start, end } => {
+                            let coords =
+                                vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
+                            if freedom.keeps(id) {
+                                let Some(crate::Entity::Arc { sweep_deg, .. }) = g.resolve(e)
+                                else {
+                                    return Err(CONFLICT);
+                                };
+                                if sweep_deg >= 360. {
+                                    return Err(CONFLICT);
+                                }
+                                let k = 0.5 / (sweep_deg.to_radians() * 0.5).tan();
+                                equations.push((Rule::CentreX(k), coords.clone()));
+                                equations.push((Rule::CentreY(k), coords));
+                            } else {
+                                equations.push((Rule::Arc, coords));
+                                if matches!(freedom, Freedom::FreeEnd(_))
+                                    && held.contains(&Ref::Point(center))
+                                    && targets.contains(&X(start))
+                                {
+                                    let c = g.point(center).ok_or(CONFLICT)?.pos;
+                                    let p = g.point(end).ok_or(CONFLICT)?.pos;
+                                    let r = c.distance(p);
+                                    equations.push((
+                                        Rule::Direction((p.x - c.x) / r, (p.y - c.y) / r),
+                                        vec![X(center), Y(center), X(end), Y(end)],
+                                    ));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+            if let Some((rule, v)) = equation(g, c) {
+                if let Some(Ref::Point(p)) = c.refs.first() {
+                    slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
+                }
+                equations.push((rule, v));
+            } else if equal(g, c).is_none() {
+                return Err(SketchError::WrongRefs(c.kind.clone()));
+            }
+        }
+        let roots: Set<_> = vars.iter().map(|&v| classes.root(v)).collect();
+        let mut slots = Map::new();
+        let mut initial = vec![];
+        let mut weight = vec![];
+        for fixed in [false, true] {
+            for &v in &roots {
+                if classes.constant(v) != fixed {
+                    continue;
+                }
+                if !fixed {
+                    weight.push(if slide.contains(&v) { 0.01 } else { 1. });
+                }
+                slots.insert(v, initial.len());
+                initial.push(
+                    classes
+                        .fixed
+                        .get(&v)
+                        .copied()
+                        .or_else(|| v.value(g))
+                        .ok_or(CONFLICT)?,
+                );
+            }
+        }
+        if weight.len() > 400 && !matches!(freedom, Freedom::Rank) {
+            return Err(LIMIT);
+        }
+        for v in vars {
+            slots.insert(v, slots[&classes.root(v)]);
+        }
+        // Start a move of an arc centre with a translation of the arc.
+        // Another constraint can still change either end.
+        for &r in &part.refs {
+            let Ref::Element(e) = r else { continue };
+            let Some(Shape::Arc { center, start, end }) = g.element(e).map(|e| &e.shape) else {
+                continue;
+            };
+            for axis in [X as fn(Id) -> Var, Y] {
+                let c = axis(*center);
+                if let Some(value) = given.get(&classes.root(c)) {
+                    let delta = value - c.value(g).ok_or(CONFLICT)?;
+                    for v in [axis(*start), axis(*end)] {
+                        let i = slots[&v];
+                        if i < weight.len() {
+                            initial[i] = v.value(g).ok_or(CONFLICT)? + delta;
+                        }
+                    }
+                }
+            }
+        }
+        let mut rows = vec![];
+        for (rule, vars) in equations {
+            let indices = vars
+                .iter()
+                .map(|v| slots.get(v).copied())
+                .collect::<Option<_>>()
+                .ok_or(CONFLICT)?;
+            rows.push(Row {
+                rule,
+                slots: indices,
+            });
+        }
+        Ok(Self {
+            slots,
+            initial,
+            weight,
+            rows,
+            protected: classes.protected,
+            freedom,
+        })
+    }
+
+    fn residuals(&self, x: &[f64]) -> Vec<f64> {
+        self.rows.iter().map(|r| r.error(x)).collect()
+    }
+
+    fn jacobian(&self, x: &mut [f64]) -> Mat {
+        let mut j = Mat::zeros(self.rows.len(), self.weight.len());
+        for (i, row) in self.rows.iter().enumerate() {
+            for (k, &col) in row.slots.iter().enumerate() {
+                if col >= j.cols || row.slots[..k].contains(&col) {
+                    continue;
+                }
+                let old = x[col];
+                let h = 1e-6_f64.max(old.abs() * 1e-14);
+                x[col] = old + h;
+                let plus = row.error(x);
+                x[col] = old - h;
+                let minus = row.error(x);
+                x[col] = old;
+                j.set(i, col, (plus - minus) / ((old + h) - (old - h)));
+            }
+        }
+        j
+    }
+
+    // At parallel lines the cosine has no slope. At a centre the distance
+    // has no direction. Give the iteration a direction in these two cases.
+    fn start(&self) -> Vec<f64> {
+        let mut x = self.initial.clone();
+        for row in &self.rows {
+            let s = &row.slots;
+            match row.rule {
+                Rule::Perpendicular if row.error(&x).abs() > 1. - 1e-12 => {
+                    for offset in [4, 0] {
+                        let dx = x[s[offset + 2]] - x[s[offset]];
+                        let dy = x[s[offset + 3]] - x[s[offset + 1]];
+                        let mut moved = false;
+                        for (i, d) in [(2, -dy), (3, dx), (0, dy), (1, -dx)] {
+                            let slot = s[offset + i];
+                            if slot < self.weight.len()
+                                && d != 0.
+                                && s[offset + i % 2] != s[offset + 2 + i % 2]
+                            {
+                                x[slot] += 0.25 * d;
+                                moved = true;
+                            }
+                        }
+                        if moved {
+                            break;
+                        }
+                    }
+                }
+                Rule::Circle | Rule::Arc if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] => {
+                    for i in [2, 3, 0, 1] {
+                        if s[i] < self.weight.len() && s[i] != s[(i + 2) % 4] {
+                            x[s[i]] += row.error(&x).abs();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        x
+    }
+
+    fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
+        self.correct_with(x, iterations, &mut Budget(u64::MAX))
+            .unwrap_or(false)
+    }
+
+    fn correct_with(
+        &self,
+        x: &mut Vec<f64>,
+        iterations: usize,
+        budget: &mut Budget,
+    ) -> Result<bool, SketchError> {
+        let n = self.weight.len();
+        let mut lambda = 1e-3;
+        let mut r = self.residuals(x);
+        for _ in 0..iterations {
+            if r.iter().all(|v| v.abs() < 1e-10) {
+                return Ok(true);
+            }
+            let cost = norm2(&r);
+            if !cost.is_finite() || n == 0 {
+                break;
+            }
+            let square = (n as u64).saturating_pow(2);
+            budget.charge(square.saturating_mul(r.len() as u64))?;
+            let mut gradient = vec![0.; n];
+            let a = normal_equations(&self.jacobian(x), &r, n, &mut gradient);
+            let mut improved = false;
+            for _ in 0..16 {
+                budget.charge(square.saturating_mul(n as u64))?;
+                let mut m = a.clone();
+                for (i, w) in self.weight.iter().enumerate() {
+                    m.add(i, i, lambda * w + 1e-12);
+                }
+                let Some(step) = solve(m, gradient.iter().map(|v| -v).collect()) else {
+                    lambda *= 10.;
+                    continue;
+                };
+                let mut trial = x.clone();
+                for (v, d) in trial.iter_mut().zip(step) {
+                    *v += d;
+                }
+                let next = self.residuals(&trial);
+                if norm2(&next) < cost {
+                    *x = trial;
+                    r = next;
+                    lambda = (lambda / 3.).max(1e-12);
+                    improved = true;
+                    break;
+                }
+                lambda *= 4.;
+            }
+            if !improved {
+                break;
+            }
+        }
+        Ok(r.iter().all(|v| v.abs() <= ACCEPT))
+    }
+
+    fn result(&self, g: &Geometry, part: &Part, x: &[f64]) -> Result<Geometry, SketchError> {
+        let mut out = g.clone();
+        for (&v, &i) in &self.slots {
+            if self.protected.contains(&v) {
+                continue;
+            }
+            let mut value = x[i];
+            if !value.is_finite() {
+                return Err(CONFLICT);
+            }
+            if i < self.weight.len() && (value - self.initial[i]).abs() < 1e-9 {
+                value = self.initial[i];
+            }
+            match v {
+                X(p) => out.point_mut(p).ok_or(CONFLICT)?.pos.x = value,
+                Y(p) => out.point_mut(p).ok_or(CONFLICT)?.pos.y = value,
+                Radius(e) => {
+                    if let Shape::Circle { radius, .. } =
+                        &mut out.element_mut(e).ok_or(CONFLICT)?.shape
+                    {
+                        if value != *radius && value <= ACCEPT {
+                            return Err(CONFLICT);
+                        }
+                        *radius = value
+                    }
+                }
+            }
+        }
+        for e in out
+            .elements
+            .iter()
+            .filter(|e| part.refs.contains(&Ref::Element(e.id)))
+        {
+            let full = matches!(e.shape, Shape::Arc { .. }) && full_turn(g, e);
+            out.check_geometry(e, full)?;
+            if full && !full_turn(&out, e) {
+                return Err(CONFLICT);
+            }
+            if let Shape::Arc { center, start, .. } = e.shape {
+                let radius = |model: &Geometry| -> Result<f64, SketchError> {
+                    Ok(model
+                        .point(center)
+                        .ok_or(CONFLICT)?
+                        .pos
+                        .distance(model.point(start).ok_or(CONFLICT)?.pos))
+                };
+                if radius(&out)? <= ACCEPT && radius(&out)? != radius(g)? {
+                    return Err(CONFLICT);
+                }
+                let angles = |model: &Geometry| match model.resolve(e) {
+                    Some(crate::Entity::Arc {
+                        start_deg,
+                        sweep_deg,
+                        ..
+                    }) => Ok((start_deg, sweep_deg)),
+                    _ => Err(CONFLICT),
+                };
+                let (old_start, old_sweep) = angles(g)?;
+                let (start, sweep) = angles(&out)?;
+                // Follow each end through its shorter turn. A full turn
+                // of difference means that the ends passed each other.
+                let turn = |d: f64| (d + 180.).rem_euclid(360.) - 180.;
+                let change = sweep - old_sweep;
+                let rotation = start - old_start;
+                if out.end_error(&e.shape) > ACCEPT
+                    || (self.freedom.keeps(e.id) && change.abs() > ACCEPT)
+                    || (!self.freedom.keeps(e.id)
+                        && (turn(rotation + change) - turn(rotation) - change).abs() > 180.)
+                {
+                    return Err(CONFLICT);
+                }
+            }
+        }
+        if out
+            .constraints
+            .iter()
+            .any(|c| part.rules.contains(&c.id) && !satisfied(&out, c))
+        {
+            return Err(CONFLICT);
+        }
+        Ok(out)
+    }
+}
+
+fn norm2(x: &[f64]) -> f64 {
+    x.iter().map(|v| v * v).sum()
+}
+fn normal_equations(j: &Mat, r: &[f64], n: usize, g: &mut [f64]) -> Mat {
+    let mut a = Mat::zeros(n, n);
+    let mut nz = Vec::new();
+    for row in 0..j.rows {
+        let ri = r.get(row).copied().unwrap_or(0.0);
+        nz.clear();
+        nz.extend(
+            (0..n)
+                .map(|li| (li, j.get(row, li)))
+                .filter(|(_, d)| *d != 0.0),
+        );
+        for &(li, di) in &nz {
+            if let Some(gi) = g.get_mut(li) {
+                *gi += di * ri;
+            }
+            for &(lk, dk) in &nz {
+                a.add(li, lk, di * dk);
+            }
+        }
+    }
+    a
+}
+
+/// Supply the references of a new constraint as seeds, even if it has no exact values.
+pub(crate) fn settle(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    held: &[Ref],
+) -> Result<(), SketchError> {
+    use Freedom::*;
+    attempts(
+        g,
+        rules,
+        seeds,
+        exact,
+        &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+        &mut Budget(u64::MAX),
+    )
+}
+
+// Fix the first line and the pivot. The two possible positions of the
+// other end preserve the length. Try the nearer one first.
+fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id, [Point; 2])> {
+    let [Ref::Element(first), Ref::Element(second)] = *seeds else {
+        return None;
+    };
+    let [a, b] = line(g, first)?;
+    let [s, t] = line(g, second)?;
+    let part = Part::new(g, rules, seeds);
+    let classes = Classes::local(g, &part).ok()?;
+    let shared = |p| {
+        [a, b].iter().any(|&q| {
+            classes.root(X(p)) == classes.root(X(q)) && classes.root(Y(p)) == classes.root(Y(q))
+        })
+    };
+    let (pivot, tip) = if shared(t) && !shared(s) {
+        (t, s)
+    } else {
+        (s, t)
+    };
+    let a = g.point(a)?.pos;
+    let b = g.point(b)?.pos;
+    let p = g.point(pivot)?.pos;
+    let q = g.point(tip)?.pos;
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let cross = dx * (q.y - p.y) - dy * (q.x - p.x);
+    let dot = dx * (q.x - p.x) + dy * (q.y - p.y);
+    // For parallel lines turn the outgoing segment counter-clockwise.
+    let sign = if cross.abs() <= f64::EPSILON * dot.abs() * 8. {
+        dot.signum()
+    } else {
+        cross.signum()
+    };
+    let scale = sign * p.distance(q) / a.distance(b);
+    Some((
+        pivot,
+        tip,
+        [scale, -scale].map(|d| Point::new(p.x - d * dy, p.y + d * dx)),
+    ))
+}
+
+/// Release the preferred hold before a change of radius.
+pub(crate) fn add_rule(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    hold: Ref,
+    budget: &mut Budget,
+) -> Result<(), SketchError> {
+    use Freedom::*;
+    if direction_conflict(g, rules).is_some() {
+        // The size limit takes priority over a direction conflict.
+        let part = Part::new(g, rules, seeds);
+        if matches!(
+            System::new(g, &part, &[], &[hold], FixedSweep, &[]),
+            Err(LIMIT)
+        ) {
+            return Err(LIMIT);
+        }
+        return Err(CONFLICT);
+    }
+    if let Some((pivot, tip, targets)) = turn_targets(g, rules, seeds) {
+        let fixed = &[hold, Ref::Point(pivot)][..];
+        for p in targets {
+            let exact = [(X(tip), p.x), (Y(tip), p.y)];
+            match attempts(
+                g,
+                rules,
+                seeds,
+                &exact,
+                &[(fixed, FixedSweep), (fixed, FreeSweep)],
+                budget,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+                Err(_) => {}
+            }
+        }
+    }
+    let held = &[hold][..];
+    attempts(
+        g,
+        rules,
+        seeds,
+        &[],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (&[], FixedSweep),
+            (&[], FreeSweep),
+            (held, FreeRadii),
+            (&[], FreeRadii),
+        ],
+        budget,
+    )
+}
+
+fn attempts(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    options: &[(&[Ref], Freedom)],
+    budget: &mut Budget,
+) -> Result<(), SketchError> {
+    let mut refs = seeds.to_vec();
+    refs.extend(exact.iter().map(|(v, _)| v.reference()));
+    let part = Part::new(g, rules, &refs);
+    let mut arc = false;
+    let mut circle = false;
+    for e in g
+        .elements
+        .iter()
+        .filter(|e| part.refs.contains(&Ref::Element(e.id)))
+    {
+        arc |= matches!(e.shape, Shape::Arc { .. }) && !full_turn(g, e);
+        circle |= matches!(e.shape, Shape::Circle { .. });
+    }
+    let mut reason = CONFLICT;
+    for &(held, freedom) in options {
+        if (!arc && matches!(freedom, Freedom::FreeSweep))
+            || (!circle && matches!(freedom, Freedom::FreeRadii))
+        {
+            continue;
+        }
+
+        let sys = match System::new(g, &part, exact, held, freedom, &[]) {
+            Ok(sys) => sys,
+            Err(error) => {
+                reason = error;
+                continue;
+            }
+        };
+        let mut x = sys.start();
+        if sys.correct_with(&mut x, 64, budget)? {
+            match sys.result(g, &part, &x) {
+                Ok(out) => {
+                    *g = out;
+                    return Ok(());
+                }
+                Err(error) => reason = error,
+            }
+        }
+    }
+    Err(reason)
+}
+
+// Project only the cursor axes onto the null space. A full basis costs more
+// when the sketch has many free coordinates.
+fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
+    let mut basis: Vec<Vec<f64>> = vec![];
+    let remove = |v: &mut [f64], q: &[f64]| {
+        let d: f64 = v.iter().zip(q).map(|(a, b)| a * b).sum();
+        if d != 0. {
+            for (a, b) in v.iter_mut().zip(q) {
+                *a -= d * b;
+            }
+        }
+    };
+    for row in j.data.chunks_exact(j.cols.max(1)) {
+        let mut v = row.to_vec();
+        let initial = norm2(&v).sqrt();
+        for _ in 0..2 {
+            for q in &basis {
+                remove(&mut v, q);
+            }
+        }
+        let len = norm2(&v).sqrt();
+        if len > initial * 1e-7 {
+            for a in &mut v {
+                *a /= len;
+            }
+            basis.push(v);
+        }
+    }
+    std::array::from_fn(|i| {
+        let mut v = vec![0.; j.cols];
+        if let Some(&(slot, _)) = axes.get(i) {
+            v[slot] = 1.;
+            for q in &basis {
+                remove(&mut v, q);
+            }
+        }
+        v
+    })
+}
+
+// Use the inverse on the axes that permit a movement.
+fn target_step([u, v]: &[Vec<f64>; 2], [x, y]: [f64; 2]) -> Vec<f64> {
+    let a = norm2(u);
+    let b: f64 = u.iter().zip(v).map(|(p, q)| p * q).sum();
+    let c = norm2(v);
+    let high = 0.5 * (a + c + (a - c).hypot(2. * b));
+    let det = a * c - b * b;
+    let (s, t) = if high < 1e-12 {
+        (0., 0.)
+    } else if det > high * high * 1e-8 {
+        ((c * x - b * y) / det, (a * y - b * x) / det)
+    } else {
+        (
+            (a * x + b * y) / (high * high),
+            (b * x + c * y) / (high * high),
+        )
+    };
+    u.iter().zip(v).map(|(p, q)| s * p + t * q).collect()
+}
+
+/// The target has one radius or up to two coordinates of a point.
+/// The caller can hold the centre of an arc.
+pub(crate) fn drag(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    target: &[(Var, f64)],
+    held: &[Ref],
+) -> Result<(), SketchError> {
+    drag_with_arc(g, rules, target, held, None)
+}
+
+pub(crate) fn drag_with_arc(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    target: &[(Var, f64)],
+    held: &[Ref],
+    free: Option<(Id, [(Var, f64); 2])>,
+) -> Result<(), SketchError> {
+    let freedom = free.map_or(Freedom::FixedSweep, |(id, _)| Freedom::FreeEnd(id));
+    if target.is_empty() || target.len() > 2 || target.iter().any(|(_, v)| !v.is_finite()) {
+        return Err(CONFLICT);
+    }
+    let seeds: Vec<_> = target.iter().map(|(v, _)| v.reference()).collect();
+    let part = Part::new(g, rules, &seeds);
+    let vars: Vec<_> = target.iter().map(|&(v, _)| v).collect();
+    // A point slides on its curve. If the curve itself is the target,
+    // its points and radius must remain available to the solver.
+    let classes = Classes::local(g, &part)?;
+    let mut fixed = held.to_vec();
+    let mut goal = free.map_or_else(|| target.to_vec(), |(_, values)| values.to_vec());
+    for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+        if let (K::Coincident, [Ref::Point(p), Ref::Element(e)]) = (&c.kind, c.refs.as_slice())
+            && let Some(Ref::Point(q)) = seeds.first()
+            && classes.root(X(*p)) == classes.root(X(*q))
+            && classes.root(Y(*p)) == classes.root(Y(*q))
+            && !g
+                .element(*e)
+                .is_some_and(|curve| curve.shape.points().contains(p))
+        {
+            fixed.push(Ref::Element(*e));
+            // On a fixed circle the nearest direction gives the same
+            // minimum. It also gives a useful step near the centre.
+            if let Some(
+                crate::Entity::Circle { center, radius }
+                | crate::Entity::Arc { center, radius, .. },
+            ) = g.element(*e).and_then(|e| g.resolve(e))
+                && let Some(&(_, x)) = target.iter().find(|(v, _)| *v == X(*q))
+                && let Some(&(_, y)) = target.iter().find(|(v, _)| *v == Y(*q))
+            {
+                let d = center.distance(Point::new(x, y));
+                if d > 0. {
+                    goal = vec![
+                        (X(*q), center.x + (x - center.x) / d * radius),
+                        (Y(*q), center.y + (y - center.y) / d * radius),
+                    ];
+                } else {
+                    goal = vec![
+                        (X(*q), X(*q).value(g).ok_or(CONFLICT)?),
+                        (Y(*q), Y(*q).value(g).ok_or(CONFLICT)?),
+                    ];
+                }
+            }
+        }
+    }
+    if !fixed.is_empty() {
+        let initial: Vec<_> = vars.iter().map(|v| v.value(g)).collect();
+        let changed = |model: &Geometry| {
+            vars.iter()
+                .zip(&initial)
+                .any(|(v, old)| v.value(model) != *old)
+        };
+        if let Some((id, _)) = free
+            && let Some(trial) = arc_path(g, id, &goal, &part, &fixed, &vars, freedom)
+        {
+            *g = trial;
+            return Ok(());
+        }
+        match drag_in(g, &part, &goal, &fixed, &vars, freedom) {
+            Ok(()) if changed(g) || target.iter().all(|(v, t)| v.value(g) == Some(*t)) => {
+                return Ok(());
+            }
+            Ok(()) if free.is_none() && fixed.len() == 1 && goal != target => return Ok(()),
+            Ok(()) | Err(crate::connect::LOCKED) | Err(CONFLICT) => {}
+            Err(e) => return Err(e),
+        }
+        if free.is_some()
+            && fixed != held
+            && drag_in(g, &part, &goal, held, &vars, freedom).is_ok()
+            && changed(g)
+        {
+            return Ok(());
+        }
+    }
+    drag_in(g, &part, target, &[], &vars, freedom)
+}
+
+// A long turn can first increase the distance to the pointer. Use intermediate
+// targets on the same side of the other end and check each step separately.
+fn arc_path(
+    g: &Geometry,
+    id: Id,
+    goal: &[(Var, f64)],
+    part: &Part,
+    fixed: &[Ref],
+    vars: &[Var],
+    freedom: Freedom,
+) -> Option<Geometry> {
+    let [(X(p), x), (Y(_), y)] = *goal else {
+        return None;
+    };
+    let e = g.element(id)?;
+    let Shape::Arc { start, .. } = e.shape else {
+        return None;
+    };
+    let crate::Entity::Arc {
+        center,
+        radius,
+        start_deg,
+        sweep_deg,
+    } = g.resolve(e)?
+    else {
+        return None;
+    };
+    let angle = (y - center.y).atan2(x - center.x).to_degrees();
+    let (from, change) = if p == start {
+        (
+            start_deg,
+            sweep_deg - (start_deg + sweep_deg - angle).rem_euclid(360.),
+        )
+    } else {
+        (
+            start_deg + sweep_deg,
+            (angle - start_deg).rem_euclid(360.) - sweep_deg,
+        )
+    };
+    if change.abs() < 150. {
+        return None;
+    }
+    let mut out = g.clone();
+    let n = (change.abs() / 75.).ceil() as i32;
+    for i in 1..n {
+        let a = (from + change * f64::from(i) / f64::from(n)).to_radians();
+        let target = [
+            (X(p), center.x + radius * a.cos()),
+            (Y(p), center.y + radius * a.sin()),
+        ];
+        drag_in(&mut out, part, &target, fixed, vars, freedom).ok()?;
+        if target
+            .iter()
+            .any(|(v, t)| v.value(&out).is_none_or(|x| (x - t).abs() > ACCEPT))
+        {
+            return None;
+        }
+    }
+    drag_in(&mut out, part, goal, fixed, vars, freedom).ok()?;
+    Some(out)
+}
+
+fn drag_in(
+    g: &mut Geometry,
+    part: &Part,
+    goal: &[(Var, f64)],
+    fixed: &[Ref],
+    vars: &[Var],
+    freedom: Freedom,
+) -> Result<(), SketchError> {
+    let sys = System::new(g, part, &[], fixed, freedom, vars)?;
+    let mut axes = vec![];
+    for &(v, value) in goal {
+        let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
+        if slot < sys.weight.len() {
+            axes.push((slot, value));
+        }
+    }
+    if axes.is_empty() {
+        return Err(crate::connect::LOCKED);
+    }
+    let error = |x: &[f64]| {
+        let mut e = [0.; 2];
+        for (i, &(s, t)) in axes.iter().enumerate() {
+            e[i] = t - x[s];
+        }
+        e
+    };
+    let mut x = sys.initial.clone();
+    if !sys.correct(&mut x, 16) {
+        return Err(CONFLICT);
+    }
+    let mut best = sys.result(g, part, &x)?;
+    let max_step = 2. * norm2(&error(&x)).sqrt().max(1.);
+    let mut gain = 1_f64;
+    for _ in 0..96 {
+        let e = error(&x);
+        let cost = norm2(&e);
+        if cost < 1e-14 {
+            for &(slot, value) in &axes {
+                x[slot] = value;
+            }
+            if let Ok(candidate) = sys.result(&best, part, &x) {
+                best = candidate
+            }
+            break;
+        }
+        let dirs = directions(sys.jacobian(&mut x), &axes);
+        if !fixed.is_empty() && dirs.iter().all(|d| norm2(d) < 1e-14) {
+            return Err(CONFLICT);
+        }
+        let step = target_step(&dirs, e);
+        // A radial error can stay after a full tangent step. Permit a
+        // larger step only if the tangent cannot reach the target.
+        let limited = axes
+            .iter()
+            .enumerate()
+            .any(|(i, &(s, _))| (step[s] - e[i]).abs() > 1e-7);
+        let max_gain = if limited { 1e8 } else { 1. };
+        let mut accepted = false;
+        // Probe both signs if the pointer is opposite a point on a circle.
+        'search: for (i, d) in [&step, &dirs[0], &dirs[1]].into_iter().enumerate() {
+            let len = norm2(d).sqrt();
+            if len < 1e-12 {
+                continue;
+            }
+            let scale = if i == 0 {
+                gain.min(max_step / len)
+            } else {
+                0.25 * max_step / len
+            };
+            for k in 0..if i == 0 { 8 } else { 2 } {
+                let alpha = scale
+                    * if i == 0 {
+                        0.5_f64.powi(k)
+                    } else if k == 0 {
+                        1.
+                    } else {
+                        -1.
+                    };
+                let mut trial = x.clone();
+                for (t, delta) in trial.iter_mut().zip(d) {
+                    *t += alpha * delta;
+                }
+                if sys.rows.is_empty() && i == 0 && k == 0 {
+                    for &(s, t) in &axes {
+                        trial[s] = t;
+                    }
+                }
+                if !sys.correct(&mut trial, 12)
+                    || norm2(&error(&trial)) >= cost - 1e-14 * cost.max(1.)
+                {
+                    continue;
+                }
+                let Ok(candidate) = sys.result(&best, part, &trial) else {
+                    continue;
+                };
+
+                x = trial;
+                best = candidate;
+                gain = if i == 0 {
+                    (alpha * 1.5).clamp(1e-8, max_gain)
+                } else {
+                    1.
+                };
+                accepted = true;
+                break 'search;
+            }
+        }
+        if !accepted {
+            break;
+        }
+    }
+    *g = best;
+    Ok(())
+}
+
+/// Use the same seeds and the same solution for both rank checks.
+/// Count all possible changes, which include changes of a radius or a sweep.
+pub(crate) fn degrees_of_freedom(
+    g: &Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+) -> Result<usize, SketchError> {
+    let part = Part::new(g, rules, seeds);
+    let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
+    let (j, pivots) = reduced(&sys);
+    Ok(j.cols - pivots.len())
+}
+
+fn reduced(sys: &System) -> (Mat, Vec<usize>) {
+    let mut j = sys.jacobian(&mut sys.initial.clone());
+    for row in j.data.chunks_exact_mut(j.cols.max(1)) {
+        let length = norm2(row).sqrt();
+        if length > 0. {
+            for value in row {
+                *value /= length;
+            }
+        }
+    }
+    let pivots = rref(&mut j, 1e-7);
+    (j, pivots)
+}
+
+// At a tangent the gradients can agree at only one point. Move along
+// each free direction and restore the old rules before the second check.
+pub(crate) fn separates(
+    g: &Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    budget: &mut Budget,
+) -> Result<bool, SketchError> {
+    let new = g.constraint(id).ok_or(SketchError::NotFound(id))?;
+    let part = Part::new(g, rules, &new.refs);
+    let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
+    let (j, pivots) = reduced(&sys);
+    // At a tangent the normal error is approximately step² / (2 × radius).
+    // Use the size of the connected part, independent of its position.
+    let bounds = part
+        .refs
+        .iter()
+        .filter_map(|&r| match r {
+            Ref::Point(id) => {
+                let p = g.point(id)?.pos;
+                Some(sketchanova_geom::Rect { min: p, max: p })
+            }
+            Ref::Element(id) => g.resolve(g.element(id)?)?.bounds(),
+        })
+        .reduce(sketchanova_geom::Rect::union);
+    let extent = bounds.map_or(0., |b| b.width().max(b.height()));
+    let distance = (32. * ACCEPT * extent.max(ACCEPT)).sqrt();
+    let mut columns = Set::new();
+    for &r in &new.refs {
+        for v in variables(g, r)? {
+            if let Some(&slot) = sys.slots.get(&v) {
+                columns.insert(slot);
+            }
+        }
+    }
+    for col in (0..j.cols).filter(|i| pivots.binary_search(i).is_err()) {
+        let mut delta = vec![0.; j.cols];
+        delta[col] = 1.;
+        for (row, &p) in pivots.iter().enumerate() {
+            delta[p] = -j.get(row, col);
+        }
+        if !columns
+            .iter()
+            .any(|&i| delta.get(i).is_some_and(|x| x.abs() > 1e-9))
+        {
+            continue;
+        }
+        let step = distance / norm2(&delta).sqrt();
+        for sign in [1., -1.] {
+            let mut x = sys.initial.clone();
+            for (v, d) in x.iter_mut().zip(&delta) {
+                *v += sign * step * d;
+            }
+            budget.charge((j.cols as u64).saturating_pow(2))?;
+            if sys.correct_with(&mut x, 12, budget)?
+                && let Ok(trial) = sys.result(g, &part, &x)
+                && !satisfied(&trial, new)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+// A quarter turn changes the direction class. The horizontal axis is the
+// reference for both axis constraints. A shortest path needs each of its edges.
+fn direction_conflict(g: &Geometry, rules: &Set<Id>) -> Option<Set<Id>> {
+    let edge = |c: &Constraint| match (&c.kind, c.refs.as_slice()) {
+        (K::Perpendicular, [Ref::Element(a), Ref::Element(b)]) => Some((Some(*a), Some(*b), true)),
+        (K::Horizontal | K::Vertical, [Ref::Element(a)]) => {
+            Some((Some(*a), None, c.kind == K::Vertical))
+        }
+        _ => None,
+    };
+    let last = g.constraints.last()?;
+    if !rules.contains(&last.id) {
+        return None;
+    }
+    let (a, b, turn) = edge(last)?;
+    let mut graph = Map::new();
+    for c in g
+        .constraints
+        .iter()
+        .filter(|c| c.id != last.id && rules.contains(&c.id))
+    {
+        if let Some((x, y, t)) = edge(c) {
+            for (p, q) in [(x, y), (y, x)] {
+                graph.entry(p).or_insert_with(Vec::new).push((q, t, c.id));
+            }
+        }
+    }
+    let mut queue = VecDeque::from([(a, false)]);
+    let mut parent = Map::new();
+    while let Some((v, parity)) = queue.pop_front() {
+        if v == b {
+            if parity == turn {
+                return None;
+            }
+            let mut ids = Set::from([last.id]);
+            let mut at = b;
+            while at != a {
+                let &(prev, id) = parent.get(&at)?;
+                ids.insert(id);
+                at = prev;
+            }
+            return Some(ids);
+        }
+        for &(next, t, id) in graph.get(&v).into_iter().flatten() {
+            if next != a && !parent.contains_key(&next) {
+                parent.insert(next, (v, id));
+                queue.push_back((next, parity != t));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn names(g: &Geometry, remaining: &Set<Id>) -> Vec<String> {
+    g.constraints
+        .iter()
+        .filter(|c| remaining.contains(&c.id))
+        .map(|c| {
+            format!(
+                "{} ({})",
+                c.kind.name(),
+                c.refs
+                    .iter()
+                    .map(|&r| g.ref_name(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect()
+}
+
+/// Constraint and element IDs share one namespace. Remove each rule, lock
+/// or projection that the refusal does not need.
+pub(crate) fn conflict_ids(
+    g: &Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    budget: &mut Budget,
+) -> Set<Id> {
+    let mut refs = seeds.to_vec();
+    refs.extend(exact.iter().map(|(v, _)| v.reference()));
+
+    if exact.is_empty()
+        && let Some(ids) = direction_conflict(g, rules)
+    {
+        return ids;
+    }
+    let part = Part::new(g, rules, &refs);
+    // If both axes must be equal, test that cause directly. A trial with
+    // only one rule can still collapse a line at its initial position.
+    let collapse = |ids: &Set<Id>| {
+        Classes::build(g, ids, Some(&part.refs)).is_ok_and(|classes| {
+            part.refs.iter().any(|r| {
+                let Ref::Element(e) = *r else { return false };
+                line(g, e).is_some_and(|[a, b]| {
+                    classes.root(X(a)) == classes.root(X(b))
+                        && classes.root(Y(a)) == classes.root(Y(b))
+                })
+            })
+        })
+    };
+    let forced = collapse(&part.rules);
+    let fixed: Vec<_> = g
+        .elements
+        .iter()
+        .filter(|e| {
+            (e.locked || e.link.is_some())
+                && (part.refs.contains(&Ref::Element(e.id))
+                    || e.members()
+                        .iter()
+                        .any(|id| part.refs.contains(&Ref::Element(*id))))
+        })
+        .map(|e| (e.id, e.link))
+        .collect();
+    let mut remaining = part.rules;
+    if !forced {
+        remaining.extend(fixed.iter().map(|(id, _)| *id));
+    }
+    let mut fails = |ids: &Set<Id>| -> Option<bool> {
+        // A trial also builds the index and the connected part, even with no equations.
+        budget
+            .charge(
+                2_000_000_u64.saturating_add(
+                    (part.refs.len() as u64)
+                        .saturating_pow(2)
+                        .saturating_mul(32),
+                ),
+            )
+            .ok()?;
+        if forced {
+            return Some(collapse(ids));
+        }
+        use Freedom::*;
+        let mut trial = g.clone();
+        for &(id, link) in &fixed {
+            if !ids.contains(&id) {
+                let e = trial.element_mut(id)?;
+                e.locked = false;
+                e.link = None;
+                if link.is_some() {
+                    for p in trial.points.iter_mut().filter(|p| p.link == link) {
+                        p.link = None;
+                    }
+                }
+            }
+        }
+        match attempts(
+            &mut trial,
+            ids,
+            seeds,
+            exact,
+            &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+            budget,
+        ) {
+            Err(LIMIT) | Err(WORK_LIMIT) => None,
+            result => Some(result.is_err()),
+        }
+    };
+    // Remove groups first. If a smaller test cannot confirm the conflict,
+    // the command gives the refusal without a list of names.
+    let mut width = remaining.len().div_ceil(2);
+    while width > 0 {
+        let ids: Vec<_> = remaining.iter().copied().collect();
+        for group in ids.chunks(width) {
+            let mut trial = remaining.clone();
+            for id in group {
+                trial.remove(id);
+            }
+            match fails(&trial) {
+                Some(true) => remaining = trial,
+                Some(false) => {}
+                None => return Set::new(),
+            }
+        }
+        width /= 2;
+    }
+    for id in &remaining {
+        let mut trial = remaining.clone();
+        trial.remove(id);
+        if fails(&trial) != Some(false) {
+            return Set::new();
+        }
+    }
+    remaining
+}
+
+pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {
+    let all: Set<_> = g
+        .constraints
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.kind,
+                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+            )
+        })
+        .map(|c| c.id)
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    let mut visited = Set::new();
+    for &(p, _) in moved {
+        let seed = Ref::Point(p);
+        if visited.contains(&seed) {
+            continue;
+        }
+        let part = Part::new(g, &all, &[seed]);
+        visited.extend(part.refs.iter().copied());
+        if part.rules.is_empty() || settle(g, &part.rules, &[seed], &[], &[]).is_ok() {
+            continue;
+        }
+        let mut order: Vec<_> = g
+            .constraints
+            .iter()
+            .filter(|c| part.rules.contains(&c.id))
+            .map(|c| c.id)
+            .collect();
+        order.sort_by_key(|id| !before.contains(id));
+        let mut accepted = Set::new();
+        let seeds: Vec<_> = part.refs.iter().copied().collect();
+        let mut best = g.clone();
+        for id in order {
+            accepted.insert(id);
+            let mut trial = g.clone();
+            if settle(&mut trial, &accepted, &seeds, &[], &[]).is_ok() {
+                best = trial;
+            } else {
+                accepted.remove(&id);
+            }
+        }
+        *g = best;
+    }
+}
+
+#[cfg(test)]
+mod tests;

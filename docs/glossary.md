@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number is from 2026-12-28.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular and Constraint symbol are from 2026-12-28.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -17,6 +17,15 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Scroll back** | The button that shows the hidden page tabs on the left. | — |
 | **Scroll forward** | The button that shows the hidden page tabs on the right. | — |
 | **View bar** | The card at the bottom with the zoom, the grid, the snap settings and the coordinates. | Earlier name: page strip. |
+
+### Constraints
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Constraint** | A rule that the geometry must obey, for example Horizontal. | — |
+| **Coincident** | The constraint that keeps a point on a different point, a line, a circle or an arc. | — |
+| **Perpendicular** | The constraint that keeps two lines at an angle of 90 degrees. | — |
+| **Constraint symbol** | The small symbol on the canvas that shows a constraint. | — |
 
 ### The layer tree
 

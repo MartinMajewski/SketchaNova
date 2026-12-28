@@ -6,6 +6,8 @@
 
 **Status**: Implemented
 
+**Changed by [specification 033](../033-constraint-solver/spec.md)**. The constraints in FR-001 now control the geometry. A command refuses a conflict.
+
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-002 to FR-007: in the layers panel, the command key adds one item and Shift selects a range. This changes the selection rules of FR-064 for the panel. FR-012 to FR-017 add the deletion of groups, layers and elements.
 
 **Changed by [specification 022](../022-undo-redo/spec.md)**, FR-001 and FR-019: Undo and Redo exist. The deletion of a page (FR-040) and the removal of a projection (FR-067) open no question.

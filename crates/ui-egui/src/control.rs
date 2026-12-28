@@ -46,7 +46,20 @@ pub(crate) struct Shown {
 
 /// The control points of the selected, visible elements of the active sketch, in drawing order.
 /// A shared sketch point shows one time. The last element in drawing order owns it (FR-008).
+#[cfg(test)]
 pub(crate) fn collect(page: &Page, selection: &[ElementRef], active: Id) -> Vec<Shown> {
+    let Some(s) = page.sketch(active) else {
+        return Vec::new();
+    };
+    collect_with_index(page, selection, active, &s.geometry.index())
+}
+
+pub(crate) fn collect_with_index(
+    page: &Page,
+    selection: &[ElementRef],
+    active: Id,
+    index: &sketchanova_sketch::Index,
+) -> Vec<Shown> {
     let Some(view) = page.sketches().into_iter().find(|v| v.sketch.id == active) else {
         return Vec::new();
     };
@@ -73,7 +86,7 @@ pub(crate) fn collect(page: &Page, selection: &[ElementRef], active: Id) -> Vec<
         }
     }
     // From the front, so that the first user of a shared point is its owner.
-    let index = geometry.index();
+
     let mut seen = BTreeSet::new();
     let mut out: Vec<Shown> = Vec::with_capacity(all.len());
     for (element, cp) in all.into_iter().rev() {
@@ -88,7 +101,7 @@ pub(crate) fn collect(page: &Page, selection: &[ElementRef], active: Id) -> Vec<
                 element,
             },
             cp,
-            editable: view.control_editable(&index, element, cp.key),
+            editable: view.control_editable(index, element, cp.key),
         });
     }
     out.reverse();

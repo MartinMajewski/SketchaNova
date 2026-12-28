@@ -446,8 +446,8 @@ const CONSTRAIN: Category = Category {
             "Horizontal / Vertical",
             icon!("commands/horizontal-vertical"),
             T,
-            P,
-            "Keep a line horizontal or vertical.",
+            I,
+            "Keep a line or two points horizontal or vertical.",
         )
         .syn(&["level", "plumb"])
         .on(&["line"]),
@@ -455,15 +455,15 @@ const CONSTRAIN: Category = Category {
             "Coincident",
             icon!("commands/coincident"),
             T,
-            P,
-            "Keep two points at the same position.",
+            I,
+            "Keep a point on another point, a line, a circle or an arc.",
         )
         .syn(&["connect"]),
         c(
             "Perpendicular",
             icon!("commands/perpendicular"),
             T,
-            P,
+            I,
             "Keep two lines at a right angle.",
         )
         .syn(&["square", "normal"])

@@ -434,8 +434,7 @@ impl Geometry {
     }
 
     /// Moves a shared point: all elements that use it change, and connected arcs follow
-    /// ([`Geometry::move_points`]). Of the constraints, it obeys
-    /// only Coincident between two points (the solver comes later).
+    /// ([`Geometry::move_points`]). Active constraints apply.
     pub fn move_point(&mut self, id: Id, pos: Point) -> Result<(), SketchError> {
         self.move_points(&[(id, pos)])
     }
@@ -453,6 +452,28 @@ impl Geometry {
                 "The type of an element cannot change.",
             ));
         }
+        if let (
+            Shape::Circle {
+                center: old,
+                radius: before,
+            },
+            Shape::Circle { center, radius },
+        ) = (&e.shape, &shape)
+            && old == center
+            && before != radius
+        {
+            let rules = crate::solver::active(self);
+            if self
+                .constraints
+                .iter()
+                .any(|c| rules.contains(&c.id) && c.refs.contains(&Ref::Element(id)))
+            {
+                let value = [(crate::solver::Var::Radius(id), *radius)];
+                return crate::solver::settle(self, &rules, &[], &value, &[Ref::Point(*center)])
+                    .or_else(|_| crate::solver::settle(self, &rules, &[], &value, &[]));
+            }
+        }
+        let e = self.element_mut(id).ok_or(SketchError::NotFound(id))?;
         let old = std::mem::replace(&mut e.shape, shape.clone());
         // The new ends must agree with the arc and with each profile of the element.
         let profiles = self
@@ -657,6 +678,12 @@ impl Geometry {
         {
             e.shape = shape;
             changed = true;
+            // A radius change can move a follower without a centre change.
+            if let Some(&p) = owned.first()
+                && let Some(point) = self.point(p)
+            {
+                moved.push((p, point.pos));
+            }
         }
         let positions = if lost {
             &[][..]
@@ -701,6 +728,14 @@ impl Geometry {
     }
 
     pub fn delete_constraint(&mut self, id: Id) -> Result<(), SketchError> {
+        if self
+            .constraint(id)
+            .is_some_and(|c| self.constraint_locked(c))
+        {
+            return Err(SketchError::BadValue(
+                "A locked element uses this constraint.",
+            ));
+        }
         let before = self.constraints.len();
         self.constraints.retain(|c| c.id != id);
         if self.constraints.len() == before {
@@ -751,11 +786,15 @@ impl Geometry {
         match r {
             Ref::Element(id) => self
                 .element(id)
+                .filter(|e| !e.name.trim().is_empty())
                 .map_or_else(|| format!("#{}", id.0), |e| e.name.clone()),
             Ref::Point(p) => self
                 .elements
                 .iter()
                 .find_map(|e| {
+                    if e.name.trim().is_empty() {
+                        return None;
+                    }
                     let role = match e.shape {
                         Shape::Line { a, .. } if a == p => "start",
                         Shape::Line { b, .. } if b == p => "end",

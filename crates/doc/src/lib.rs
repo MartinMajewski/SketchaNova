@@ -13,8 +13,8 @@ pub use validate::MAX_GROUP_DEPTH;
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
-    ControlKey, ControlPoint, Drawn, Element, Geometry, Id, Ids, Index, Rgba, SAME_MM, Shape,
-    SketchError, Style,
+    ConstraintCommand, ConstraintState, ControlKey, ControlPoint, Drawn, Element, Geometry, Id,
+    Ids, Index, Rgba, SAME_MM, Shape, SketchError, Style,
 };
 use std::collections::BTreeSet;
 
@@ -503,6 +503,31 @@ impl Page {
         self.sketch_mut(id)
             .map(|l| &mut l.geometry)
             .ok_or(SketchError::NotFound(id))
+    }
+
+    /// Apply one command to the visible sketch and update its projections.
+    pub fn constrain(
+        &mut self,
+        ids: &mut Ids,
+        sketch: Id,
+        command: ConstraintCommand,
+        refs: &[sketchanova_sketch::Ref],
+    ) -> Result<Vec<Id>, SketchError> {
+        if self
+            .sketches()
+            .iter()
+            .any(|v| v.sketch.id == sketch && !v.visible)
+        {
+            return Err(SketchError::BadValue("The sketch is hidden."));
+        }
+        let added = self.open_sketch(sketch)?.constrain(ids, command, refs)?;
+        self.refresh_projections();
+        Ok(added)
+    }
+
+    /// Remove one rule without a change of position.
+    pub fn delete_constraint(&mut self, sketch: Id, id: Id) -> Result<(), SketchError> {
+        self.open_sketch(sketch)?.delete_constraint(id)
     }
 
     /// Connects the ends of `elements` ([`Geometry::join`]). A projection of a removed point
@@ -1748,6 +1773,53 @@ mod tests {
         let views = page.sketches();
         let view = views.iter().find(|v| v.sketch.id == r.sketch);
         view.is_some_and(|v| v.control_editable(&v.sketch.geometry.index(), r.element, key))
+    }
+
+    #[test]
+    fn constraint_commands_obey_the_page_locks() {
+        let mut project = Project::new("Test");
+        let page = &mut project.pages[0];
+        let ids = &mut project.ids;
+        let sketch = page.sketches()[0].sketch.id;
+        let line = page
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .add_line(ids, Point::default(), Point::new(4., 1.))
+            .unwrap();
+        let refs = [sketchanova_sketch::Ref::Element(line)];
+        let command = ConstraintCommand::HorizontalVertical;
+        let id = page.constrain(ids, sketch, command, &refs).unwrap()[0];
+        for group in [false, true] {
+            let mut copy = page.clone();
+            if group {
+                let children = std::mem::take(&mut copy.layers);
+                copy.layers = vec![TreeNode::Group(Group {
+                    id: Id(9000),
+                    name: "Group".into(),
+                    visible: true,
+                    locked: true,
+                    children,
+                })];
+            } else {
+                copy.sketch_mut(sketch).unwrap().locked = true;
+            }
+            let before = copy.clone();
+            assert_eq!(
+                copy.constrain(ids, sketch, command, &refs),
+                Err(SketchError::LockedSketch)
+            );
+            assert_eq!(
+                copy.delete_constraint(sketch, id),
+                Err(SketchError::LockedSketch)
+            );
+            assert_eq!(before, copy);
+        }
+        let points = page.sketch(sketch).unwrap().geometry.points.clone();
+        page.delete_constraint(sketch, id).unwrap();
+        assert_eq!(page.sketch(sketch).unwrap().geometry.points, points);
+        page.sketch_mut(sketch).unwrap().visible = false;
+        assert!(page.constrain(ids, sketch, command, &refs).is_err());
     }
 
     #[test]

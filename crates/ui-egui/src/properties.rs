@@ -49,6 +49,7 @@ pub enum Ask {
     Nothing,
     /// Remove the selected projection (spec 004, FR-067).
     RemoveProjection,
+    DeleteConstraint(Id, Id),
     /// Make the projections of the Project tool, then stop it (FR-068).
     Project,
     /// Insert the chosen sketch, then stop the Insert tool (FR-036).
@@ -239,7 +240,7 @@ pub fn show(
                     ui.label(format!("{} items selected", more + 1));
                 }
             },
-            [r] => ask = element(ui, page, r, unit, name_edit),
+            [r] => ask = element(ui, page, r, unit, name_edit, &mut tab.constraint_hover),
             _ => {
                 heading(ui, "Selection");
                 ui.label(format!("{} elements selected", selection.len()));
@@ -456,6 +457,7 @@ fn element(
     r: ElementRef,
     unit: Unit,
     edit: &mut Option<NameEdit>,
+    hover: &mut Vec<Ref>,
 ) -> Ask {
     let page_id = page.id;
     let mut name = |ui: &mut egui::Ui, name: &mut String| {
@@ -587,9 +589,10 @@ fn element(
                     }
                     _ => {}
                 }
-                if shape != e.shape {
-                    // A refused value (for example a radius of 0) does not apply.
-                    let _ = geometry.set_shape(e.id, shape);
+                if shape != e.shape
+                    && let Err(error) = geometry.set_shape(e.id, shape)
+                {
+                    ask = Ask::Refused(error.to_string());
                 }
             });
 
@@ -645,14 +648,47 @@ fn element(
         if !others.is_empty() {
             line = format!("{line} — {}", others.join(", "));
         }
-        ui.label(RichText::new(line).color(T.constraint));
+        let state = geometry.constraint_state(c);
+        let color = if state == sketchanova_sketch::ConstraintState::NotSatisfied {
+            T.danger
+        } else {
+            T.constraint
+        };
+        let locked = sketch_locked || geometry.is_locked(&e) || geometry.constraint_locked(c);
+        let why = if sketch_locked {
+            "The sketch is locked."
+        } else {
+            "A locked element uses this constraint."
+        };
+        let row = ui.horizontal(|ui| {
+            let button = ui
+                .add_enabled_ui(!locked, |ui| {
+                    crate::scene_tree_icons::icon_button(
+                        ui,
+                        crate::scene_tree_icons::Role::Close,
+                        T.text_dim,
+                        "Delete constraint",
+                    )
+                })
+                .inner
+                .on_hover_text("Delete constraint")
+                .on_disabled_hover_text(why);
+            if button.clicked() {
+                ask = Ask::DeleteConstraint(r.sketch, c.id);
+            }
+            ui.vertical(|ui| {
+                ui.label(RichText::new(line).color(color));
+                ui.label(
+                    RichText::new(crate::constraint_marks::state_text(state))
+                        .small()
+                        .color(T.text_dim),
+                );
+            });
+        });
+        if row.response.contains_pointer() {
+            hover.extend(c.refs.iter().filter(|r| !own.contains(r)).copied());
+        }
     }
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new("Solver status: not implemented (mock)")
-            .small()
-            .color(T.text_dim),
-    );
     ask
 }
 

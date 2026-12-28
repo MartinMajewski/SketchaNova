@@ -1,4 +1,5 @@
-use crate::Tab;
+use crate::{Tab, constrain_tool as constraint};
+use sketchanova_doc::ConstraintCommand;
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Geometry, LineEnd};
@@ -68,12 +69,16 @@ pub const CIRCLE: &str = "Circle";
 pub enum DrawKind {
     Line,
     Circle,
+    Constrain(ConstraintCommand),
 }
 
 impl DrawKind {
     /// The kind of the ribbon tool with this label. `None`: the command is not a draw tool.
     pub fn of(tool: Option<&str>) -> Option<Self> {
         match tool {
+            Some(constraint::AXIS) => Some(Self::Constrain(ConstraintCommand::HorizontalVertical)),
+            Some(constraint::SAME) => Some(Self::Constrain(ConstraintCommand::Coincident)),
+            Some(constraint::RIGHT) => Some(Self::Constrain(ConstraintCommand::Perpendicular)),
             Some(LINE) => Some(Self::Line),
             Some(CIRCLE) => Some(Self::Circle),
             _ => None,
@@ -84,6 +89,7 @@ impl DrawKind {
         match self {
             Self::Line => LINE,
             Self::Circle => CIRCLE,
+            Self::Constrain(c) => constraint::label(c),
         }
     }
 }
@@ -112,6 +118,7 @@ impl From<Spot> for LineEnd {
 pub struct DrawTool {
     pub kind: DrawKind,
     pub target: DrawTarget,
+    pub first: Option<sketchanova_sketch::Ref>,
     /// The first point of the series.
     start: Option<Spot>,
     /// The lines of the series (spec 029). The last line gives the start of the next line.
@@ -126,6 +133,7 @@ impl DrawTool {
         Self {
             kind,
             target,
+            first: None,
             start: None,
             lines: Vec::new(),
             from: None,
@@ -177,6 +185,17 @@ impl DrawTool {
     /// first point does not exist any more.
     pub fn refresh(&mut self, page: &Page) -> Option<()> {
         let sketch = self.target.sketch_view(page)?.sketch;
+        if let Some(r) = self.first {
+            sketch.geometry.drawing().into_iter().find(|item| {
+                item.visible
+                    && match r {
+                        sketchanova_sketch::Ref::Point(p) => {
+                            item.element.shape.points().contains(&p)
+                        }
+                        sketchanova_sketch::Ref::Element(e) => item.element.id == e,
+                    }
+            })?;
+        }
         self.update(&sketch.geometry)
     }
 
@@ -209,7 +228,7 @@ impl DrawTool {
 
     /// True if there is a first point without a line. It is not in the project.
     pub fn has_only_first(&self) -> bool {
-        self.start.is_some() && self.lines.is_empty()
+        self.first.is_some() || (self.start.is_some() && self.lines.is_empty())
     }
 
     /// Removes the first point or ends the series. The lines stay in the sketch. False if there
@@ -217,10 +236,13 @@ impl DrawTool {
     pub fn end_series(&mut self) -> bool {
         self.lines.clear();
         (self.from, self.retry) = (None, false);
-        self.start.take().is_some()
+        self.start.take().is_some() || self.first.take().is_some()
     }
 
     pub fn prompt(&self) -> &'static str {
+        if let Some(text) = self.constraint_prompt() {
+            return text;
+        }
         if self.kind == DrawKind::Circle {
             return match (self.from, self.retry) {
                 (None, _) => "Click the centre. Press Escape to stop Circle.",

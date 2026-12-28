@@ -1,0 +1,1499 @@
+use super::*;
+use crate::Ids;
+use Ref::{Element as E, Point as P};
+
+#[derive(Default)]
+struct Fixture {
+    g: Geometry,
+    ids: Ids,
+}
+impl Fixture {
+    fn point(&mut self, x: f64, y: f64) -> Id {
+        self.g.add_point(&mut self.ids, Point::new(x, y)).unwrap()
+    }
+    fn element(&mut self, shape: Shape) -> Id {
+        self.g.add_element(&mut self.ids, "", shape).unwrap()
+    }
+    fn line(&mut self, a: Id, b: Id) -> Id {
+        self.element(Shape::Line { a, b })
+    }
+    fn rule(&mut self, k: K, refs: &[Ref]) -> Id {
+        self.g
+            .add_constraint(&mut self.ids, k, refs.to_vec())
+            .unwrap()
+    }
+    fn at(&self, p: Id) -> Point {
+        self.g.point(p).unwrap().pos
+    }
+}
+
+#[test]
+fn classes_follow_a_chain_and_stop_at_an_inactive_rule() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 2.);
+    let b = f.point(4., 2.);
+    let c = f.point(4., 2.);
+    let d = f.point(8., 7.);
+    let l = f.line(a, b);
+    let h = f.rule(K::Horizontal, &[E(l)]);
+    let same = f.rule(K::Coincident, &[P(b), P(c)]);
+    let other = f.rule(K::Vertical, &[P(c), P(d)]);
+    let rules = active(&f.g);
+    assert_eq!(rules, Set::from([h, same]));
+    let part = Part::new(&f.g, &rules, &[P(a)]);
+    assert!(part.refs.contains(&P(c)));
+    assert!(!part.refs.contains(&P(d)));
+    f.g.element_mut(l).unwrap().locked = true;
+    f.g.point_mut(d).unwrap().link = Some(Id(90));
+    let classes = Classes::new(&f.g, &rules).unwrap();
+    assert_eq!(classes.root(Y(c)), classes.root(Y(a)));
+    assert!(classes.constant(X(c)));
+    assert!(Classes::new(&f.g, &Set::from([h, same, other])).is_err());
+}
+
+fn at(p: Id, x: f64, y: f64) -> [(Var, f64); 2] {
+    [(X(p), x), (Y(p), y)]
+}
+
+#[test]
+fn exact_change_keeps_the_other_part_and_refuses_a_zero_length() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 2.);
+    let b = f.point(4., 2.);
+    let c = f.point(-0., 3.);
+    let d = f.point(8., 3.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    f.rule(K::Horizontal, &[E(l)]);
+    f.rule(K::Horizontal, &[E(m)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &at(a, 1., 7.), &[]).unwrap();
+    assert_eq!(f.at(b), Point::new(4., 7.));
+    assert_eq!(f.at(c).x.to_bits(), (-0_f64).to_bits());
+    assert_eq!(f.at(d), Point::new(8., 3.));
+    let before = f.g.clone();
+    assert!(settle(&mut f.g, &rules, &[], &at(a, 4., 7.), &[]).is_err());
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn exact_radius_and_last_resort_radius_change() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &[(Radius(circle), 3.)], &[P(center)]).unwrap();
+    assert_eq!(Radius(circle).value(&f.g), Some(3.));
+    assert!((f.at(p).x - 3.).abs() < ACCEPT);
+    settle(&mut f.g, &rules, &[], &at(p, 4., 0.), &[P(center)]).unwrap();
+    assert!((Radius(circle).value(&f.g).unwrap() - 4.).abs() < ACCEPT);
+    let before = f.g.clone();
+    assert!(settle(&mut f.g, &rules, &[], &[(Radius(circle), 0.)], &[]).is_err());
+    assert_eq!(before, f.g);
+}
+
+#[test]
+fn keep_the_sweep_unless_the_centre_and_start_must_stay() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(1., 0.);
+    let end = f.point(0., 1.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let p = f.point(-1., 0.);
+    f.rule(K::Coincident, &[P(p), E(arc)]);
+    let rules = active(&f.g);
+    for fixed in [false, true] {
+        let mut g = f.g.clone();
+        let held = if fixed {
+            vec![P(center), P(start)]
+        } else {
+            vec![]
+        };
+        settle(&mut g, &rules, &[], &at(end, -1., 0.), &held).unwrap();
+        let crate::Entity::Arc { sweep_deg, .. } = g.resolve(g.element(arc).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert!((sweep_deg - if fixed { 180. } else { 90. }).abs() < ACCEPT);
+        assert_eq!(active(&g), rules);
+    }
+}
+
+#[test]
+fn perpendicular_chain_keeps_the_first_line_and_a_projected_coordinate() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(4., 1.);
+    let c = f.point(4., 3.);
+    let d = f.point(8., 3.);
+    let l = f.line(a, b);
+    let m = f.line(b, c);
+    let n = f.line(c, d);
+    f.g.element_mut(l).unwrap().locked = true;
+    f.g.point_mut(d).unwrap().link = Some(Id(91));
+    let rules = Set::from([
+        f.rule(K::Perpendicular, &[E(l), E(m)]),
+        f.rule(K::Perpendicular, &[E(m), E(n)]),
+    ]);
+    settle(&mut f.g, &rules, &[E(m)], &[], &[]).unwrap();
+    assert_eq!(active(&f.g), rules);
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(4., 1.));
+    assert_eq!(f.at(d), Point::new(8., 3.));
+}
+
+impl Fixture {
+    fn rectangle(&mut self) -> ([Id; 4], [Id; 4]) {
+        let a = self.point(0., 0.);
+        let b = self.point(4., 0.);
+        let c = self.point(4., 3.);
+        let d = self.point(0., 3.);
+        (
+            [a, b, c, d],
+            [
+                self.line(a, b),
+                self.line(b, c),
+                self.line(c, d),
+                self.line(d, a),
+            ],
+        )
+    }
+}
+
+#[test]
+fn rectangle_drag_is_exact() {
+    let mut f = Fixture::default();
+    let ([a, b, c, d], [l, m, n, o]) = f.rectangle();
+    for e in [l, n] {
+        f.rule(K::Horizontal, &[E(e)]);
+    }
+    for e in [m, o] {
+        f.rule(K::Vertical, &[E(e)]);
+    }
+    let rules = active(&f.g);
+    let before = f.at(c);
+    drag(&mut f.g, &rules, &at(a, -2.3, -4.7), &[]).unwrap();
+    assert_eq!(f.at(a), Point::new(-2.3, -4.7));
+    assert_eq!(f.at(c).x.to_bits(), before.x.to_bits());
+    assert_eq!(f.at(c).y.to_bits(), before.y.to_bits());
+    assert_eq!(f.at(b), Point::new(4., -4.7));
+    assert_eq!(f.at(d), Point::new(-2.3, 3.));
+}
+
+#[test]
+fn the_nearest_point_can_be_outside_the_curve() {
+    for kind in 0..3 {
+        let mut f = Fixture::default();
+        let center = f.point(0., 0.);
+        let start = f.point(2., 0.);
+        let end = f.point(0., 2.);
+        let p = f.point(2., 0.);
+        let curve = match kind {
+            0 => f.line(center, start),
+            1 => f.element(Shape::Circle { center, radius: 2. }),
+            _ => f.element(Shape::Arc { center, start, end }),
+        };
+        f.g.element_mut(curve).unwrap().locked = true;
+        f.rule(K::Coincident, &[P(p), E(curve)]);
+        let rules = active(&f.g);
+        drag(&mut f.g, &rules, &at(p, 3., -4.), &[]).unwrap();
+        let expected = if kind == 0 {
+            Point::new(3., 0.)
+        } else {
+            Point::new(1.2, -1.6)
+        };
+        assert!(f.at(p).distance(expected) < ACCEPT, "{kind} {:?}", f.at(p));
+        assert_eq!(active(&f.g), rules);
+        if kind == 1 {
+            let radius = Radius(curve);
+            assert_eq!(radius.value(&f.g), Some(2.));
+            f.g.element_mut(curve).unwrap().locked = false;
+            drag(&mut f.g, &rules, &[(radius, 3.)], &[P(center)]).unwrap();
+            assert!((radius.value(&f.g).unwrap() - 3.).abs() < ACCEPT);
+            assert_eq!(active(&f.g), rules);
+        }
+    }
+}
+
+#[test]
+fn drag_across_a_fixed_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    drag(&mut f.g, &rules, &at(p, -2., 0.), &[P(center)]).unwrap();
+    assert!(
+        f.at(p).distance(Point::new(-2., 0.)) < ACCEPT,
+        "{:?}",
+        f.at(p)
+    );
+    assert_eq!(Radius(circle).value(&f.g), Some(2.));
+}
+
+#[test]
+fn the_fourth_right_angle_adds_no_rule() {
+    let mut f = Fixture::default();
+    let (_, [a, b, c, d]) = f.rectangle();
+    for pair in [[a, b], [b, c], [c, d]] {
+        f.rule(K::Perpendicular, &pair.map(E));
+    }
+    let seeds = [E(d), E(a)];
+    assert_eq!(degrees_of_freedom(&f.g, &active(&f.g), &seeds), Ok(5));
+    f.rule(K::Perpendicular, &seeds);
+    assert_eq!(degrees_of_freedom(&f.g, &active(&f.g), &seeds), Ok(5));
+}
+
+#[test]
+fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
+    let mut f = Fixture::default();
+    let (_, [a, b, _, _]) = f.rectangle();
+    f.g.element_mut(a).unwrap().name = "Line 3".into();
+    let h = f.rule(K::Horizontal, &[E(a)]);
+    let v = f.rule(K::Vertical, &[E(a)]);
+    let other = f.rule(K::Vertical, &[E(b)]);
+    let rules = Set::from([h, v, other]);
+    let before = f.g.clone();
+    assert!(settle(&mut f.g, &rules, &[E(a)], &[], &[]).is_err());
+    assert_eq!(
+        names(
+            &f.g,
+            &conflict_ids(&f.g, &rules, &[E(a)], &[], &mut Budget::command())
+        ),
+        ["Horizontal (Line 3)", "Vertical (Line 3)"]
+    );
+    assert_eq!(f.g, before);
+}
+
+#[test]
+#[ignore = "Measure one drag picture in a release build."]
+fn drag_picture() {
+    use std::time::Instant;
+    let (f, points) = stairs();
+    let p = points[50];
+    let target = at(p, 251., 250.5);
+    let mut times = vec![];
+    for _ in 0..101 {
+        let mut g = f.g.clone();
+        let start = Instant::now();
+        let rules = active(&g);
+        drag(&mut g, &rules, &target, &[]).unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+        assert_eq!(active(&g).len(), 100);
+        assert!(g.point(p).unwrap().pos.distance(Point::new(251., 250.5)) < ACCEPT);
+    }
+    times.remove(0);
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / 100.;
+    println!(
+        "Drag in ms, mean {mean:.3}, median {:.3}, p95 {:.3}, maximum {:.3}",
+        times[49], times[94], times[99]
+    );
+    assert!(mean < 8.);
+}
+
+#[test]
+fn turn_a_parallel_line_and_keep_the_first_line() {
+    let mut f = Fixture::default();
+    let ([a, b, _, _], [l, _, m, _]) = f.rectangle();
+    let id = f.rule(K::Perpendicular, &[E(l), E(m)]);
+    settle(&mut f.g, &Set::from([id]), &[E(l), E(m)], &[], &[E(l)]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(4., 0.));
+    assert_eq!(active(&f.g), Set::from([id]));
+}
+
+#[test]
+fn place_a_point_at_the_centre_on_a_held_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(0., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    let id = f.rule(K::Coincident, &[P(p), E(circle)]);
+    settle(&mut f.g, &Set::from([id]), &[P(p)], &[], &[E(circle)]).unwrap();
+    assert_eq!(f.at(p).distance(f.at(center)), 2.);
+}
+
+#[test]
+fn refuse_more_than_400_free_coordinates() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let mut b = a;
+    for i in 1..=201 {
+        let p = f.point(f64::from(i), 0.);
+        f.line(b, p);
+        b = p;
+    }
+    let h = f.rule(K::Horizontal, &[P(a), P(b)]);
+    let before = f.g.clone();
+    assert_eq!(
+        drag(&mut f.g, &Set::from([h]), &at(a, -1., 0.), &[]),
+        Err(LIMIT)
+    );
+    assert_eq!(before, f.g);
+}
+
+#[test]
+fn a_point_slides_on_a_free_circle_without_a_change_of_the_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    drag(&mut f.g, &rules, &at(p, 0., 0.1), &[]).unwrap();
+    assert_eq!(f.at(center), Point::new(0., 0.));
+    assert_eq!(Radius(circle).value(&f.g), Some(2.));
+    assert!(
+        f.at(p).distance(Point::new(0., 2.)) < ACCEPT,
+        "{:?}",
+        f.at(p)
+    );
+}
+
+#[test]
+fn a_sweep_cannot_pass_through_zero() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(1., 0.);
+    let end = f.point(0., 1.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let before = f.g.clone();
+    assert!(
+        settle(
+            &mut f.g,
+            &Set::new(),
+            &[E(arc)],
+            &at(end, 0.8, -0.6),
+            &[P(center), P(start)]
+        )
+        .is_err()
+    );
+    assert_eq!(f.g, before);
+}
+
+fn random(seed: &mut u64) -> f64 {
+    *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+    ((*seed >> 11) as f64 / (1u64 << 53) as f64) * 40. - 20.
+}
+
+#[test]
+fn unchanged_moves_match_a92a220() {
+    let mut seed = 33;
+    // These expressions are the operations of connect.rs and control.rs
+    // at a92a220. Compare the bits on the same platform.
+    let centre = |s: Point, e: Point| {
+        let k = 0.5 / (90_f64.to_radians() / 2.).tan();
+        Point::new(
+            (s.x + e.x) / 2. - (e.y - s.y) * k,
+            (s.y + e.y) / 2. + (e.x - s.x) * k,
+        )
+    };
+    for i in 0..1000 {
+        let mut f = Fixture::default();
+        let center = f.point(0., 0.);
+        let start = f.point(2., 0.);
+        let end = f.point(0., 2.);
+        let arc = f.element(Shape::Arc { center, start, end });
+        let a = f.point(3., 3.);
+        let b = f.point(5., 4.);
+        let l = f.line(a, b);
+        let to = Point::new(random(&mut seed), random(&mut seed));
+        let result = match i % 5 {
+            0 => f.g.move_point(start, to),
+            1 => f.g.move_point(center, to),
+            2 => f.g.drag_control(arc, crate::ControlKey::Point(end), to),
+            3 => f.g.drag_control(l, crate::ControlKey::Point(a), to),
+            _ => f.g.move_points(&[(a, to), (end, to)]),
+        };
+        result.unwrap();
+        let origin = Point::default();
+        let s = Point::new(2., 0.);
+        let e = Point::new(0., 2.);
+        let line_start = Point::new(3., 3.);
+        let len = to.x.hypot(to.y);
+        let expected = match i % 5 {
+            0 => [centre(to, e), to, e, line_start],
+            1 => [
+                to,
+                Point::new(2. + to.x, to.y),
+                Point::new(to.x, 2. + to.y),
+                line_start,
+            ],
+            2 => [
+                origin,
+                s,
+                Point::new(2. * (to.x / len), 2. * (to.y / len)),
+                line_start,
+            ],
+            3 => [origin, s, e, to],
+            _ => [centre(s, to), s, to, to],
+        };
+        let bits = |p: Point| [p.x.to_bits(), p.y.to_bits()];
+        assert_eq!(
+            [center, start, end, a].map(|p| bits(f.at(p))),
+            expected.map(bits)
+        );
+        assert_eq!(bits(f.at(b)), bits(Point::new(5., 4.)));
+    }
+}
+
+#[test]
+#[ignore = "Measure Join with active constraints in a release build."]
+fn join_many_lines() {
+    let mut f = Fixture::default();
+    let mut lines = vec![];
+    for i in 0..5000 {
+        let x = f64::from(i) * 10.;
+        let a = f.point(x, 0.);
+        let b = f.point(x + 9.9996, 0.);
+        let l = f.line(a, b);
+        f.rule(K::Horizontal, &[E(l)]);
+        lines.push(l);
+    }
+    let start = std::time::Instant::now();
+    assert_eq!(f.g.join(&lines).unwrap().len(), 4999);
+    let elapsed = start.elapsed();
+    println!("Join with 5000 active constraints took {elapsed:?}");
+    assert!(elapsed.as_secs_f64() < 3.);
+    assert_eq!(active(&f.g).len(), 5000);
+}
+
+fn stairs() -> (Fixture, Vec<Id>) {
+    let mut f = Fixture::default();
+    let mut points = vec![f.point(0., 0.)];
+    for i in 1..=49 {
+        let x = 10. * f64::from(i);
+        points.push(f.point(x, x - 10.));
+        points.push(f.point(x, x));
+    }
+    points.push(f.point(0., 490.));
+    let lines: Vec<_> = (0..100)
+        .map(|i| f.line(points[i], points[(i + 1) % 100]))
+        .collect();
+    for i in 0..100 {
+        f.rule(K::Perpendicular, &[E(lines[i]), E(lines[(i + 1) % 100])]);
+    }
+    (f, points)
+}
+
+#[test]
+#[ignore = "Measure a refusal in a release build."]
+fn refusal_time() {
+    let (f, points) = stairs();
+    let rules = active(&f.g);
+    let exact = [
+        at(points[0], 0., 0.),
+        at(points[1], 10., 0.),
+        at(points[2], 11., 10.),
+    ]
+    .concat();
+    let start = std::time::Instant::now();
+    assert!(settle(&mut f.g.clone(), &rules, &[], &exact, &[]).is_err());
+    let names = conflict_ids(&f.g, &rules, &[], &exact, &mut Budget::command());
+    let elapsed = start.elapsed();
+    println!("Refusal took {elapsed:?}");
+    assert!(!names.is_empty());
+    assert!(elapsed.as_secs_f64() < 1.);
+}
+
+#[test]
+fn corners_can_pass_the_opposite_corner() {
+    for tilted in [false, true] {
+        let mut f = Fixture::default();
+        let ([a, _, _, _], edges) = f.rectangle();
+        if tilted {
+            for p in &mut f.g.points {
+                p.pos = Point::new(p.pos.x - p.pos.y, p.pos.x + p.pos.y);
+            }
+            for i in 0..4 {
+                f.rule(K::Perpendicular, &[E(edges[i]), E(edges[(i + 1) % 4])]);
+            }
+        } else {
+            for (i, e) in edges.into_iter().enumerate() {
+                f.rule(
+                    if i % 2 == 0 {
+                        K::Horizontal
+                    } else {
+                        K::Vertical
+                    },
+                    &[E(e)],
+                );
+            }
+        }
+        let rules = active(&f.g);
+        let x = if tilted { 2. } else { 8. };
+        drag(&mut f.g, &rules, &at(a, x, 12.), &[]).unwrap();
+        assert!(
+            f.at(a).distance(Point::new(x, 12.)) < ACCEPT,
+            "{:?}",
+            f.at(a)
+        );
+        assert_eq!(active(&f.g), rules);
+    }
+}
+
+#[test]
+fn close_constants_keep_their_bits() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(1., 0.0000005);
+    let c = f.point(3., 0.);
+    let l = f.line(a, b);
+    f.g.element_mut(l).unwrap().locked = true;
+    f.g.point_mut(b).unwrap().link = Some(Id(91));
+    f.rule(K::Horizontal, &[E(l)]);
+    f.rule(K::Horizontal, &[P(b), P(c)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &at(c, 7., 0.0000003), &[]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(1., 0.0000005));
+    assert_eq!(f.at(c), Point::new(7., 0.0000003));
+}
+
+#[test]
+fn drag_a_coincident_partner_on_a_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let q = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    f.rule(K::Coincident, &[P(p), P(q)]);
+    let rules = active(&f.g);
+    drag(&mut f.g, &rules, &at(q, 0., 4.), &[]).unwrap();
+    assert_eq!(f.at(center), Point::default());
+    assert!(f.at(q).distance(Point::new(0., 2.)) < ACCEPT);
+    drag(&mut f.g, &rules, &at(q, 2., 0.), &[P(q)]).unwrap();
+    assert!(f.at(q).distance(Point::new(2., 0.)) < ACCEPT);
+}
+
+#[test]
+fn full_turn_ends_stay_together() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(2., 0.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let q = f.point(3., 0.);
+    f.rule(K::Horizontal, &[P(start), P(q)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &at(q, 4., 1.), &[]).unwrap();
+    assert_eq!(f.at(start), f.at(end));
+    f.g.drag_control(arc, crate::ControlKey::Point(end), Point::new(2., 3.))
+        .unwrap();
+    assert_eq!(f.at(start), Point::new(2., 3.));
+    assert_eq!(f.at(start), f.at(end));
+}
+
+#[test]
+fn exact_model_changes_obey_the_active_rules() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let q = f.point(2., 4.);
+    let l = f.line(p, q);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Vertical, &[E(l)]);
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    f.g.move_point(q, Point::new(3., 5.)).unwrap();
+    assert_eq!(f.at(q), Point::new(3., 5.));
+    assert_eq!(active(&f.g), rules);
+    f.g.set_shape(circle, Shape::Circle { center, radius: 5. })
+        .unwrap();
+    assert_eq!(Radius(circle).value(&f.g), Some(5.));
+    assert_eq!(active(&f.g), rules);
+}
+
+#[test]
+fn one_free_axis_permits_a_drag() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 0.);
+    let l = f.line(a, b);
+    let locked = f.element(Shape::Point { p: a });
+    f.g.element_mut(locked).unwrap().locked = true;
+    f.rule(K::Horizontal, &[E(l)]);
+    for (p, editable) in [(a, false), (b, true)] {
+        let key = crate::ControlKey::Point(p);
+        assert_eq!(f.g.index().can_drag(l, key), editable);
+        assert_eq!(
+            f.g.drag_control(l, key, Point::new(8., 4.)).is_ok(),
+            editable
+        );
+    }
+    assert_eq!(f.at(b), Point::new(8., 0.));
+}
+
+#[test]
+fn a_free_arc_start_changes_the_radius_and_the_sweep() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(0., 2.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let p = f.point(0., 0.);
+    f.rule(K::Coincident, &[P(center), P(p)]);
+    f.g.drag_control(arc, crate::ControlKey::Point(start), Point::new(3., -4.))
+        .unwrap();
+    assert_eq!(f.at(center), Point::default());
+    assert!(f.at(start).distance(Point::new(3., -4.)) < ACCEPT);
+    assert!(f.at(end).distance(Point::new(0., 5.)) < ACCEPT);
+}
+
+#[test]
+fn a_projection_retries_a_rule_when_the_source_returns() {
+    let mut f = Fixture::default();
+    let p = f.point(0., 0.);
+    let a = f.point(0., 0.);
+    let b = f.point(2., 0.);
+    f.g.point_mut(p).unwrap().link = Some(Id(91));
+    let l = f.line(a, b);
+    let h = f.rule(K::Horizontal, &[E(l)]);
+    let same = f.rule(K::Coincident, &[P(p), P(a)]);
+    let fixed = f.element(Shape::Point { p: b });
+    f.g.element_mut(fixed).unwrap().locked = true;
+    for y in [4., 0.] {
+        let before = active(&f.g);
+        let target = Point::new(1., y);
+        f.g.point_mut(p).unwrap().pos = target;
+        f.g.follow_projected(&[(p, target)], &before);
+        assert_eq!(f.at(p), target);
+        assert!(active(&f.g).contains(&h));
+        assert_eq!(active(&f.g).contains(&same), y == 0.);
+        assert_eq!(f.at(a), if y == 0. { target } else { Point::default() });
+    }
+}
+
+use crate::{ConstraintCommand as Command, ConstraintState};
+
+#[test]
+fn the_nearer_axis_keeps_the_start_and_the_list_is_atomic() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 3.);
+    let c = f.point(5., 4.);
+    let d = f.point(6., 9.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let command = Command::HorizontalVertical;
+    let ids = f.g.constrain(&mut f.ids, command, &[E(m)]).unwrap();
+    assert_eq!(f.at(c), Point::new(5., 4.));
+    assert_eq!(f.at(d), Point::new(5., 9.));
+    let before = (f.g.clone(), f.ids.clone());
+    let error =
+        f.g.constrain(&mut f.ids, command, &[E(l), E(m)])
+            .unwrap_err();
+    assert!(error.to_string().contains("no new rule"));
+    assert_eq!((&f.g, &f.ids), (&before.0, &before.1));
+    f.g.constrain(&mut f.ids, command, &[E(l)]).unwrap();
+    assert_eq!(f.at(a), Point::default());
+    assert_eq!(f.at(b), Point::new(3., 0.));
+    let points = f.g.points.clone();
+    f.g.delete_constraint(ids[0]).unwrap();
+    assert_eq!(f.g.points, points);
+}
+
+#[test]
+fn a_contradiction_names_both_horizontal_lines() {
+    let mut f = Fixture::default();
+    let (_, [a, _, b, _]) = f.rectangle();
+    f.g.element_mut(a).unwrap().name = "Base".into();
+    f.g.element_mut(b).unwrap().name = "Top".into();
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(a), E(b)])
+        .unwrap();
+    let before = f.g.clone();
+    let reason =
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(a), E(b)])
+            .unwrap_err()
+            .to_string();
+    for part in [
+        "Horizontal (Base)",
+        "Horizontal (Top)",
+        "Perpendicular cannot apply to Base and Top.",
+    ] {
+        assert!(reason.contains(part), "{reason}");
+    }
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn a_new_rule_holds_the_correct_part_and_can_release_it() {
+    let mut f = Fixture::default();
+    let ([a, b, c, d], [l, _, m, _]) = f.rectangle();
+    f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(l), E(m)])
+        .unwrap();
+    assert_eq!(f.at(a), Point::default());
+    assert_eq!(f.at(b), Point::new(4., 0.));
+    assert!((f.at(c).x - f.at(d).x).abs() < ACCEPT);
+    let p = f.point(6., 2.);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(l)])
+        .unwrap();
+    assert!(f.at(p).distance(Point::new(6., 0.)) < ACCEPT);
+    assert_eq!(f.at(a), Point::default());
+    let locked = f.element(Shape::Point { p });
+    f.g.element_mut(locked).unwrap().locked = true;
+    let q = f.point(9., 3.);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), P(q)])
+        .unwrap();
+    assert_eq!(f.at(q), f.at(p));
+    let fixed = f.rule(K::Fixed, &[P(q)]);
+    assert_eq!(
+        f.g.constraint_state(f.g.constraint(fixed).unwrap()),
+        ConstraintState::NoEffect
+    );
+    let v = f.rule(K::Vertical, &[E(l)]);
+    assert_eq!(
+        f.g.constraint_state(f.g.constraint(v).unwrap()),
+        ConstraintState::NotSatisfied
+    );
+}
+
+#[test]
+fn refuse_the_fourth_perpendicular_command() {
+    let mut f = Fixture::default();
+    let (_, edges) = f.rectangle();
+    for i in 0..4 {
+        let result = f.g.constrain(
+            &mut f.ids,
+            Command::Perpendicular,
+            &[E(edges[i]), E(edges[(i + 1) % 4])],
+        );
+        assert_eq!(result.is_ok(), i < 3);
+    }
+    assert_eq!(f.g.constraints.len(), 3);
+}
+
+#[test]
+fn ten_thousand_commands_and_drags() {
+    let n = 10_000;
+    let mut seed = 33_u64;
+    let mut f = Fixture::default();
+    let (corners, edges) = f.rectangle();
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &edges.map(E))
+        .unwrap();
+    for i in 0..n {
+        let j = i % 4;
+        let target = Point::new(random(&mut seed), random(&mut seed));
+        let opposite = corners[(j + 2) % 4];
+        let fixed = f.at(opposite);
+        f.g.drag_control(edges[j], crate::ControlKey::Point(corners[j]), target)
+            .unwrap();
+        assert_eq!(f.at(corners[j]), target);
+        assert_eq!(f.at(opposite), fixed);
+        assert_eq!(active(&f.g).len(), 4);
+    }
+    let mut accepted = 0;
+    for i in 0..n {
+        let mut f = Fixture::default();
+        let mut next = || random(&mut seed);
+        let (x, y) = (next(), next());
+        let p = f.point(x, y);
+        let q = f.point(x, y);
+        let r = f.point(x, y);
+        f.rule(K::Coincident, &[P(p), P(q)]);
+        f.rule(K::Coincident, &[P(q), P(r)]);
+        let a = f.point(next(), next());
+        let b = f.point(next(), next());
+        let line = f.line(a, b);
+        let locked = i % 3 == 0;
+        f.g.element_mut(line).unwrap().locked = locked;
+        let c = f.point(next(), next());
+        let other = f.line(r, c);
+        let radius = next().abs() + 1.;
+        let center = f.point(0., 0.);
+        let start = f.point(radius, 0.);
+        let end = f.point(0., radius);
+        let arc = f.element(Shape::Arc { center, start, end });
+        let circle = f.element(Shape::Circle { center, radius });
+        let projected = Point::new(next(), next());
+        let link =
+            f.g.add_projection(
+                &mut f.ids,
+                Id(900),
+                P(Id(901)),
+                &[projected],
+                None,
+                "Projection",
+            )
+            .unwrap();
+        let copy = f.g.projection_points(link)[0];
+        let (command, refs) = match i % 8 {
+            0 => (Command::HorizontalVertical, vec![E(line)]),
+            1 => (Command::HorizontalVertical, vec![P(copy), P(p)]),
+            2 => (Command::Coincident, vec![P(p), E(line)]),
+            3 => (Command::Coincident, vec![P(p), E(circle)]),
+            4 => (Command::Coincident, vec![P(p), E(arc)]),
+            5 => (Command::Perpendicular, vec![E(line), E(other)]),
+            6 => (Command::Coincident, vec![P(p), P(copy)]),
+            _ => (Command::Coincident, vec![P(copy), E(line)]),
+        };
+        let before = (f.g.clone(), f.ids.clone());
+        match f.g.constrain(&mut f.ids, command, &refs) {
+            Ok(_) => {
+                accepted += 1;
+                assert_eq!(active(&f.g).len(), 3);
+                assert_eq!(f.at(copy), projected);
+                if locked {
+                    for id in [a, b] {
+                        assert_eq!(f.at(id), before.0.point(id).unwrap().pos);
+                    }
+                }
+                for e in &f.g.elements {
+                    f.g.check_geometry(e, false).unwrap();
+                    assert!(f.g.end_error(&e.shape) <= ACCEPT);
+                }
+            }
+            Err(_) => assert_eq!((f.g, f.ids), before),
+        }
+    }
+    println!("{n} rectangle drags and {n} sketches, {accepted} accepted");
+    assert!(accepted > n / 2);
+}
+
+#[test]
+fn an_exact_move_can_mix_a_free_arc_and_a_constrained_line() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(0., 2.);
+    f.element(Shape::Arc { center, start, end });
+    let a = f.point(3., 3.);
+    let b = f.point(5., 3.);
+    let l = f.line(a, b);
+    f.rule(K::Horizontal, &[E(l)]);
+    let mut free = f.g.clone();
+    free.constraints.clear();
+    let to = Point::new(4., 2.);
+    free.move_point(start, to).unwrap();
+    f.g.move_points(&[(a, Point::new(4., 8.)), (start, to)])
+        .unwrap();
+    assert_eq!(f.at(b), Point::new(5., 8.));
+    for p in [center, start, end] {
+        assert_eq!(f.at(p), free.point(p).unwrap().pos);
+    }
+}
+
+#[test]
+fn release_a_curve_that_prevents_all_movement() {
+    let mut f = Fixture::default();
+    let p = f.point(0., 0.);
+    let q = f.point(0., 0.);
+    let b = f.point(2., 0.);
+    let l = f.line(q, b);
+    f.rule(K::Coincident, &[P(p), P(q)]);
+    f.rule(K::Coincident, &[P(p), E(l)]);
+    let key = crate::ControlKey::Point(q);
+    assert!(f.g.index().can_drag(l, key));
+    f.g.drag_control(l, key, Point::new(1., 3.)).unwrap();
+    assert_eq!(f.at(q), Point::new(1., 3.));
+    assert_eq!(f.at(p), f.at(q));
+    assert_eq!(active(&f.g).len(), 2);
+}
+
+#[test]
+fn join_holds_the_kept_point_when_the_other_line_turns() {
+    let mut f = Fixture::default();
+    let keep = f.point(0., 0.);
+    let a = f.point(4., 0.);
+    let gone = f.point(1., 1.);
+    let b = f.point(1., 5.);
+    let l = f.line(keep, a);
+    let m = f.line(gone, b);
+    let id = f.rule(K::Perpendicular, &[E(l), E(m)]);
+    assert_eq!(f.g.join(&[l, m]).unwrap(), [(gone, keep)]);
+    assert_eq!(f.at(keep), Point::default());
+    assert!(active(&f.g).contains(&id));
+}
+
+#[test]
+fn release_the_second_point_before_a_radius_change() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let fixed = f.element(Shape::Point { p: center });
+    f.g.element_mut(fixed).unwrap().locked = true;
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    let p = f.point(2., 0.);
+    let q = f.point(4., 0.);
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), P(q)])
+        .unwrap();
+    assert_eq!(Radius(circle).value(&f.g), Some(2.));
+    assert_eq!(f.at(q), f.at(p));
+}
+
+impl Fixture {
+    fn lock_point(&mut self, p: Id) {
+        let id = self.element(Shape::Point { p });
+        self.g.element_mut(id).unwrap().locked = true;
+    }
+    fn quarter(&mut self) -> [Id; 4] {
+        let center = self.point(0., 0.);
+        let start = self.point(10., 0.);
+        let end = self.point(0., 10.);
+        let arc = self.element(Shape::Arc { center, start, end });
+        [center, start, end, arc]
+    }
+    fn pull(&mut self, e: Id, p: Id, to: Point) {
+        assert!(self.g.index().can_drag(e, crate::ControlKey::Point(p)));
+        self.g
+            .drag_control(e, crate::ControlKey::Point(p), to)
+            .unwrap();
+        assert!(
+            self.at(p).distance(to) < ACCEPT,
+            "{:?} != {to:?}",
+            self.at(p)
+        );
+    }
+}
+
+#[test]
+fn review_own_points_and_collapsed_curves_are_refused() {
+    for own in [false, true] {
+        for arc in [false, true] {
+            let mut f = Fixture::default();
+            let [center, _, _, a] = f.quarter();
+            let curve = if arc {
+                a
+            } else {
+                f.element(Shape::Circle { center, radius: 5. })
+            };
+            let p = if own {
+                center
+            } else {
+                let p = f.point(0., 0.);
+                f.lock_point(p);
+                f.lock_point(center);
+                p
+            };
+            let before = f.g.clone();
+            let error =
+                f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(curve)])
+                    .unwrap_err();
+            if own {
+                assert!(error.to_string().contains("own"));
+            }
+            assert_eq!(before, f.g);
+        }
+    }
+}
+
+#[test]
+fn review_local_classes() {
+    for case in 0..4 {
+        let mut f = Fixture::default();
+        if case == 0 {
+            let center = f.point(0., 0.);
+            let start = f.point(10., 0.);
+            let end = f.point(10.0005, 0.);
+            let arc = f.element(Shape::Arc { center, start, end });
+            f.g.element_mut(arc).unwrap().locked = true;
+        } else {
+            let a = f.point(0., 0.);
+            let b = f.point(0., 0.9e-6);
+            let c = f.point(0., 1.8e-6);
+            f.lock_point(a);
+            f.lock_point(c);
+            if case > 1 {
+                f.lock_point(b);
+            }
+            if case == 3 {
+                f.g.points.swap(1, 2);
+            }
+            let kind = if case == 1 {
+                K::Horizontal
+            } else {
+                K::Coincident
+            };
+            f.rule(kind.clone(), &[P(a), P(b)]);
+            f.rule(kind, &[P(b), P(c)]);
+            assert!(Classes::new(&f.g, &active(&f.g)).is_err());
+        }
+        let a = f.point(50., 50.);
+        let b = f.point(60., 50.);
+        let l = f.line(a, b);
+        f.rule(K::Horizontal, &[E(l)]);
+        f.pull(l, a, Point::new(45., 45.));
+    }
+}
+
+#[test]
+fn review_long_sweep() {
+    let mut f = Fixture::default();
+    let [o, _, e, arc] = f.quarter();
+    let p = f.point(0., 0.);
+    f.rule(K::Coincident, &[P(o), P(p)]);
+    let a = 290_f64.to_radians();
+    f.pull(arc, e, Point::new(10. * a.cos(), 10. * a.sin()));
+}
+
+#[test]
+fn review_release_arc_hold() {
+    for start in [true, false] {
+        let mut f = Fixture::default();
+        let [o, s, e, arc] = f.quarter();
+        if start {
+            let p = f.point(0., 10.);
+            f.lock_point(p);
+            f.rule(K::Horizontal, &[P(o), P(s)]);
+            f.rule(K::Coincident, &[P(e), P(p)]);
+            f.pull(arc, s, Point::new(15., 0.));
+        } else {
+            f.rule(K::Vertical, &[P(o), P(e)]);
+            f.pull(arc, e, Point::new(0., 20.));
+        }
+    }
+}
+
+fn tangent() -> (Fixture, Id, Id, Id, Id, Id) {
+    let mut f = Fixture::default();
+    let c = f.point(0., 0.);
+    let p = f.point(5., 0.);
+    let pe = f.element(Shape::Point { p });
+    let a = f.point(5., -5.);
+    let b = f.point(5., 5.);
+    let l = f.line(a, b);
+    let circle = f.element(Shape::Circle {
+        center: c,
+        radius: 5.,
+    });
+    (f, c, p, pe, l, circle)
+}
+
+#[test]
+fn review_release_both_curves() {
+    let (mut f, _, p, pe, l, circle) = tangent();
+    for e in [l, circle] {
+        f.rule(K::Coincident, &[P(p), E(e)]);
+    }
+    f.pull(pe, p, Point::default());
+}
+#[test]
+fn review_tangent_adds_a_rule() {
+    let (mut f, _, p, _, l, circle) = tangent();
+    for e in [l, circle] {
+        f.g.element_mut(e).unwrap().locked = true;
+    }
+    f.rule(K::Coincident, &[P(p), E(l)]);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(circle)])
+        .unwrap();
+}
+#[test]
+fn review_radius_keeps_center() {
+    let (mut f, center, p, _, _, circle) = tangent();
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    f.g.set_shape(
+        circle,
+        Shape::Circle {
+            center,
+            radius: 10.,
+        },
+    )
+    .unwrap();
+    assert_eq!(f.at(center), Point::default());
+    assert!((f.at(p).x - 10.).abs() < ACCEPT);
+}
+
+fn zigzag(n: usize, circles: usize) -> (Fixture, Vec<Id>) {
+    let mut f = Fixture::default();
+    let mut a = f.point(0., 0.);
+    let mut lines = vec![];
+    for i in 0..n {
+        if i < circles {
+            f.element(Shape::Circle {
+                center: a,
+                radius: 1.,
+            });
+        }
+        let b = f.point((i / 2 + 1) as f64, i.div_ceil(2) as f64);
+        let l = f.line(a, b);
+        f.g.element_mut(l).unwrap().name = format!("L{i}");
+        if let Some(&prev) = lines.last() {
+            f.rule(K::Perpendicular, &[E(prev), E(l)]);
+        }
+        lines.push(l);
+        a = b;
+    }
+    (f, lines)
+}
+#[test]
+fn review_limit_has_no_names() {
+    let (mut f, l) = zigzag(205, 0);
+    assert_eq!(
+        f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(l[0])]),
+        Err(LIMIT)
+    );
+}
+#[test]
+fn review_rank_accepts_free_radii() {
+    let (mut f, l) = zigzag(195, 10);
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(l[0])])
+        .unwrap();
+}
+#[test]
+#[ignore = "Measure a refusal near the limit in a release build."]
+fn review_refusal_near_limit() {
+    for n in [150, 199] {
+        let (mut f, l) = zigzag(n, 0);
+        f.rule(K::Horizontal, &[E(l[0])]);
+        let now = std::time::Instant::now();
+        let why =
+            f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(l[0]), E(l[2])])
+                .unwrap_err()
+                .to_string();
+        println!("{n} lines in {:?}: {why}", now.elapsed());
+        assert!(now.elapsed().as_secs_f64() < 1.);
+        assert!(
+            why == "Perpendicular cannot apply to L0 and L2. These constraints prevent it: Perpendicular (L0, L1), Perpendicular (L1, L2)."
+        );
+    }
+}
+
+#[test]
+#[ignore = "Compare 10000 reachable arc targets in a release build."]
+fn ten_thousand_arc_targets() {
+    reachable_arc_targets(10000);
+}
+
+#[test]
+fn constrained_arc_targets() {
+    reachable_arc_targets(100);
+}
+
+fn reachable_arc_targets(n: usize) {
+    let mut seed = 337;
+    for i in 0..n {
+        let mut f = Fixture::default();
+        let [_, s, e, arc] = f.quarter();
+        let p = if i % 2 == 0 { s } else { e };
+        let pos = f.at(p);
+        let q = f.point(pos.x, pos.y);
+        f.rule(K::Coincident, &[P(p), P(q)]);
+        let a = (0.1 + (random(&mut seed) + 20.) * 8.995).to_radians();
+        let radius = if p == s {
+            random(&mut seed).abs() + 1.
+        } else {
+            10.
+        };
+        let target = Point::new(radius * a.cos(), radius * a.sin());
+        let mut plain = f.g.clone();
+        plain.constraints.clear();
+        plain
+            .drag_control(arc, crate::ControlKey::Point(p), target)
+            .unwrap();
+        f.pull(arc, p, target);
+        assert!(f.at(q).distance(plain.point(p).unwrap().pos) < ACCEPT);
+        assert_eq!(active(&f.g).len(), 1);
+    }
+}
+
+#[test]
+fn the_rank_check_does_not_depend_on_a_pause() {
+    let (mut f, _, p, _, l, circle) = tangent();
+    for e in [l, circle] {
+        f.g.element_mut(e).unwrap().locked = true;
+    }
+    f.rule(K::Coincident, &[P(p), E(l)]);
+    let rules = active(&f.g);
+    let id = f.rule(K::Coincident, &[P(p), E(circle)]);
+    let mut first = Budget::command();
+    let mut second = Budget::command();
+    assert_eq!(separates(&f.g, &rules, id, &mut first), Ok(true));
+    assert_eq!(separates(&f.g, &rules, id, &mut second), Ok(true));
+    assert_eq!(first.0, second.0);
+    assert_eq!(separates(&f.g, &rules, id, &mut Budget(0)), Err(WORK_LIMIT));
+}
+
+#[test]
+fn repeated_commands_near_the_limit() {
+    let (mut f, lines) = zigzag(199, 0);
+    for p in &mut f.g.points {
+        let Point { x, y } = p.pos;
+        p.pos = Point::new(x - 0.02 * y, y + 0.02 * x);
+    }
+    let run = |accept| {
+        let mut g = f.g.clone();
+        let mut ids = f.ids.clone();
+        let result = if accept {
+            g.constrain(&mut ids, Command::HorizontalVertical, &[E(lines[0])])
+        } else {
+            g.constrain(
+                &mut ids,
+                Command::Perpendicular,
+                &[E(lines[0]), E(lines[2])],
+            )
+        };
+        let text = result.as_ref().err().map(ToString::to_string);
+        assert_eq!(result.is_ok(), accept, "{text:?}");
+        if accept {
+            assert_ne!(g.points, f.g.points);
+            assert_eq!(active(&g).len(), 199);
+        } else {
+            assert_eq!(g, f.g);
+            assert!(text.as_ref().unwrap().contains("L0 and L2"));
+        }
+        (g, ids, result, text)
+    };
+    for accept in [false, true] {
+        assert_eq!(run(accept), run(accept));
+    }
+}
+
+#[test]
+fn tangency_and_redundancy_at_different_scales() {
+    for r in [1., 50., 1000., 100000.] {
+        for offset in [0., 10000.] {
+            let (mut f, _, p, _, line, circle) = tangent();
+            for point in &mut f.g.points {
+                point.pos =
+                    Point::new(offset + point.pos.x * r / 5., offset + point.pos.y * r / 5.);
+            }
+            if let Shape::Circle { radius, .. } = &mut f.g.element_mut(circle).unwrap().shape {
+                *radius = r;
+            }
+            for e in [line, circle] {
+                f.g.element_mut(e).unwrap().locked = true;
+            }
+            f.rule(K::Coincident, &[P(p), E(line)]);
+            let result =
+                f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(circle)]);
+            assert!(result.is_ok(), "{r} {offset} {result:?}");
+            let mut f = Fixture::default();
+            let (_, edges) = f.rectangle();
+            for point in &mut f.g.points {
+                point.pos =
+                    Point::new(offset + point.pos.x * r / 4., offset + point.pos.y * r / 4.);
+            }
+            for pair in edges.windows(2) {
+                f.rule(K::Perpendicular, &[E(pair[0]), E(pair[1])]);
+            }
+            let why =
+                f.g.constrain(
+                    &mut f.ids,
+                    Command::Perpendicular,
+                    &[E(edges[3]), E(edges[0])],
+                )
+                .unwrap_err();
+            assert!(
+                why.to_string().contains("no new rule"),
+                "{r} {offset} {why}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "Measure a numerical refusal in a release build."]
+fn numerical_refusal_near_the_limit() {
+    for count in [49, 99, 149, 199] {
+        let (mut f, lines) = zigzag(count, 0);
+        let point = f.point(2., 2.);
+        f.lock_point(point);
+        f.g.element_mut(lines[0]).unwrap().locked = true;
+        let before = f.g.clone();
+        let now = std::time::Instant::now();
+        let why =
+            f.g.constrain(&mut f.ids, Command::Coincident, &[P(point), E(lines[0])])
+                .unwrap_err();
+        let elapsed = now.elapsed();
+        println!("Numerical refusal, {count} lines in {elapsed:?}: {why}");
+        assert!(why.to_string().contains("Point #"));
+        assert!(elapsed.as_secs_f64() < 1.);
+        assert_eq!(f.g, before);
+        assert!(!why.to_string().contains("Perpendicular"));
+    }
+}
+
+#[test]
+fn perpendicular_turns_about_the_nearest_common_end() {
+    for mode in 0..4 {
+        for deg in [0_f64, 5., 30., 80., 100., 170.] {
+            let mut f = Fixture::default();
+            let a = f.point(0., 0.);
+            let b = f.point(50., 0.);
+            let first = f.line(a, b);
+            let pivot = match mode {
+                0 => f.point(70., 12.),
+                1 | 3 => b,
+                _ => f.point(50., 0.),
+            };
+            if mode == 2 {
+                f.rule(K::Coincident, &[P(b), P(pivot)]);
+            }
+            let at = f.at(pivot);
+            let angle = deg.to_radians();
+            let tip = f.point(at.x + 40. * angle.cos(), at.y + 40. * angle.sin());
+            let second = if mode == 3 {
+                f.line(tip, pivot)
+            } else {
+                f.line(pivot, tip)
+            };
+            f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+                .unwrap();
+            assert_eq!(f.at(a), Point::default());
+            assert_eq!(f.at(b), Point::new(50., 0.));
+            assert_eq!(f.at(pivot), at);
+            assert!(
+                f.at(tip).distance(Point::new(at.x, at.y + 40.)) < ACCEPT,
+                "{mode} {deg} {:?}",
+                f.at(tip)
+            );
+        }
+    }
+}
+
+#[test]
+fn perpendicular_releases_length_if_a_rule_requires_it() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(50., 0.);
+    let first = f.line(a, b);
+    let p = f.point(80., 10.);
+    let second = f.line(b, p);
+    let q = f.point(120., 10.);
+    f.lock_point(q);
+    f.rule(K::Horizontal, &[P(p), P(q)]);
+    f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+        .unwrap();
+    assert!(f.at(p).distance(Point::new(50., 10.)) < ACCEPT);
+}
+
+#[test]
+fn refusal_separates_the_command_from_its_causes() {
+    let mut f = Fixture::default();
+    let (_, [a, _, b, _]) = f.rectangle();
+    f.g.element_mut(a).unwrap().name = "Line 1".into();
+    f.g.element_mut(b).unwrap().name = "Line 3".into();
+    f.rule(K::Horizontal, &[E(a)]);
+    f.rule(K::Horizontal, &[E(b)]);
+    let error =
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(a), E(b)])
+            .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Perpendicular cannot apply to Line 1 and Line 3. These constraints prevent it: Horizontal (Line 1), Horizontal (Line 3)."
+    );
+}
+
+#[test]
+fn refusal_names_only_necessary_locks_and_rules() {
+    for projection in [false, true] {
+        let mut f = Fixture::default();
+        let a = f.point(0., 0.);
+        let b = f.point(50., 0.);
+        let first = f.line(a, b);
+        f.g.element_mut(first).unwrap().name = "Line 1".into();
+        let rule = f.rule(K::Horizontal, &[E(first)]);
+        let second = if projection {
+            f.g.add_projection(
+                &mut f.ids,
+                Id(101),
+                E(Id(102)),
+                &[Point::new(0., 10.), Point::new(20., 10.)],
+                Some(&Shape::Line { a, b }),
+                "Line 2",
+            )
+            .unwrap();
+            f.g.elements.last().unwrap().id
+        } else {
+            let c = f.point(0., 10.);
+            let d = f.point(20., 10.);
+            let line = f.line(c, d);
+            let e = f.g.element_mut(line).unwrap();
+            e.locked = true;
+            e.name = "Line 2".into();
+            line
+        };
+        let other = f.point(0., 15.);
+        f.lock_point(other);
+        let error =
+            f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+                .unwrap_err();
+        let SketchError::ConstraintRefused {
+            constraints,
+            locked,
+            projected,
+            text,
+        } = error
+        else {
+            panic!("{error}")
+        };
+        assert_eq!(constraints, [rule], "{text}");
+        assert_eq!(locked, if projection { vec![] } else { vec![second] });
+        assert_eq!(projected, if projection { vec![second] } else { vec![] });
+        assert!(text.contains(if projection {
+            "projected: Line 2. Projected geometry is locked. The constraint can apply only if this geometry stays in position."
+        } else {
+            "locked: Line 2."
+        }));
+        f.g.delete_constraint(rule).unwrap();
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+            .unwrap();
+    }
+}
+
+#[test]
+fn refusal_with_only_locks_has_no_constraint_ids() {
+    let mut f = Fixture::default();
+    let (_, [a, _, b, _]) = f.rectangle();
+    for (id, name) in [(a, "Base"), (b, "Top")] {
+        let e = f.g.element_mut(id).unwrap();
+        e.locked = true;
+        e.name = name.into();
+    }
+    let before = f.g.clone();
+    let error =
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(a), E(b)])
+            .unwrap_err();
+    let SketchError::ConstraintRefused {
+        constraints,
+        locked,
+        projected,
+        text,
+    } = error
+    else {
+        panic!("{error}")
+    };
+    assert!(constraints.is_empty() && projected.is_empty());
+    assert_eq!(locked, [a, b]);
+    assert_eq!(
+        text,
+        "Perpendicular cannot apply to Base and Top. These elements are locked: Base, Top."
+    );
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn a_projected_line_explains_why_it_cannot_turn() {
+    for rise in [0., 4.] {
+        let mut f = Fixture::default();
+        f.g.add_projection(
+            &mut f.ids,
+            Id(101),
+            E(Id(102)),
+            &[Point::new(0., 0.), Point::new(20., rise)],
+            Some(&Shape::Line {
+                a: Id(103),
+                b: Id(104),
+            }),
+            "Base",
+        )
+        .unwrap();
+        let line = f.g.elements[0].id;
+        let before = f.g.clone();
+        let error =
+            f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(line)])
+                .unwrap_err();
+        let text = error.to_string();
+        assert_eq!(f.g, before);
+        assert!(
+            text.contains("Base") && text.contains("Projected geometry is locked"),
+            "{text}"
+        );
+        assert_eq!(text.contains("adds no new rule"), rise == 0.);
+    }
+}

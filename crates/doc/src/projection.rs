@@ -165,6 +165,10 @@ impl Page {
             let Some(target) = self.sketch_mut(sketch) else {
                 continue;
             };
+            if updates.is_empty() {
+                continue;
+            }
+            let before = target.geometry.active_constraints();
             let mut moved = Vec::new();
             for (id, at) in updates {
                 let at = at.as_ref().map(|(p, s)| (p.as_slice(), s.as_ref()));
@@ -172,7 +176,7 @@ impl Page {
             }
             // A locked sketch keeps its own points (spec 030, FR-014).
             if !locked && !moved.is_empty() {
-                target.geometry.follow_projected(&moved);
+                target.geometry.follow_projected(&moved, &before);
             }
         }
         any

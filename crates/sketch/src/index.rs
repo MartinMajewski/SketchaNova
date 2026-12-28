@@ -1,6 +1,6 @@
 //! A temporary index of one sketch, for the questions that a large selection asks for each
 //! element (`docs/defects/large-selection.md`).
-use crate::connect::{Groups, LOCKED};
+use crate::connect::LOCKED;
 use crate::profile::check_members;
 use crate::{ControlKey, Element, Geometry, Id, Loops, Shape, SketchError};
 use std::collections::BTreeSet;
@@ -17,9 +17,9 @@ pub struct Index<'a> {
     locked_members: BTreeSet<Id>,
     /// The points that a locked element uses.
     pub(crate) locked_points: BTreeSet<Id>,
-    groups: Groups,
     /// No point is locked or projected, so no drag can touch one.
     all_free: bool,
+    active: std::cell::OnceCell<crate::solver::Active>,
 }
 
 /// The entries of `list` with this id.
@@ -53,8 +53,8 @@ impl Geometry {
             profiles,
             locked_members,
             locked_points: BTreeSet::new(),
-            groups: Groups::new(self),
             all_free: false,
+            active: Default::default(),
         };
         let locked = self.elements.iter().filter(|e| index.is_locked(e));
         index.locked_points = locked.flat_map(|e| e.shape.points()).collect();
@@ -65,6 +65,28 @@ impl Geometry {
 }
 
 impl<'a> Index<'a> {
+    pub(crate) fn active(&self) -> &crate::solver::Active {
+        self.active
+            .get_or_init(|| crate::solver::Active::new(self.geometry))
+    }
+    /// Use the result of the control point check if it is available.
+    pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
+        use crate::{ConstraintKind as K, ConstraintState as S};
+        match self.active.get() {
+            None => self.geometry.constraint_state(c),
+            Some(a) if a.rules.contains(&c.id) => S::Satisfied,
+            Some(_)
+                if matches!(
+                    c.kind,
+                    K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+                ) =>
+            {
+                S::NotSatisfied
+            }
+            Some(_) => S::NoEffect,
+        }
+    }
+
     pub fn element(&self, id: Id) -> Option<&'a Element> {
         find(&self.elements, id).next()
     }
@@ -108,38 +130,16 @@ impl<'a> Index<'a> {
         self.geometry.loops_in(|id| self.element(id), members)
     }
 
-    /// Refuses the move of the points `listed` of one element, as [`check_free`] of
-    /// [`touched`]. Coincident points follow (spec 030, FR-014). The point `fixed` keeps its
-    /// position, so only a coincident point at a different position follows it.
-    /// shortcut: with a locked or projected point in the sketch, all arcs on one shared centre look
-    /// at each other. Keep them together when a sketch has more than 1 000 arcs on one centre.
-    pub(crate) fn check_move(&self, listed: &[Id], fixed: Option<Id>) -> Result<(), SketchError> {
+    /// Check the points of a part without active constraints.
+    pub(crate) fn check_move(&self, listed: &[Id]) -> Result<(), SketchError> {
         if self.all_free {
             return Ok(());
         }
-        let mut listed = listed.to_vec();
-        let mut seen = BTreeSet::new();
-        loop {
-            let points = touched(|p| self.users(p), &listed);
-            check_free(self.geometry, &self.locked_points, &points)?;
-            let moved = points.iter().filter(|&&p| Some(p) != fixed);
-            let groups = moved.filter_map(|&p| self.groups.of(p));
-            let before = listed.len();
-            for group in groups.filter(|&g| seen.insert(g)) {
-                let new = self.groups.points(group).iter();
-                listed.extend(new.filter(|p| !points.contains(p)));
-            }
-            if let Some(p) = fixed
-                && let Some(group) = self.groups.of(p)
-            {
-                let at = |p: Id| self.geometry.point(p).map(|p| p.pos);
-                let apart = |q: &&Id| !points.contains(q) && at(**q) != at(p);
-                listed.extend(self.groups.points(group).iter().filter(apart));
-            }
-            if listed.len() == before {
-                return Ok(());
-            }
-        }
+        check_free(
+            self.geometry,
+            &self.locked_points,
+            &touched(|p| self.users(p), listed),
+        )
     }
 }
 
@@ -275,7 +275,7 @@ mod tests {
                 for b in &s.points {
                     let listed = [a.id, b.id];
                     let same = free(&s, &listed);
-                    assert_eq!(index.check_move(&listed, None).is_ok(), same, "{locked:?}");
+                    assert_eq!(index.check_move(&listed).is_ok(), same, "{locked:?}");
                     let points = touched(|p| index.users(p), &listed);
                     let locked = &index.locked_points;
                     assert_eq!(check_free(&s, locked, &points).is_ok(), same);
