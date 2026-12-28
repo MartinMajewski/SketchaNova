@@ -295,7 +295,7 @@ Command table. "Elements" are lines, arcs, circles and polygons that are not pro
 
 - **FR-039**: The SketchaNova menu already has the entry Settings, which is disabled. This feature MUST enable it with the shortcut `Cmd/Ctrl+,`. It MUST open a modal settings window with the same look and the same close actions as the About window. This changes specification 003, FR-007.
 - **FR-040**: The settings window MUST have the setting "Create a profile when an outline closes". The default is off. A change MUST apply immediately, and the app MUST keep it after a restart. The project file MUST NOT contain it.
-- **FR-041**: With the setting on, the Line tool and Join MUST make one profile without a fill for each outline that they close. The app MUST NOT make a profile if FR-021 refuses it or if a profile with the same elements exists.
+- **FR-041**: With the setting on, the Line tool and Join MUST make one profile without a fill for each outline that they close. The app MUST NOT make a profile if FR-021 refuses it or if a profile with the same elements exists. If an outline can close an open profile, see [close-open-profile](../../docs/defects/close-open-profile.md).
 
 ### Key Entities
 

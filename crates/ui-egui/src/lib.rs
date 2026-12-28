@@ -3422,6 +3422,57 @@ mod tests {
         assert_eq!(found.refused.len(), 6);
     }
 
+    fn open_angle(ctx: &egui::Context, auto: bool) -> (SketchApp, ElementRef, [Point; 3]) {
+        let mut app = SketchApp::new(ctx, None);
+        let mut project = Project::new("Open profile");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let corners = [(100., 70.), (180., 70.), (180., 140.)].map(|(x, y)| Point::new(x, y));
+        let edges = [0, 1].map(|i| {
+            g.add_line(&mut project.ids, corners[i], corners[i + 1])
+                .unwrap()
+        });
+        g.join(&edges).unwrap();
+        app.tabs[0] = Tab::new(project);
+        app.tabs[0].selection = edges.map(|element| ElementRef { sketch, element }).to_vec();
+        act(&mut app, ctx, catalogue::CREATE_PROFILE);
+        let profile = app.tabs[0].selection[0];
+        app.settings.auto_profile = auto;
+        app.settings.connect_points = true;
+        act(&mut app, ctx, LINE);
+        (app, profile, corners)
+    }
+
+    fn draw_to(app: &mut SketchApp, ctx: &egui::Context, sketch: Id, at: Point) {
+        let end = app.tabs[0].project.pages[0]
+            .snap_end(at, 0.001, sketch, false)
+            .and_then(|s| s.1);
+        app.place_draw_point(draw_tool::Spot { at, end });
+        app_frame(app, ctx, None);
+    }
+
+    #[test]
+    fn a_third_line_asks_to_close_the_open_profile() {
+        for auto in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, profile, [a, _, c]) = open_angle(&ctx, auto);
+            for at in [c, a] {
+                draw_to(&mut app, &ctx, profile.sketch, at);
+            }
+            let (s, p) = app.tabs[0].project.pages[0].element(profile).unwrap();
+            assert_eq!(p.members().len(), 2);
+            assert_eq!(
+                s.geometry
+                    .elements
+                    .iter()
+                    .filter(|e| e.is_composed())
+                    .count(),
+                1
+            );
+            assert!(app.modal.is_some());
+        }
+    }
+
     /// Draws a triangle with three connected lines. Returns the number of profiles after each.
     fn draw_triangle(app: &mut SketchApp, x: f64) -> [usize; 3] {
         let corners = [(x, 0.0), (x + 20.0, 0.0), (x, 20.0)].map(|(x, y)| Point::new(x, y));
