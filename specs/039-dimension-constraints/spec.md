@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft. The approval of the user is open.
+**Status**: Approved. The user approved this specification and its terms on 2026-12-28.
 
 **Input**: User description (2026-12-28):
 
