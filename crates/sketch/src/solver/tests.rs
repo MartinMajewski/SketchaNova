@@ -610,3 +610,27 @@ fn a_free_arc_start_changes_the_radius_and_the_sweep() {
     assert!(f.at(start).distance(Point::new(3., -4.)) < ACCEPT);
     assert!(f.at(end).distance(Point::new(0., 5.)) < ACCEPT);
 }
+
+#[test]
+fn a_projection_retries_a_rule_when_the_source_returns() {
+    let mut f = Fixture::default();
+    let p = f.point(0., 0.);
+    let a = f.point(0., 0.);
+    let b = f.point(2., 0.);
+    f.g.point_mut(p).unwrap().link = Some(Id(91));
+    let l = f.line(a, b);
+    let h = f.rule(K::Horizontal, &[E(l)]);
+    let same = f.rule(K::Coincident, &[P(p), P(a)]);
+    let fixed = f.element(Shape::Point { p: b });
+    f.g.element_mut(fixed).unwrap().locked = true;
+    for y in [4., 0.] {
+        let before = active(&f.g);
+        let target = Point::new(1., y);
+        f.g.point_mut(p).unwrap().pos = target;
+        f.g.follow_projected(&[(p, target)], &before);
+        assert_eq!(f.at(p), target);
+        assert!(active(&f.g).contains(&h));
+        assert_eq!(active(&f.g).contains(&same), y == 0.);
+        assert_eq!(f.at(a), if y == 0. { target } else { Point::default() });
+    }
+}

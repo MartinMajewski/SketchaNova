@@ -682,6 +682,12 @@ impl Geometry {
         {
             e.shape = shape;
             changed = true;
+            // A radius change can move a follower without a centre change.
+            if let Some(&p) = owned.first()
+                && let Some(point) = self.point(p)
+            {
+                moved.push((p, point.pos));
+            }
         }
         let positions = if lost {
             &[][..]

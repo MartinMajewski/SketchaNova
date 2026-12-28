@@ -195,9 +195,7 @@ impl Geometry {
             return Ok(());
         }
         let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();
-        // An arc edit with a list of points keeps the centre, the first point in the list.
-        let fixed = ids.first().copied().filter(|_| ids.len() > 1);
-        index.check_move(&ids, fixed)
+        index.check_move(&ids)
     }
 
     /// Moves or changes the element so that the control point `key` is at `to`. All shared

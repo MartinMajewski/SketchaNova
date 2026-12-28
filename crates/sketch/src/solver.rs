@@ -1101,3 +1101,52 @@ pub(crate) fn conflict_names(
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {
+    let all: Set<_> = g
+        .constraints
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.kind,
+                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+            )
+        })
+        .map(|c| c.id)
+        .collect();
+    if all.is_empty() {
+        return;
+    }
+    let mut visited = Set::new();
+    for &(p, _) in moved {
+        let seed = Ref::Point(p);
+        if visited.contains(&seed) {
+            continue;
+        }
+        let part = Part::new(g, &all, &[seed]);
+        visited.extend(part.refs.iter().copied());
+        if part.rules.is_empty() || settle(g, &part.rules, &[seed], &[], &[]).is_ok() {
+            continue;
+        }
+        let mut order: Vec<_> = g
+            .constraints
+            .iter()
+            .filter(|c| part.rules.contains(&c.id))
+            .map(|c| c.id)
+            .collect();
+        order.sort_by_key(|id| !before.contains(id));
+        let mut accepted = Set::new();
+        let seeds: Vec<_> = part.refs.iter().copied().collect();
+        let mut best = g.clone();
+        for id in order {
+            accepted.insert(id);
+            let mut trial = g.clone();
+            if settle(&mut trial, &accepted, &seeds, &[], &[]).is_ok() {
+                best = trial;
+            } else {
+                accepted.remove(&id);
+            }
+        }
+        *g = best;
+    }
+}

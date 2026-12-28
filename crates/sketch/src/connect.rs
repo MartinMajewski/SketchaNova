@@ -90,62 +90,6 @@ fn place(to: &mut BTreeMap<Id, Point>, id: Id, p: Point) -> Result<(), SketchErr
     }
 }
 
-/// The points that Coincident constraints connect, directly or through other points (spec 030,
-/// FR-014). All points of a group have one position.
-#[derive(Default)]
-pub(crate) struct Groups {
-    of: BTreeMap<Id, usize>,
-    lists: Vec<Vec<Id>>,
-}
-
-impl Groups {
-    pub(crate) fn new(s: &Geometry) -> Self {
-        let mut out = Self::default();
-        for c in &s.constraints {
-            if let (ConstraintKind::Coincident, &[Ref::Point(a), Ref::Point(b)]) =
-                (&c.kind, &c.refs[..])
-            {
-                if solver::satisfied(s, c) {
-                    out.connect(a, b);
-                }
-            }
-        }
-        out
-    }
-
-    pub(crate) fn of(&self, p: Id) -> Option<usize> {
-        self.of.get(&p).copied()
-    }
-
-    pub(crate) fn points(&self, group: usize) -> &[Id] {
-        self.lists.get(group).map_or(&[], Vec::as_slice)
-    }
-
-    fn connect(&mut self, a: Id, b: Id) {
-        let [a, b] = [a, b].map(|p| {
-            *self.of.entry(p).or_insert_with(|| {
-                self.lists.push(vec![p]);
-                self.lists.len() - 1
-            })
-        });
-        if a == b {
-            return;
-        }
-        // The small group goes into the large one, so a long chain stays fast.
-        let (large, small) = if self.points(a).len() < self.points(b).len() {
-            (b, a)
-        } else {
-            (a, b)
-        };
-        let points = self.lists.get_mut(small).map(std::mem::take);
-        let points = points.unwrap_or_default();
-        self.of.extend(points.iter().map(|&p| (p, large)));
-        if let Some(list) = self.lists.get_mut(large) {
-            list.extend(points);
-        }
-    }
-}
-
 /// The elements at each point while points move and connect. It follows the connections, so one
 /// step of a join needs no search in the complete sketch (`docs/defects/slow-join.md`).
 struct Net {
@@ -153,7 +97,6 @@ struct Net {
     users: BTreeMap<Id, BTreeSet<usize>>,
     /// The points that a locked element uses. A join refuses them, so the set does not change.
     locked: BTreeSet<Id>,
-    groups: Groups,
     active: BTreeSet<Id>,
     rules: BTreeMap<Id, BTreeSet<usize>>,
 }
@@ -193,7 +136,6 @@ impl Net {
         Self {
             users,
             locked,
-            groups: Groups::new(s),
             active,
             rules,
         }
@@ -265,42 +207,15 @@ impl Geometry {
         self.move_in(&Net::new(self), moves, free)
     }
 
-    /// Moves the points that are coincident with the projected points `moved`. Their source moved
-    /// them already and does not wait, so a locked point stays, and so does a connected shape that
-    /// cannot follow (spec 030, FR-014).
-    pub fn follow_projected(&mut self, moved: &[(Id, Point)]) {
-        let mut net = Net::new(self);
-        for list in &mut net.groups.lists {
-            list.retain(|p| !net.locked.contains(p));
-        }
-        let follow = |&(p, at): &(Id, Point)| -> Vec<(Id, Point)> {
-            let group = net.groups.of(p).map_or(&[][..], |g| net.groups.points(g));
-            let own = |id: &&Id| self.point(**id).is_some_and(|p| p.link.is_none());
-            group.iter().filter(own).map(|&id| (id, at)).collect()
-        };
-        let lists: Vec<_> = moved.iter().map(follow).collect();
-        // One move, because the steps between can be impossible, for example a line of length 0.
-        if self.move_in(&net, &lists.concat(), None).is_err() {
-            // One impossible shape must not stop the others. The points of connected elements stay
-            // together, because a part of them would change the shape.
-            let mut shapes = Groups::new(self);
-            for e in &self.elements {
-                for pair in e.shape.points().windows(2) {
-                    if let &[a, b] = pair {
-                        shapes.connect(a, b);
-                    }
-                }
-            }
-            let mut parts: BTreeMap<Option<usize>, Vec<(Id, Point)>> = BTreeMap::new();
-            for list in lists {
-                if let Some(&(id, _)) = list.first() {
-                    parts.entry(shapes.of(id)).or_default().extend(list);
-                }
-            }
-            for part in parts.values() {
-                let _ = self.move_in(&net, part, None);
-            }
-        }
+    /// Record the satisfied rules before the source updates its projections.
+    pub fn active_constraints(&self) -> BTreeSet<Id> {
+        solver::active(self)
+    }
+
+    /// Try all rules of the affected part. If they conflict, keep the rules
+    /// that can follow, with priority for those that held before the update.
+    pub fn follow_projected(&mut self, moved: &[(Id, Point)], before: &BTreeSet<Id>) {
+        solver::follow(self, moved, before);
     }
 
     /// Changes only the points in its result, and nothing on an error.
@@ -310,7 +225,7 @@ impl Geometry {
         moves: &[(Id, Point)],
         free: Option<Id>,
     ) -> Result<(), SketchError> {
-        let mut listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
+        let listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
         let ids: Vec<Id> = listed.keys().copied().collect();
         let points = touched(|p| net.users(self, p), &ids);
         // A Join along a horizontal or vertical line does not change its rule.
@@ -340,35 +255,7 @@ impl Geometry {
         }
         check_free(self, &net.locked, &points)?;
 
-        // Each round adds the groups of the points of the round before it.
-        // shortcut: a follower keeps its first position. If a later round moves its partner again, the app refuses the move. The constraint solver removes this limit.
-        let to = loop {
-            let to = self.new_positions(net, &listed, free)?;
-            let mut places: BTreeMap<usize, Point> = BTreeMap::new();
-            for (&id, &at) in &to {
-                if let Some(group) = net.groups.of(id)
-                    && places.entry(group).or_insert(at).distance(at) > SAME_CENTRE
-                {
-                    return Err(TWO_PLACES);
-                }
-            }
-            let mut followers = BTreeMap::new();
-            for (&group, &at) in &places {
-                let moves = |id: &Id| self.point(*id).is_some_and(|p| p.pos != at);
-                let points = net.groups.points(group).iter().copied();
-                let new = points.filter(|id| !to.contains_key(id) && moves(id));
-                followers.extend(new.map(|id| (id, at)));
-            }
-            if followers.is_empty() {
-                break to;
-            }
-            listed.append(&mut followers);
-        };
-        // The first check does not know the followers.
-        if to.len() > points.len() {
-            check_free(self, &net.locked, &to.keys().copied().collect())?;
-        }
-
+        let to = self.new_positions(net, &listed, free)?;
         let near = net.users_of(to.keys()).into_iter();
         let sweeps: Vec<(usize, Option<f64>)> = near
             .filter_map(|i| Some((i, self.sweep(self.elements.get(i)?))))
@@ -682,10 +569,6 @@ impl Geometry {
                 }
             }
             net.rules.entry(keep).or_default().extend(rules);
-        }
-        // The next merges must also move the points that are coincident with `gone`.
-        if net.groups.of(gone).is_some() {
-            net.groups.connect(keep, gone);
         }
         Ok(())
     }
