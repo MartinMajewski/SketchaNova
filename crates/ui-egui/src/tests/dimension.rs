@@ -607,3 +607,27 @@ fn the_svg_export_has_no_dimensions() {
     assert_eq!(export(&f), without);
     assert!(!without.contains("<text"));
 }
+
+#[test]
+fn the_tool_badge_does_not_cover_the_value_at_the_pointer() {
+    let mut f = fix();
+    f.start(DISTANCE);
+    f.click(40., 10.);
+    let at = f.screen(40., 18.);
+    let badges = |out: &egui::FullOutput| {
+        let near = |r: &egui::epaint::RectShape| {
+            r.fill == theme::DARK.panel && r.rect.center().distance(at) < 45.
+        };
+        let shapes = out.shapes.iter();
+        shapes
+            .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if near(r)))
+            .count()
+    };
+    frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(at)]);
+    let out = f.frame();
+    assert_eq!(badges(&out), 0);
+    assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::None);
+    f.key(egui::Key::Escape);
+    let out = f.frame();
+    assert_eq!(badges(&out), 1);
+}

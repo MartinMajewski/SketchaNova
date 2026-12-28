@@ -202,3 +202,12 @@ Two present tests changed only their setup, because a control point drag now has
 3. The tooltip of a dimension symbol in the constraint list does not contain the value. The field beside it shows the value.
 4. A dimension text can overlap a constraint symbol or a different dimension text. The user can drag the text.
 5. The text uses 5 points at the sides and 2 points at the top and bottom, as the automatic label does.
+
+### Corrections after the examination of phase 3
+
+| Defect | Correction |
+|---|---|
+| During the placement, the tool badge covered the value. `evidence/supplement-preview.png` still shows this. | The badge and the cross do not show while the value is at the pointer. |
+| The test for a text under the pointer made a new index of the sketch in each frame. | It uses the present index, and it does nothing without dimensions. |
+
+The regression test `the_tool_badge_does_not_cover_the_value_at_the_pointer` fails without the correction.

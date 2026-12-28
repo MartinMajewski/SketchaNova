@@ -365,6 +365,8 @@ pub struct CursorDisplay {
     line: Option<Pos2>,
     /// The pointer is over a non-editable control point (FR-014).
     locked: bool,
+    /// The value of a new dimension is at the pointer.
+    placing: bool,
 }
 
 const CROSS_ARM: f32 = 6.0;
@@ -403,6 +405,11 @@ impl CursorDisplay {
             .iter()
             .any(|card| card.contains(self.hover) || card.contains(centre))
         {
+            return;
+        }
+        if self.placing {
+            // The value takes the place of the pointer, so that the badge does not cover it.
+            self.painter.ctx().set_cursor_icon(egui::CursorIcon::None);
             return;
         }
         let stroke = Stroke::new(1.0, T.accent);
@@ -680,7 +687,7 @@ pub fn show(
         .and_then(|(a, h)| {
             let v = page.sketches().into_iter().find(|v| v.sketch.id == a)?;
             let g = &v.sketch.geometry;
-            if !v.visible || g.constraints.is_empty() {
+            if !v.visible || !g.constraints.iter().any(|c| c.kind.is_dimension()) {
                 return None;
             }
             let all = selected_sketches(page, &tab.selected_nodes, &tab.selection).contains(&a);
@@ -694,9 +701,13 @@ pub fn show(
                 return None;
             }
             let mut marks = crate::constraint_marks::Marks::default();
-            marks.add(g, None, (!all).then_some(&selected), causes, |p| {
-                cam.to_screen(p)
-            });
+            marks.add(
+                g,
+                index.as_ref(),
+                (!all).then_some(&selected),
+                causes,
+                |p| cam.to_screen(p),
+            );
             marks.dimensions.iter().rev().find_map(|d| {
                 let layout = d.geometry.dimension_layout(d.constraint)?;
                 let text =
@@ -1133,6 +1144,7 @@ pub fn show(
             let c = t.dimension_preview(g, cam.model_point(hover?))?;
             Some((t.target.sketch_id, c))
         });
+    let placing = preview.is_some();
     if let Some((sketch, c)) = preview
         && let Some(s) = page.sketch(sketch)
         && let Some(layout) = s.geometry.dimension_layout(&c)
@@ -1270,6 +1282,7 @@ pub fn show(
         hover,
         line: view.cursor_mm.map(|p| cam.to_screen(p)),
         locked: hover_locked,
+        placing,
     });
     // shortcut: a drag back to the start can differ in the last bit for a polygon or an arc, compare with a tolerance when this shows as a false change.
     // A release commits the drag. The page keeps its last state: one project change, or no
@@ -1677,6 +1690,7 @@ pub(crate) mod tests {
                         hover: centre,
                         line: Some(centre),
                         locked: false,
+                        placing: false,
                     };
                     display.paint(command, cards);
                     let texture = icons::Role::Line.texture(&ctx).unwrap();
