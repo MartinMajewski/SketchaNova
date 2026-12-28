@@ -2,7 +2,8 @@
 use crate::linalg::{Mat, rref, solve};
 use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ref, Shape, SketchError};
 use sketchanova_geom::Point;
-use std::collections::{BTreeMap as Map, BTreeSet as Set};
+use std::collections::{BTreeMap as Map, BTreeSet as Set, VecDeque};
+use std::time::{Duration, Instant};
 
 const ACCEPT: f64 = 1e-6;
 const CONFLICT: SketchError =
@@ -310,6 +311,7 @@ impl Part {
     }
 }
 
+const TIME_LIMIT: SketchError = SketchError::BadValue("The solver reached the time limit.");
 pub(crate) const LIMIT: SketchError =
     SketchError::BadValue("The connected part has more than 400 unknowns.");
 
@@ -619,6 +621,14 @@ impl System {
     }
 
     fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
+        self.correct_until(x, iterations, None)
+    }
+    fn correct_until(
+        &self,
+        x: &mut Vec<f64>,
+        iterations: usize,
+        deadline: Option<Instant>,
+    ) -> bool {
         let n = self.weight.len();
         let mut lambda = 1e-3;
         let mut r = self.residuals(x);
@@ -634,6 +644,9 @@ impl System {
             let a = normal_equations(&self.jacobian(x), &r, n, &mut gradient);
             let mut improved = false;
             for _ in 0..16 {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    return false;
+                }
                 let mut m = a.clone();
                 for (i, w) in self.weight.iter().enumerate() {
                     m.add(i, i, lambda * w + 1e-12);
@@ -788,6 +801,7 @@ pub(crate) fn settle(
         seeds,
         exact,
         &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+        None,
     )
 }
 
@@ -813,6 +827,7 @@ pub(crate) fn add_rule(
             (held, FreeRadii),
             (&[], FreeRadii),
         ],
+        Some(Instant::now() + Duration::from_millis(850)),
     )
 }
 
@@ -822,12 +837,32 @@ fn attempts(
     seeds: &[Ref],
     exact: &[(Var, f64)],
     options: &[(&[Ref], Freedom)],
+    deadline: Option<Instant>,
 ) -> Result<(), SketchError> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
     let part = Part::new(g, rules, &refs);
+    let mut arc = false;
+    let mut circle = false;
+    for e in g
+        .elements
+        .iter()
+        .filter(|e| part.refs.contains(&Ref::Element(e.id)))
+    {
+        arc |= matches!(e.shape, Shape::Arc { .. }) && !full_turn(g, e);
+        circle |= matches!(e.shape, Shape::Circle { .. });
+    }
     let mut reason = CONFLICT;
     for &(held, freedom) in options {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(TIME_LIMIT);
+        }
+        if (!arc && matches!(freedom, Freedom::FreeSweep))
+            || (!circle && matches!(freedom, Freedom::FreeRadii))
+        {
+            continue;
+        }
+
         let sys = match System::new(g, &part, exact, held, freedom, &[]) {
             Ok(sys) => sys,
             Err(error) => {
@@ -835,8 +870,15 @@ fn attempts(
                 continue;
             }
         };
+        if deadline.is_some()
+            && matches!(freedom, Freedom::FixedSweep)
+            && !held.is_empty()
+            && direction_conflict(g, &part.rules).is_some()
+        {
+            return Err(CONFLICT);
+        }
         let mut x = sys.start();
-        if sys.correct(&mut x, 64) {
+        if sys.correct_until(&mut x, 64, deadline) {
             match sys.result(g, &part, &x) {
                 Ok(out) => {
                     *g = out;
@@ -845,6 +887,9 @@ fn attempts(
                 Err(error) => reason = error,
             }
         }
+    }
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        return Err(TIME_LIMIT);
     }
     Err(reason)
 }
@@ -1214,6 +1259,77 @@ pub(crate) fn degrees_of_freedom(
     Ok(j.cols - rref(&mut j, 1e-7).len())
 }
 
+// A quarter turn changes the direction class. The horizontal axis is the
+// reference for both axis constraints. A shortest path needs each of its edges.
+fn direction_conflict(g: &Geometry, rules: &Set<Id>) -> Option<Set<Id>> {
+    let edge = |c: &Constraint| match (&c.kind, c.refs.as_slice()) {
+        (K::Perpendicular, [Ref::Element(a), Ref::Element(b)]) => Some((Some(*a), Some(*b), true)),
+        (K::Horizontal | K::Vertical, [Ref::Element(a)]) => {
+            Some((Some(*a), None, c.kind == K::Vertical))
+        }
+        _ => None,
+    };
+    let last = g.constraints.last()?;
+    if !rules.contains(&last.id) {
+        return None;
+    }
+    let (a, b, turn) = edge(last)?;
+    let mut graph = Map::new();
+    for c in g
+        .constraints
+        .iter()
+        .filter(|c| c.id != last.id && rules.contains(&c.id))
+    {
+        if let Some((x, y, t)) = edge(c) {
+            for (p, q) in [(x, y), (y, x)] {
+                graph.entry(p).or_insert_with(Vec::new).push((q, t, c.id));
+            }
+        }
+    }
+    let mut queue = VecDeque::from([(a, false)]);
+    let mut parent = Map::new();
+    while let Some((v, parity)) = queue.pop_front() {
+        if v == b {
+            if parity == turn {
+                return None;
+            }
+            let mut ids = Set::from([last.id]);
+            let mut at = b;
+            while at != a {
+                let &(prev, id) = parent.get(&at)?;
+                ids.insert(id);
+                at = prev;
+            }
+            return Some(ids);
+        }
+        for &(next, t, id) in graph.get(&v).into_iter().flatten() {
+            if next != a && !parent.contains_key(&next) {
+                parent.insert(next, (v, id));
+                queue.push_back((next, parity != t));
+            }
+        }
+    }
+    None
+}
+
+fn names(g: &Geometry, remaining: &Set<Id>) -> Vec<String> {
+    g.constraints
+        .iter()
+        .filter(|c| remaining.contains(&c.id))
+        .map(|c| {
+            format!(
+                "{} ({})",
+                c.kind.name(),
+                c.refs
+                    .iter()
+                    .map(|&r| g.ref_name(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect()
+}
+
 /// Remove each rule that the refusal does not need. Keep the order of the sketch.
 pub(crate) fn conflict_names(
     g: &Geometry,
@@ -1223,6 +1339,12 @@ pub(crate) fn conflict_names(
 ) -> Vec<String> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
+    let start = Instant::now();
+    if exact.is_empty()
+        && let Some(ids) = direction_conflict(g, rules)
+    {
+        return names(g, &ids);
+    }
     let part = Part::new(g, rules, &refs);
     // If both axes must be equal, test that cause directly. A trial with
     // only one rule can still collapse a line at its initial position.
@@ -1239,34 +1361,52 @@ pub(crate) fn conflict_names(
     };
     let forced = collapse(&part.rules);
     let mut remaining = part.rules;
-    for c in &g.constraints {
-        if !remaining.remove(&c.id) {
-            continue;
+    let fails = |ids: &Set<Id>| -> Option<bool> {
+        if start.elapsed() > Duration::from_millis(450) {
+            return None;
         }
-        let fails = if forced {
-            collapse(&remaining)
-        } else {
-            settle(&mut g.clone(), &remaining, seeds, exact, &[]).is_err()
-        };
-        if !fails {
-            remaining.insert(c.id);
+        if forced {
+            return Some(collapse(ids));
+        }
+        use Freedom::*;
+        match attempts(
+            &mut g.clone(),
+            ids,
+            seeds,
+            exact,
+            &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+            Some(start + Duration::from_millis(450)),
+        ) {
+            Err(LIMIT) | Err(TIME_LIMIT) => None,
+            result => Some(result.is_err()),
+        }
+    };
+    // Remove groups first. If a smaller test cannot confirm the conflict,
+    // the command gives the refusal without a list of names.
+    let mut width = remaining.len().div_ceil(2);
+    while width > 0 {
+        let ids: Vec<_> = remaining.iter().copied().collect();
+        for group in ids.chunks(width) {
+            let mut trial = remaining.clone();
+            for id in group {
+                trial.remove(id);
+            }
+            match fails(&trial) {
+                Some(true) => remaining = trial,
+                Some(false) => {}
+                None => return vec![],
+            }
+        }
+        width /= 2;
+    }
+    for id in &remaining {
+        let mut trial = remaining.clone();
+        trial.remove(id);
+        if fails(&trial) != Some(false) {
+            return vec![];
         }
     }
-    g.constraints
-        .iter()
-        .filter(|c| remaining.contains(&c.id))
-        .map(|c| {
-            format!(
-                "{} ({})",
-                c.kind.name(),
-                c.refs
-                    .iter()
-                    .map(|&r| g.ref_name(r))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })
-        .collect()
+    names(g, &remaining)
 }
 
 pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {

@@ -354,9 +354,16 @@ impl Geometry {
             let id = next.add_constraint(&mut next_ids, kind.clone(), parts.to_vec())?;
             let mut with = rules.clone();
             with.insert(id);
+            let start = std::time::Instant::now();
             let result = crate::solver::add_rule(&mut next, &with, parts, hold);
             if let Err(reason) = result {
+                if reason == crate::solver::LIMIT || start.elapsed().as_millis() > 350 {
+                    return Err(reason);
+                }
                 let names = crate::solver::conflict_names(&next, &with, parts, &[]);
+                if names.is_empty() {
+                    return Err(reason);
+                }
                 return Err(SketchError::Refused(format!(
                     "{reason} {}",
                     names.join(", ")
