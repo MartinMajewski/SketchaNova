@@ -552,12 +552,18 @@ impl Page {
         Ok(id)
     }
 
-    /// Makes a profile for each outline that an edit of `changed` closed
-    /// ([`Geometry::auto_profiles`]). `before` is the sketch before the edit.
-    pub fn auto_profiles(&mut self, ids: &mut Ids, sketch: Id, before: &Geometry, changed: &[Id]) {
-        if let Ok(geometry) = self.open_sketch(sketch) {
-            geometry.auto_profiles(ids, before, changed);
-        }
+    /// Returns the questions for open profiles and applies the setting for other outlines.
+    pub fn auto_profiles(
+        &mut self,
+        ids: &mut Ids,
+        sketch: Id,
+        before: &Geometry,
+        changed: &[Id],
+        auto: bool,
+    ) -> Vec<(Id, Vec<Id>)> {
+        self.open_sketch(sketch)
+            .map(|g| g.auto_profiles(ids, before, changed, auto))
+            .unwrap_or_default()
     }
 
     /// Adds `elements` to a profile ([`Geometry::add_to_profile`]).

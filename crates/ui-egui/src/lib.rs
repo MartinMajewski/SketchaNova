@@ -444,6 +444,7 @@ fn page_after_delete(current: usize, deleted: usize, len: usize) -> usize {
 /// The one modal window that is open (contracts/ui-changes.md, Modal windows). Esc and a click
 /// outside do the same as Cancel.
 pub(crate) enum Modal {
+    CloseProfile(Box<CloseProfile>),
     DeleteConstraint {
         tab: u64,
         page: Id,
@@ -606,6 +607,65 @@ enum RowChange {
         profile: Id,
         elements: Vec<Id>,
     },
+}
+
+pub(crate) struct CloseProfile {
+    tab: u64,
+    page: Id,
+    sketch: Id,
+    before: Project,
+    join: bool,
+    at: Option<egui::Pos2>,
+    questions: Vec<(Id, Vec<Id>)>,
+}
+
+impl CloseProfile {
+    fn ask(tab: &Tab, sketch: Id, join: bool, mut questions: Vec<(Id, Vec<Id>)>) -> Option<Modal> {
+        questions.reverse();
+        Some(Modal::CloseProfile(Box::new(Self {
+            tab: tab.uid,
+            page: tab.page_id()?,
+            sketch,
+            before: tab.project.clone(),
+            join,
+            at: None,
+            questions,
+        })))
+    }
+
+    fn text(&self, tab: &Tab) -> Option<String> {
+        // The same project has the same elements, locks and connections as at the check.
+        if self.tab != tab.uid || tab.page_id() != Some(self.page) || self.before != tab.project {
+            return None;
+        }
+        let (profile, missing) = self.questions.last()?;
+        let geometry = &tab
+            .project
+            .pages
+            .get(tab.page)?
+            .sketch(self.sketch)?
+            .geometry;
+        let index = geometry.index();
+        if !index.can_close_profile(*profile, missing) {
+            return None;
+        }
+        let name = &index.element(*profile)?.name;
+        let effect = match (self.join, missing.len()) {
+            (false, 1) => {
+                "The new line closes its outline. If you keep it separate, the line stays outside the profile."
+            }
+            (false, _) => {
+                "The elements close its outline. If you keep them separate, they stay outside the profile."
+            }
+            (true, 1) => {
+                "Join closes its outline. If you keep the element separate, it stays outside the profile."
+            }
+            (true, _) => {
+                "Join closes its outline. If you keep the elements separate, they stay outside the profile."
+            }
+        };
+        Some(format!("Close \"{name}\"? {effect}"))
+    }
 }
 
 pub(crate) struct Dissolve {
@@ -1638,8 +1698,9 @@ impl eframe::App for SketchApp {
         // A command during a drag would become a part of the drag.
         let busy = pointer_busy(&ctx);
         if !busy
-            && !self.window_open()
+            && (!self.window_open() || matches!(self.modal, Some(Modal::CloseProfile(_))))
             && let Some(action) = menu_bar::shortcuts(&ctx, editing)
+            && (!self.window_open() || action == menu_bar::MenuAction::Undo)
         {
             egui::Popup::close_all(&ctx);
             self.apply(action, &ctx);
@@ -2032,6 +2093,11 @@ impl eframe::App for SketchApp {
         } else if let Some(point) = out.draw_point {
             self.place_draw_point(point);
         }
+        if let Some(Modal::CloseProfile(q)) = &mut self.modal
+            && q.at.is_none()
+        {
+            q.at = ctx.pointer_latest_pos();
+        }
         if out.constraint_part.is_some()
             || out.draw_point.is_some()
             || out.cancel_draw
@@ -2278,14 +2344,15 @@ impl SketchApp {
             }
             return;
         }
+        let mut questions = Vec::new();
         let mut open = false;
         let auto = self.settings.auto_profile;
         let result = match action {
             catalogue::JOIN => {
                 let before = page.sketch(sketch).map(|l| l.geometry.clone());
                 page.join(sketch, &elements).inspect(|()| {
-                    if let Some(before) = before.filter(|_| auto) {
-                        page.auto_profiles(ids, sketch, &before, &elements);
+                    if let Some(before) = before {
+                        questions = page.auto_profiles(ids, sketch, &before, &elements, auto);
                     }
                 })
             }
@@ -2311,6 +2378,9 @@ impl SketchApp {
         // A removed profile cannot stay selected.
         let page = &*page;
         tab.selection.retain(|&r| page.element(r).is_some());
+        if !questions.is_empty() {
+            self.modal = CloseProfile::ask(tab, sketch, true, questions);
+        }
         if open {
             let text = "The profile is open. The canvas marks its open ends.";
             self.ribbon.notice = Some(text.to_owned());
@@ -2499,6 +2569,7 @@ impl SketchApp {
         let tab = &mut self.tabs[tool.target.tab];
         let Project { pages, ids, .. } = &mut tab.project;
         let sketch = tool.target.sketch_id;
+        let mut questions = Vec::new();
         let result = pages
             .get_mut(tab.page)
             .ok_or(SketchError::NotFound(sketch))
@@ -2513,13 +2584,17 @@ impl SketchApp {
                     DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,
                 };
                 tool.add(new, &target.geometry);
-                if auto && tool.kind == DrawKind::Line {
-                    page.auto_profiles(ids, sketch, &Geometry::default(), &[new]);
+                if tool.kind == DrawKind::Line {
+                    questions = page.auto_profiles(ids, sketch, &Geometry::default(), &[new], auto);
                 }
                 Ok(())
             });
         if result.is_ok() {
             tab.step_name = Some(tool.kind.label());
+            if !questions.is_empty() {
+                tool.end_series();
+                self.modal = CloseProfile::ask(tab, sketch, false, questions);
+            }
         }
         self.ribbon.notice = result.err().map(|error| error.to_string());
     }
@@ -2561,11 +2636,24 @@ impl SketchApp {
         {
             self.modal = None;
         }
+        if let Some(Modal::CloseProfile(q)) = &mut self.modal {
+            q.at.get_or_insert_with(|| {
+                ctx.pointer_latest_pos()
+                    .unwrap_or(ctx.content_rect().center())
+            });
+        }
         let Some(modal) = &self.modal else {
             return;
         };
         let name = |i: usize| self.tabs.get(i).map_or("", |t| t.project.name.as_str());
         let (text, buttons): (String, &[&str]) = match modal {
+            Modal::CloseProfile(q) => {
+                let Some(text) = self.tabs.get(self.active).and_then(|tab| q.text(tab)) else {
+                    self.modal = None;
+                    return;
+                };
+                (text, &["Close Profile", "Keep Separate"])
+            }
             Modal::DeleteConstraint {
                 tab,
                 page,
@@ -2657,13 +2745,18 @@ impl SketchApp {
             Modal::Info(text) | Modal::Error(text) => (text.clone(), &["OK"]),
         };
         let mut dialog = egui::Modal::new(egui::Id::unique("modal"));
-        if let Modal::DeleteConstraint { at, .. } = modal {
+        let at = match modal {
+            Modal::DeleteConstraint { at, .. } => Some(*at),
+            Modal::CloseProfile(q) => q.at,
+            _ => None,
+        };
+        if let Some(at) = at {
             dialog = dialog.area(
-                egui::Area::new(egui::Id::unique("delete constraint"))
+                egui::Area::new(egui::Id::unique("pointer dialog"))
                     .kind(egui::UiKind::Modal)
                     .sense(egui::Sense::hover())
                     .order(egui::Order::Foreground)
-                    .fixed_pos(*at)
+                    .fixed_pos(at)
                     .constrain_to(ctx.content_rect()),
             );
         }
@@ -2679,7 +2772,7 @@ impl SketchApp {
                 for &b in buttons {
                     let response = match b {
                         "Delete" | "Discard" | "Discard All" => controls::danger_button(ui, b),
-                        "Cancel" => {
+                        "Cancel" | "Keep Separate" => {
                             let response = ui.button(b);
                             theme::decorate(ui, &response, false);
                             response
@@ -2705,6 +2798,26 @@ impl SketchApp {
             return;
         };
         match (modal, choice) {
+            (Modal::CloseProfile(mut q), answer) => {
+                let Some(tab) = self.tabs.get_mut(self.active) else {
+                    return;
+                };
+                let Some((profile, missing)) = q.questions.pop() else {
+                    return;
+                };
+                if answer == "Close Profile"
+                    && let Some(page) = tab.project.pages.get_mut(tab.page)
+                {
+                    match page.add_to_profile(q.sketch, profile, &missing) {
+                        Ok(()) => tab.step_name = Some("Close Profile"),
+                        Err(error) => self.ribbon.notice = Some(error.to_string()),
+                    }
+                }
+                if !q.questions.is_empty() {
+                    q.before = tab.project.clone();
+                    self.modal = Some(Modal::CloseProfile(q));
+                }
+            }
             (Modal::DeleteConstraint { sketch, id, .. }, "Delete") => {
                 if let Some(tab) = self.tabs.get_mut(self.active)
                     && let Some(page) = tab.project.pages.get_mut(tab.page)
@@ -3224,7 +3337,7 @@ mod tests {
         app_frame(app, ctx, None);
     }
 
-    fn choose_dissolve(app: &mut SketchApp, ctx: &egui::Context, button: &str) {
+    fn choose_dialog(app: &mut SketchApp, ctx: &egui::Context, button: &str) {
         frame_events(app, ctx, vec![]);
         let out = frame_events(app, ctx, vec![]);
         let pos = text_pos(&out, button).unwrap();
@@ -3277,7 +3390,7 @@ mod tests {
                 assert_eq!(app.tabs[0].project, before);
             };
             ask(&mut app);
-            choose_dissolve(&mut app, &ctx, "Cancel");
+            choose_dialog(&mut app, &ctx, "Cancel");
             ask(&mut app);
             frame_events(&mut app, &ctx, vec![]);
             tap_key(&mut app, &ctx, egui::Key::Escape);
@@ -3290,7 +3403,7 @@ mod tests {
             } else {
                 "Dissolve and Move"
             };
-            choose_dissolve(&mut app, &ctx, button);
+            choose_dialog(&mut app, &ctx, button);
             assert_eq!(
                 name_of_step(&app),
                 Some(if command {
@@ -3366,7 +3479,7 @@ mod tests {
         app.tabs[0].selection = vec![edges[1]];
         act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
         assert_eq!(members(&app), Some(5));
-        choose_dissolve(&mut app, &ctx, "Dissolve and Remove");
+        choose_dialog(&mut app, &ctx, "Dissolve and Remove");
         assert_eq!(members(&app), None);
         assert_eq!(geometry(&app).rows().len(), 5);
         // Add to Profile can still close an open chain.
@@ -3422,6 +3535,156 @@ mod tests {
         assert_eq!(found.refused.len(), 6);
     }
 
+    fn open_angle(ctx: &egui::Context, auto: bool) -> (SketchApp, ElementRef, [Point; 3]) {
+        let mut app = SketchApp::new(ctx, None);
+        let mut project = Project::new("Open profile");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let corners = [(100., 70.), (180., 70.), (180., 140.)].map(|(x, y)| Point::new(x, y));
+        let edges = [0, 1].map(|i| {
+            g.add_line(&mut project.ids, corners[i], corners[i + 1])
+                .unwrap()
+        });
+        g.join(&edges).unwrap();
+        app.tabs[0] = Tab::new(project);
+        app.tabs[0].selection = edges.map(|element| ElementRef { sketch, element }).to_vec();
+        act(&mut app, ctx, catalogue::CREATE_PROFILE);
+        let profile = app.tabs[0].selection[0];
+        app.settings.auto_profile = auto;
+        app.settings.connect_points = true;
+        act(&mut app, ctx, LINE);
+        (app, profile, corners)
+    }
+
+    fn draw_to(app: &mut SketchApp, ctx: &egui::Context, sketch: Id, at: Point) {
+        let end = app.tabs[0].project.pages[0]
+            .snap_end(at, 0.001, sketch, false)
+            .and_then(|s| s.1);
+        app.place_draw_point(draw_tool::Spot { at, end });
+        app_frame(app, ctx, None);
+    }
+
+    #[test]
+    fn a_third_line_asks_to_close_the_open_profile() {
+        for auto in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, profile, [a, _, c]) = open_angle(&ctx, auto);
+            for at in [c, a] {
+                draw_to(&mut app, &ctx, profile.sketch, at);
+            }
+            let (s, p) = app.tabs[0].project.pages[0].element(profile).unwrap();
+            assert_eq!(p.members().len(), 2);
+            assert_eq!(
+                s.geometry
+                    .elements
+                    .iter()
+                    .filter(|e| e.is_composed())
+                    .count(),
+                1
+            );
+            assert!(matches!(app.modal, Some(Modal::CloseProfile(_))));
+        }
+    }
+
+    #[test]
+    fn close_profile_keeps_the_profile_and_makes_one_step() {
+        for series in [false, true] {
+            let ctx = egui::Context::default();
+            let (mut app, profile, [a, _, c]) = open_angle(&ctx, true);
+            let g = &mut app.tabs[0].project.pages[0]
+                .sketch_mut(profile.sketch)
+                .unwrap()
+                .geometry;
+            let p = g.element_mut(profile.element).unwrap();
+            p.name = "Plate".into();
+            p.fill = Some([10, 20, 30, 255]);
+            draw_to(&mut app, &ctx, profile.sketch, c);
+            if series {
+                draw_to(&mut app, &ctx, profile.sketch, Point::new(a.x, c.y));
+                assert!(app.modal.is_none());
+            }
+            draw_to(&mut app, &ctx, profile.sketch, a);
+            let before = app.tabs[0].project.clone();
+            assert_eq!(name_of_step(&app), Some(LINE));
+            choose_dialog(&mut app, &ctx, "Close Profile");
+            let (s, p) = app.tabs[0].project.pages[0].element(profile).unwrap();
+            assert_eq!(p.name, "Plate");
+            assert_eq!(p.fill, Some([10, 20, 30, 255]));
+            assert_eq!(p.members().len(), if series { 4 } else { 3 });
+            assert!(s.geometry.loops(p.members()).is_closed());
+            assert_eq!(name_of_step(&app), Some("Close Profile"));
+            assert!(!app.draw_tool.as_mut().unwrap().end_series());
+            undo_key(&mut app, &ctx);
+            assert!(same_content(&before, &app.tabs[0].project));
+            assert_eq!(name_of_step(&app), Some(LINE));
+        }
+    }
+
+    #[test]
+    fn close_profile_cancels_without_a_step() {
+        for case in 0..7 {
+            let ctx = egui::Context::default();
+            let (mut app, profile, [a, _, c]) = open_angle(&ctx, true);
+            for at in [c, a] {
+                draw_to(&mut app, &ctx, profile.sketch, at);
+            }
+            let before = app.tabs[0].project.clone();
+            let output = frame_events(&mut app, &ctx, vec![]);
+            assert!(text_pos(&output, r#"Close "Profile 1"? The new line closes its outline. If you keep it separate, the line stays outside the profile."#).is_some());
+            match case {
+                0 => choose_dialog(&mut app, &ctx, "Keep Separate"),
+                1 => tap_key(&mut app, &ctx, egui::Key::Escape),
+                2 => {
+                    click_at(&mut app, &ctx, egui::pos2(32., 32.));
+                }
+                3 => undo_key(&mut app, &ctx),
+                4 => app.tabs[0].project.name.push('x'),
+                5 => app.tabs[0].uid += 1,
+                _ => app.tabs[0].show_page(1),
+            }
+            app_frame(&mut app, &ctx, None);
+            assert!(app.modal.is_none(), "case {case}");
+            if case < 3 {
+                assert_eq!(before, app.tabs[0].project);
+                assert_eq!(name_of_step(&app), Some(LINE));
+                assert!(!app.draw_tool.as_mut().unwrap().end_series());
+            } else if case == 3 {
+                assert_eq!(name_of_step(&app), Some(catalogue::CREATE_PROFILE));
+            }
+        }
+    }
+
+    #[test]
+    fn join_can_close_an_open_profile() {
+        let ctx = egui::Context::default();
+        let (mut app, profile, [a, _, c]) = open_angle(&ctx, false);
+        app.settings.connect_points = false;
+        for at in [c, a] {
+            draw_to(&mut app, &ctx, profile.sketch, at);
+        }
+        assert!(app.modal.is_none());
+        let tab = &mut app.tabs[0];
+        let g = &tab.project.pages[0]
+            .sketch(profile.sketch)
+            .unwrap()
+            .geometry;
+        tab.selection = g
+            .elements
+            .iter()
+            .filter(|e| !e.is_composed())
+            .map(|e| ElementRef {
+                sketch: profile.sketch,
+                element: e.id,
+            })
+            .collect();
+        act(&mut app, &ctx, catalogue::JOIN);
+        assert_eq!(name_of_step(&app), Some(catalogue::JOIN));
+        choose_dialog(&mut app, &ctx, "Close Profile");
+        assert_eq!(name_of_step(&app), Some("Close Profile"));
+        let (s, p) = app.tabs[0].project.pages[0].element(profile).unwrap();
+        assert!(s.geometry.loops(p.members()).is_closed());
+    }
+
     /// Draws a triangle with three connected lines. Returns the number of profiles after each.
     fn draw_triangle(app: &mut SketchApp, x: f64) -> [usize; 3] {
         let corners = [(x, 0.0), (x + 20.0, 0.0), (x, 20.0)].map(|(x, y)| Point::new(x, y));
@@ -3449,6 +3712,7 @@ mod tests {
         assert_eq!(draw_triangle(&mut app, 0.0), [0, 0, 0]);
         app.settings.auto_profile = true;
         assert_eq!(draw_triangle(&mut app, 50.0), [0, 0, 1]);
+        assert!(app.modal.is_none());
         // The tool stays active, and the first triangle did not change.
         assert!(app.draw_tool.is_some());
         app.tabs[0].project.validate().unwrap();
@@ -3599,7 +3863,7 @@ mod tests {
         ];
         assert_eq!(reason(&app), None);
         act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
-        choose_dissolve(&mut app, &ctx, "Dissolve and Remove");
+        choose_dialog(&mut app, &ctx, "Dissolve and Remove");
         let geometry = &app.tabs[0].project.pages[0]
             .sketch(sketch)
             .unwrap()

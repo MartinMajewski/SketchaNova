@@ -206,6 +206,21 @@ pub(crate) fn check_members<'a>(
     Ok(())
 }
 
+impl crate::Index<'_> {
+    /// Checks the complete profile, which can also contain other loops.
+    pub fn can_close_profile(&self, profile: Id, missing: &[Id]) -> bool {
+        let Some(p) = self.element(profile).filter(|e| e.is_composed()) else {
+            return false;
+        };
+        if missing.is_empty() || self.loops(p.members()).is_closed() {
+            return false;
+        }
+        let mut all = p.members().to_vec();
+        all.extend(missing);
+        self.check_members(&all).is_ok() && self.loops(&all).is_closed()
+    }
+}
+
 impl Geometry {
     /// The elements that have geometry of their own: all but the profiles.
     pub fn shapes(&self) -> impl Iterator<Item = &Element> {
@@ -627,10 +642,47 @@ impl Geometry {
         out
     }
 
-    /// Makes a profile without a fill for each outline that an edit of `changed` closed (FR-041).
-    /// `before` is the sketch before the edit: outlines that were closed already do not change. An
-    /// outline that cannot be a profile, for example with a locked edge, stays as it is.
-    pub fn auto_profiles(&mut self, ids: &mut Ids, before: &Geometry, changed: &[Id]) {
+    /// Finds the front open profile that the outline can close, also if it has other loops.
+    fn open_profile(
+        &self,
+        outline: &BTreeSet<Id>,
+        index: &crate::Index<'_>,
+    ) -> Option<(Id, Vec<Id>)> {
+        let candidates: BTreeSet<_> = outline
+            .iter()
+            .flat_map(|&id| index.profiles_of(id))
+            .map(|p| p.id)
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let mut profiles = self
+            .elements
+            .iter()
+            .rev()
+            .filter(|p| candidates.contains(&p.id));
+        profiles.find_map(|p| {
+            let members = p.members().iter().copied().collect();
+            let missing: Vec<_> = outline.difference(&members).copied().collect();
+            index
+                .can_close_profile(p.id, &missing)
+                .then_some((p.id, missing))
+        })
+    }
+
+    /// Returns the open profiles and the elements that can close them.
+    /// If automatic creation is on, makes profiles for the other new outlines (FR-041).
+    pub fn auto_profiles(
+        &mut self,
+        ids: &mut Ids,
+        before: &Geometry,
+        changed: &[Id],
+        auto: bool,
+    ) -> Vec<(Id, Vec<Id>)> {
+        let mut questions = Vec::new();
+        if !auto && !self.elements.iter().any(Element::is_composed) {
+            return questions;
+        }
         let old: BTreeSet<_> = before.closed_outlines(changed).into_iter().collect();
         let index = self.index();
         let set = |e: &Element| e.members().iter().copied().collect::<BTreeSet<_>>();
@@ -639,7 +691,19 @@ impl Geometry {
         let (mut simple, mut near) = (Vec::new(), Vec::new());
         for outline in self.closed_outlines(changed) {
             let locked = |&id: &Id| index.element(id).is_none_or(|e| index.is_locked(e));
-            if old.contains(&outline) || same.contains(&outline) || outline.iter().any(locked) {
+            if old.contains(&outline) || outline.iter().any(locked) {
+                continue;
+            }
+            if let Some((profile, missing)) = self.open_profile(&outline, &index) {
+                if index
+                    .element(profile)
+                    .is_some_and(|p| !p.members().iter().any(locked))
+                {
+                    questions.push((profile, missing));
+                }
+                continue;
+            }
+            if !auto || same.contains(&outline) {
                 continue;
             }
             let members: Vec<Id> = outline.into_iter().collect();
@@ -651,10 +715,13 @@ impl Geometry {
             }
         }
         // Without IDs, or if a join is not possible, the outlines stay as they are.
-        let _ = self.insert_profiles(ids, simple);
+        if !simple.is_empty() {
+            let _ = self.insert_profiles(ids, simple);
+        }
         for members in near {
             let _ = self.create_profile(ids, &members);
         }
+        questions
     }
 
     /// Refuses points, profiles and projected or locked elements.
@@ -1301,7 +1368,7 @@ mod tests {
         let (mut s, mut ids) = (Geometry::default(), Ids::default());
         // Equal positions without a connection do not close an outline.
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
-        s.auto_profiles(&mut ids, &empty, &edges);
+        s.auto_profiles(&mut ids, &empty, &edges, true);
         assert_eq!(count(&s), 0);
 
         // Join closes two outlines in one edit: two profiles, and no third one for more edges.
@@ -1310,7 +1377,7 @@ mod tests {
         let before = s.clone();
         s.join(&all).unwrap();
         let joined = s.clone();
-        s.auto_profiles(&mut ids, &before, &all);
+        s.auto_profiles(&mut ids, &before, &all, true);
         assert_eq!(count(&s), 2);
         let new: Vec<_> = s.elements.iter().filter(|e| e.is_composed()).collect();
         assert!(
@@ -1320,7 +1387,7 @@ mod tests {
 
         // An outline that was closed before the edit does not change.
         let mut same = joined.clone();
-        same.auto_profiles(&mut ids, &joined, &all);
+        same.auto_profiles(&mut ids, &joined, &all, true);
         assert_eq!(same, joined);
 
         // A diagonal makes a branch.
@@ -1330,14 +1397,14 @@ mod tests {
         let diagonal = branch
             .add_element(&mut ids, "D", Shape::Line { a, b })
             .unwrap();
-        branch.auto_profiles(&mut ids, &empty, &[diagonal]);
+        branch.auto_profiles(&mut ids, &empty, &[diagonal], true);
         assert_eq!(count(&branch), 0);
 
         // A locked edge cannot get a profile.
         let mut locked = joined.clone();
         locked.element_mut(all[1]).unwrap().locked = true;
         let copy = locked.clone();
-        locked.auto_profiles(&mut ids, &empty, &all[..1]);
+        locked.auto_profiles(&mut ids, &empty, &all[..1], true);
         assert_eq!(locked, copy);
     }
 
@@ -1363,8 +1430,56 @@ mod tests {
         ];
         let edges = shapes.map(|shape| s.add_element(&mut ids, "E", shape).unwrap());
         assert!(s.loops(&edges).is_closed());
-        s.auto_profiles(&mut ids, &Geometry::default(), &edges[2..]);
+        s.auto_profiles(&mut ids, &Geometry::default(), &edges[2..], true);
         assert_eq!(s.rows().len(), 1);
+    }
+
+    #[test]
+    fn only_the_front_open_profile_gets_a_question() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let edges = square(&mut g, &mut ids, (0., 0.), 20.);
+        let (back, _) = g.create_profile(&mut ids, &edges[..2]).unwrap();
+        let (front, _) = g.create_profile(&mut ids, &edges[2..]).unwrap();
+        let before = g.clone();
+        g.join(&edges).unwrap();
+        let joined = g.clone();
+        assert_eq!(
+            g.auto_profiles(&mut ids, &before, &edges, true),
+            [(front, edges[..2].to_vec())]
+        );
+        assert_eq!(g, joined);
+        g.add_to_profile(front, &edges[..2]).unwrap();
+        assert_eq!(get(&g, back), get(&joined, back));
+        assert!(g.loops(get(&g, front).members()).is_closed());
+    }
+
+    #[test]
+    fn a_closed_inner_loop_stays_in_the_open_profile() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let edges = square(&mut g, &mut ids, (0., 0.), 20.);
+        let hole = circle(&mut g, &mut ids, 10., 10., 2.);
+        let (profile, _) = g
+            .create_profile(&mut ids, &[edges[0], edges[1], hole])
+            .unwrap();
+        let before = g.clone();
+        g.join(&edges).unwrap();
+        for id in [profile, edges[1], hole] {
+            let mut locked = g.clone();
+            locked.element_mut(id).unwrap().locked = true;
+            let original = locked.clone();
+            assert!(
+                locked
+                    .auto_profiles(&mut ids, &before, &edges, true)
+                    .is_empty()
+            );
+            assert_eq!(locked, original);
+        }
+        let questions = g.auto_profiles(&mut ids, &before, &edges, true);
+        assert_eq!(questions, [(profile, edges[2..].to_vec())]);
+        g.add_to_profile(profile, &questions[0].1).unwrap();
+        let loops = g.loops(get(&g, profile).members());
+        assert!(loops.is_closed());
+        assert_eq!(loops.closed.len(), 2);
     }
 
     #[test]
@@ -1374,7 +1489,7 @@ mod tests {
         let b = square(&mut g, &mut ids, (20., 0.), 10.);
         g.join(&a).unwrap();
         g.join(&b).unwrap();
-        g.auto_profiles(&mut ids, &Geometry::default(), &[a[0], b[0]]);
+        g.auto_profiles(&mut ids, &Geometry::default(), &[a[0], b[0]], true);
         let mut names: Vec<_> = g
             .elements
             .iter()
@@ -1396,7 +1511,7 @@ mod tests {
         s.join(&edges).unwrap();
         s.element_mut(edges[0]).unwrap().style.construction = true;
         let mut mixed = s.clone();
-        mixed.auto_profiles(&mut ids, &empty, &edges[1..2]);
+        mixed.auto_profiles(&mut ids, &empty, &edges[1..2], true);
         assert_eq!(mixed.rows().len(), 1, "one outline without a branch");
         // A construction line at one corner is a third edge.
         let corner = get(&s, edges[1]).shape.ends().unwrap()[0];
@@ -1404,7 +1519,7 @@ mod tests {
         let shape = Shape::Line { a: corner, b: far };
         let extra = s.add_element(&mut ids, "X", shape).unwrap();
         s.element_mut(extra).unwrap().style.construction = true;
-        s.auto_profiles(&mut ids, &empty, &edges[1..2]);
+        s.auto_profiles(&mut ids, &empty, &edges[1..2], true);
         assert_eq!(s.rows().len(), 5);
     }
 
