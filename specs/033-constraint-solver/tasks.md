@@ -1,0 +1,35 @@
+# Tasks for specification 033
+
+Use [the specification](spec.md), [the plan](plan.md) and [the research](research.md).
+Complete each phase before the next phase. Each phase ends with its tests and a commit.
+
+## Phase 1 - solver
+
+- [ ] T001 [US1] Take `Mat`, `solve` and the rank functions of SolidCraft into `crates/sketch/src/linalg.rs`, with their tests. Remove the counters. Add the rows to `ATTRIBUTION.md`.
+- [ ] T002 [US1] Make the coordinate classes, the constants, the connected part and the active constraints in `crates/sketch/src/solver.rs`. Test common points, chains and two different constants.
+- [ ] T003 [US1] Add the error values, the arc rules, the iteration and `settle` with its steps. Test each constraint, the exact old values and the checks after a solution.
+- [ ] T004 [US1] Add `drag` with the method of `cursor.rs`. Test a rectangle, a point on each curve and a target that is not possible.
+- [ ] T005 [US3] Add the degrees of freedom and the names of the conflict.
+- [ ] T006 Measure one drag picture with 100 lines and 100 Perpendicular constraints in a release build. If it needs more than 8 ms, take `sparse.rs` too. Record the result in `verification.md`.
+
+## Phase 2 - model and pages
+
+- [ ] T007 [US1] Call `settle` in `move_in` and `set_shape`. Test typed values, Join and equal results without constraints.
+- [ ] T008 [US1] Call `drag` in `drag_control`. Change `can_drag` and `Index`. Test locks, projections and the free end of an arc.
+- [ ] T009 [US1] Change `follow_projected`. Test a source that moves away and back.
+- [ ] T010 [US2] [US3] Add `Geometry::constrain` and the state of a constraint. Test the held geometry, each refusal and the selection of more than one line.
+- [ ] T011 [US2] [US4] Add the page functions for a new and a deleted constraint in `crates/doc/src/lib.rs`. Test locked sketches and groups.
+- [ ] T012 [US1] Test 10,000 random drags and 10,000 random sketches with new constraints. Compare random moves without constraints with the old code.
+
+## Phase 3 - interface
+
+- [ ] T013 [US2] Add `crates/ui-egui/src/constrain_tool.rs` and its routing. Test picks, prompts, Escape, right-click, Undo, and hidden and locked sketches.
+- [ ] T014 [US2] Run the commands on a selection. Make the three commands available in `catalogue.rs` and in the command catalogue of specification 002, in the same commit.
+- [ ] T015 [US4] Add `crates/ui-egui/src/constraint_marks.rs`. Test the positions, the size at each zoom, the tooltip and the SVG export.
+- [ ] T016 [US4] Add the state, the delete button and the highlight in `properties.rs`. Remove the mock text.
+
+## Phase 4 - documents and checks
+
+- [ ] T017 [P] Update the glossary (two files), `docs/architecture.md`, `README.md` and the references in specifications 004, 012, 019 and 030.
+- [ ] T018 Run the workspace checks and the release build. Take screenshots of a rectangle with its symbols and of a refusal. Record the results and limits in `verification.md`.
+- [ ] T019 Independent review by a model of a different provider. Correct the accepted findings.
