@@ -142,7 +142,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 **Commands**
 
 - **FR-012**: Horizontal / Vertical, Coincident and Perpendicular MUST be available in the category Constrain, at their present location.
-- **FR-013**: If the selection is applicable, a click on the command MUST add the constraint immediately and MUST NOT start a tool. If not, the command MUST become the active tool.
+- **FR-013**: If the selection is applicable, a click on the command MUST add the constraint immediately and MUST NOT start a tool. If not, the command MUST become the active tool. If the command accepts the one selected element as a part, this element MUST be the first choice of the tool (added after the user found [this defect](../../docs/defects/constraint-first-element.md)).
 - **FR-014**: Horizontal / Vertical as a tool MUST accept a click on a line, or clicks on two points.
 - **FR-015**: For a new constraint between two parts, the first part of Coincident and the second part of Perpendicular MUST move, if the constraints permit it. For Horizontal / Vertical, the start point of the line MUST stay, if the constraints permit it. For Perpendicular, the second line MUST keep its length and MUST turn around the point that it has in common with the first line, or else around its start point, if the constraints permit it.
 - **FR-016**: The tools MUST obey the common rules: they stay active, Escape and a right-click go back one level, and a prompt shows the next action. After success, the tool MUST select the elements of the constraint so that their symbols stay visible. A partial choice or a refusal MUST keep the selection.
