@@ -1,7 +1,8 @@
 //! The macOS menu bar (spec 038, contracts/menu.md). [`model`] makes the menu as data from
 //! [`MENUS`](crate::menu_bar::MENUS), [`NativeMenu`] decides what changes, and [`Host`] shows it.
 //! The tests use their own host, because `AppKit` works only on the main thread.
-use crate::menu_bar::{self, Entry, Menu, MenuAction};
+use crate::menu_bar::{self, Entry, MENUS, Menu, MenuAction};
+use crate::settings::MainMenuMode;
 use egui::{Key, KeyboardShortcut};
 use muda::MenuEvent;
 use muda::accelerator::{Accelerator, Code, Key as MudaKey, KeyAccelerator, Modifiers};
@@ -145,6 +146,8 @@ pub(crate) struct NativeMenu {
     pub pending: Queue,
     /// The window had the focus in the last frame.
     focused: bool,
+    /// A failure that waits for its message.
+    error: Option<String>,
 }
 
 /// True if the installed bar has each expected title one time and in order. `AppKit` can add more.
@@ -165,6 +168,7 @@ impl NativeMenu {
             generation: 0,
             pending,
             focused: false,
+            error: None,
         }
     }
 
@@ -181,14 +185,15 @@ impl NativeMenu {
                 }
             }
         } else {
-            let generation = self.generation + 1;
+            // A menu that fails also uses its ids up, so that no later menu has them.
+            self.generation += 1;
+            let generation = self.generation;
             self.host.install(&model, generation)?;
             if !shows(&self.host.titles(), &model) {
                 self.host.restore();
                 return Err("macOS does not show the menus of SketchaNova.".to_owned());
             }
             self.host.keep();
-            self.generation = generation;
             self.items = items(&model)
                 .iter()
                 .enumerate()
@@ -223,6 +228,13 @@ impl NativeMenu {
         if let Ok(mut pending) = self.pending.lock() {
             pending.clear();
         }
+    }
+
+    /// The id of the installed item of the command.
+    #[cfg(test)]
+    pub fn id(&self, action: MenuAction) -> String {
+        let found = self.items.iter().find(|(_, a)| **a == action);
+        found.map(|(id, _)| id.clone()).unwrap_or_default()
     }
 
     /// True if the menu has a key for the command. The window then ignores this key.
@@ -377,6 +389,11 @@ impl Host for MudaHost {
     }
 }
 
+/// The message about a menu that macOS does not show.
+fn failure(error: &str) -> String {
+    format!("SketchaNova cannot change the macOS menu bar. {error}")
+}
+
 /// The part of the application that uses the menu.
 impl crate::SketchApp {
     /// Installs the menu. Without the main thread, the window menu stays the only menu.
@@ -387,7 +404,64 @@ impl crate::SketchApp {
         let pending = Queue::default();
         let host = MudaHost::new(mtm, ctx.clone(), pending.clone());
         self.active_menu = Some(NativeMenu::new(Box::new(host), pending));
+        // The application menu first: it stays if the full menu fails.
         self.sync_menu(ctx);
+        if self.settings.main_menu == MainMenuMode::System {
+            self.set_main_menu(ctx, MainMenuMode::System);
+        }
+    }
+
+    fn menu_model(&self, ctx: &egui::Context, mode: MainMenuMode) -> Model {
+        let menus = match mode {
+            MainMenuMode::Integrated => &MENUS[..1],
+            MainMenuMode::System => MENUS,
+        };
+        let editing = ctx.text_edit_focused()
+            || self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| t.name_edit.is_some());
+        let window = crate::window_at_standard(ctx);
+        let enabled = |a| {
+            !(editing && matches!(a, MenuAction::Undo | MenuAction::Redo))
+                && !self.menu_blocked(a)
+                && self.why_disabled(a, window).is_none()
+        };
+        model(menus, &enabled, self.step_names(), editing)
+    }
+
+    /// Moves the main menu. The setting changes only if macOS shows the new menu (FR-010).
+    pub(crate) fn set_main_menu(&mut self, ctx: &egui::Context, mode: MainMenuMode) {
+        let model = self.menu_model(ctx, mode);
+        let Some(menu) = &mut self.active_menu else {
+            return;
+        };
+        match menu.show(model) {
+            Ok(()) => {
+                self.effective_mode = mode;
+                self.settings.main_menu = mode;
+                egui::Popup::close_all(ctx);
+                ctx.request_repaint();
+            }
+            Err(error) => menu.error = Some(failure(&error)),
+        }
+    }
+
+    pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut mode = self.effective_mode;
+        crate::settings::window(ctx, &mut self.settings_open, &mut self.settings, |ui| {
+            crate::heading(ui, "Main menu");
+            let values = [
+                (MainMenuMode::Integrated, "Integrated"),
+                (MainMenuMode::System, "System"),
+            ];
+            let tip = "Integrated: the menus are in the window. System: the menus are in the \
+                       macOS menu bar.";
+            crate::controls::value_group(ui, &mut mode, &values, tip);
+        });
+        if mode != self.effective_mode {
+            self.set_main_menu(ctx, mode);
+        }
     }
 
     /// True if a window that is open stops the command from the system menu.
@@ -442,28 +516,21 @@ impl crate::SketchApp {
         if self.active_menu.is_none() {
             return;
         }
-        let editing = ctx.text_edit_focused()
-            || self
-                .tabs
-                .get(self.active)
-                .is_some_and(|t| t.name_edit.is_some());
-        let window = crate::window_at_standard(ctx);
-        let enabled = |a| {
-            !(editing && matches!(a, MenuAction::Undo | MenuAction::Redo))
-                && !self.menu_blocked(a)
-                && self.why_disabled(a, window).is_none()
-        };
-        let model = model(&menu_bar::MENUS[..1], &enabled, self.step_names(), editing);
+        let model = self.menu_model(ctx, self.effective_mode);
         let focused = ctx.input(|i| i.viewport().focused) == Some(true);
         let Some(menu) = &mut self.active_menu else {
             return;
         };
         let result = menu.show(model);
         menu.focus(focused);
-        if let Err(error) = result
-            && self.modal.is_none()
+        if let Err(error) = result {
+            menu.error = Some(failure(&error));
+        }
+        if self.modal.is_none()
+            && let Some(error) = menu.error.take()
         {
             self.modal = Some(crate::Modal::Error(error));
+            ctx.request_repaint();
         }
     }
 }

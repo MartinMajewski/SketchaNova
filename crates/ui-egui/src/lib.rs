@@ -1047,6 +1047,9 @@ pub struct SketchApp {
     /// The menu in the macOS menu bar (spec 038). Only the program start installs it.
     #[cfg(target_os = "macos")]
     active_menu: Option<macos_menu::NativeMenu>,
+    /// Where the menus are now. A failure can keep the menus in the window.
+    #[cfg(target_os = "macos")]
+    effective_mode: settings::MainMenuMode,
 }
 
 impl SketchApp {
@@ -1122,6 +1125,8 @@ impl SketchApp {
             export: export::SvgExport::default(),
             #[cfg(target_os = "macos")]
             active_menu: None,
+            #[cfg(target_os = "macos")]
+            effective_mode: settings::MainMenuMode::Integrated,
         }
     }
 
@@ -1822,7 +1827,13 @@ impl eframe::App for SketchApp {
             .exact_size(MENU_HEIGHT)
             .show(ui, |ui| {
                 let disabled = |a| self.why_disabled(a, window_at_standard(&ctx));
-                action = menu_bar::show(ui, &disabled, self.step_names(), self.build);
+                action = menu_bar::show(
+                    ui,
+                    &disabled,
+                    self.step_names(),
+                    self.build,
+                    self.system_mode(),
+                );
             });
         if let Some(action) = action {
             self.apply(action, &ctx);
@@ -1838,7 +1849,7 @@ impl eframe::App for SketchApp {
             .show(ui, |ui| self.project_tabs(ui));
 
         menu_bar::about(&ctx, &mut self.about_open, self.build);
-        settings::window(&ctx, &mut self.settings_open, &mut self.settings);
+        self.settings_window(&ctx);
         glossary::window(&ctx, &mut self.glossary_open);
         // Only the question of a page keeps the selection of the page (spec 027, FR-016).
         let page_question = matches!(self.modal, Some(Modal::DeletePage { .. }));
@@ -2944,6 +2955,19 @@ impl SketchApp {
             let _ = action;
             false
         }
+    }
+
+    /// True if the macOS menu bar has the main menu.
+    fn system_mode(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.effective_mode == settings::MainMenuMode::System;
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        settings::window(ctx, &mut self.settings_open, &mut self.settings, |_| {});
     }
 
     fn quit(&mut self, ctx: &egui::Context) {
@@ -8130,14 +8154,11 @@ mod tests {
         (app, fake)
     }
 
-    /// Selects an item of the first installed system menu and runs the frame.
+    /// Selects a command in the installed system menu and runs the frame.
     #[cfg(target_os = "macos")]
-    fn select_item(app: &mut SketchApp, ctx: &egui::Context, position: usize) {
+    fn select_item(app: &mut SketchApp, ctx: &egui::Context, action: menu_bar::MenuAction) {
         let menu = app.active_menu.as_ref().unwrap();
-        menu.pending
-            .lock()
-            .unwrap()
-            .push_back(format!("1:{position}"));
+        menu.pending.lock().unwrap().push_back(menu.id(action));
         app_frame(app, ctx, None);
     }
 
@@ -8145,14 +8166,14 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn quit_from_the_system_menu_asks_first_and_cancel_keeps_the_changes() {
-        const QUIT: usize = 3;
+        use menu_bar::MenuAction::{About, Quit, Settings};
         let ctx = egui::Context::default();
         let (mut app, _) = menu_app(&ctx);
         for tab in &mut app.tabs[..2] {
             tab.project.name.push('!');
         }
         let changed = app.tabs[0].project.clone();
-        select_item(&mut app, &ctx, QUIT);
+        select_item(&mut app, &ctx, Quit);
         // eframe reports the close request of the Quit command in the next frame.
         let close = || egui::RawInput {
             viewports: std::iter::once((
@@ -8169,8 +8190,8 @@ mod tests {
         output.textures_delta.clear();
         assert!(matches!(app.modal, Some(Modal::ConfirmQuit)));
         // The question blocks a second Quit and the other commands.
-        for position in 0..=QUIT {
-            select_item(&mut app, &ctx, position);
+        for action in [About, Settings, Quit] {
+            select_item(&mut app, &ctx, action);
         }
         assert!(matches!(app.modal, Some(Modal::ConfirmQuit)));
         assert!(!app.settings_open && !app.about_open && !app.quit_confirmed);
@@ -8235,8 +8256,93 @@ mod tests {
         // The window ignores the key, so the menu is the only way.
         frame_events(&mut app, &ctx, vec![command_key(egui::Key::Comma, false)]);
         assert!(!app.settings_open);
-        select_item(&mut app, &ctx, 1);
+        select_item(&mut app, &ctx, menu_bar::MenuAction::Settings);
         assert!(app.settings_open);
+    }
+
+    /// Spec 038, US2: the Settings choice moves all menus, and the setting stays.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_choice_installs_all_menus_and_stays() {
+        use settings::MainMenuMode::{Integrated, System};
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        assert_eq!(app.settings.main_menu, Integrated);
+        app.settings_open = true;
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "System").unwrap());
+        app_frame(&mut app, &ctx, None);
+        assert!(app.system_mode() && app.settings_open);
+        let titles = ["SketchaNova", "Project", "Edit", "View", "Window", "Help"];
+        assert_eq!(fake.0.borrow().titles, titles);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert!(text_pos(&output, "Project").is_none());
+
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert_eq!(again.settings.main_menu, System);
+        // A choice that is not in the storage, or not known, gives Integrated.
+        for old in ["(auto_profile:true)", "(main_menu:Other)"] {
+            eframe::Storage::set_string(&mut storage, SETTINGS_KEY, old.to_owned());
+            let again = SketchApp::new(&ctx, Some(&storage));
+            assert_eq!(again.settings.main_menu, Integrated, "{old}");
+        }
+    }
+
+    /// Spec 038, FR-008: text Undo stays in the field, and one selection reverses one step.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn system_mode_keeps_text_undo_and_blocks_commands_in_the_wrong_state() {
+        use menu_bar::MenuAction::{NewProject, Redo, Save, StandardInterface, Undo};
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.set_main_menu(&ctx, settings::MainMenuMode::System);
+        app_frame(&mut app, &ctx, None);
+        assert!([Undo, Redo, Save].iter().all(|a| app.menu_owns(*a)));
+        let first = app.tabs[0].project.clone();
+        app.tabs[0].project.name.push('1');
+        app_frame(&mut app, &ctx, None);
+        let second = app.tabs[0].project.clone();
+        app.tabs[0].project.name.push('2');
+        app_frame(&mut app, &ctx, None);
+        let third = app.tabs[0].project.clone();
+        // The key alone does nothing: the menu has it.
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::Z, false)]);
+        assert_eq!(app.tabs[0].project, third);
+        select_item(&mut app, &ctx, Undo);
+        assert_eq!(app.tabs[0].project, second);
+        // Two fast selections are two steps, one in each frame.
+        let menu = app.active_menu.as_ref().unwrap();
+        let ids = [menu.id(Undo), menu.id(Redo)];
+        menu.pending.lock().unwrap().extend(ids);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project, first);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project, second);
+
+        // A question and a disabled command do not run, and do not run later.
+        let tabs = app.tabs.len();
+        app.modal = Some(Modal::Info("Question".to_owned()));
+        for action in [Undo, NewProject, Save] {
+            select_item(&mut app, &ctx, action);
+        }
+        app.modal = None;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!((app.tabs.len(), &app.tabs[0].project), (tabs, &second));
+        app.interface_size = 1.0;
+        select_item(&mut app, &ctx, StandardInterface);
+        assert!((app.interface_size - 1.0).abs() < f32::EPSILON);
+
+        // A name field: the menu has no Undo key, and the project history does not change.
+        app.tabs[0].name_edit = app.tabs[0].project.pages.first().map(page_tabs::rename);
+        app_frame(&mut app, &ctx, None);
+        app_frame(&mut app, &ctx, None);
+        assert!(ctx.text_edit_focused());
+        assert!(!app.menu_owns(Undo) && !app.menu_owns(Redo) && app.menu_owns(Save));
+        select_item(&mut app, &ctx, Undo);
+        assert_eq!(app.tabs[0].project, second);
     }
 
     #[test]

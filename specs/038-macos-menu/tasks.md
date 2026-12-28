@@ -23,9 +23,9 @@ Use [the menu contract](contracts/menu.md) and [the validation guide](quickstart
 
 **Test** — Select System. Verify all six menus, a static window bar and exactly one action per shortcut. Restart and verify System.
 
-- [ ] T006 [P] [US2] Add Settings.main_menu from [data-model.md](data-model.md) to settings.rs. Test old preferences and both modes. Keep the choice specific to macOS.
-- [ ] T007 [P] [US2] In menu_bar.rs, draw the static mark, name and build label. Test the bar height, narrow widths and absence of menu controls.
-- [ ] T008 [US2] In macos_menu.rs and lib.rs, install the full menu. Synchronize dynamic labels and shortcut ownership. Test text Undo, drag locks, dialogs, disabled commands and rapid input.
+- [X] T006 [P] [US2] Add Settings.main_menu from [data-model.md](data-model.md) to settings.rs. Test old preferences and both modes. Keep the choice specific to macOS.
+- [X] T007 [P] [US2] In menu_bar.rs, draw the static mark, name and build label. Test the bar height, narrow widths and absence of menu controls.
+- [X] T008 [US2] In macos_menu.rs and lib.rs, install the full menu. Synchronize dynamic labels and shortcut ownership. Test text Undo, drag locks, dialogs, disabled commands and rapid input.
 
 ## Phase 5 — US3, restore the integrated menu (P3)
 
