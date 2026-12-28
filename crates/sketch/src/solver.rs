@@ -302,7 +302,8 @@ impl Part {
     }
 }
 
-const LIMIT: SketchError = SketchError::BadValue("The connected part has more than 400 unknowns.");
+pub(crate) const LIMIT: SketchError =
+    SketchError::BadValue("The connected part has more than 400 unknowns.");
 
 fn variables(g: &Geometry, r: Ref) -> Result<Vec<Var>, SketchError> {
     match r {

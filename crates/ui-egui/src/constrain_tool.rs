@@ -102,6 +102,38 @@ impl DrawTool {
     }
 }
 
+/// Only Point elements supply points from the selection. A pick can also supply an end or a centre.
+pub fn selection(
+    command: Command,
+    tab: &crate::Tab,
+    sketch: sketchanova_doc::Id,
+) -> Option<Vec<Ref>> {
+    let g = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
+    let mut parts = Vec::new();
+    for r in &tab.selection {
+        if r.sketch != sketch {
+            return None;
+        }
+        let e = g.element(r.element)?;
+        parts.push(match (&e.shape, command) {
+            (Shape::Point { p }, Command::Coincident) => Ref::Point(*p),
+            (Shape::Line { .. }, _)
+            | (Shape::Circle { .. } | Shape::Arc { .. }, Command::Coincident) => Ref::Element(e.id),
+            _ => return None,
+        });
+    }
+    match (command, parts.as_slice()) {
+        (Command::HorizontalVertical, [_, ..])
+        | (Command::Perpendicular, [_, _])
+        | (Command::Coincident, [Ref::Point(_), _]) => Some(parts),
+        (Command::Coincident, [Ref::Element(_), Ref::Point(_)]) => {
+            parts.reverse();
+            Some(parts)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,37 +211,5 @@ mod tests {
         app.ribbon.start_command(RIGHT);
         app.sync_draw_tool();
         assert!(matches!(app.modal, Some(crate::Modal::ShowSketch(..))));
-    }
-}
-
-/// Only Point elements supply points from the selection. A pick can also supply an end or a centre.
-pub fn selection(
-    command: Command,
-    tab: &crate::Tab,
-    sketch: sketchanova_doc::Id,
-) -> Option<Vec<Ref>> {
-    let g = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
-    let mut parts = Vec::new();
-    for r in &tab.selection {
-        if r.sketch != sketch {
-            return None;
-        }
-        let e = g.element(r.element)?;
-        parts.push(match (&e.shape, command) {
-            (Shape::Point { p }, Command::Coincident) => Ref::Point(*p),
-            (Shape::Line { .. }, _)
-            | (Shape::Circle { .. } | Shape::Arc { .. }, Command::Coincident) => Ref::Element(e.id),
-            _ => return None,
-        });
-    }
-    match (command, parts.as_slice()) {
-        (Command::HorizontalVertical, [_, ..])
-        | (Command::Perpendicular, [_, _])
-        | (Command::Coincident, [Ref::Point(_), _]) => Some(parts),
-        (Command::Coincident, [Ref::Element(_), Ref::Point(_)]) => {
-            parts.reverse();
-            Some(parts)
-        }
-        _ => None,
     }
 }

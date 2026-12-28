@@ -737,14 +737,19 @@ pub fn show(
     let controls_before = shown;
     let shown = project.as_deref().map(|t| t.shown(page));
     // Keep the symbols while the pointer moves from an element to its tooltip.
-    let mark_owner = hovered.or_else(|| {
-        let at = hover?;
-        let (owner, boxes) = tab.mark_hover.as_ref()?;
-        boxes
-            .iter()
-            .any(|b| b.expand(17.).contains(at))
-            .then_some(*owner)
-    });
+    let mark_owner = hovered
+        .or_else(|| {
+            let (p, tol, sketch) = at?;
+            page.pick_any(p, tol).filter(|r| r.sketch == sketch)
+        })
+        .or_else(|| {
+            let at = hover?;
+            let (owner, boxes) = tab.mark_hover.as_ref()?;
+            boxes
+                .iter()
+                .any(|b| b.expand(17.).contains(at))
+                .then_some(*owner)
+        });
     let mut marks = crate::constraint_marks::Marks::default();
     let preview = |id: Id| project.as_deref().is_some_and(|t| t.is_source(page, id));
     for v in page
@@ -765,9 +770,11 @@ pub fn show(
             .filter(|t| t.target.sketch_id == v.sketch.id)
             .map(|t| [t.first, pick])
             .unwrap_or_default();
-        let mut marked = with_members(geometry, v.sketch.id, mark_owner.as_slice());
-        marked.extend(&selected);
-        if !marked.is_empty() && !geometry.constraints.is_empty() {
+        if !geometry.constraints.is_empty()
+            && (!selected.is_empty() || mark_owner.is_some_and(|r| r.sketch == v.sketch.id))
+        {
+            let mut marked = with_members(geometry, v.sketch.id, mark_owner.as_slice());
+            marked.extend(&selected);
             marks.add(
                 geometry,
                 index.as_ref().filter(|_| active == Some(v.sketch.id)),

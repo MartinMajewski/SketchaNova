@@ -586,7 +586,7 @@ impl Geometry {
             });
             if changes_rule {
                 self.solve_moves(net, &[(gone, at)], &[Ref::Point(keep)])
-                    .map_err(|_| TWO_PLACES)?
+                    .map_err(|e| if e == solver::LIMIT { e } else { TWO_PLACES })?
             } else {
                 self.move_plain(net, &[(gone, at)], None)?
             }

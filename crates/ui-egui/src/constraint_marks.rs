@@ -99,7 +99,7 @@ impl Marks {
             let offset = if *k == K::Vertical {
                 vec2(22., 0.)
             } else {
-                vec2(0., -22.)
+                vec2(0., 26.)
             };
             let (x, y) = cell(*at + offset);
             let mut place = Rect::NOTHING;

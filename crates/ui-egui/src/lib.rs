@@ -6538,6 +6538,59 @@ mod tests {
     }
 
     #[test]
+    fn each_constraint_tool_adds_one_step_and_stays_active() {
+        use crate::constrain_tool::{AXIS, RIGHT, SAME};
+        for label in [AXIS, RIGHT, SAME] {
+            let ctx = egui::Context::default();
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let sketch = project.pages[0].sketches()[0].sketch.id;
+            let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            g.add_line(
+                &mut project.ids,
+                Point::new(80., 100.),
+                Point::new(120., 100.),
+            )
+            .unwrap();
+            g.add_line(
+                &mut project.ids,
+                Point::new(130., 90.),
+                Point::new(130., 110.),
+            )
+            .unwrap();
+            app.tabs = vec![Tab::new(project)];
+            app.tabs[0].view.fit_pending = false;
+            app.tabs[0].view.center = egui::pos2(100., 100.);
+            app.tabs[0].view.zoom = 5.;
+            app.ribbon.start_command(label);
+            app_frame(&mut app, &ctx, None);
+            let at = egui::pos2(640., 480.);
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            let p = app.tabs[0].view.cursor_mm.unwrap();
+            let origin = at + egui::vec2(100. - p.x as f32, p.y as f32 - 100.) * 5.;
+            let first = if label == SAME {
+                origin + egui::vec2(100., 0.)
+            } else {
+                origin
+            };
+            click_at(&mut app, &ctx, first);
+            if label != AXIS {
+                assert!(app.draw_tool.as_ref().unwrap().first.is_some());
+                click_at(&mut app, &ctx, origin + egui::vec2(150., 0.));
+            }
+            assert_eq!(
+                app.step_names()[0],
+                Some(label),
+                "{label} {:?}",
+                app.ribbon.notice
+            );
+            assert!(app.tabs[0].selection.is_empty());
+            assert_eq!(app.ribbon.tool, Some(label));
+            assert!(app.draw_tool.as_ref().unwrap().first.is_none());
+        }
+    }
+
+    #[test]
     fn constraint_search_uses_the_selection_and_one_named_step() {
         use crate::constrain_tool::{AXIS, RIGHT, SAME};
         for label in [AXIS, SAME, RIGHT] {
