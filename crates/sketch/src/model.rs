@@ -434,8 +434,7 @@ impl Geometry {
     }
 
     /// Moves a shared point: all elements that use it change, and connected arcs follow
-    /// ([`Geometry::move_points`]). Of the constraints, it obeys
-    /// only Coincident between two points (the solver comes later).
+    /// ([`Geometry::move_points`]). Active constraints apply.
     pub fn move_point(&mut self, id: Id, pos: Point) -> Result<(), SketchError> {
         self.move_points(&[(id, pos)])
     }
@@ -453,6 +452,32 @@ impl Geometry {
                 "The type of an element cannot change.",
             ));
         }
+        if let (
+            Shape::Circle {
+                center: old,
+                radius: before,
+            },
+            Shape::Circle { center, radius },
+        ) = (&e.shape, &shape)
+            && old == center
+            && before != radius
+        {
+            let rules = crate::solver::active(self);
+            if self
+                .constraints
+                .iter()
+                .any(|c| rules.contains(&c.id) && c.refs.contains(&Ref::Element(id)))
+            {
+                return crate::solver::settle(
+                    self,
+                    &rules,
+                    &[],
+                    &[(crate::solver::Var::Radius(id), *radius)],
+                    &[],
+                );
+            }
+        }
+        let e = self.element_mut(id).ok_or(SketchError::NotFound(id))?;
         let old = std::mem::replace(&mut e.shape, shape.clone());
         // The new ends must agree with the arc and with each profile of the element.
         let profiles = self

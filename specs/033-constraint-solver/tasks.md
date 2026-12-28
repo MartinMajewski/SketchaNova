@@ -14,7 +14,7 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 
 ## Phase 2 - model and pages
 
-- [ ] T007 [US1] Call `settle` in `move_in` and `set_shape`. Test typed values, Join and equal results without constraints.
+- [x] T007 [US1] Call `settle` in `move_in` and `set_shape`. Test typed values, Join and equal results without constraints.
 - [ ] T008 [US1] Call `drag` in `drag_control`. Change `can_drag` and `Index`. Test locks, projections and the free end of an arc.
 - [ ] T009 [US1] Change `follow_projected`. Test a source that moves away and back.
 - [ ] T010 [US2] [US3] Add `Geometry::constrain` and the state of a constraint. Test the held geometry, each refusal and the selection of more than one line.

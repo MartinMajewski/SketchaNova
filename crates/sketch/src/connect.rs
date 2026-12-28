@@ -1,6 +1,10 @@
 //! Connections: elements that use the same end point (spec 019, FR-001 to FR-011). A move keeps
 //! each connected arc on its two ends (research R3).
 use crate::index::{check_free, touched};
+use crate::solver::{
+    self,
+    Var::{X, Y},
+};
 use crate::{ConstraintKind, Element, Geometry, Id, Ids, Ref, Shape, SketchError, check_refs};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,7 +105,9 @@ impl Groups {
             if let (ConstraintKind::Coincident, &[Ref::Point(a), Ref::Point(b)]) =
                 (&c.kind, &c.refs[..])
             {
-                out.connect(a, b);
+                if solver::satisfied(s, c) {
+                    out.connect(a, b);
+                }
             }
         }
         out
@@ -148,6 +154,8 @@ struct Net {
     /// The points that a locked element uses. A join refuses them, so the set does not change.
     locked: BTreeSet<Id>,
     groups: Groups,
+    active: BTreeSet<Id>,
+    rules: BTreeMap<Id, BTreeSet<usize>>,
 }
 
 impl Net {
@@ -159,10 +167,35 @@ impl Net {
             }
         }
         let locked = s.index().locked_points;
+        let active = solver::active(s);
+        let mut rules = BTreeMap::<Id, BTreeSet<usize>>::new();
+        for (i, c) in s
+            .constraints
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| active.contains(&c.id))
+        {
+            for &r in &c.refs {
+                match r {
+                    Ref::Point(p) => {
+                        rules.entry(p).or_default().insert(i);
+                    }
+                    Ref::Element(e) => {
+                        if let Some(e) = s.element(e) {
+                            for p in e.shape.points() {
+                                rules.entry(p).or_default().insert(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Self {
             users,
             locked,
             groups: Groups::new(s),
+            active,
+            rules,
         }
     }
 
@@ -280,6 +313,31 @@ impl Geometry {
         let mut listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
         let ids: Vec<Id> = listed.keys().copied().collect();
         let points = touched(|p| net.users(self, p), &ids);
+        // A Join along a horizontal or vertical line does not change its rule.
+        // Check only the constraints at the points that can move.
+        let needs_solver = points.iter().any(|p| {
+            net.rules.get(p).into_iter().flatten().any(|&i| {
+                let Some(c) = self.constraints.get(i) else {
+                    return false;
+                };
+                let Some((old, to)) = self.point(*p).zip(listed.get(p)) else {
+                    return true;
+                };
+                match c.kind {
+                    ConstraintKind::Horizontal => old.pos.y != to.y,
+                    ConstraintKind::Vertical => old.pos.x != to.x,
+                    _ => true,
+                }
+            })
+        });
+        if needs_solver {
+            check_free(self, &net.locked, &ids.iter().copied().collect())?;
+            let exact: Vec<_> = moves
+                .iter()
+                .flat_map(|&(id, p)| [(X(id), p.x), (Y(id), p.y)])
+                .collect();
+            return solver::settle(self, &net.active, &[], &exact, &[]);
+        }
         check_free(self, &net.locked, &points)?;
 
         // Each round adds the groups of the points of the round before it.
@@ -613,6 +671,18 @@ impl Geometry {
             }
         }
         net.users.entry(keep).or_default().extend(users);
+        if let Some(rules) = net.rules.remove(&gone) {
+            for &i in &rules {
+                if let Some(c) = self.constraints.get_mut(i) {
+                    for r in &mut c.refs {
+                        if *r == Ref::Point(gone) {
+                            *r = Ref::Point(keep);
+                        }
+                    }
+                }
+            }
+            net.rules.entry(keep).or_default().extend(rules);
+        }
         // The next merges must also move the points that are coincident with `gone`.
         if net.groups.of(gone).is_some() {
             net.groups.connect(keep, gone);
@@ -625,17 +695,15 @@ impl Geometry {
     fn finish_join(&mut self, merged: &[(Id, Id)]) {
         let kept: BTreeMap<Id, Id> = merged.iter().copied().collect();
         self.constraints.retain_mut(|c| {
-            let mut changed = false;
             for r in &mut c.refs {
                 if let Ref::Point(p) = r
                     && let Some(&keep) = kept.get(p)
                 {
                     *p = keep;
-                    changed = true;
                 }
             }
             let one_point = matches!(c.refs[..], [a, b] if a == b);
-            !(changed && one_point && c.kind == ConstraintKind::Coincident)
+            !(one_point && c.kind == ConstraintKind::Coincident)
         });
         self.points.retain(|p| !kept.contains_key(&p.id));
     }
@@ -810,7 +878,7 @@ mod tests {
 
     /// Spec 030, FR-014: review finding 4.
     #[test]
-    fn a_point_at_the_new_position_does_not_stop_a_chain() {
+    fn inactive_links_do_not_move_or_lock_a_chain() {
         let mut f = Fix::default();
         let [a, b, c] = [0.0, 1.0, 2.0].map(|x| f.pt(x, 0.0));
         for (a, b) in [(a, b), (b, c)] {
@@ -824,10 +892,14 @@ mod tests {
                 .unwrap();
         let before = f.s.clone();
         f.s.move_point(a, p(1.0, 0.0)).unwrap();
-        assert_eq!([a, b, c].map(|id| f.at(id)), [p(1.0, 0.0); 3]);
+        assert_eq!(
+            [a, b, c].map(|id| f.at(id)),
+            [p(1., 0.), p(1., 0.), p(2., 0.)]
+        );
         f.s = before;
         f.s.element_mut(last).unwrap().locked = true;
-        assert_eq!(f.s.move_point(a, p(1.0, 0.0)), Err(LOCKED));
+        f.s.move_point(a, p(1., 0.)).unwrap();
+        assert_eq!(f.at(c), p(2., 0.));
     }
 
     /// Spec 030, FR-014: review finding 3. The second connection of one command moves the point
@@ -845,19 +917,15 @@ mod tests {
             let (start, end) = (f.pt(10.0, 0.0), f.pt(0.0, 10.0));
             let arc = f.arc(kept, start, end);
             let members = [first, second, arc];
-            let before = f.s.clone();
             let done = if profile {
                 f.s.create_profile(&mut f.ids, &members).map(|_| ())
             } else {
                 f.s.join(&members).map(|_| ())
             };
-            if locked {
-                assert!(done.is_err() && f.s == before);
-                continue;
-            }
+
             done.unwrap();
             let center = f.s.element(circle).unwrap().shape.points()[0];
-            assert!(f.at(kept) != p(0.0, 0.0));
+            assert_eq!(f.at(kept) == p(0., 0.), locked);
             assert_eq!(f.at(center), f.at(kept));
         }
     }

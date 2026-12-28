@@ -554,3 +554,23 @@ fn full_turn_ends_stay_together() {
     assert_eq!(f.at(start), Point::new(2., 3.));
     assert_eq!(f.at(start), f.at(end));
 }
+
+#[test]
+fn exact_model_changes_obey_the_active_rules() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let q = f.point(2., 4.);
+    let l = f.line(p, q);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Vertical, &[E(l)]);
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    f.g.move_point(q, Point::new(3., 5.)).unwrap();
+    assert_eq!(f.at(q), Point::new(3., 5.));
+    assert_eq!(active(&f.g), rules);
+    f.g.set_shape(circle, Shape::Circle { center, radius: 5. })
+        .unwrap();
+    assert_eq!(Radius(circle).value(&f.g), Some(5.));
+    assert_eq!(active(&f.g), rules);
+}

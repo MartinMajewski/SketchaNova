@@ -339,6 +339,14 @@ impl System {
             {
                 return Err(crate::connect::TWO_PLACES);
             }
+            if classes.constant(v)
+                && classes
+                    .fixed
+                    .get(&root)
+                    .is_some_and(|prior| (prior - value).abs() > ACCEPT)
+            {
+                return Err(crate::connect::LOCKED);
+            }
             if !value.is_finite()
                 || classes
                     .fixed
@@ -431,6 +439,26 @@ impl System {
         }
         for v in vars {
             slots.insert(v, slots[&classes.root(v)]);
+        }
+        // Start a move of an arc centre with a translation of the arc.
+        // Another constraint can still change either end.
+        for &r in &part.refs {
+            let Ref::Element(e) = r else { continue };
+            let Some(Shape::Arc { center, start, end }) = g.element(e).map(|e| &e.shape) else {
+                continue;
+            };
+            for axis in [X as fn(Id) -> Var, Y] {
+                let c = axis(*center);
+                if let Some(value) = given.get(&classes.root(c)) {
+                    let delta = value - c.value(g).ok_or(CONFLICT)?;
+                    for v in [axis(*start), axis(*end)] {
+                        let i = slots[&v];
+                        if i < weight.len() {
+                            initial[i] = v.value(g).ok_or(CONFLICT)? + delta;
+                        }
+                    }
+                }
+            }
         }
         let mut rows = vec![];
         for (rule, vars) in equations {
