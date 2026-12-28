@@ -1728,3 +1728,235 @@ fn a_new_dimension_with_the_present_value_moves_nothing() {
     dimension(&mut f, K::Distance(3.), &[E(base), P(p)]).unwrap();
     assert_eq!(f.g.points, before);
 }
+
+/// Three connected lines, a circle and an arc at random positions, with random axis rules,
+/// locks and a projected point.
+fn random_sketch(seed: &mut u64, i: usize) -> (Fixture, Vec<Vec<Ref>>) {
+    let mut next = || random(seed);
+    let mut f = Fixture::default();
+    let mut at = [(0., 0.); 4].map(|_| (next(), next()));
+    if i.is_multiple_of(2) {
+        at[1].1 = at[0].1;
+    }
+    if i.is_multiple_of(3) {
+        at[2].0 = at[1].0;
+    }
+    let p = at.map(|(x, y)| f.point(x, y));
+    let l = [0, 1, 2].map(|k| f.line(p[k], p[k + 1]));
+    if i.is_multiple_of(2) {
+        f.rule(K::Horizontal, &[E(l[0])]);
+    }
+    if i.is_multiple_of(3) {
+        f.rule(K::Vertical, &[E(l[1])]);
+    }
+    let center = f.point(next(), next());
+    let radius = next().abs() + 1.;
+    let circle = f.element(Shape::Circle { center, radius });
+    let c = Point::new(next(), next());
+    let r = next().abs() + 1.;
+    let (from, sweep) = (next() * 9., (next().abs() * 15. + 10.).to_radians());
+    let center = f.point(c.x, c.y);
+    let start = f.point(c.x + r * from.cos(), c.y + r * from.sin());
+    let end = f.point(
+        c.x + r * (from + sweep).cos(),
+        c.y + r * (from + sweep).sin(),
+    );
+    let arc = f.element(Shape::Arc { center, start, end });
+    if i.is_multiple_of(5) {
+        f.g.element_mut(l[0]).unwrap().locked = true;
+    }
+    if i.is_multiple_of(7) {
+        f.g.point_mut(p[3]).unwrap().link = Some(Id(9000));
+    }
+    let parts = vec![
+        vec![E(l[0])],
+        vec![E(l[1])],
+        vec![E(l[2])],
+        vec![P(p[0]), P(p[2])],
+        vec![P(p[3]), E(l[0])],
+        vec![E(l[0]), P(p[3])],
+        vec![E(l[0]), E(l[1])],
+        vec![E(l[1]), E(l[2])],
+        vec![E(l[0]), E(l[2])],
+        vec![E(circle)],
+        vec![E(arc)],
+        vec![E(circle), E(l[1])],
+        vec![E(circle), E(arc)],
+    ];
+    (f, parts)
+}
+
+/// The side of a distance to a line or of an angle, if it is clear.
+fn side_of(g: &Geometry, c: &Constraint) -> Option<bool> {
+    let value = match equation(g, c)?.0 {
+        Rule::Offset(v) | Rule::Angle(v) => v,
+        _ => return None,
+    };
+    let clear = match c.kind {
+        K::Angle(a) => a > 0.1 && a < 179.9,
+        K::Distance(d) => d > 1e-3,
+        _ => false,
+    };
+    clear.then_some(value > 0.)
+}
+
+/// The active rules hold, each element is valid, and no side changed.
+fn check_result(before: &Geometry, after: &Geometry) {
+    for id in active(before) {
+        let (old, new) = (
+            before.constraint(id).unwrap(),
+            after.constraint(id).unwrap(),
+        );
+        assert!(satisfied(after, new), "{new:?}");
+        if old.kind == new.kind
+            && let Some(side) = side_of(before, old)
+        {
+            assert_eq!(side_of(after, new), Some(side), "{new:?}");
+        }
+    }
+    for e in &after.elements {
+        after.check_geometry(e, false).unwrap();
+        assert!(after.end_error(&e.shape) <= ACCEPT);
+    }
+}
+
+#[test]
+#[ignore = "Run the 10,000 sketches of SC-001 in a release build."]
+fn ten_thousand_sketches_with_dimensions_and_drags() {
+    random_dimensions(10_000);
+}
+
+#[test]
+fn random_sketches_with_dimensions_and_drags() {
+    random_dimensions(200);
+}
+
+fn random_dimensions(n: usize) {
+    let mut seed = 39_u64;
+    let (mut added, mut changed, mut refused, mut dragged) = (0, 0, 0, 0);
+    for i in 0..n {
+        let (mut f, parts) = random_sketch(&mut seed, i);
+        let mut pick = |n: usize| ((random(&mut seed) + 20.) / 40. * n as f64) as usize % n;
+        // Add dimensions, then change two of them.
+        let mut ids = vec![];
+        for _ in 0..3 {
+            let Some(d) = f.g.dimension_of(&parts[pick(parts.len())]) else {
+                continue;
+            };
+            let now = d.kind.value().unwrap();
+            let factor = 0.3 + pick(100) as f64 * 0.03;
+            let value = match d.kind {
+                _ if pick(5) == 0 => now,
+                K::Angle(_) => 1. + pick(178) as f64,
+                _ => now * factor,
+            };
+            let before = (f.g.clone(), f.ids.clone());
+            match f
+                .g
+                .add_dimension(&mut f.ids, d.kind.with_value(value), d.refs, None)
+            {
+                Ok(id) => {
+                    added += 1;
+                    ids.push(id);
+                    check_result(&before.0, &f.g);
+                    assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
+                }
+                Err(_) => {
+                    refused += 1;
+                    assert_eq!((&f.g, &f.ids), (&before.0, &before.1));
+                }
+            }
+        }
+        for _ in 0..2 {
+            if ids.is_empty() {
+                break;
+            }
+            let id = ids[pick(ids.len())];
+            let kind = f.g.constraint(id).unwrap().kind.clone();
+            let value = match kind {
+                K::Angle(_) => 1. + pick(178) as f64,
+                _ => kind.value().unwrap() * (0.3 + pick(100) as f64 * 0.03),
+            };
+            let before = f.g.clone();
+            match f.g.set_dimension(id, value) {
+                Ok(()) => {
+                    changed += 1;
+                    check_result(&before, &f.g);
+                    assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
+                }
+                Err(_) => {
+                    refused += 1;
+                    assert_eq!(f.g, before);
+                }
+            }
+        }
+        for _ in 0..3 {
+            let element = &f.g.elements[pick(f.g.elements.len())];
+            let (element, keys) = (element.id, f.g.control_points(element.id));
+            let key = keys[pick(keys.len())].key;
+            let to = Point::new(pick(400) as f64 / 10. - 20., pick(400) as f64 / 10. - 20.);
+            let before = f.g.clone();
+            match f.g.drag_control(element, key, to) {
+                Ok(()) => {
+                    dragged += 1;
+                    check_result(&before, &f.g);
+                }
+                Err(_) => assert_eq!(f.g, before),
+            }
+        }
+    }
+    println!("{added} added, {changed} changed, {refused} refused, {dragged} drags");
+    assert!(added > n && changed > n / 2 && dragged > n);
+}
+
+/// 100 connected lines, alternately with a horizontal or a right angle rule and with a length.
+fn dimensioned_chain(perpendicular: bool) -> (Fixture, Vec<Id>, Vec<Id>) {
+    let mut f = Fixture::default();
+    let mut points = vec![f.point(0., 0.)];
+    for i in 1..=100 {
+        let x = 10. * f64::from((i + 1) / 2);
+        points.push(f.point(x, 10. * f64::from(i / 2)));
+    }
+    let lines: Vec<_> = (0..100).map(|i| f.line(points[i], points[i + 1])).collect();
+    for i in 0..100 {
+        if i % 2 == 1 {
+            f.rule(K::Distance(10.), &[P(points[i]), P(points[i + 1])]);
+        } else if perpendicular {
+            f.rule(K::Perpendicular, &[E(lines[i]), E(lines[i + 1])]);
+        } else {
+            f.rule(K::Horizontal, &[E(lines[i])]);
+        }
+    }
+    assert_eq!(active(&f.g).len(), 100);
+    (f, points, lines)
+}
+
+#[test]
+#[ignore = "Measure a drag with 50 dimensions in a release build."]
+fn drag_with_50_dimensions() {
+    for perpendicular in [false, true] {
+        for at in [0, 50, 100] {
+            let (mut f, points, lines) = dimensioned_chain(perpendicular);
+            let start = f.at(points[at]);
+            let element = lines[at.min(99)];
+            let mut times = vec![];
+            for step in 1..=60 {
+                let by = f64::from(step) * 0.5;
+                let to = Point::new(start.x - by, start.y + by);
+                let now = std::time::Instant::now();
+                f.g.drag_control(element, crate::ControlKey::Point(points[at]), to)
+                    .unwrap();
+                times.push(now.elapsed());
+            }
+            assert!(f.at(points[at]).distance(start) > 1.);
+            assert_eq!(active(&f.g).len(), 100);
+            let total: std::time::Duration = times.iter().sum();
+            let worst = times.iter().max().unwrap();
+            println!(
+                "perpendicular {perpendicular}, point {at}: mean {:?}, worst {worst:?}",
+                total / 60
+            );
+            assert!(total.as_secs_f64() / 60. < 1. / 60.);
+        }
+    }
+}

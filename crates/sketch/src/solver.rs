@@ -1044,6 +1044,8 @@ fn dimension_target(g: &Geometry, rules: &Set<Id>, c: &Constraint) -> Option<Tar
                 (Set::from([a, b]), offset - value)
             } else {
                 // A line at the point that is parallel to the first line moves as a whole.
+                // shortcut: the stored parts do not show if the user chose the point or its
+                // line. Store the second line if users need the difference.
                 let parallel = g.elements.iter().filter_map(|e| {
                     let ends = line(g, e.id)?;
                     let (s, t) = (pos(ends[0])?, pos(ends[1])?);
