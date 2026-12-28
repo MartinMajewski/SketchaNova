@@ -105,7 +105,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 **Acceptance Scenarios**:
 
 1. **Given** a selected element with constraints, **When** the user looks at the canvas, **Then** a symbol for each constraint is beside the element.
-2. **Given** no selection, **When** the pointer is over an element, **Then** the canvas shows the symbols of this element.
+2. **Given** no selection, **When** the pointer is over an element, **Then** no ordinary symbols appear. [Specification 036](../036-constraint-construction-indicators/spec.md) replaces the original pointer rule.
 3. **Given** a selected element, **When** the user clicks the delete button of a constraint in the properties panel, **Then** the constraint goes away, and the geometry does not move. This is one step.
 4. **Given** a constraint in the list, **When** the pointer is over its row, **Then** the canvas highlights the other geometry of this constraint.
 
@@ -152,7 +152,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 
 **Display**
 
-- **FR-020**: The canvas MUST show a constraint symbol for each constraint of the selected elements and of the element under the pointer. Symbols MUST NOT cover each other or a control point of the element, and they MUST keep their size at each zoom.
+- **FR-020**: [Specification 036](../036-constraint-construction-indicators/spec.md) replaces the original selection and pointer rules. The canvas MUST show one symbol per eligible constraint. Symbols MUST NOT cover each other or a control point of the element, and they MUST keep their size at each zoom.
 - **FR-021**: The symbols MUST use the present icons of the commands and the constraint colour. A constraint that is not satisfied MUST have the warning colour and a tooltip with the reason.
 - **FR-022**: The SVG export MUST NOT contain constraint symbols.
 - **FR-023**: The properties panel MUST list each constraint with its name, its other parts, its state and a delete button. If the element or the sketch is locked, the button MUST be disabled with the reason.

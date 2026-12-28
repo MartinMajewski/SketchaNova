@@ -88,3 +88,9 @@ The pictures use small test sketches for the required cases. They do not check n
 - Paste reserves the original names of all copies. A duplicate cannot take a name that another copy can keep.
 - If the keyboard opens the warning without a pointer position, the X button gives the position.
 - A composed profile uses sets of member IDs and point IDs. One pass over the constraints gives the union in sketch order.
+
+## Combination with 036
+
+On 2026-12-28, the branch took `main` at `ca4d028`, which contains specification 036.
+The only conflict was the paint code in `constraint_marks.rs`. The structure of 036 stays, and it uses the common functions for the symbol and the tooltip.
+The combined state passed the workspace checks: 672 passed, 0 failed, 11 ignored. The pictures show the state before the combination.
