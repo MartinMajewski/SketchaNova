@@ -42,20 +42,31 @@ If implementation requires a new or changed original icon asset, obtain approval
 
 ### Story 1 · Layer tree
 
-1. In `crates/sketch/src/index.rs`, add a query for counts by element and constraint state. Use the existing state test and point users.
+1. In `crates/sketch/src/index.rs`, add a query for counts by element and constraint state. Use the existing point users.
+   In `solver.rs`, let the current satisfaction checks use indexed element lookup for bulk queries.
+   Preserve the equations, tolerances and single-constraint results. Test parity for every constraint kind.
 2. Compare the result with `Geometry::constraints_of` for direct, repeated and shared references. Cover unsupported and unsatisfied constraints.
 3. In `crates/ui-egui/src/layers.rs`, calculate the counts once inside the open sketch branch of `sketch_ui`. Release the index before mutable row access.
 4. Pass the same summary to the top-level row and each copy under a profile. Use the element style for the icon variant.
 5. In `scene_tree_icons.rs`, include the dashed variant in the texture key with the source and pixel size. Keep the solid path for all other callers.
-6. In `layers.rs`, share the element icon and bar layout between `row_label` and `rename_field`. Preserve truncation, lock space, trailing controls and hit areas.
+   Apply the [mask rules](research.md) to all four premultiplied channels. Test the smallest Point separately.
+6. In `layers.rs`, share the element icon and bar layout between `row_label` and `rename_field`. Keep the state tint on the icon. Use the [bar background](contracts/interface.md) independently of the tint.
+   Preserve truncation, lock space, trailing controls and hit areas.
 7. Append counts to the row tooltip. Keep the existing tree tool messages. Test narrow rows, repeated members, Rename and updates after Undo.
+   Update the Helper texture expectation. Check the icon position against the reserved gap in `Panel::image`.
 
 ### Story 2 · Canvas
 
-1. In `crates/ui-egui/src/canvas.rs`, traverse `Page.layers` with an inherited selection flag. Collect sketch IDs in a set. Skip this traversal for an empty node selection.
-2. Retain the current visibility and preview filters. For each eligible sketch, pass either all visible elements or the result of `with_members` to `Marks::add`.
+1. In `crates/ui-egui/src/canvas.rs`, traverse `Page.layers` with an inherited selection flag. Collect sketch IDs in a set. Skip this traversal if elements have priority or no node has a selection.
+   In `lib.rs`, clear `selected_nodes` when `apply_constraint` installs the completed element selection, before history capture.
+   Keep the selection on refusal. Test the first frame after success and the selection after Redo.
+2. Retain the current visibility and preview filters. Pass the sketch scope or the result of `with_members` to `Marks::add`.
+   Also process the warning target sketch if the warning has causes, even with no ordinary selection.
+   Pass causes only to the sketch that matches `w.target.sketch_id`. Merge both paths before placement.
 3. Keep the selection for geometry highlights and control points separate. A parent selection must never create edit handles.
 4. In `constraint_marks.rs`, collect visible anchors once per sketch. Iterate its constraints once. Use one shared placement pass across sketches.
+   Reserve space only for displayed controls. Use the indexed state query and defer reference names until the pointer enters a symbol.
+   Apply the [placement limits](research.md) to avoid repeated searches of a full viewport.
 5. Remove `mark_owner` and the obsolete `Tab.mark_hover` state in `lib.rs`. Keep geometry hover, Properties highlights, symbol tooltips and refusal feedback.
 6. Test nested and overlapping selections, hidden participants, shared points, profile members and warning dismissal. Check the symbol counts in the validation guide.
 7. Update `docs/architecture.md` and cross-reference 036 from the superseded hover rule in specification 033.
@@ -64,7 +75,8 @@ If implementation requires a new or changed original icon asset, obtain approval
 
 Run the [validation guide](quickstart.md) after implementation. Check the smallest icon size before acceptance.
 A dense sketch can exceed the available space for symbols. Preserve the existing collision rules and test a crowded view.
-If a visible symbol has no free position, record the case before acceptance. Do not silently drop constraints from the eligible set.
+Count eligible, clipped and unplaced symbols separately in tests. Report any unplaced symbol before acceptance.
+Zoom must reveal symbols when enough space becomes available. Do not change attachment counts to resolve a placement limit.
 
 ## Complexity tracking
 

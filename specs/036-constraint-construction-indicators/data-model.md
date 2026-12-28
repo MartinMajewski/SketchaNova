@@ -25,5 +25,7 @@ A profile member can have several rows. Each row reads the same counts.
 ## Transitions
 
 Rebuild the counts on the next display after any change. Never store counts in history.
-A change of selection replaces the ordinary symbol scope. A change of visibility filters the anchors.
-A refusal temporarily adds the causes under the rules of specification 033. Dismissal restores the current scope.
+If both selections contain entries, the element selection takes priority.
+When a constraint tool sets a new element selection, clear the node selection in the same history step. A change of visibility filters the anchors.
+A refusal adds the cause IDs for its target sketch even if both selections are empty.
+Combine ordinary symbols and causes by sketch and constraint ID. During the flash, hide only the causes in the target sketch. Dismissal restores the current scope.
