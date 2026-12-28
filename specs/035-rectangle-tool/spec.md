@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Approved. The user approved the specification on 2026-12-28.
+**Status**: Implemented. The user approved the merge on 2026-12-28.
 
 **Input**: User description (2026-12-28): "Start Rectangle", stopped for the constraint solver (specification 033), and continued after it.
 

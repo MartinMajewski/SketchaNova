@@ -46,3 +46,8 @@ I inspected the following pictures.
 
 The labels use the precision of the other dimension labels. A card or the canvas boundary can hide a label.
 The offscreen check does not test native GPU edge smoothing or the application build label.
+
+## Acceptance
+
+The coordinator examined the code and both pictures and ran the workspace checks again: 653 passed, 0 failed, 11 ignored.
+The user tested the app and approved the merge on 2026-12-28. No separate independent review took place, as the approved plan specifies.
