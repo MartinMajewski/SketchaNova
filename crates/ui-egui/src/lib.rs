@@ -10494,6 +10494,30 @@ mod tests {
         (app, before)
     }
 
+    /// Spec 038, FR-008: discard a command that arrives during a control point drag.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_control_drag_discards_the_system_menu_command() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.set_main_menu(&ctx, settings::MainMenuMode::System);
+        let (drag, _) = app_with_control_drag(&ctx);
+        app.tabs = drag.tabs;
+        let count = app.tabs.len();
+        let menu = app.active_menu.as_ref().unwrap();
+        let id = menu.id(menu_bar::MenuAction::NewProject);
+        assert!(!id.is_empty());
+        menu.pending.lock().unwrap().push_back(id);
+        app.run_menu_command(&ctx, false, false);
+        assert_eq!(app.tabs.len(), count);
+        assert!(!app.active_menu.as_ref().unwrap().has_pending());
+        app.tabs[0].control_drag = None;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs.len(), count);
+        select_item(&mut app, &ctx, menu_bar::MenuAction::NewProject);
+        assert_eq!(app.tabs.len(), count + 1);
+    }
+
     #[test]
     fn esc_cancels_the_control_drag_and_restores_the_change_status() {
         let ctx = egui::Context::default();

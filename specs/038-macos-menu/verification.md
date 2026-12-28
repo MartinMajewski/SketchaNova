@@ -10,7 +10,7 @@ The final ⌘ Q, window close button and focus checks used that build under a un
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | 695 passed, 0 failed, 11 ignored (time measurements) |
+| `cargo test --workspace` | 696 passed after the additional drag test, 0 failed, 11 ignored (time measurements) |
 | `scripts/third-party-licenses.sh --check` | Pass, 450 crates. `muda` 0.22.0, `keyboard-types` and `crossbeam-channel` are new (MIT or Apache-2.0) |
 | `cargo build --release -p sketchanova` | Pass |
 | `cargo tree` for Linux and Windows | No `muda` and no `objc2` crate |
@@ -53,7 +53,7 @@ With `NSProcessInfo.setProcessName` only, the title was the file name. The build
 
 - Save All to files and an unwritable destination have automated tests only.
 - A failed menu construction and an incorrect installed menu have automated fault injection only.
-- Text Undo in a name field, a drag and the Close Profile question were not tested by hand. Automated tests cover text Undo and dialogs, but no drag.
+- Text Undo in a name field, a drag and the Close Profile question were not tested by hand. Automated tests cover text Undo, dialogs and a native command during a control point drag.
 - The integrated Quit item was not clicked by hand. It uses the same `apply` path.
 - A command of the menu bar while the window is minimized was not tested.
 - Windows and Linux were not built or run. The toolchain for them is not installed.
