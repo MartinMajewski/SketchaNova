@@ -123,7 +123,7 @@ const DRAW: Category = Category {
             "Rectangle",
             icon!("phosphor/rectangle"),
             T,
-            P,
+            I,
             "Draw a rectangle from two corners.",
         )
         .syn(&["box", "square"]),
@@ -1006,20 +1006,21 @@ pub fn commands_for(workspace: &'static Workspace, kind: &str) -> Vec<&'static C
 mod tests {
 
     #[test]
-    fn line_is_an_implemented_promoted_sketch_command() {
-        let workspace = &CATALOGUE[0];
-        let (tab, category, line) = workspace
-            .commands()
-            .find(|(_, _, c)| c.label == "Line")
-            .unwrap();
-        assert_eq!(
-            (workspace.name, tab.name, category.name),
-            ("Sketching", "Sketch", "Draw")
-        );
-        assert_eq!(line.status, Status::Implemented);
-        assert!(category.promoted.contains(&line.label));
+    fn line_and_rectangle_are_implemented_promoted_sketch_commands() {
+        for label in ["Line", "Rectangle"] {
+            let workspace = &CATALOGUE[0];
+            let (tab, category, command) = workspace
+                .commands()
+                .find(|(_, _, c)| c.label == label)
+                .unwrap();
+            assert_eq!(
+                (workspace.name, tab.name, category.name),
+                ("Sketching", "Sketch", "Draw")
+            );
+            assert_eq!(command.status, Status::Implemented);
+            assert!(category.promoted.contains(&command.label));
+        }
     }
-
     use super::*;
     use std::collections::HashSet;
 

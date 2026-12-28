@@ -62,12 +62,14 @@ pub fn hidden_groups(nodes: &[TreeNode], sketch_id: Id) -> Option<Vec<&str>> {
 }
 
 pub const LINE: &str = "Line";
+pub const RECTANGLE: &str = "Rectangle";
 pub const CIRCLE: &str = "Circle";
 
 /// The element that a draw tool makes (spec 030).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawKind {
     Line,
+    Rectangle,
     Circle,
     Constrain(ConstraintCommand),
 }
@@ -80,6 +82,7 @@ impl DrawKind {
             Some(constraint::SAME) => Some(Self::Constrain(ConstraintCommand::Coincident)),
             Some(constraint::RIGHT) => Some(Self::Constrain(ConstraintCommand::Perpendicular)),
             Some(LINE) => Some(Self::Line),
+            Some(RECTANGLE) => Some(Self::Rectangle),
             Some(CIRCLE) => Some(Self::Circle),
             _ => None,
         }
@@ -89,6 +92,7 @@ impl DrawKind {
         match self {
             Self::Line => LINE,
             Self::Circle => CIRCLE,
+            Self::Rectangle => RECTANGLE,
             Self::Constrain(c) => constraint::label(c),
         }
     }
@@ -141,15 +145,19 @@ impl DrawTool {
         }
     }
 
-    /// Gives the two points of the next element: the ends of a line, or the centre and a point on
-    /// the circumference. The series gets the line only in [`Self::add`].
+    /// Gives the two points of the next line, rectangle or circle. The series gets the line only in [`Self::add`].
     pub fn place(&mut self, position: impl Into<Spot>) -> Option<[Spot; 2]> {
         let position = position.into();
         let from = self.from;
         // The visible end of an arc can be beside its stored point, so the point also counts.
         let same =
             |from: Spot| from.at == position.at || (from.end.is_some() && from.end == position.end);
-        self.retry = from.is_some_and(same);
+        self.retry = from.is_some_and(|p| {
+            same(p)
+                || (self.kind == DrawKind::Rectangle
+                    && ((p.at.x - position.at.x).abs() <= sketchanova_sketch::SAME_MM
+                        || (p.at.y - position.at.y).abs() <= sketchanova_sketch::SAME_MM))
+        });
         if from.is_none() {
             (self.start, self.from) = (Some(position), Some(position));
         }
@@ -164,10 +172,10 @@ impl DrawTool {
         (geometry.point(start)?.pos == at).then_some(start)
     }
 
-    /// Continues the series after `line`. A circle ends its series. A line to the start of the
+    /// Continues the series after `line`. A circle or rectangle ends its series. A line to the start of the
     /// series ends it (spec 029, FR-004).
     pub fn add(&mut self, line: Id, geometry: &Geometry) {
-        if self.kind == DrawKind::Circle {
+        if self.kind != DrawKind::Line {
             self.end_series();
             return;
         }
@@ -243,6 +251,13 @@ impl DrawTool {
         if let Some(text) = self.constraint_prompt() {
             return text;
         }
+        if self.kind == DrawKind::Rectangle {
+            return match (self.from, self.retry) {
+                (None, _) => "Click the first corner. Press Escape to stop Rectangle.",
+                (_, false) => "Click the opposite corner. Press Escape to remove the first corner.",
+                (_, true) => "Change both coordinates. Press Escape to remove the first corner.",
+            };
+        }
         if self.kind == DrawKind::Circle {
             return match (self.from, self.retry) {
                 (None, _) => "Click the centre. Press Escape to stop Circle.",
@@ -279,6 +294,27 @@ impl Access {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn rectangle_keeps_the_first_corner_until_both_coordinates_change() {
+        let tab = Tab::new(Project::new("Test"));
+        let mut tool = DrawTool::new(DrawKind::Rectangle, DrawTarget::active(0, &tab).unwrap());
+        assert!(tool.prompt().contains("first corner"));
+        let a = Point::default();
+        assert_eq!(tool.place(a), None);
+        assert!(tool.prompt().contains("opposite corner"));
+        for b in [
+            Point::new(0., 2.),
+            Point::new(3., 0.),
+            Point::new(0.001, 2.),
+        ] {
+            assert_eq!(tool.place(b), None);
+            assert!(tool.prompt().contains("Change both"));
+            assert_eq!(tool.preview(b), Some([a, b]));
+        }
+        let b = Point::new(-1., 3.);
+        assert_eq!(tool.place(b), Some([a.into(), b.into()]));
+    }
 
     #[test]
     fn a_new_interval_or_snap_state_does_not_move_the_first_point() {
