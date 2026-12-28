@@ -44,12 +44,13 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// What the panel asks the application to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Nothing,
     /// Remove the selected projection (spec 004, FR-067).
     RemoveProjection,
-    DeleteConstraint(Id, Id),
+    DeleteConstraint(Id, Id, egui::Pos2),
+    Select(ElementRef),
     /// Make the projections of the Project tool, then stop it (FR-068).
     Project,
     /// Insert the chosen sketch, then stop the Insert tool (FR-036).
@@ -492,7 +493,7 @@ fn element(
     };
     if e.is_composed() {
         profile(ui, geometry, &e, sketch_locked, name);
-        return Ask::Nothing;
+        return crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover);
     }
     let entity = geometry.resolve(&e);
     heading(ui, e.shape.kind());
@@ -628,68 +629,12 @@ fn element(
         ui.label(RichText::new("Construction geometry shows no fill.").color(T.text_dim));
     }
 
-    heading(ui, "Constraints");
-    let own: Vec<Ref> = std::iter::once(Ref::Element(e.id))
-        .chain(e.shape.points().into_iter().map(Ref::Point))
-        .collect();
-    let constraints = geometry.constraints_of(e.id);
-    if constraints.is_empty() {
-        ui.label(RichText::new("None").color(T.text_dim));
+    let request = crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover);
+    if request == Ask::Nothing {
+        ask
+    } else {
+        request
     }
-    for c in constraints {
-        // Name the other parts that the constraint binds (FR-058).
-        let others: Vec<String> = c
-            .refs
-            .iter()
-            .filter(|r| !own.contains(r))
-            .map(|&r| geometry.ref_name(r))
-            .collect();
-        let mut line = format!("●  {}", c.kind.label());
-        if !others.is_empty() {
-            line = format!("{line} — {}", others.join(", "));
-        }
-        let state = geometry.constraint_state(c);
-        let color = if state == sketchanova_sketch::ConstraintState::NotSatisfied {
-            T.danger
-        } else {
-            T.constraint
-        };
-        let locked = sketch_locked || geometry.is_locked(&e) || geometry.constraint_locked(c);
-        let why = if sketch_locked {
-            "The sketch is locked."
-        } else {
-            "A locked element uses this constraint."
-        };
-        let row = ui.horizontal(|ui| {
-            let button = ui
-                .add_enabled_ui(!locked, |ui| {
-                    crate::scene_tree_icons::icon_button(
-                        ui,
-                        crate::scene_tree_icons::Role::Close,
-                        T.text_dim,
-                        "Delete constraint",
-                    )
-                })
-                .inner
-                .on_hover_text("Delete constraint")
-                .on_disabled_hover_text(why);
-            if button.clicked() {
-                ask = Ask::DeleteConstraint(r.sketch, c.id);
-            }
-            ui.vertical(|ui| {
-                ui.label(RichText::new(line).color(color));
-                ui.label(
-                    RichText::new(crate::constraint_marks::state_text(state))
-                        .small()
-                        .color(T.text_dim),
-                );
-            });
-        });
-        if row.response.contains_pointer() {
-            hover.extend(c.refs.iter().filter(|r| !own.contains(r)).copied());
-        }
-    }
-    ask
 }
 
 #[cfg(test)]

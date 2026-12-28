@@ -5,6 +5,7 @@ mod canvas;
 mod cards;
 mod catalogue;
 mod constrain_tool;
+mod constraint_list;
 mod constraint_marks;
 mod control;
 mod controls;
@@ -445,6 +446,13 @@ fn page_after_delete(current: usize, deleted: usize, len: usize) -> usize {
 /// The one modal window that is open (contracts/ui-changes.md, Modal windows). Esc and a click
 /// outside do the same as Cancel.
 pub(crate) enum Modal {
+    DeleteConstraint {
+        tab: u64,
+        page: Id,
+        sketch: Id,
+        id: Id,
+        at: egui::Pos2,
+    },
     Dissolve(Box<Dissolve>),
     ShowSketch(DrawTarget, DrawKind),
     /// Close the project of tab `tab`, which has changes that are not saved.
@@ -1903,16 +1911,27 @@ impl eframe::App for SketchApp {
         if old_hover != tab.constraint_hover {
             ctx.request_repaint();
         }
-        if let properties::Ask::DeleteConstraint(sketch, id) = ask
-            && let Some(page) = tab.project.pages.get_mut(tab.page)
+        if let properties::Ask::DeleteConstraint(sketch, id, at) = ask
+            && let Some(page) = tab.page_id()
         {
-            match page.delete_constraint(sketch, id) {
-                Ok(()) => {
-                    tab.step_name = Some("Delete Constraint");
-                    self.ribbon.notice = None;
-                }
-                Err(e) => self.ribbon.notice = Some(e.to_string()),
-            }
+            self.modal = Some(Modal::DeleteConstraint {
+                tab: tab.uid,
+                page,
+                sketch,
+                id,
+                at,
+            });
+            ctx.request_repaint();
+        }
+        if let properties::Ask::Select(r) = ask
+            && let Some(page) = tab.project.pages.get(tab.page)
+        {
+            select(&mut tab.selection, Some(r), false);
+            tab.selected_nodes.clear();
+            project_tool::parents(page, r.sketch, r.element)
+                .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
+            tab.scroll_row = Some(r.element);
+            ctx.request_repaint();
         }
         if ask == properties::Ask::RemoveProjection {
             delete_items = true;
@@ -2548,6 +2567,26 @@ impl SketchApp {
         };
         let name = |i: usize| self.tabs.get(i).map_or("", |t| t.project.name.as_str());
         let (text, buttons): (String, &[&str]) = match modal {
+            Modal::DeleteConstraint {
+                tab,
+                page,
+                sketch,
+                id,
+                ..
+            } => {
+                let current = self
+                    .tabs
+                    .get(self.active)
+                    .filter(|t| t.uid == *tab && t.page_id() == Some(*page));
+                let geometry = current
+                    .and_then(|t| t.project.pages.get(t.page)?.sketch(*sketch))
+                    .map(|s| &s.geometry);
+                let Some((g, c)) = geometry.and_then(|g| Some((g, g.constraint(*id)?))) else {
+                    self.modal = None;
+                    return;
+                };
+                (constraint_list::warning(g, c), &["Delete", "Cancel"])
+            }
             Modal::Dissolve(question) => {
                 let names = question.names.join("\n• ");
                 let effect = if question.names.len() == 1 {
@@ -2618,7 +2657,18 @@ impl SketchApp {
             ),
             Modal::Info(text) | Modal::Error(text) => (text.clone(), &["OK"]),
         };
-        let response = egui::Modal::new(egui::Id::unique("modal")).show(ctx, |ui| {
+        let mut dialog = egui::Modal::new(egui::Id::unique("modal"));
+        if let Modal::DeleteConstraint { at, .. } = modal {
+            dialog = dialog.area(
+                egui::Area::new(egui::Id::unique("delete constraint"))
+                    .kind(egui::UiKind::Modal)
+                    .sense(egui::Sense::hover())
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(*at)
+                    .constrain_to(ctx.content_rect()),
+            );
+        }
+        let response = dialog.show(ctx, |ui| {
             ui.set_max_width(360.0);
             // The buttons stay in the window also with a very long name.
             egui::ScrollArea::vertical()
@@ -2656,6 +2706,19 @@ impl SketchApp {
             return;
         };
         match (modal, choice) {
+            (Modal::DeleteConstraint { sketch, id, .. }, "Delete") => {
+                if let Some(tab) = self.tabs.get_mut(self.active)
+                    && let Some(page) = tab.project.pages.get_mut(tab.page)
+                {
+                    match page.delete_constraint(sketch, id) {
+                        Ok(()) => {
+                            tab.step_name = Some("Delete Constraint");
+                            self.ribbon.notice = None;
+                        }
+                        Err(error) => self.ribbon.notice = Some(error.to_string()),
+                    }
+                }
+            }
             (Modal::Dissolve(question), "Dissolve and Move" | "Dissolve and Remove") => {
                 if let Some(tab) = self
                     .tabs
@@ -6573,10 +6636,9 @@ mod tests {
             ["Circle 1", "Circle 3", "Circle 2"]
         );
         let mut seed = 37u32;
-        let mut previous = tab.project.clone();
+        assert!(tab.record().is_none());
         for _ in 0..1000 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let before = tab.project.clone();
             let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
             match seed >> 30 {
                 0 => {
@@ -6587,13 +6649,167 @@ mod tests {
                     g.delete_element(g.elements[seed as usize % g.elements.len()].id)
                         .unwrap();
                 }
-                2 => tab.project = previous,
+                2 => {
+                    tab.step(false);
+                }
                 _ => paste_into(&mut tab, &copy).unwrap(),
             }
-            previous = before;
+            assert!(tab.record().is_none());
             let g = geometry(&tab);
             let names: std::collections::BTreeSet<_> = g.elements.iter().map(|e| &e.name).collect();
             assert_eq!(names.len(), g.elements.len());
+        }
+    }
+
+    #[test]
+    fn constraint_dialog_stays_inside_each_corner_and_cancels_without_a_step() {
+        use sketchanova_sketch::{ConstraintKind, Ref};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Test");
+        let page = project.pages[0].id;
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let line = project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        app.tabs = vec![Tab::new(project)];
+        let tab = &mut app.tabs[0];
+        let uid = tab.uid;
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let id = g
+            .add_constraint(
+                &mut tab.project.ids,
+                ConstraintKind::Horizontal,
+                vec![Ref::Element(line)],
+            )
+            .unwrap();
+        tab.step_name = Some("Horizontal");
+        tab.record();
+        let before = tab.project.clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
+        for (i, at) in [
+            screen.left_top(),
+            screen.right_top(),
+            screen.left_bottom(),
+            screen.right_bottom(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            app.modal = Some(Modal::DeleteConstraint {
+                tab: uid,
+                page,
+                sketch,
+                id,
+                at,
+            });
+            for _ in 0..3 {
+                app_frame(&mut app, &ctx, None);
+            }
+            let output = frame_events(&mut app, &ctx, vec![]);
+            let cancel = text_pos(&output, "Cancel").unwrap();
+            assert!(
+                screen.contains(cancel) && screen.contains(text_pos(&output, "Delete").unwrap())
+            );
+            assert!(
+                text_pos(
+                    &output,
+                    "Delete Horizontal? This element loses the constraint: Line 1."
+                )
+                .is_some()
+            );
+            match i {
+                0 => {
+                    click_at(&mut app, &ctx, cancel);
+                }
+                1 => tap_key(&mut app, &ctx, egui::Key::Escape),
+                2 => {
+                    click_at(&mut app, &ctx, screen.center());
+                }
+                _ => {
+                    app.undo_or_redo(false);
+                    app_frame(&mut app, &ctx, None);
+                }
+            }
+            assert!(app.modal.is_none(), "{i}");
+            if i < 3 {
+                assert_eq!(app.tabs[0].project, before);
+                assert_eq!(app.step_names()[0], Some("Horizontal"));
+            } else {
+                assert!(
+                    app.tabs[0].project.pages[0]
+                        .sketch(sketch)
+                        .unwrap()
+                        .geometry
+                        .constraints
+                        .is_empty()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn related_buttons_select_hidden_locked_and_projected_elements() {
+        use sketchanova_sketch::{ConstraintKind, Ref};
+        for mode in 0..4 {
+            let ctx = egui::Context::default();
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let sketch = project.pages[0].sketches()[0].sketch.id;
+            let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            let a = g
+                .add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+                .unwrap();
+            let b = if mode == 3 {
+                let mut source = sketchanova_doc::Sketch::new(&mut project.ids, "Source");
+                let id = source.id;
+                let original = source
+                    .geometry
+                    .add_line(&mut project.ids, Point::default(), Point::new(0., 3.))
+                    .unwrap();
+                source.geometry.element_mut(original).unwrap().name = "Line 2".into();
+                let page = &mut project.pages[0];
+                page.layers.push(sketchanova_doc::TreeNode::Sketch(source));
+                page.project(&mut project.ids, sketch, id, Ref::Element(original))
+                    .unwrap();
+                page.sketch(sketch).unwrap().geometry.elements[1].id
+            } else {
+                g.add_line(&mut project.ids, Point::default(), Point::new(0., 3.))
+                    .unwrap()
+            };
+            let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            g.add_constraint(
+                &mut project.ids,
+                ConstraintKind::Perpendicular,
+                vec![Ref::Element(a), Ref::Element(b)],
+            )
+            .unwrap();
+            let other = g.element_mut(b).unwrap();
+            other.visible = mode != 1;
+            other.locked = mode == 2;
+            project.validate().unwrap();
+            app.tabs = vec![Tab::new(project)];
+            app.tabs[0].selection = vec![ElementRef { sketch, element: a }];
+            for _ in 0..3 {
+                app_frame(&mut app, &ctx, None);
+            }
+            let pos = text_pos(&frame_events(&mut app, &ctx, vec![]), "Line 2").unwrap();
+            click_at(&mut app, &ctx, pos);
+            assert_eq!(app.tabs[0].selection, [ElementRef { sketch, element: b }]);
+            assert!(app.tabs[0].expanded_sketches.contains(&sketch));
+            assert_eq!(
+                app.tabs[0].project.pages[0]
+                    .sketch(sketch)
+                    .unwrap()
+                    .geometry
+                    .element(b)
+                    .unwrap()
+                    .visible,
+                mode != 1
+            );
         }
     }
 
@@ -6626,19 +6842,44 @@ mod tests {
                 app_frame(&mut app, &ctx, None);
             }
             let output = frame_events(&mut app, &ctx, vec![]);
-            let pos = output
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text().contains("●  Perpendicular") => {
-                        Some(t.pos + egui::vec2(0., 14.))
-                    }
-                    _ => None,
-                })
-                .unwrap();
+            let pos = text_pos(&output, "Line 2").unwrap();
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
             assert_eq!(app.tabs[0].constraint_hover, [Ref::Element(b)]);
-            click_at(&mut app, &ctx, pos - egui::vec2(20., 0.));
+            let highlighted = frame_events(&mut app, &ctx, vec![]);
+            assert!(highlighted.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Path(path) if path.stroke.color == egui::epaint::ColorMode::Solid(T.axis.gamma_multiply(0.45)) && path.points.len()==2 && path.points[0].x==path.points[1].x)));
+            let x = egui::pos2(1240., pos.y);
+            let focus = |app: &mut SketchApp, target: egui::Pos2, reverse: bool| {
+                for _ in 0..50 {
+                    if ctx
+                        .memory(|m| m.focused())
+                        .and_then(|id| ctx.read_response(id))
+                        .is_some_and(|r| r.interact_rect.contains(target) && r.rect.height() <= 34.)
+                    {
+                        return;
+                    }
+                    for pressed in [true, false] {
+                        let mut key = key_event(egui::Key::Tab, pressed);
+                        if let egui::Event::Key { modifiers, .. } = &mut key {
+                            modifiers.shift = reverse;
+                        }
+                        frame_events(app, &ctx, vec![key]);
+                    }
+                }
+                panic!("No keyboard focus at {target:?}");
+            };
+            if !locked {
+                focus(&mut app, pos, true);
+                focus(&mut app, x, false);
+            }
+            click_at(&mut app, &ctx, x);
+            assert_eq!(app.modal.is_some(), !locked);
+            if !locked {
+                let output = frame_events(&mut app, &ctx, vec![]);
+                let delete = text_pos(&output, "Delete").unwrap();
+                focus(&mut app, delete, false);
+                focus(&mut app, text_pos(&output, "Cancel").unwrap(), false);
+                click_at(&mut app, &ctx, delete);
+            }
             assert_eq!(
                 app.tabs[0].project.pages[0]
                     .sketch(sketch)

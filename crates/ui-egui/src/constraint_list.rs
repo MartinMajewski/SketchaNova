@@ -1,0 +1,239 @@
+//! The constraints of one element or of the members of a composed profile.
+use crate::{
+    constraint_marks as marks,
+    properties::Ask,
+    scene_tree_icons as icons,
+    theme::{self, DARK as T},
+};
+use egui::{RichText, Ui, vec2};
+use sketchanova_doc::ElementRef;
+use sketchanova_sketch::{Constraint, ConstraintState, Element, Geometry, Ref};
+
+fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
+    if !e.is_composed() {
+        return g.constraints_of(e.id);
+    }
+    if g.constraints.is_empty() {
+        return Vec::new();
+    }
+    let members: std::collections::BTreeSet<_> = e.members().iter().copied().collect();
+    let points: std::collections::BTreeSet<_> = g
+        .elements
+        .iter()
+        .filter(|m| members.contains(&m.id))
+        .flat_map(|m| m.shape.points())
+        .collect();
+    g.constraints
+        .iter()
+        .filter(|c| {
+            c.refs.iter().any(|r| match r {
+                Ref::Element(id) => members.contains(id),
+                Ref::Point(id) => points.contains(id),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    g: &Geometry,
+    r: ElementRef,
+    e: &Element,
+    sketch_locked: bool,
+    hover: &mut Vec<Ref>,
+) -> Ask {
+    crate::heading(ui, "Constraints");
+    let mut ask = Ask::Nothing;
+    let constraints = items(g, e);
+    if constraints.is_empty() {
+        ui.label(RichText::new("None").color(T.text_dim));
+    }
+    for c in constraints {
+        let related = g.elements_of_constraint(c);
+        let state = g.constraint_state(c);
+        let mut pointed = None;
+        let row = ui.horizontal_top(|ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(20., icons::TARGET), egui::Sense::hover());
+            marks::symbol(
+                ui.painter(),
+                egui::Rect::from_center_size(rect.center(), vec2(20., 20.)),
+                &c.kind,
+                state,
+            );
+            response.on_hover_text(marks::tooltip(g, c, state));
+            let width =
+                (ui.available_width() - icons::TARGET - ui.spacing().item_spacing.x).max(1.);
+            ui.allocate_ui_with_layout(
+                vec2(width, icons::TARGET),
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().button_padding = theme::TEXT_SPACE;
+                    for other in related.iter().filter(|other| other.id != e.id) {
+                        let name = g.ref_name(Ref::Element(other.id));
+                        let button = ui
+                            .add(egui::Button::new(RichText::new(&name).small()).truncate())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(&name);
+                        theme::decorate(ui, &button, false);
+                        if button.hovered() {
+                            pointed = Some(other.id);
+                        }
+                        if button.clicked() {
+                            ask = Ask::Select(ElementRef {
+                                sketch: r.sketch,
+                                element: other.id,
+                            });
+                        }
+                    }
+                },
+            );
+            let why = if sketch_locked {
+                "The sketch is locked."
+            } else {
+                "A locked element uses this constraint."
+            };
+            let button = ui
+                .add_enabled_ui(!sketch_locked && !g.constraint_locked(c), |ui| {
+                    icons::icon_button(ui, icons::Role::Close, T.text_dim, "Delete constraint")
+                })
+                .inner
+                .on_hover_text("Delete constraint")
+                .on_disabled_hover_text(why);
+            if button.clicked() {
+                ask = Ask::DeleteConstraint(
+                    r.sketch,
+                    c.id,
+                    button
+                        .interact_pointer_pos()
+                        .unwrap_or(button.rect.center()),
+                );
+            }
+        });
+        let mut over_item = row.response.contains_pointer();
+        if state != ConstraintState::Satisfied {
+            let color = if state == ConstraintState::NotSatisfied {
+                T.danger
+            } else {
+                T.text_dim
+            };
+            over_item |= ui
+                .label(RichText::new(marks::state_text(state)).small().color(color))
+                .contains_pointer();
+        }
+        if let Some(id) = pointed {
+            hover.push(Ref::Element(id));
+        } else if over_item {
+            hover.extend(related.iter().map(|e| Ref::Element(e.id)));
+        }
+    }
+    ask
+}
+
+pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
+    let related = g.elements_of_constraint(c);
+    let mut names = related
+        .iter()
+        .take(10)
+        .map(|e| g.ref_name(Ref::Element(e.id)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if related.len() > 10 {
+        names.push_str(&format!(" and {} more", related.len() - 10));
+    }
+    let effect = if related.len() == 1 {
+        "This element loses"
+    } else {
+        "These elements lose"
+    };
+    format!(
+        "Delete {}? {effect} the constraint: {names}.",
+        c.kind.label()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sketchanova_geom::Point;
+    use sketchanova_sketch::{ConstraintKind as K, Ids, LineEnd};
+
+    #[test]
+    fn a_profile_lists_each_rule_once_in_sketch_order() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let profile = g
+            .add_rectangle(&mut ids, Point::default(), Point::new(8., 6.))
+            .unwrap();
+        let members = g.element(profile).unwrap().members().to_vec();
+        g.add_constraint(
+            &mut ids,
+            K::Perpendicular,
+            vec![Ref::Element(members[0]), Ref::Element(members[1])],
+        )
+        .unwrap();
+        let list = items(&g, g.element(profile).unwrap());
+        assert_eq!(list.len(), 5);
+        assert!(list.iter().copied().eq(&g.constraints));
+        assert_eq!(
+            warning(&g, list[0]),
+            "Delete Horizontal? This element loses the constraint: Line 1."
+        );
+        assert_eq!(
+            items(&g, g.element(members[0]).unwrap()),
+            [list[0], list[4]]
+        );
+        assert!(marks::tooltip(&g, list[0], g.constraint_state(list[0])).ends_with("Satisfied"));
+    }
+
+    #[test]
+    fn a_circle_shows_the_value_and_the_state() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let circle = g.add_circle(&mut ids, Point::default(), 3.).unwrap();
+        g.add_constraint(&mut ids, K::Radius(3.), vec![Ref::Element(circle)])
+            .unwrap();
+        let c = items(&g, g.element(circle).unwrap())[0];
+        let tip = marks::tooltip(&g, c, g.constraint_state(c));
+        assert!(tip.contains("Radius 3.00 mm") && tip.contains("No effect yet"));
+    }
+
+    #[test]
+    fn a_long_name_and_ten_buttons_leave_space_for_delete() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let line = g
+            .add_line(&mut ids, Point::default(), Point::new(5., 1.))
+            .unwrap();
+        let [a, b] = g.element(line).unwrap().shape.ends().unwrap();
+        for i in 1..=10 {
+            g.add_line(&mut ids, LineEnd::Shared(a), Point::new(0., f64::from(i)))
+                .unwrap();
+        }
+        g.elements[1].name = "Long name ".repeat(20);
+        let c = Constraint {
+            id: ids.fresh(),
+            kind: K::Coincident,
+            refs: vec![Ref::Point(a), Ref::Point(b)],
+        };
+        assert!(warning(&g, &c).ends_with("and 1 more."));
+        assert!(marks::tooltip(&g, &c, g.constraint_state(&c)).contains("Not satisfied"));
+        g.constraints.push(c);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(260.);
+            let left = ui.next_widget_position().x;
+            let r = ElementRef {
+                sketch: ids.fresh(),
+                element: line,
+            };
+            show(ui, &g, r, g.element(line).unwrap(), false, &mut Vec::new());
+            assert!(ui.min_rect().right() <= left + 261.);
+        });
+        output.textures_delta.clear();
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Line 11"))
+        );
+    }
+}

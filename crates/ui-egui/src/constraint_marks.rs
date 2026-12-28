@@ -102,6 +102,49 @@ fn reason(k: &K) -> &'static str {
     }
 }
 
+pub(super) fn symbol(p: &Painter, rect: Rect, k: &K, state: State) {
+    let (size, uv) = match k {
+        K::Horizontal => (vec2(16., 8.), [88., 172., 240., 244.]),
+        K::Vertical => (vec2(8., 16.), [20., 16., 92., 168.]),
+        _ => (vec2(16., 16.), [0., 0., 256., 256.]),
+    };
+    let Some(icon) = CATALOGUE[0]
+        .find(command(k))
+        .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
+    else {
+        return;
+    };
+    let color = if state == State::NotSatisfied {
+        T.danger
+    } else {
+        T.constraint
+    };
+    p.rect_filled(rect, 3., T.panel);
+    let [x, y, a, b] = uv.map(|n| n / 256.);
+    p.image(
+        icon.id(),
+        Rect::from_center_size(rect.center(), size),
+        Rect::from_min_max(pos2(x, y), pos2(a, b)),
+        color,
+    );
+}
+
+pub(super) fn tooltip(g: &Geometry, c: &sketchanova_sketch::Constraint, state: State) -> String {
+    let parts = c
+        .refs
+        .iter()
+        .map(|&r| g.ref_name(r))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut tip = format!("{} ({parts})", c.kind.label());
+    if state == State::Satisfied {
+        tip.push_str("\nSatisfied");
+    } else {
+        tip.push_str(&format!("\n{} — {}", state_text(state), reason(&c.kind)));
+    }
+    tip
+}
+
 impl Marks {
     pub fn add(
         &mut self,
@@ -168,16 +211,7 @@ impl Marks {
                 continue;
             };
             let state = index.map_or_else(|| g.constraint_state(c), |i| i.constraint_state(c));
-            let parts = c
-                .refs
-                .iter()
-                .map(|&r| g.ref_name(r))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let mut tip = format!("{} ({parts})", c.kind.label());
-            if state != State::Satisfied {
-                tip.push_str(&format!("\n{} — {}", state_text(state), reason(&c.kind)));
-            }
+            let tip = tooltip(g, c, state);
             self.items.push((at, c.kind.clone(), state, tip));
         }
     }
@@ -238,30 +272,7 @@ impl Marks {
             if rect == Rect::NOTHING {
                 continue;
             }
-            let (size, uv) = match k {
-                K::Horizontal => (vec2(16., 8.), [88., 172., 240., 244.]),
-                K::Vertical => (vec2(8., 16.), [20., 16., 92., 168.]),
-                _ => (vec2(16., 16.), [0., 0., 256., 256.]),
-            };
-            let Some(icon) = CATALOGUE[0]
-                .find(command(k))
-                .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
-            else {
-                continue;
-            };
-            let color = if *state == State::NotSatisfied {
-                T.danger
-            } else {
-                T.constraint
-            };
-            p.rect_filled(rect, 3., T.panel);
-            let [x, y, a, b] = uv.map(|n| n / 256.);
-            p.image(
-                icon.id(),
-                Rect::from_center_size(rect.center(), size),
-                Rect::from_min_max(pos2(x, y), pos2(a, b)),
-                color,
-            );
+            symbol(p, rect, k, *state);
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 response.clone().on_hover_text_at_pointer(tip);
             }
