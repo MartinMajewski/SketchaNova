@@ -8345,6 +8345,106 @@ mod tests {
         assert_eq!(app.tabs[0].project, second);
     }
 
+    /// Spec 038, FR-010: a failed switch keeps the menus and the saved choice, and permits a retry.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_switch_keeps_the_window_menus_and_the_choice() {
+        use settings::MainMenuMode::{Integrated, System};
+        for build in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, fake) = menu_app(&ctx);
+            fake.0.borrow_mut().fail_build = build;
+            fake.0.borrow_mut().fail_titles = !build;
+            app.set_main_menu(&ctx, System);
+            app_frame(&mut app, &ctx, None);
+            assert!(!app.system_mode());
+            assert_eq!(app.settings.main_menu, Integrated);
+            assert_eq!(fake.0.borrow().titles, ["SketchaNova"]);
+            assert!(matches!(&app.modal, Some(Modal::Error(e)) if e.contains("menu bar")));
+            // The message comes one time.
+            app.modal = None;
+            app_frame(&mut app, &ctx, None);
+            assert!(app.modal.is_none());
+            fake.0.borrow_mut().fail_build = false;
+            fake.0.borrow_mut().fail_titles = false;
+            app.set_main_menu(&ctx, System);
+            app_frame(&mut app, &ctx, None);
+            assert!(app.system_mode() && app.modal.is_none());
+            assert_eq!(app.settings.main_menu, System);
+        }
+    }
+
+    /// Spec 038, FR-010: a saved System choice stays if macOS refuses the menus, also after a
+    /// failure of an update.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_full_menu_shows_the_window_menus_and_keeps_the_saved_choice() {
+        use settings::MainMenuMode::System;
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        // At the start.
+        app.settings.main_menu = System;
+        fake.0.borrow_mut().fail_build = true;
+        app.set_main_menu(&ctx, System);
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.system_mode() && app.settings.main_menu == System);
+        assert!(matches!(app.modal.take(), Some(Modal::Error(_))));
+        // Later: a text field needs a new menu, and macOS refuses it.
+        fake.0.borrow_mut().fail_build = false;
+        app.set_main_menu(&ctx, System);
+        app_frame(&mut app, &ctx, None);
+        fake.0.borrow_mut().fail_build = true;
+        app.tabs[0].name_edit = app.tabs[0].project.pages.first().map(page_tabs::rename);
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.system_mode() && app.settings.main_menu == System);
+    }
+
+    /// Spec 038, US3: the return to Integrated keeps the tabs, the selection and the history.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_return_to_integrated_keeps_the_work_and_stays() {
+        use menu_bar::MenuAction::{Quit, Undo};
+        use settings::MainMenuMode::{Integrated, System};
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        app.tabs[0].project.name.push('!');
+        app_frame(&mut app, &ctx, None);
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
+        let element = app.tabs[0].project.pages[0].sketch(holes).unwrap();
+        let element = element.geometry.elements[0].id;
+        app.tabs[0].selection = vec![ElementRef {
+            sketch: holes,
+            element,
+        }];
+        let before = (app.tabs.len(), app.active, app.tabs[0].selection.clone());
+        let project = app.tabs[0].project.clone();
+        for _ in 0..5 {
+            app.set_main_menu(&ctx, System);
+            app_frame(&mut app, &ctx, None);
+            let old = app.active_menu.as_ref().unwrap().id(Undo);
+            app.set_main_menu(&ctx, Integrated);
+            app_frame(&mut app, &ctx, None);
+            // A selection in the menu before does nothing.
+            let menu = app.active_menu.as_ref().unwrap();
+            menu.pending.lock().unwrap().push_back(old);
+            app_frame(&mut app, &ctx, None);
+        }
+        assert_eq!(fake.0.borrow().titles, ["SketchaNova"]);
+        assert!(app.menu_owns(Quit) && !app.menu_owns(Undo));
+        assert_eq!(
+            (app.tabs.len(), app.active, app.tabs[0].selection.clone()),
+            before
+        );
+        assert_eq!(app.tabs[0].project, project);
+        assert!(app.tabs[0].history.undo_name().is_some());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert!(text_pos(&output, "Project").is_some());
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert_eq!(again.settings.main_menu, Integrated);
+    }
+
     #[test]
     fn ctrl_y_is_redo_except_on_macos() {
         use egui::os::OperatingSystem::{Mac, Nix, Windows};

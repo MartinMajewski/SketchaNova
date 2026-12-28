@@ -31,8 +31,8 @@ Use [the menu contract](contracts/menu.md) and [the validation guide](quickstart
 
 **Test** — Switch both ways five times. Restart in Integrated mode. Simulate a failed switch and retry.
 
-- [ ] T009 [US3] In macos_menu.rs and lib.rs, implement replacement and recovery for SketchApp.active_menu and SketchApp.effective_mode per [data-model.md](data-model.md). Reject obsolete events. Test failed construction, failed verification, error display and preference retention.
-- [ ] T010 [US3] In settings.rs and lib.rs, test the return to Integrated, persistence and preservation of tabs, selection and history.
+- [X] T009 [US3] In macos_menu.rs and lib.rs, implement replacement and recovery for SketchApp.active_menu and SketchApp.effective_mode per [data-model.md](data-model.md). Reject obsolete events. Test failed construction, failed verification, error display and preference retention.
+- [X] T010 [US3] In settings.rs and lib.rs, test the return to Integrated, persistence and preservation of tabs, selection and history.
 
 ## Phase 6 — Verification
 

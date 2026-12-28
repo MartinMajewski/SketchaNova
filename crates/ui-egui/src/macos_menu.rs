@@ -148,6 +148,8 @@ pub(crate) struct NativeMenu {
     focused: bool,
     /// A failure that waits for its message.
     error: Option<String>,
+    /// The update in the last frame failed, and its message exists.
+    failed: bool,
 }
 
 /// True if the installed bar has each expected title one time and in order. `AppKit` can add more.
@@ -169,6 +171,7 @@ impl NativeMenu {
             pending,
             focused: false,
             error: None,
+            failed: false,
         }
     }
 
@@ -521,11 +524,24 @@ impl crate::SketchApp {
         let Some(menu) = &mut self.active_menu else {
             return;
         };
-        let result = menu.show(model);
         menu.focus(focused);
-        if let Err(error) = result {
-            menu.error = Some(failure(&error));
+        match menu.show(model) {
+            Ok(()) => menu.failed = false,
+            Err(error) => {
+                if !std::mem::replace(&mut menu.failed, true) {
+                    menu.error = Some(failure(&error));
+                }
+                // The full menu is not available: the window gets its menus back (FR-010). The
+                // saved choice stays.
+                if self.effective_mode == MainMenuMode::System {
+                    self.effective_mode = MainMenuMode::Integrated;
+                    ctx.request_repaint();
+                }
+            }
         }
+        let Some(menu) = &mut self.active_menu else {
+            return;
+        };
         if self.modal.is_none()
             && let Some(error) = menu.error.take()
         {
