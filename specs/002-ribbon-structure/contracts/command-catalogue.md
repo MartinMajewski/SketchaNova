@@ -43,9 +43,9 @@
 | Modify | Boolean | Intersect | Action | P | common | polygon, circle |
 | Modify | Boolean | Exclude | Action | L | xor | polygon, circle |
 | Constrain | — | **Dimension** | Tool | L | measure | — |
-| Constrain | — | **Horizontal / Vertical** | Tool | P | level, plumb | line |
-| Constrain | — | **Coincident** | Tool | P | connect | — |
-| Constrain | — | **Perpendicular** | Tool | P | square, normal | line |
+| Constrain | — | **Horizontal / Vertical** | Tool | I | level, plumb | line |
+| Constrain | — | **Coincident** | Tool | I | connect | — |
+| Constrain | — | **Perpendicular** | Tool | I | square, normal | line |
 | Constrain | — | Parallel | Tool | P | — | line |
 | Constrain | — | Tangent | Tool | P | touch | arc, circle |
 | Constrain | — | Equal | Tool | P | same | — |

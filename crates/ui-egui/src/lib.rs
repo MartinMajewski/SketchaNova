@@ -754,6 +754,18 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
     let can_create = only_elements && count > 0 && !points && !closed;
     let separate = index.is_some_and(|s| s.can_separate(&selected.ids()));
     let mut out = Actions::default();
+    if selection
+        .first()
+        .is_some_and(|first| selection.iter().any(|r| r.sketch != first.sketch))
+    {
+        for label in [
+            constrain_tool::AXIS,
+            constrain_tool::SAME,
+            constrain_tool::RIGHT,
+        ] {
+            out.refused.push((label, "Select geometry in one sketch."));
+        }
+    }
     // The label, if the selection permits it, if the context menu shows it, and the reason.
     for (label, permitted, shown, why) in [
         (
@@ -2304,7 +2316,20 @@ impl SketchApp {
                     self.stop_draw(None);
                     self.modal = Some(Modal::ShowSketch(target, kind));
                 }
-                Access::Editable => self.draw_tool = Some(DrawTool::new(kind, target)),
+                Access::Editable => {
+                    if let DrawKind::Constrain(command) = kind
+                        && let Some(parts) = constrain_tool::selection(
+                            command,
+                            &self.tabs[target.tab],
+                            target.sketch_id,
+                        )
+                    {
+                        self.stop_draw(None);
+                        self.apply_constraint(target, kind, &parts);
+                    } else {
+                        self.draw_tool = Some(DrawTool::new(kind, target));
+                    }
+                }
                 _ => self.stop_draw(access.reason()),
             }
         } else {
@@ -6433,6 +6458,55 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.name, "Mounting plate");
         assert!(app.tabs[0].history.undo_name().is_none());
+    }
+
+    #[test]
+    fn constraint_search_uses_the_selection_and_one_named_step() {
+        use crate::constrain_tool::{AXIS, RIGHT, SAME};
+        for label in [AXIS, SAME, RIGHT] {
+            let ctx = egui::Context::default();
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let page = &mut project.pages[0];
+            let sketch = page.sketches()[0].sketch.id;
+            let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+            let a = g
+                .add_line(&mut project.ids, Point::default(), Point::new(5., 1.))
+                .unwrap();
+            let b = if label == SAME {
+                let p = g.add_point(&mut project.ids, Point::new(2., 2.)).unwrap();
+                g.add_element(
+                    &mut project.ids,
+                    "Point",
+                    sketchanova_sketch::Shape::Point { p },
+                )
+                .unwrap()
+            } else {
+                g.add_line(&mut project.ids, Point::new(2., 2.), Point::new(3., 7.))
+                    .unwrap()
+            };
+            app.tabs = vec![Tab::new(project.clone())];
+            app.tabs[0].selection = [a, b]
+                .map(|element| ElementRef { sketch, element })
+                .to_vec();
+            let hits = crate::search::search(label, app.ribbon.ws());
+            app.ribbon.start_command(hits[0].command.label);
+            app_frame(&mut app, &ctx, None);
+            assert_eq!(app.ribbon.tool, None);
+            assert!(app.draw_tool.is_none());
+            assert_eq!(app.step_names()[0], Some(label), "{:?}", app.ribbon.notice);
+            assert_eq!(
+                app.tabs[0].project.pages[0]
+                    .sketch(sketch)
+                    .unwrap()
+                    .geometry
+                    .constraints
+                    .len(),
+                if label == AXIS { 2 } else { 1 }
+            );
+            app.undo_or_redo(false);
+            assert_eq!(app.tabs[0].project.pages, project.pages);
+        }
     }
 
     #[test]
