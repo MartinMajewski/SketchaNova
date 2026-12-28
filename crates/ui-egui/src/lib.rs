@@ -8513,6 +8513,8 @@ mod tests {
             &ctx,
         );
         assert!(app.tree_tool.is_none());
+        app.ribbon.start_command(RECTANGLE);
+        assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(RECTANGLE), &ctx);
         for label in [INSERT, "Arc"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));

@@ -9,7 +9,7 @@
 | Category | Heading | Command | Kind | Status | Synonyms | Context menu input |
 |---|---|---|---|---|---|---|
 | Draw | — | **Line** | Tool | I | segment | — |
-| Draw | — | **Rectangle** | Tool | P | box, square | — |
+| Draw | — | **Rectangle** | Tool | I | box, square | — |
 | Draw | — | **Circle** | Tool | I | round | — |
 | Draw | — | **Arc** | Tool | P | curve | — |
 | Draw | — | Polyline | Tool | L | path | — |
