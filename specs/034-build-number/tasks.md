@@ -12,4 +12,4 @@
 
 ## Completion
 
-- [ ] T006 Set the specification status and ask the user for the merge approval.
+- [x] T006 Set the specification status and ask the user for the merge approval.

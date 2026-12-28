@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Approved. The user approved this document on 2026-12-28, with the UTC format.
+**Status**: Implemented. The user approved the merge on 2026-12-28. The user approved this document on 2026-12-28, with the UTC format.
 
 **Input**: User description (2026-12-28), with a screenshot of the free right end of the menu bar:
 
