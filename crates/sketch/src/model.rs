@@ -552,6 +552,17 @@ impl Geometry {
             && before != radius
         {
             let rules = crate::solver::active(self);
+            let sized = self.constraints.iter().find(|c| {
+                rules.contains(&c.id)
+                    && c.refs.contains(&Ref::Element(id))
+                    && matches!(c.kind, ConstraintKind::Radius(v) if (v - radius).abs() > 1e-6)
+            });
+            if let Some(c) = sized {
+                return Err(SketchError::Refused(format!(
+                    "The dimension {} controls this radius.",
+                    crate::solver::names(self, &BTreeSet::from([c.id])).join(", ")
+                )));
+            }
             if self
                 .constraints
                 .iter()

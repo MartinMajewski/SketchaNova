@@ -631,4 +631,122 @@ mod tests {
         other.insert(&mut f.ids, &copy).unwrap();
         assert_eq!(other.constraints[0].place, Some([1., 2.]));
     }
+
+    /// A rectangle of 4 mm by 3 mm with its axis constraints.
+    fn rectangle() -> (Geometry, Ids, [Ref; 4], [Ref; 4]) {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        g.add_rectangle(
+            &mut ids,
+            crate::LineEnd::New(Point::default()),
+            Point::new(4., 3.),
+        )
+        .unwrap();
+        let p = std::array::from_fn(|i| P(g.points[i].id));
+        let e = std::array::from_fn(|i| E(g.elements[i].id));
+        for (i, e) in g.elements.iter_mut().take(4).enumerate() {
+            e.name = format!("Side {}", i + 1);
+        }
+        (g, ids, p, e)
+    }
+
+    #[test]
+    fn a_refused_value_names_the_cause_and_changes_nothing() {
+        let (mut g, mut ids, [a, b, c, d], _) = rectangle();
+        let width = g
+            .add_dimension(&mut ids, K::Distance(4.), vec![a, b], None)
+            .unwrap();
+        let before = (g.clone(), ids.clone());
+        // The other side adds no new rule with the same value, and contradicts with another.
+        for (value, text) in [
+            (4., "adds no new rule"),
+            (6., "These constraints prevent it: "),
+        ] {
+            let why = g
+                .add_dimension(&mut ids, K::Distance(value), vec![d, c], None)
+                .unwrap_err()
+                .to_string();
+            assert!(why.contains(text), "{why}");
+            assert_eq!((&g, &ids), (&before.0, &before.1));
+        }
+        // A changed value: the diagonal cannot be shorter than the width.
+        let diagonal = g
+            .add_dimension(&mut ids, K::Distance(5.), vec![a, c], None)
+            .unwrap();
+        let before = g.clone();
+        let SketchError::ConstraintRefused {
+            constraints, text, ..
+        } = g.set_dimension(diagonal, 3.).unwrap_err()
+        else {
+            panic!()
+        };
+        assert!(constraints.contains(&width), "{text}");
+        assert!(
+            text.contains("Distance (Side 1 start, Side 1 end)"),
+            "{text}"
+        );
+        assert_eq!(g, before);
+        g.set_dimension(diagonal, 8.).unwrap();
+        assert!(g.constraints.iter().all(|c| satisfied(&g, c)));
+    }
+
+    #[test]
+    fn two_locked_or_projected_parts_refuse_a_value() {
+        for projected in [false, true] {
+            let (mut g, mut ids) = (Geometry::default(), Ids::default());
+            let line = if projected {
+                g.add_projection(
+                    &mut ids,
+                    Id(90),
+                    E(Id(91)),
+                    &[Point::default(), Point::new(4., 0.)],
+                    Some(&Shape::Line {
+                        a: Id(92),
+                        b: Id(93),
+                    }),
+                    "Base",
+                )
+                .unwrap();
+                g.elements[0].id
+            } else {
+                let line = g
+                    .add_line(&mut ids, Point::default(), Point::new(4., 0.))
+                    .unwrap();
+                g.element_mut(line).unwrap().locked = true;
+                g.element_mut(line).unwrap().name = "Base".into();
+                line
+            };
+            let before = g.clone();
+            let refs = g.dimension_of(&[E(line)]).unwrap().refs;
+            let why = g
+                .add_dimension(&mut ids, K::Distance(9.), refs, None)
+                .unwrap_err()
+                .to_string();
+            let cause = if projected { "projected" } else { "locked" };
+            assert!(why.contains(&format!("element is {cause}: Base")), "{why}");
+            assert_eq!(g, before);
+        }
+    }
+
+    #[test]
+    fn a_typed_radius_cannot_change_a_dimension() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let circle = g.add_circle(&mut ids, Point::default(), 3.).unwrap();
+        g.element_mut(circle).unwrap().name = "Circle 1".into();
+        let id = g
+            .add_dimension(&mut ids, K::Radius(4.), vec![E(circle)], None)
+            .unwrap();
+        let before = g.clone();
+        let mut shape = g.element(circle).unwrap().shape.clone();
+        if let Shape::Circle { radius, .. } = &mut shape {
+            *radius = 6.;
+        }
+        let why = g.set_shape(circle, shape.clone()).unwrap_err();
+        assert_eq!(
+            why.to_string(),
+            "The dimension Radius (Circle 1) controls this radius."
+        );
+        assert_eq!(g, before);
+        g.delete_constraint(id).unwrap();
+        g.set_shape(circle, shape).unwrap();
+    }
 }
