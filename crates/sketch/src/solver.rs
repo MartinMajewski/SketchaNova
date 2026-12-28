@@ -1286,6 +1286,21 @@ pub(crate) fn separates(
     let part = Part::new(g, rules, &new.refs);
     let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
     let (j, pivots) = reduced(&sys);
+    // At a tangent the normal error is approximately step² / (2 × radius).
+    // Use the size of the connected part, independent of its position.
+    let bounds = part
+        .refs
+        .iter()
+        .filter_map(|&r| match r {
+            Ref::Point(id) => {
+                let p = g.point(id)?.pos;
+                Some(sketchanova_geom::Rect { min: p, max: p })
+            }
+            Ref::Element(id) => g.resolve(g.element(id)?)?.bounds(),
+        })
+        .reduce(sketchanova_geom::Rect::union);
+    let extent = bounds.map_or(0., |b| b.width().max(b.height()));
+    let distance = (32. * ACCEPT * extent.max(ACCEPT)).sqrt();
     let mut columns = Set::new();
     for &r in &new.refs {
         for v in variables(g, r)? {
@@ -1306,7 +1321,7 @@ pub(crate) fn separates(
         {
             continue;
         }
-        let step = 0.01 / norm2(&delta).sqrt();
+        let step = distance / norm2(&delta).sqrt();
         for sign in [1., -1.] {
             let mut x = sys.initial.clone();
             for (v, d) in x.iter_mut().zip(&delta) {
