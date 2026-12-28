@@ -1303,3 +1303,74 @@ fn numerical_refusal_near_the_limit() {
         assert!(!why.to_string().contains("Perpendicular"));
     }
 }
+
+#[test]
+fn perpendicular_turns_about_the_nearest_common_end() {
+    for mode in 0..4 {
+        for deg in [0_f64, 5., 30., 80., 100., 170.] {
+            let mut f = Fixture::default();
+            let a = f.point(0., 0.);
+            let b = f.point(50., 0.);
+            let first = f.line(a, b);
+            let pivot = match mode {
+                0 => f.point(70., 12.),
+                1 | 3 => b,
+                _ => f.point(50., 0.),
+            };
+            if mode == 2 {
+                f.rule(K::Coincident, &[P(b), P(pivot)]);
+            }
+            let at = f.at(pivot);
+            let angle = deg.to_radians();
+            let tip = f.point(at.x + 40. * angle.cos(), at.y + 40. * angle.sin());
+            let second = if mode == 3 {
+                f.line(tip, pivot)
+            } else {
+                f.line(pivot, tip)
+            };
+            f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+                .unwrap();
+            assert_eq!(f.at(a), Point::default());
+            assert_eq!(f.at(b), Point::new(50., 0.));
+            assert_eq!(f.at(pivot), at);
+            assert!(
+                f.at(tip).distance(Point::new(at.x, at.y + 40.)) < ACCEPT,
+                "{mode} {deg} {:?}",
+                f.at(tip)
+            );
+        }
+    }
+}
+
+#[test]
+fn perpendicular_releases_length_if_a_rule_requires_it() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(50., 0.);
+    let first = f.line(a, b);
+    let p = f.point(80., 10.);
+    let second = f.line(b, p);
+    let q = f.point(120., 10.);
+    f.lock_point(q);
+    f.rule(K::Horizontal, &[P(p), P(q)]);
+    f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+        .unwrap();
+    assert!(f.at(p).distance(Point::new(50., 10.)) < ACCEPT);
+}
+
+#[test]
+fn refusal_separates_the_command_from_its_causes() {
+    let mut f = Fixture::default();
+    let (_, [a, _, b, _]) = f.rectangle();
+    f.g.element_mut(a).unwrap().name = "Line 1".into();
+    f.g.element_mut(b).unwrap().name = "Line 3".into();
+    f.rule(K::Horizontal, &[E(a)]);
+    f.rule(K::Horizontal, &[E(b)]);
+    let error =
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(a), E(b)])
+            .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Perpendicular cannot apply to Line 1 and Line 3. These constraints prevent it: Horizontal (Line 1), Horizontal (Line 3)."
+    );
+}

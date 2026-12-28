@@ -6611,6 +6611,36 @@ mod tests {
     }
 
     #[test]
+    fn a_constraint_refusal_uses_the_canvas() {
+        use sketchanova_sketch::{ConstraintKind, Ref};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Test");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let edges = [70., 130.].map(|y| {
+            g.add_line(&mut project.ids, Point::new(70., y), Point::new(200., y))
+                .unwrap()
+        });
+        for e in edges {
+            g.add_constraint(
+                &mut project.ids,
+                ConstraintKind::Horizontal,
+                vec![Ref::Element(e)],
+            )
+            .unwrap();
+        }
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selection = edges.map(|element| ElementRef { sketch, element }).to_vec();
+        app.ribbon.start_command("Perpendicular");
+        app_frame(&mut app, &ctx, None);
+        assert!(app.ribbon.notice.is_none());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Perpendicular cannot apply"))));
+    }
+
+    #[test]
     fn each_constraint_tool_adds_one_step_and_stays_active() {
         use crate::constrain_tool::{AXIS, RIGHT, SAME};
         for label in [AXIS, RIGHT, SAME] {
