@@ -1451,7 +1451,7 @@ fn direction_conflict(g: &Geometry, rules: &Set<Id>) -> Option<Set<Id>> {
     None
 }
 
-fn names(g: &Geometry, remaining: &Set<Id>) -> Vec<String> {
+pub(crate) fn names(g: &Geometry, remaining: &Set<Id>) -> Vec<String> {
     g.constraints
         .iter()
         .filter(|c| remaining.contains(&c.id))
@@ -1469,21 +1469,22 @@ fn names(g: &Geometry, remaining: &Set<Id>) -> Vec<String> {
         .collect()
 }
 
-/// Remove each rule that the refusal does not need. Keep the order of the sketch.
-pub(crate) fn conflict_names(
+/// Constraint and element IDs share one namespace. Remove each rule, lock
+/// or projection that the refusal does not need.
+pub(crate) fn conflict_ids(
     g: &Geometry,
     rules: &Set<Id>,
     seeds: &[Ref],
     exact: &[(Var, f64)],
     budget: &mut Budget,
-) -> Vec<String> {
+) -> Set<Id> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
 
     if exact.is_empty()
         && let Some(ids) = direction_conflict(g, rules)
     {
-        return names(g, &ids);
+        return ids;
     }
     let part = Part::new(g, rules, &refs);
     // If both axes must be equal, test that cause directly. A trial with
@@ -1500,7 +1501,22 @@ pub(crate) fn conflict_names(
         })
     };
     let forced = collapse(&part.rules);
+    let fixed: Vec<_> = g
+        .elements
+        .iter()
+        .filter(|e| {
+            (e.locked || e.link.is_some())
+                && (part.refs.contains(&Ref::Element(e.id))
+                    || e.members()
+                        .iter()
+                        .any(|id| part.refs.contains(&Ref::Element(*id))))
+        })
+        .map(|e| (e.id, e.link))
+        .collect();
     let mut remaining = part.rules;
+    if !forced {
+        remaining.extend(fixed.iter().map(|(id, _)| *id));
+    }
     let mut fails = |ids: &Set<Id>| -> Option<bool> {
         // A trial also builds the index and the connected part, even with no equations.
         budget
@@ -1516,8 +1532,21 @@ pub(crate) fn conflict_names(
             return Some(collapse(ids));
         }
         use Freedom::*;
+        let mut trial = g.clone();
+        for &(id, link) in &fixed {
+            if !ids.contains(&id) {
+                let e = trial.element_mut(id)?;
+                e.locked = false;
+                e.link = None;
+                if link.is_some() {
+                    for p in trial.points.iter_mut().filter(|p| p.link == link) {
+                        p.link = None;
+                    }
+                }
+            }
+        }
         match attempts(
-            &mut g.clone(),
+            &mut trial,
             ids,
             seeds,
             exact,
@@ -1541,7 +1570,7 @@ pub(crate) fn conflict_names(
             match fails(&trial) {
                 Some(true) => remaining = trial,
                 Some(false) => {}
-                None => return vec![],
+                None => return Set::new(),
             }
         }
         width /= 2;
@@ -1550,10 +1579,10 @@ pub(crate) fn conflict_names(
         let mut trial = remaining.clone();
         trial.remove(id);
         if fails(&trial) != Some(false) {
-            return vec![];
+            return Set::new();
         }
     }
-    names(g, &remaining)
+    remaining
 }
 
 pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {

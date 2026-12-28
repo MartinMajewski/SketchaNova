@@ -283,6 +283,71 @@ impl Geometry {
         }
     }
 
+    fn constraint_refusal(
+        &self,
+        kind: &ConstraintKind,
+        parts: &[Ref],
+        new: Id,
+        mut causes: std::collections::BTreeSet<Id>,
+    ) -> SketchError {
+        // A failed numerical trial can also fail without the new rule.
+        // In that case the trial did not establish the cause.
+        if !causes.remove(&new) {
+            causes.clear();
+        }
+        let constraints = self
+            .constraints
+            .iter()
+            .filter(|c| causes.contains(&c.id))
+            .map(|c| c.id)
+            .collect();
+        let (projected, locked): (Vec<_>, Vec<_>) = self
+            .elements
+            .iter()
+            .filter(|e| causes.contains(&e.id))
+            .map(|e| e.id)
+            .partition(|&id| self.element(id).is_some_and(|e| e.link.is_some()));
+        let target = parts
+            .iter()
+            .map(|&r| self.ref_name(r))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let mut text = format!("{} cannot apply to {target}.", kind.name());
+        let names = crate::solver::names(self, &causes);
+        let mut append = |items: Vec<String>, one: &str, many: &str| {
+            if !items.is_empty() {
+                let label = if items.len() == 1 { one } else { many };
+                text.push_str(&format!(" {label}: {}.", items.join(", ")));
+            }
+        };
+        append(
+            names,
+            "This constraint prevents it",
+            "These constraints prevent it",
+        );
+        let elements = |ids: &[Id]| {
+            ids.iter()
+                .map(|&id| self.ref_name(Ref::Element(id)))
+                .collect()
+        };
+        append(
+            elements(&locked),
+            "This element is locked",
+            "These elements are locked",
+        );
+        append(
+            elements(&projected),
+            "This element is projected",
+            "These elements are projected",
+        );
+        SketchError::ConstraintRefused {
+            text,
+            constraints,
+            locked,
+            projected,
+        }
+    }
+
     /// Add all the constraints as one change. A refusal also preserves the next id.
     pub fn constrain(
         &mut self,
@@ -360,27 +425,26 @@ impl Geometry {
                 if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
                     return Err(reason);
                 }
-                let names = crate::solver::conflict_names(&next, &with, parts, &[], &mut budget);
-                if names.is_empty() {
-                    return Err(reason);
-                }
-                return Err(SketchError::Refused(format!(
-                    "{reason} {}",
-                    names.join(", ")
-                )));
+                let causes = crate::solver::conflict_ids(&next, &with, parts, &[], &mut budget);
+                return Err(self.constraint_refusal(&kind, parts, id, causes));
             }
             let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
             let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
             if after >= before && !crate::solver::separates(&next, &rules, id, &mut budget)? {
-                return Err(SketchError::Refused(format!(
-                    "{} adds no new rule for {}.",
-                    kind.name(),
-                    parts
-                        .iter()
-                        .map(|&r| self.ref_name(r))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )));
+                return Err(SketchError::ConstraintRefused {
+                    text: format!(
+                        "{} adds no new rule for {}.",
+                        kind.name(),
+                        parts
+                            .iter()
+                            .map(|&r| self.ref_name(r))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    constraints: vec![],
+                    locked: vec![],
+                    projected: vec![],
+                });
             }
             added.push(id);
             rules = with;

@@ -259,7 +259,10 @@ fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
     let before = f.g.clone();
     assert!(settle(&mut f.g, &rules, &[E(a)], &[], &[]).is_err());
     assert_eq!(
-        conflict_names(&f.g, &rules, &[E(a)], &[], &mut Budget::command()),
+        names(
+            &f.g,
+            &conflict_ids(&f.g, &rules, &[E(a)], &[], &mut Budget::command())
+        ),
         ["Horizontal (Line 3)", "Vertical (Line 3)"]
     );
     assert_eq!(f.g, before);
@@ -490,7 +493,7 @@ fn refusal_time() {
     .concat();
     let start = std::time::Instant::now();
     assert!(settle(&mut f.g.clone(), &rules, &[], &exact, &[]).is_err());
-    let names = conflict_names(&f.g, &rules, &[], &exact, &mut Budget::command());
+    let names = conflict_ids(&f.g, &rules, &[], &exact, &mut Budget::command());
     let elapsed = start.elapsed();
     println!("Refusal took {elapsed:?}");
     assert!(!names.is_empty());
@@ -711,7 +714,7 @@ fn a_contradiction_names_both_horizontal_lines() {
     for part in [
         "Horizontal (Base)",
         "Horizontal (Top)",
-        "Perpendicular (Base, Top)",
+        "Perpendicular cannot apply to Base and Top.",
     ] {
         assert!(reason.contains(part), "{reason}");
     }
@@ -1145,7 +1148,7 @@ fn review_refusal_near_limit() {
         println!("{n} lines in {:?}: {why}", now.elapsed());
         assert!(now.elapsed().as_secs_f64() < 1.);
         assert!(
-            why.ends_with("Perpendicular (L0, L1), Perpendicular (L1, L2), Perpendicular (L0, L2)")
+            why == "Perpendicular cannot apply to L0 and L2. These constraints prevent it: Perpendicular (L0, L1), Perpendicular (L1, L2)."
         );
     }
 }
@@ -1231,7 +1234,7 @@ fn repeated_commands_near_the_limit() {
             assert_eq!(active(&g).len(), 199);
         } else {
             assert_eq!(g, f.g);
-            assert!(text.as_ref().unwrap().contains("L0, L2"));
+            assert!(text.as_ref().unwrap().contains("L0 and L2"));
         }
         (g, ids, result, text)
     };
@@ -1373,4 +1376,92 @@ fn refusal_separates_the_command_from_its_causes() {
         error.to_string(),
         "Perpendicular cannot apply to Line 1 and Line 3. These constraints prevent it: Horizontal (Line 1), Horizontal (Line 3)."
     );
+}
+
+#[test]
+fn refusal_names_only_necessary_locks_and_rules() {
+    for projection in [false, true] {
+        let mut f = Fixture::default();
+        let a = f.point(0., 0.);
+        let b = f.point(50., 0.);
+        let first = f.line(a, b);
+        f.g.element_mut(first).unwrap().name = "Line 1".into();
+        let rule = f.rule(K::Horizontal, &[E(first)]);
+        let second = if projection {
+            f.g.add_projection(
+                &mut f.ids,
+                Id(101),
+                E(Id(102)),
+                &[Point::new(0., 10.), Point::new(20., 10.)],
+                Some(&Shape::Line { a, b }),
+                "Line 2",
+            )
+            .unwrap();
+            f.g.elements.last().unwrap().id
+        } else {
+            let c = f.point(0., 10.);
+            let d = f.point(20., 10.);
+            let line = f.line(c, d);
+            let e = f.g.element_mut(line).unwrap();
+            e.locked = true;
+            e.name = "Line 2".into();
+            line
+        };
+        let other = f.point(0., 15.);
+        f.lock_point(other);
+        let error =
+            f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+                .unwrap_err();
+        let SketchError::ConstraintRefused {
+            constraints,
+            locked,
+            projected,
+            text,
+        } = error
+        else {
+            panic!("{error}")
+        };
+        assert_eq!(constraints, [rule], "{text}");
+        assert_eq!(locked, if projection { vec![] } else { vec![second] });
+        assert_eq!(projected, if projection { vec![second] } else { vec![] });
+        assert!(text.contains(if projection {
+            "projected: Line 2."
+        } else {
+            "locked: Line 2."
+        }));
+        f.g.delete_constraint(rule).unwrap();
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
+            .unwrap();
+    }
+}
+
+#[test]
+fn refusal_with_only_locks_has_no_constraint_ids() {
+    let mut f = Fixture::default();
+    let (_, [a, _, b, _]) = f.rectangle();
+    for (id, name) in [(a, "Base"), (b, "Top")] {
+        let e = f.g.element_mut(id).unwrap();
+        e.locked = true;
+        e.name = name.into();
+    }
+    let before = f.g.clone();
+    let error =
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(a), E(b)])
+            .unwrap_err();
+    let SketchError::ConstraintRefused {
+        constraints,
+        locked,
+        projected,
+        text,
+    } = error
+    else {
+        panic!("{error}")
+    };
+    assert!(constraints.is_empty() && projected.is_empty());
+    assert_eq!(locked, [a, b]);
+    assert_eq!(
+        text,
+        "Perpendicular cannot apply to Base and Top. These elements are locked: Base, Top."
+    );
+    assert_eq!(f.g, before);
 }
