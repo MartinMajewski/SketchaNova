@@ -171,6 +171,20 @@ fn check_page(page: &Page) -> Result<(), String> {
                 .map_err(|err| at(5, format!("the constraint {}: {err}", c.id.0)))?;
             check_refs(&c.kind, &c.refs, s)
                 .map_err(|err| at(4, format!("the constraint {}: {err}", c.id.0)))?;
+            if let Some(place) = c.place {
+                if !c.kind.is_dimension() {
+                    return Err(at(
+                        4,
+                        format!("the constraint {} cannot have a position.", c.id.0),
+                    ));
+                }
+                if !place.iter().all(|v| v.is_finite()) {
+                    return Err(at(
+                        5,
+                        format!("the position of the constraint {} is not a number.", c.id.0),
+                    ));
+                }
+            }
         }
         for p in &s.projections {
             if p.source_sketch == sketch.id {
@@ -288,6 +302,26 @@ mod tests {
             .unwrap();
         c.kind = ConstraintKind::Parallel;
         assert_eq!(rule(&p), "Rule 4");
+    }
+
+    #[test]
+    fn only_a_dimension_has_a_finite_position() {
+        let mut p = sample();
+        let c = holes(&mut p).constraints.iter_mut();
+        let radius = |c: &&mut sketchanova_sketch::Constraint| c.kind.is_dimension();
+        c.filter(radius).for_each(|c| c.place = Some([1., -2.]));
+        assert_eq!(p.validate(), Ok(()));
+        for (dimension, place, expected) in [
+            (true, [f64::NAN, 0.], "Rule 5"),
+            (true, [0., f64::INFINITY], "Rule 5"),
+            (false, [1., 1.], "Rule 4"),
+        ] {
+            let mut p = sample();
+            let mut list = holes(&mut p).constraints.iter_mut();
+            let c = list.find(|c| c.kind.is_dimension() == dimension).unwrap();
+            c.place = Some(place);
+            assert_eq!(rule(&p), expected);
+        }
     }
 
     #[test]

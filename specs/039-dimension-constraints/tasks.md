@@ -19,7 +19,7 @@ Do the tasks in sequence. Only the tasks with `[P]` can run in parallel. Each fi
 
 **Test**: a project with positions is equal after save and open. All earlier fixtures open.
 
-- [ ] T008 [US4] In `crates/doc/src/lib.rs`, add the page commands to add, change and move a dimension, with the rules for locked and hidden sketches and the update of projections. In `validate.rs`, check `place`.
+- [x] T008 [US4] In `crates/doc/src/lib.rs`, add the page commands to add, change and move a dimension, with the rules for locked and hidden sketches and the update of projections. In `validate.rs`, check `place`.
 - [ ] T009 [US4] In `crates/io`, add format 5 and clipboard 4 without a conversion of data. Add `format-5-sample.json`. Test formats 1 to 4, clipboard 1 to 3, the round trip, paste and the move to a different sketch.
 
 ## Phase 3 — Interface
