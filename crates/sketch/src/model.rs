@@ -732,6 +732,14 @@ impl Geometry {
     }
 
     pub fn delete_constraint(&mut self, id: Id) -> Result<(), SketchError> {
+        if self
+            .constraint(id)
+            .is_some_and(|c| self.constraint_locked(c))
+        {
+            return Err(SketchError::BadValue(
+                "A locked element uses this constraint.",
+            ));
+        }
         let before = self.constraints.len();
         self.constraints.retain(|c| c.id != id);
         if self.constraints.len() == before {

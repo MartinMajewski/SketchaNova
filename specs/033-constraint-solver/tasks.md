@@ -17,7 +17,7 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] T007 [US1] Call `settle` in `move_in` and `set_shape`. Test typed values, Join and equal results without constraints.
 - [x] T008 [US1] Call `drag` in `drag_control`. Change `can_drag` and `Index`. Test locks, projections and the free end of an arc.
 - [x] T009 [US1] Change `follow_projected`. Test a source that moves away and back.
-- [ ] T010 [US2] [US3] Add `Geometry::constrain` and the state of a constraint. Test the held geometry, each refusal and the selection of more than one line.
+- [x] T010 [US2] [US3] Add `Geometry::constrain` and the state of a constraint. Test the held geometry, each refusal and the selection of more than one line.
 - [ ] T011 [US2] [US4] Add the page functions for a new and a deleted constraint in `crates/doc/src/lib.rs`. Test locked sketches and groups.
 - [ ] T012 [US1] Test 10,000 random drags and 10,000 random sketches with new constraints. Compare random moves without constraints with the old code.
 

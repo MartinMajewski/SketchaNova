@@ -252,3 +252,135 @@ mod tests {
         assert_eq!(f.s, before);
     }
 }
+
+/// Commands of specification 033. The direction depends on the geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstraintCommand {
+    HorizontalVertical,
+    Coincident,
+    Perpendicular,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstraintState {
+    Satisfied,
+    NotSatisfied,
+    NoEffect,
+}
+
+impl Geometry {
+    pub fn constraint_state(&self, c: &Constraint) -> ConstraintState {
+        use ConstraintKind as K;
+        if !matches!(
+            c.kind,
+            K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+        ) {
+            ConstraintState::NoEffect
+        } else if crate::solver::satisfied(self, c) {
+            ConstraintState::Satisfied
+        } else {
+            ConstraintState::NotSatisfied
+        }
+    }
+
+    /// Add all the constraints as one change. A refusal also preserves the next id.
+    pub fn constrain(
+        &mut self,
+        ids: &mut crate::Ids,
+        command: ConstraintCommand,
+        refs: &[Ref],
+    ) -> Result<Vec<Id>, SketchError> {
+        use ConstraintCommand as C;
+        use ConstraintKind as K;
+        let mut next = self.clone();
+        let mut next_ids = ids.clone();
+        let mut rules = crate::solver::active(self);
+        let mut added = Vec::new();
+        let batch =
+            command == C::HorizontalVertical && matches!(refs.first(), Some(Ref::Element(_)));
+        if refs.is_empty() {
+            return Err(SketchError::BadValue("Select geometry for the constraint."));
+        }
+        for parts in refs.chunks(if batch { 1 } else { refs.len() }) {
+            let (kind, hold) = match command {
+                C::HorizontalVertical => {
+                    check_refs(&K::Horizontal, parts, self)?;
+                    let [a, b] = match parts {
+                        [Ref::Point(a), Ref::Point(b)] => [*a, *b],
+                        [Ref::Element(id)] => self
+                            .element(*id)
+                            .and_then(|e| e.shape.ends())
+                            .ok_or(SketchError::WrongRefs(K::Horizontal))?,
+                        _ => return Err(SketchError::WrongRefs(K::Horizontal)),
+                    };
+                    let pos = |id| {
+                        self.point(id)
+                            .map(|p| p.pos)
+                            .ok_or(SketchError::NotFound(id))
+                    };
+                    let (p, q) = (pos(a)?, pos(b)?);
+                    (
+                        if (p.x - q.x).abs() >= (p.y - q.y).abs() {
+                            K::Horizontal
+                        } else {
+                            K::Vertical
+                        },
+                        Ref::Point(a),
+                    )
+                }
+                C::Coincident => {
+                    check_refs(&K::Coincident, parts, self)?;
+                    (K::Coincident, parts[1])
+                }
+                C::Perpendicular => {
+                    check_refs(&K::Perpendicular, parts, self)?;
+                    (K::Perpendicular, parts[0])
+                }
+            };
+            if next_ids.next == u64::MAX {
+                return Err(SketchError::BadValue(
+                    "The project has no space for a new ID.",
+                ));
+            }
+            let id = next.add_constraint(&mut next_ids, kind.clone(), parts.to_vec())?;
+            let mut with = rules.clone();
+            with.insert(id);
+            let result = crate::solver::settle(&mut next, &with, parts, &[], &[hold])
+                .or_else(|_| crate::solver::settle(&mut next, &with, parts, &[], &[]));
+            if let Err(reason) = result {
+                let names = crate::solver::conflict_names(&next, &with, parts, &[]);
+                return Err(SketchError::Refused(format!(
+                    "{reason} {}",
+                    names.join(", ")
+                )));
+            }
+            let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
+            let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
+            if after >= before {
+                return Err(SketchError::Refused(format!(
+                    "{} adds no new rule for {}.",
+                    kind.name(),
+                    parts
+                        .iter()
+                        .map(|&r| self.ref_name(r))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            added.push(id);
+            rules = with;
+        }
+        *self = next;
+        *ids = next_ids;
+        Ok(added)
+    }
+
+    /// A locked element also protects the constraints of its points.
+    pub fn constraint_locked(&self, c: &Constraint) -> bool {
+        let index = self.index();
+        c.refs.iter().any(|r| match *r {
+            Ref::Point(p) => index.locked_points.contains(&p),
+            Ref::Element(e) => index.element(e).is_some_and(|e| index.is_locked(e)),
+        })
+    }
+}

@@ -634,3 +634,102 @@ fn a_projection_retries_a_rule_when_the_source_returns() {
         assert_eq!(f.at(a), if y == 0. { target } else { Point::default() });
     }
 }
+
+use crate::{ConstraintCommand as Command, ConstraintState};
+
+#[test]
+fn the_nearer_axis_keeps_the_start_and_the_list_is_atomic() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 3.);
+    let c = f.point(5., 4.);
+    let d = f.point(6., 9.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let command = Command::HorizontalVertical;
+    let ids = f.g.constrain(&mut f.ids, command, &[E(m)]).unwrap();
+    assert_eq!(f.at(c), Point::new(5., 4.));
+    assert_eq!(f.at(d), Point::new(5., 9.));
+    let before = (f.g.clone(), f.ids.clone());
+    let error =
+        f.g.constrain(&mut f.ids, command, &[E(l), E(m)])
+            .unwrap_err();
+    assert!(error.to_string().contains("no new rule"));
+    assert_eq!((&f.g, &f.ids), (&before.0, &before.1));
+    f.g.constrain(&mut f.ids, command, &[E(l)]).unwrap();
+    assert_eq!(f.at(a), Point::default());
+    assert_eq!(f.at(b), Point::new(3., 0.));
+    let points = f.g.points.clone();
+    f.g.delete_constraint(ids[0]).unwrap();
+    assert_eq!(f.g.points, points);
+}
+
+#[test]
+fn a_contradiction_names_both_horizontal_lines() {
+    let mut f = Fixture::default();
+    let (_, [a, _, b, _]) = f.rectangle();
+    f.g.element_mut(a).unwrap().name = "Base".into();
+    f.g.element_mut(b).unwrap().name = "Top".into();
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(a), E(b)])
+        .unwrap();
+    let before = f.g.clone();
+    let reason =
+        f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(a), E(b)])
+            .unwrap_err()
+            .to_string();
+    for part in [
+        "Horizontal (Base)",
+        "Horizontal (Top)",
+        "Perpendicular (Base, Top)",
+    ] {
+        assert!(reason.contains(part), "{reason}");
+    }
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn a_new_rule_holds_the_correct_part_and_can_release_it() {
+    let mut f = Fixture::default();
+    let ([a, b, c, d], [l, _, m, _]) = f.rectangle();
+    f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(l), E(m)])
+        .unwrap();
+    assert_eq!(f.at(a), Point::default());
+    assert_eq!(f.at(b), Point::new(4., 0.));
+    assert!((f.at(c).x - f.at(d).x).abs() < ACCEPT);
+    let p = f.point(6., 2.);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(l)])
+        .unwrap();
+    assert!(f.at(p).distance(Point::new(6., 0.)) < ACCEPT);
+    assert_eq!(f.at(a), Point::default());
+    let locked = f.element(Shape::Point { p });
+    f.g.element_mut(locked).unwrap().locked = true;
+    let q = f.point(9., 3.);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), P(q)])
+        .unwrap();
+    assert_eq!(f.at(q), f.at(p));
+    let fixed = f.rule(K::Fixed, &[P(q)]);
+    assert_eq!(
+        f.g.constraint_state(f.g.constraint(fixed).unwrap()),
+        ConstraintState::NoEffect
+    );
+    let v = f.rule(K::Vertical, &[E(l)]);
+    assert_eq!(
+        f.g.constraint_state(f.g.constraint(v).unwrap()),
+        ConstraintState::NotSatisfied
+    );
+}
+
+#[test]
+fn refuse_the_fourth_perpendicular_command() {
+    let mut f = Fixture::default();
+    let (_, edges) = f.rectangle();
+    for i in 0..4 {
+        let result = f.g.constrain(
+            &mut f.ids,
+            Command::Perpendicular,
+            &[E(edges[i]), E(edges[(i + 1) % 4])],
+        );
+        assert_eq!(result.is_ok(), i < 3);
+    }
+    assert_eq!(f.g.constraints.len(), 3);
+}
