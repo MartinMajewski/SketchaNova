@@ -144,6 +144,13 @@ const GLOSSARY: &[(&str, &[Term])] = &[
             "One change of the project that Undo can remove.",
         )],
     ),
+    (
+        "The application",
+        &[term(
+            "Build number",
+            "The start time of the build in UTC: year, month, day, hour, minute and second. It follows the version.",
+        )],
+    ),
 ];
 
 const WIDTH: f32 = 600.0;
@@ -230,7 +237,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 21);
+        assert_eq!(count, 22);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

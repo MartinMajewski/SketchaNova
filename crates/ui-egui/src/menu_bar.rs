@@ -144,11 +144,12 @@ pub const MENUS: &[Menu] = &[
 pub type Disabled<'a> = &'a dyn Fn(MenuAction) -> Option<&'static str>;
 
 /// The menu bar. `steps` has the names of the steps for Undo and Redo. The result is the command
-/// that the user selected in this frame.
+/// that the user selected in this frame. `build` shows at the right end if it fits (spec 034).
 pub fn show(
     ui: &mut egui::Ui,
     disabled: Disabled<'_>,
     steps: [Option<&str>; 2],
+    build: &str,
 ) -> Option<MenuAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
@@ -172,6 +173,17 @@ pub fn show(
                     .0
             };
             crate::theme::decorate(ui, &response, false);
+        }
+        let label = egui::WidgetText::from(RichText::new(build).color(T.text_dim)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        );
+        if label.size().x + ui.spacing().item_spacing.x <= ui.available_width() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(label).selectable(false));
+            });
         }
     });
     action
@@ -280,7 +292,7 @@ pub fn shortcuts(ctx: &egui::Context, editing: bool) -> Option<MenuAction> {
 }
 
 /// The About window (FR-011). Close, Esc or a click outside closes it.
-pub fn about(ctx: &egui::Context, open: &mut bool) {
+pub fn about(ctx: &egui::Context, open: &mut bool, build: &str) {
     if !*open {
         return;
     }
@@ -296,7 +308,7 @@ pub fn about(ctx: &egui::Context, open: &mut bool) {
                     .color(T.accent),
             );
         });
-        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.label(format!("Version {build}"));
         ui.label("Code licence: MIT or Apache-2.0");
         ui.label("Name, mark and icons: LICENSE-BRAND");
         ui.label("See the NOTICE file.");
@@ -433,6 +445,50 @@ mod tests {
             .unwrap()
     }
 
+    const BUILD: &str = "0.1.0-20261228104500";
+
+    /// Spec 034, FR-004 and FR-005.
+    #[test]
+    fn the_build_label_is_in_about_and_at_the_right_end_if_it_fits() {
+        let run = |width: f32| {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx, &T);
+            let mut open = true;
+            let mut frame = || {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 400.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    show(ui, &|_| None, [None; 2], BUILD);
+                    about(ui.ctx(), &mut open, BUILD);
+                });
+                out.textures_delta.clear();
+                out
+            };
+            frame();
+            frame()
+        };
+        let has_label = |out: &egui::FullOutput| {
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == BUILD))
+        };
+        let wide = run(960.0);
+        text_rect(&wide, &format!("Version {BUILD}"));
+        let label = text_rect(&wide, BUILD);
+        assert!(label.right() > 940.0 && label.right() <= 960.0, "{label:?}");
+        let help = text_rect(&wide, "Help");
+        assert!(help.right() < label.left());
+        // No space for the label: it is absent, and the menus do not move.
+        let narrow = run(help.right() + 60.0);
+        assert!(!has_label(&narrow));
+        assert_eq!(text_rect(&narrow, "Help"), help);
+    }
+
     #[test]
     fn the_logo_menu_shows_the_mark_and_has_the_name_and_the_focus() {
         let ctx = egui::Context::default();
@@ -444,7 +500,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    show(ui, &|_| None, [None; 2]);
+                    show(ui, &|_| None, [None; 2], BUILD);
                 },
             );
             out.textures_delta.clear();
@@ -479,13 +535,13 @@ mod tests {
         crate::theme::apply(&ctx, &T);
         let mut open = true;
         let mut first_bar = ctx.run_ui(egui::RawInput::default(), |ui| {
-            show(ui, &|_| None, [None; 2]);
-            about(ui.ctx(), &mut open);
+            show(ui, &|_| None, [None; 2], BUILD);
+            about(ui.ctx(), &mut open, BUILD);
         });
         first_bar.textures_delta.clear();
         let mut bar = ctx.run_ui(egui::RawInput::default(), |ui| {
-            show(ui, &|_| None, [None; 2]);
-            about(ui.ctx(), &mut open);
+            show(ui, &|_| None, [None; 2], BUILD);
+            about(ui.ctx(), &mut open, BUILD);
         });
         bar.textures_delta.clear();
         let display_family = crate::theme::display(13.).family;

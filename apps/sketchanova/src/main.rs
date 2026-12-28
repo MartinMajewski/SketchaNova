@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod build_number;
 mod preferences;
 
 /// The application name. `eframe` makes the preferences folder from it.
@@ -30,6 +32,7 @@ fn main() -> eframe::Result {
             Ok(Box::new(sketchanova_ui_egui::SketchApp::with_system(
                 &cc.egui_ctx,
                 cc.storage,
+                env!("SKETCHANOVA_BUILD"),
             )))
         }),
     );
