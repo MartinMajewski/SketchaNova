@@ -11,7 +11,8 @@ fn main() -> eframe::Result {
             .with_title(APP)
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([960.0, 600.0]),
-        // The macOS system menu quits with no question about changes (spec 004, research D15).
+        // The default macOS menu quits with no question about changes (spec 004, research D15).
+        // `SketchApp` installs its own menu (spec 038).
         #[cfg(target_os = "macos")]
         event_loop_builder: Some(Box::new(|builder| {
             use winit::platform::macos::EventLoopBuilderExtMacOS;
@@ -41,4 +42,14 @@ fn main() -> eframe::Result {
         let _ = std::fs::remove_dir_all(folder);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    /// Spec 038, FR-001: the linked list has the exact application name.
+    #[test]
+    fn the_macos_menu_bar_name_is_the_application_name() {
+        let name = format!("<key>CFBundleName</key>\n\t<string>{}</string>", super::APP);
+        assert!(include_str!("../Info.plist").contains(&name));
+    }
 }

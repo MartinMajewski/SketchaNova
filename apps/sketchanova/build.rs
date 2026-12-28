@@ -8,12 +8,21 @@ fn main() {
         "build.rs",
         "src",
         "Cargo.toml",
+        "Info.plist",
         "../../crates",
         "../../assets",
         "../../Cargo.toml",
         "../../Cargo.lock",
     ] {
         println!("cargo::rerun-if-changed={path}");
+    }
+    // The macOS menu bar takes the application name from this list. Without it, the bar shows the
+    // file name of the executable (spec 038, FR-001).
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos") {
+        println!(
+            "cargo::rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}/Info.plist",
+            env!("CARGO_MANIFEST_DIR")
+        );
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

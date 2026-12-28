@@ -3100,7 +3100,6 @@ name = "sketchanova"
 version = "0.1.0"
 dependencies = [
  "eframe",
- "objc2-foundation 0.3.2",
  "sketchanova-ui-egui",
  "winit",
 ]

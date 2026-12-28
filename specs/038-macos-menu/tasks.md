@@ -15,9 +15,9 @@ Use [the menu contract](contracts/menu.md) and [the validation guide](quickstart
 
 **Test** — Start the normal and renamed executables. Switch to Finder and back ten times. Cancel Quit with two changed projects.
 
-- [ ] T003 [P] [US1] Set the process name in apps/sketchanova/src/main.rs. Keep the default menu off.
-- [ ] T004 [P] [US1] In macos_menu.rs, construct the application menu. Test the ID map and event order from [data-model.md](data-model.md) for NativeMenu.items and UI.pending. Restore the previous handler on exit.
-- [ ] T005 [US1] Install the menu in lib.rs on the main thread. Verify the title on activation. Route events through the existing command and close checks. Test Cancel, Save All, failed saves and Discard All. Record direct launch results in specs/038-macos-menu/verification.md before US2.
+- [X] T003 [P] [US1] Set the process name in apps/sketchanova/src/main.rs. Keep the default menu off.
+- [X] T004 [P] [US1] In macos_menu.rs, construct the application menu. Test the ID map and event order from [data-model.md](data-model.md) for NativeMenu.items and UI.pending. Restore the previous handler on exit.
+- [X] T005 [US1] Install the menu in lib.rs on the main thread. Verify the title on activation. Route events through the existing command and close checks. Test Cancel, Save All, failed saves and Discard All. Record direct launch results in specs/038-macos-menu/verification.md before US2.
 
 ## Phase 4 — US2, move all menus to macOS (P2)
 

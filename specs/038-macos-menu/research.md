@@ -16,6 +16,8 @@
 
 Set the process name to SketchaNova before application startup on macOS. Give the first submenu the same title. A title in memory cannot prove what macOS displays. Test a renamed executable and the normal executable before work on the full menu. If either shows the file name, stop and investigate before acceptance.
 
+**Result of the launch test (2026-12-28)** — The process name did not change the title. The menu bar showed the file name. The build now links `apps/sketchanova/Info.plist` with `CFBundleName` into the executable. The title is then SketchaNova, also for a renamed file. The application does not set the process name.
+
 **Alternative** — Direct target and action code would require unsafe bindings. The constitution forbids unsafe code in this workspace.
 
 ## Input and availability

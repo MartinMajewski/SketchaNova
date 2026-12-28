@@ -18,6 +18,8 @@ mod input;
 mod insert_tool;
 mod interface_size;
 mod layers;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod menu_bar;
 mod page_tabs;
 mod project_tool;
@@ -1042,6 +1044,9 @@ pub struct SketchApp {
     text_view: Option<(u64, Option<Id>)>,
     /// The SVG export: its options and the export in progress (spec 016).
     export: export::SvgExport,
+    /// The menu in the macOS menu bar (spec 038). Only the program start installs it.
+    #[cfg(target_os = "macos")]
+    active_menu: Option<macos_menu::NativeMenu>,
 }
 
 impl SketchApp {
@@ -1057,6 +1062,8 @@ impl SketchApp {
         let mut app = Self::with_fonts(ctx, storage, &theme::ARIAL_PATHS);
         app.pointer_colours = hand_cursor::PointerColours::read();
         app.build = build;
+        #[cfg(target_os = "macos")]
+        app.install_menu(ctx);
         app
     }
 
@@ -1113,6 +1120,8 @@ impl SketchApp {
             text_focus: None,
             text_view: None,
             export: export::SvgExport::default(),
+            #[cfg(target_os = "macos")]
+            active_menu: None,
         }
     }
 
@@ -1538,8 +1547,10 @@ impl SketchApp {
             .add_filter(FILE_FILTER.0, FILE_FILTER.1)
             .pick_file()
         else {
+            self.discard_menu_events();
             return;
         };
+        self.discard_menu_events();
         self.open_path(path);
     }
 
@@ -1582,6 +1593,24 @@ impl SketchApp {
     /// Saves tab `i`. `ask` or a project with no file opens the file window first. `Ok(false)`:
     /// the user cancelled the file window.
     fn save_tab(&mut self, i: usize, ask: bool) -> Result<bool, sketchanova_io::FileError> {
+        let Some(tab) = self.tabs.get(i) else {
+            return Ok(false);
+        };
+        let new_path = if ask || tab.path.is_none() {
+            let window = rfd::FileDialog::new()
+                .add_filter(FILE_FILTER.0, FILE_FILTER.1)
+                .set_file_name(proposed_file_name(tab));
+            let chosen = export::ask_new_path(project_path, |again| {
+                export::save_window(window.clone(), again)
+            });
+            self.discard_menu_events();
+            let Some(path) = chosen else {
+                return Ok(false);
+            };
+            Some(path)
+        } else {
+            None
+        };
         let Some(tab) = self.tabs.get_mut(i) else {
             return Ok(false);
         };
@@ -1590,19 +1619,8 @@ impl SketchApp {
         if let Some(why) = tab.record() {
             return Err(sketchanova_io::FileError::Invalid(why));
         }
-        let path = match (&tab.path, ask) {
-            (Some(p), false) => p.clone(),
-            _ => {
-                let window = rfd::FileDialog::new()
-                    .add_filter(FILE_FILTER.0, FILE_FILTER.1)
-                    .set_file_name(proposed_file_name(tab));
-                match export::ask_new_path(project_path, |again| {
-                    export::save_window(window.clone(), again)
-                }) {
-                    Some(p) => p,
-                    None => return Ok(false),
-                }
-            }
+        let Some(path) = new_path.or_else(|| tab.path.clone()) else {
+            return Ok(false);
         };
         sketchanova_io::save(&path, &tab.project)?;
         tab.saved = tab.project.clone();
@@ -1654,6 +1672,10 @@ impl SketchApp {
             return;
         }
         self.stop_tool();
+        // A name that the user typed is a change too.
+        for tab in &mut self.tabs {
+            tab.end_name_edit();
+        }
         if self.tabs.iter().any(Tab::changed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.modal = Some(Modal::ConfirmQuit);
@@ -1676,6 +1698,17 @@ impl eframe::App for SketchApp {
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
         eframe::set_value(storage, LAYERS_WIDTH_KEY, &self.layers_width);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
+    }
+
+    // A minimized window has no frame. A menu command shows the window, so that it can run.
+    #[cfg(target_os = "macos")]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.active_menu.as_ref().is_some_and(|m| m.has_pending())
+            && ctx.input(|i| i.viewport().minimized) == Some(true)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1719,12 +1752,14 @@ impl eframe::App for SketchApp {
         let busy = pointer_busy(&ctx);
         if !busy
             && (!self.window_open() || matches!(self.modal, Some(Modal::CloseProfile(_))))
-            && let Some(action) = menu_bar::shortcuts(&ctx, editing, &|_| false)
+            && let Some(action) = menu_bar::shortcuts(&ctx, editing, &|a| self.menu_owns(a))
             && (!self.window_open() || action == menu_bar::MenuAction::Undo)
         {
             egui::Popup::close_all(&ctx);
             self.apply(action, &ctx);
         }
+        #[cfg(target_os = "macos")]
+        self.run_menu_command(&ctx, busy, editing);
         let search_open = self.ribbon.search_open();
         // Esc cancels only the drag, not also the active tool (FR-010).
         let dragging = ctx.input(|i| i.pointer.primary_down());
@@ -2153,6 +2188,8 @@ impl eframe::App for SketchApp {
             ctx.request_repaint();
         }
         self.record_steps(&ctx);
+        #[cfg(target_os = "macos")]
+        self.sync_menu(&ctx);
         // A hand cursor is painted, not drawn by the system (FR-029).
         if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
             && let Some(pointer) = ctx.input(|i| i.pointer.hover_pos())
@@ -2887,6 +2924,25 @@ impl SketchApp {
                 self.write_or_report(tab, false);
             }
             _ => {}
+        }
+    }
+
+    /// Forgets the menu commands that wait. A command from the time of a file window must not run.
+    fn discard_menu_events(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.active_menu {
+            menu.discard();
+        }
+    }
+
+    /// True if the system menu handles the shortcut of the command (spec 038, FR-008).
+    fn menu_owns(&self, action: menu_bar::MenuAction) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.active_menu.as_ref().is_some_and(|m| m.owns(action));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = action;
+            false
         }
     }
 
@@ -8061,6 +8117,126 @@ mod tests {
         assert_eq!(shortcut(egui::Key::Z, true, Quit), None);
         assert_eq!(shortcut(egui::Key::Q, false, Quit), None);
         assert_eq!(shortcut(egui::Key::S, false, Quit), Some(Save));
+    }
+
+    /// An app with a system menu that does not use `AppKit`.
+    #[cfg(target_os = "macos")]
+    fn menu_app(ctx: &egui::Context) -> (SketchApp, macos_menu::tests::Fake) {
+        let mut app = plate_app(ctx, None);
+        let fake = macos_menu::tests::Fake::default();
+        let queue = macos_menu::Queue::default();
+        app.active_menu = Some(macos_menu::NativeMenu::new(Box::new(fake.clone()), queue));
+        app_frame(&mut app, ctx, None);
+        (app, fake)
+    }
+
+    /// Selects an item of the first installed system menu and runs the frame.
+    #[cfg(target_os = "macos")]
+    fn select_item(app: &mut SketchApp, ctx: &egui::Context, position: usize) {
+        let menu = app.active_menu.as_ref().unwrap();
+        menu.pending
+            .lock()
+            .unwrap()
+            .push_back(format!("1:{position}"));
+        app_frame(app, ctx, None);
+    }
+
+    /// Spec 038, FR-009: Quit in the system menu asks for a decision, and Cancel keeps all changes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quit_from_the_system_menu_asks_first_and_cancel_keeps_the_changes() {
+        const QUIT: usize = 3;
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        for tab in &mut app.tabs[..2] {
+            tab.project.name.push('!');
+        }
+        let changed = app.tabs[0].project.clone();
+        select_item(&mut app, &ctx, QUIT);
+        // eframe reports the close request of the Quit command in the next frame.
+        let close = || egui::RawInput {
+            viewports: std::iter::once((
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    events: vec![egui::ViewportEvent::Close],
+                    ..Default::default()
+                },
+            ))
+            .collect(),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(close(), |ui| app.check_quit(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(matches!(app.modal, Some(Modal::ConfirmQuit)));
+        // The question blocks a second Quit and the other commands.
+        for position in 0..=QUIT {
+            select_item(&mut app, &ctx, position);
+        }
+        assert!(matches!(app.modal, Some(Modal::ConfirmQuit)));
+        assert!(!app.settings_open && !app.about_open && !app.quit_confirmed);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Cancel").unwrap());
+        app_frame(&mut app, &ctx, None);
+        assert!(app.modal.is_none() && !app.quit_confirmed);
+        assert_eq!(app.tabs[0].project, changed);
+    }
+
+    /// Spec 038, FR-009: a save that fails stops the exit.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_save_all_keeps_the_application_open() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.tabs[0].project.name.push('!');
+        let missing = std::env::temp_dir().join("sketchanova-038-missing/a.sketchanova");
+        app.tabs[0].path = Some(missing);
+        app.modal = Some(Modal::ConfirmQuit);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Save All").unwrap());
+        assert!(matches!(app.modal, Some(Modal::Error(_))));
+        assert!(!app.quit_confirmed && app.tabs[0].changed());
+    }
+
+    /// Spec 038, FR-009: a successful Save All writes each changed file and then quits.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_successful_save_all_writes_each_file_and_quits() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        let folder = std::env::temp_dir().join(format!("sketchanova-038-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let paths = ["a", "b"].map(|n| folder.join(format!("{n}.sketchanova")));
+        for (tab, path) in app.tabs.iter_mut().zip(&paths) {
+            tab.project.name.push('!');
+            tab.path = Some(path.clone());
+        }
+        app.modal = Some(Modal::ConfirmQuit);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Save All").unwrap());
+        assert!(app.quit_confirmed);
+        for (tab, path) in app.tabs.iter().zip(&paths) {
+            assert!(!tab.changed());
+            assert_eq!(sketchanova_io::open(path).unwrap().project, tab.project);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Spec 038, FR-002 and FR-008.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_menu_runs_each_command_one_time_and_owns_its_keys() {
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        assert_eq!(fake.0.borrow().titles, ["SketchaNova"]);
+        assert!(app.menu_owns(menu_bar::MenuAction::Settings));
+        // The window ignores the key, so the menu is the only way.
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::Comma, false)]);
+        assert!(!app.settings_open);
+        select_item(&mut app, &ctx, 1);
+        assert!(app.settings_open);
     }
 
     #[test]
