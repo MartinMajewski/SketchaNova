@@ -2,7 +2,7 @@
 
 **Branch** `038-macos-menu` · **Date** 2026-12-28 · [Approved specification](spec.md)
 
-**Status** — Proposed for user approval. The independent review awaits a separate user request.
+**Status** — The user approved the plan on 2026-12-28. The independent review awaits a separate user request.
 
 ## Summary
 

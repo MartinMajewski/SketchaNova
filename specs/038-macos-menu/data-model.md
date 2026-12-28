@@ -2,10 +2,10 @@
 
 | Owner | Value | Rule |
 |---|---|---|
-| Settings on macOS | MainMenuMode with Integrated and System | Default to Integrated for old preferences. Save the last successful choice. |
-| SketchApp on macOS | Active menu and effective mode | Keep the native menu and item handles on the main thread. |
-| Native menu | Item ID to MenuAction map | Assign IDs only to commands. Ignore unknown and obsolete IDs. |
-| UI | Pending native events | Process in order. Validate each action against the current state before execution. |
+| Settings.main_menu on macOS | MainMenuMode with Integrated and System | Default to Integrated for old preferences. Save the last successful choice. |
+| SketchApp.active_menu and SketchApp.effective_mode on macOS | Active menu and effective mode | Keep the native menu and item handles on the main thread. |
+| NativeMenu.items | Item ID to MenuAction map | Assign IDs only to commands. Ignore unknown and obsolete IDs. |
+| UI.pending | Pending native events | Process in order. Validate each action against the current state before execution. |
 
 ## Transitions
 
