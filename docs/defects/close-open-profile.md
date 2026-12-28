@@ -6,7 +6,7 @@ The user found this defect. The code is from specification 019, FR-041.
 
 | Observed behaviour | Cause | Correction | Regression test |
 |---|---|---|---|
-| A line that closes an open profile makes a second profile with the same lines. The open profile stays open. | The function for automatic profiles compares only complete sets of elements. It does not see that an open profile contains a part of the outline. | open | open |
+| A line that closes an open profile makes a second profile with the same lines. The open profile stays open. | The function for automatic profiles compares only complete sets of elements. It does not see that an open profile contains a part of the outline. | Line and Join first check for an open profile that the outline can close. The [dialog](close-open-profile.png) asks before the app adds the elements to that profile. | `a_third_line_asks_to_close_the_open_profile` in [ui-egui](../../crates/ui-egui/src/lib.rs) checks both values of the setting. |
 
 ## Intended behaviour
 
