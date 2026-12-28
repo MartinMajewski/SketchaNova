@@ -1149,3 +1149,41 @@ fn review_refusal_near_limit() {
         );
     }
 }
+
+#[test]
+#[ignore = "Compare 10000 reachable arc targets in a release build."]
+fn ten_thousand_arc_targets() {
+    reachable_arc_targets(10000);
+}
+
+#[test]
+fn constrained_arc_targets() {
+    reachable_arc_targets(100);
+}
+
+fn reachable_arc_targets(n: usize) {
+    let mut seed = 337;
+    for i in 0..n {
+        let mut f = Fixture::default();
+        let [_, s, e, arc] = f.quarter();
+        let p = if i % 2 == 0 { s } else { e };
+        let pos = f.at(p);
+        let q = f.point(pos.x, pos.y);
+        f.rule(K::Coincident, &[P(p), P(q)]);
+        let a = (0.1 + (random(&mut seed) + 20.) * 8.995).to_radians();
+        let radius = if p == s {
+            random(&mut seed).abs() + 1.
+        } else {
+            10.
+        };
+        let target = Point::new(radius * a.cos(), radius * a.sin());
+        let mut plain = f.g.clone();
+        plain.constraints.clear();
+        plain
+            .drag_control(arc, crate::ControlKey::Point(p), target)
+            .unwrap();
+        f.pull(arc, p, target);
+        assert!(f.at(q).distance(plain.point(p).unwrap().pos) < ACCEPT);
+        assert_eq!(active(&f.g).len(), 1);
+    }
+}

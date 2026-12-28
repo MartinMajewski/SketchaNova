@@ -925,9 +925,9 @@ pub(crate) fn drag_with_arc(
     rules: &Set<Id>,
     target: &[(Var, f64)],
     held: &[Ref],
-    free: Option<Id>,
+    free: Option<(Id, [(Var, f64); 2])>,
 ) -> Result<(), SketchError> {
-    let freedom = free.map_or(Freedom::FixedSweep, Freedom::FreeEnd);
+    let freedom = free.map_or(Freedom::FixedSweep, |(id, _)| Freedom::FreeEnd(id));
     if target.is_empty() || target.len() > 2 || target.iter().any(|(_, v)| !v.is_finite()) {
         return Err(CONFLICT);
     }
@@ -938,7 +938,7 @@ pub(crate) fn drag_with_arc(
     // its points and radius must remain available to the solver.
     let classes = Classes::local(g, &part)?;
     let mut fixed = held.to_vec();
-    let mut goal = target.to_vec();
+    let mut goal = free.map_or_else(|| target.to_vec(), |(_, values)| values.to_vec());
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
         if let (K::Coincident, [Ref::Point(p), Ref::Element(e)]) = (&c.kind, c.refs.as_slice())
             && let Some(Ref::Point(q)) = seeds.first()
@@ -974,18 +974,108 @@ pub(crate) fn drag_with_arc(
         }
     }
     if !fixed.is_empty() {
-        match drag_in(g, &part, &goal, &fixed, &vars, freedom) {
-            Err(crate::connect::LOCKED) | Err(CONFLICT) => {}
-            other => return other,
-        }
-    }
-    if free.is_some() {
-        if fixed == held {
+        let initial: Vec<_> = vars.iter().map(|v| v.value(g)).collect();
+        let changed = |model: &Geometry| {
+            vars.iter()
+                .zip(&initial)
+                .any(|(v, old)| v.value(model) != *old)
+        };
+        if let Some((id, _)) = free
+            && let Some(mut trial) = arc_path(g, id, &goal, &part, &fixed, &vars, freedom)
+        {
+            std::mem::swap(g, &mut trial);
             return Ok(());
         }
-        return drag_in(g, &part, target, held, &vars, freedom);
+        match drag_in(g, &part, &goal, &fixed, &vars, freedom) {
+            Ok(()) if changed(g) || target.iter().all(|(v, t)| v.value(g) == Some(*t)) => {
+                return Ok(());
+            }
+            Ok(()) if free.is_none() && fixed.len() == 1 && goal != target => return Ok(()),
+            Ok(()) | Err(crate::connect::LOCKED) | Err(CONFLICT) => {}
+            Err(e) => return Err(e),
+        }
+        if free.is_some()
+            && fixed != held
+            && drag_in(g, &part, &goal, held, &vars, freedom).is_ok()
+            && changed(g)
+        {
+            return Ok(());
+        }
     }
-    drag_in(g, &part, target, &[], &vars, freedom)
+    drag_in(
+        g,
+        &part,
+        target,
+        &[],
+        &vars,
+        if free.is_some() {
+            Freedom::FreeSweep
+        } else {
+            freedom
+        },
+    )
+}
+
+// A long turn can first increase the distance to the pointer. Use intermediate
+// targets on the same side of the other end and check each step separately.
+fn arc_path(
+    g: &Geometry,
+    id: Id,
+    goal: &[(Var, f64)],
+    part: &Part,
+    fixed: &[Ref],
+    vars: &[Var],
+    freedom: Freedom,
+) -> Option<Geometry> {
+    let [(X(p), x), (Y(_), y)] = *goal else {
+        return None;
+    };
+    let e = g.element(id)?;
+    let Shape::Arc { start, .. } = e.shape else {
+        return None;
+    };
+    let crate::Entity::Arc {
+        center,
+        radius,
+        start_deg,
+        sweep_deg,
+    } = g.resolve(e)?
+    else {
+        return None;
+    };
+    let angle = (y - center.y).atan2(x - center.x).to_degrees();
+    let (from, change) = if p == start {
+        (
+            start_deg,
+            sweep_deg - (start_deg + sweep_deg - angle).rem_euclid(360.),
+        )
+    } else {
+        (
+            start_deg + sweep_deg,
+            (angle - start_deg).rem_euclid(360.) - sweep_deg,
+        )
+    };
+    if change.abs() < 150. {
+        return None;
+    }
+    let mut out = g.clone();
+    let n = (change.abs() / 75.).ceil() as i32;
+    for i in 1..n {
+        let a = (from + change * f64::from(i) / f64::from(n)).to_radians();
+        let target = [
+            (X(p), center.x + radius * a.cos()),
+            (Y(p), center.y + radius * a.sin()),
+        ];
+        drag_in(&mut out, part, &target, fixed, vars, freedom).ok()?;
+        if target
+            .iter()
+            .any(|(v, t)| v.value(&out).is_none_or(|x| (x - t).abs() > ACCEPT))
+        {
+            return None;
+        }
+    }
+    drag_in(&mut out, part, goal, fixed, vars, freedom).ok()?;
+    Some(out)
 }
 
 fn drag_in(
@@ -1028,7 +1118,7 @@ fn drag_in(
             for &(slot, value) in &axes {
                 x[slot] = value;
             }
-            if let Ok(candidate) = sys.result(g, part, &x) {
+            if let Ok(candidate) = sys.result(&best, part, &x) {
                 best = candidate
             }
             break;
@@ -1080,7 +1170,7 @@ fn drag_in(
                 {
                     continue;
                 }
-                let Ok(candidate) = sys.result(g, part, &trial) else {
+                let Ok(candidate) = sys.result(&best, part, &trial) else {
                     continue;
                 };
 

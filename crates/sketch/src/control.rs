@@ -245,7 +245,14 @@ impl Geometry {
                         if p != start {
                             held.push(Ref::Point(start));
                         }
-                        return solver::drag_with_arc(self, &rules, &values, &held, Some(element));
+                        let raw = [(X(p), to.x), (Y(p), to.y)];
+                        return solver::drag_with_arc(
+                            self,
+                            &rules,
+                            &raw,
+                            &held,
+                            Some((element, values)),
+                        );
                     }
                     return solver::drag(self, &rules, &values, &[]);
                 }
