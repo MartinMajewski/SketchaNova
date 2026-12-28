@@ -4,6 +4,7 @@
 mod canvas;
 mod cards;
 mod catalogue;
+mod constrain_tool;
 mod control;
 mod controls;
 mod draw_tool;
@@ -1827,7 +1828,11 @@ impl eframe::App for SketchApp {
             ask = if self.ribbon.tool == Some(export::SVG) {
                 properties::export(ui, tab, &mut self.export)
             } else {
-                let kind = self.draw_tool.as_ref().map(|t| t.kind.label());
+                let kind = self
+                    .draw_tool
+                    .as_ref()
+                    .filter(|t| t.command().is_none())
+                    .map(|t| t.kind.label());
                 let draw = kind.map(|name| (name, &mut self.settings.connect_points));
                 properties::show(ui, tab, analyse, tool, draw)
             };
@@ -1923,10 +1928,18 @@ impl eframe::App for SketchApp {
             if !self.draw_tool.as_mut().is_some_and(DrawTool::end_series) {
                 self.stop_draw(None);
             }
+        } else if let Some(part) = out.constraint_part {
+            if let Some(tool) = self.draw_tool.as_mut()
+                && let Some(parts) = tool.choose(part)
+            {
+                let (target, kind) = (tool.target, tool.kind);
+                self.apply_constraint(target, kind, &parts);
+            }
         } else if let Some(point) = out.draw_point {
             self.place_draw_point(point);
         }
-        if out.draw_point.is_some()
+        if out.constraint_part.is_some()
+            || out.draw_point.is_some()
             || out.cancel_draw
             || draw_was_active != self.draw_tool.is_some()
             || modal_before_canvas != self.modal.is_some()
@@ -2299,6 +2312,34 @@ impl SketchApp {
         }
     }
 
+    fn apply_constraint(
+        &mut self,
+        target: DrawTarget,
+        kind: DrawKind,
+        parts: &[sketchanova_sketch::Ref],
+    ) {
+        let DrawKind::Constrain(command) = kind else {
+            return;
+        };
+        if self.draw_target() != Some(target) || self.draw_access(target) != Access::Editable {
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(target.tab) else {
+            return;
+        };
+        let Project { pages, ids, .. } = &mut tab.project;
+        let Some(page) = pages.get_mut(tab.page) else {
+            return;
+        };
+        match page.constrain(ids, target.sketch_id, command, parts) {
+            Ok(_) => {
+                tab.step_name = Some(kind.label());
+                self.ribbon.notice = None;
+            }
+            Err(error) => self.ribbon.notice = Some(error.to_string()),
+        }
+    }
+
     fn place_draw_point(&mut self, point: impl Into<draw_tool::Spot>) {
         if self.draw_tool.is_none() {
             return;
@@ -2332,6 +2373,7 @@ impl SketchApp {
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
                 let new = match tool.kind {
+                    DrawKind::Constrain(_) => return Ok(()),
                     DrawKind::Line => target.geometry.add_line(ids, a, b)?,
                     DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,
                 };

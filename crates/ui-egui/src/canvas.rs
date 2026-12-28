@@ -302,6 +302,7 @@ pub struct Out {
     pub finish: bool,
     pub clip: Option<Clip>,
     pub draw_point: Option<Spot>,
+    pub constraint_part: Option<Ref>,
     pub cancel_draw: bool,
 }
 
@@ -553,6 +554,11 @@ pub fn show(
         )
     });
     let own = at.and_then(|(p, tol, a)| page.pick(p, tol, a));
+    let constraint = line.filter(|t| t.command().is_some());
+    let pick = constraint.filter(|_| !menu_open).and_then(|t| {
+        let g = &t.target.sketch_view(page)?.sketch.geometry;
+        t.pick(g, cam.model_point(hover?), f64::from(6. / cam.zoom))
+    });
     // An editable control point has priority (spec 026, FR-005).
     let inactive = at
         .filter(|_| own.is_none() && hot.is_none() && tool.is_none() && !tool_input)
@@ -733,6 +739,10 @@ pub fn show(
         // An element has the highlight of its profile.
         let selected = with_members(geometry, v.sketch.id, &tab.selection);
         let under_pointer = with_members(geometry, v.sketch.id, hovered.as_slice());
+        let choices = constraint
+            .filter(|t| t.target.sketch_id == v.sketch.id)
+            .map(|t| [t.first, pick])
+            .unwrap_or_default();
         for item in geometry.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
             if let Some([r, g, b, a]) = e.fill
@@ -748,9 +758,11 @@ pub fn show(
             let Some(entity) = geometry.resolve(e) else {
                 continue;
             };
-            let highlight = if selected.contains(&e.id) {
+            let highlight = if choices.contains(&Some(Ref::Element(e.id))) {
+                Some(T.axis)
+            } else if selected.contains(&e.id) {
                 Some(T.selection)
-            } else if under_pointer.contains(&e.id) {
+            } else if constraint.is_none() && under_pointer.contains(&e.id) {
                 Some(T.axis)
             } else {
                 None
@@ -772,6 +784,17 @@ pub fn show(
                 highlight,
                 opacity,
             );
+        }
+    }
+    if let Some(t) = constraint
+        && let Some(view) = t.target.sketch_view(page)
+    {
+        for choice in [t.first, pick] {
+            if let Some(Ref::Point(p)) = choice
+                && let Some(point) = view.sketch.geometry.point(p)
+            {
+                painter.circle_stroke(cam.to_screen(point.pos), 7., Stroke::new(2., T.axis));
+            }
         }
     }
     if let (Some(tool), Some(shown)) = (project.as_deref(), &shown) {
@@ -845,7 +868,7 @@ pub fn show(
     };
     // An end point has priority over the grid (spec 019, FR-002).
     let snap = line
-        .filter(|_| view.snap_points)
+        .filter(|_| constraint.is_none() && view.snap_points)
         .zip(screen)
         .and_then(|(line, screen)| {
             let sketch = line.target.sketch_id;
@@ -858,10 +881,14 @@ pub fn show(
                     page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch, all)
                 })
         });
-    let spot = snap.map_or_else(
-        || screen.map(|screen| cursor_position(&cam, view, screen).into()),
-        |(at, end)| Some(Spot { at, end }),
-    );
+    let spot = if constraint.is_some() {
+        screen.map(|s| Spot::from(cam.model_point(s)))
+    } else {
+        snap.map_or_else(
+            || screen.map(|screen| cursor_position(&cam, view, screen).into()),
+            |(at, end)| Some(Spot { at, end }),
+        )
+    };
     view.cursor_mm = drag_pos.or(spot.map(|s| s.at));
     if let Some((at, _)) = snap {
         painter.circle_stroke(cam.to_screen(at), 7.0, Stroke::new(2.0, T.accent));
@@ -879,7 +906,7 @@ pub fn show(
                 let circle = Entity::Circle { center, radius };
                 dimension_label(&painter, &cam, &circle, tab.project.unit);
             }
-            DrawKind::Circle => {}
+            DrawKind::Circle | DrawKind::Constrain(_) => {}
         }
     }
 
@@ -908,7 +935,7 @@ pub fn show(
         FontId::proportional(12.0),
         T.text_dim,
     );
-    let draw_point = spot.filter(|_| place_line);
+    let draw_point = spot.filter(|_| place_line && constraint.is_none());
     let display = hover.map(|hover| CursorDisplay {
         painter: painter.with_clip_rect(rect),
         bounds: rect.intersect(painter.clip_rect()),
@@ -930,6 +957,7 @@ pub fn show(
             finish,
             clip,
             draw_point,
+            constraint_part: pick.filter(|_| place_line),
             cancel_draw,
         },
         display,
@@ -1001,6 +1029,47 @@ pub(crate) mod tests {
 
     use crate::draw_tool::{DrawTarget, LINE};
     use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    #[test]
+    fn constraint_click_preserves_selection_and_both_cancel_inputs_work() {
+        let mut f = CanvasTest::new(false);
+        let sketch = f.tab.active_sketch().unwrap();
+        let project = &mut f.tab.project;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let id = g
+            .add_line(&mut project.ids, Point::new(-5., 0.), Point::new(5., 0.))
+            .unwrap();
+        let selected = ElementRef {
+            sketch,
+            element: id,
+        };
+        f.tab.selection.push(selected);
+        f.tab.view.center = Pos2::ZERO;
+        f.tab.view.zoom = 10.;
+        f.tab.view.fitted = None;
+        f.ribbon.start_command(crate::constrain_tool::RIGHT);
+        f.line.kind = DrawKind::of(f.ribbon.tool).unwrap();
+        let p = pos2(300., 200.);
+        f.press(p, PointerButton::Primary, false);
+        let out = f.frame(vec![button(p, PointerButton::Primary, false)], false);
+        assert_eq!(out.constraint_part, Some(Ref::Element(id)));
+        assert_eq!(f.tab.selection, [selected]);
+        f.line.choose(out.constraint_part.unwrap());
+        f.press(p, PointerButton::Secondary, false);
+        assert!(
+            f.frame(vec![button(p, PointerButton::Secondary, false)], false)
+                .cancel_draw
+        );
+        assert!(f.line.end_series());
+        let esc = Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(f.frame(vec![esc], false).cancel_draw);
+    }
 
     #[test]
     fn line_cancels_at_both_prompts_and_leaves_the_context_menu_closed() {
@@ -2221,7 +2290,7 @@ pub(crate) mod tests {
                 events,
                 ..RawInput::default()
             };
-            let line = (self.ribbon.tool == Some(LINE)).then_some(&self.line);
+            let line = (self.ribbon.tool == Some(self.line.kind.label())).then_some(&self.line);
             let mut output = self.ctx.run_ui(input, |ui| {
                 egui::CentralPanel::no_frame().show(ui, |ui| {
                     let (actions, display) = show(
