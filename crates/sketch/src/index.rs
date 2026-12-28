@@ -335,6 +335,9 @@ mod tests {
         for c in &g.constraints {
             assert_eq!(index.constraint_state(c), g.constraint_state(c));
         }
+        // The canvas can reuse the active set after the control point check.
+        index.active();
+        assert_eq!(index.constraint_counts(), counts);
         for e in &g.elements {
             let n = counts.get(&e.id).copied().unwrap_or_default();
             assert_eq!(

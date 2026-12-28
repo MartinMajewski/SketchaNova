@@ -6261,7 +6261,16 @@ mod tests {
         panel.hover(panel.icon_pos("Axis"));
         assert_eq!(panel.labels("Constraints 1 · Satisfied 1").count(), 1);
         let normal_bars = |p: &Panel| {
-            p.output.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(3.,14.) && r.fill==T.constraint)).count()
+            p.output
+                .shapes
+                .iter()
+                .filter(|s| {
+                    let egui::Shape::Rect(r) = &s.shape else {
+                        return false;
+                    };
+                    r.rect.size() == egui::vec2(3., 14.) && r.fill == T.constraint
+                })
+                .count()
         };
         let geometry = &mut panel.tab.project.pages[0]
             .sketch_mut(sketch)

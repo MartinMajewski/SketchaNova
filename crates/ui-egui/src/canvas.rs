@@ -2523,7 +2523,16 @@ pub(crate) mod tests {
                     });
             });
             self.cursor = output.platform_output.cursor_icon;
-            self.symbols=output.shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==vec2(20.,20.) && r.fill==T.panel)).count();
+            self.symbols = output
+                .shapes
+                .iter()
+                .filter(|s| {
+                    let egui::Shape::Rect(r) = &s.shape else {
+                        return false;
+                    };
+                    r.rect.size() == egui::vec2(20., 20.) && r.fill == T.panel
+                })
+                .count();
             self.crosses = cross_count(&output);
             self.preview = output.shapes.iter().find_map(|shape| match &shape.shape {
                 Shape::LineSegment { points, stroke } if *stroke == Stroke::new(1.5, T.accent) => {

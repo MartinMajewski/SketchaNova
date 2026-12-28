@@ -7738,8 +7738,6 @@ mod tests {
         });
     }
 
-    /// Defect large-selection. One frame took more than 5 s in a release build. The limit is wide,
-    /// so that a debug build on a busy computer passes.
     #[test]
     fn a_large_sketch_with_axis_constraints_has_a_bounded_symbol_count() {
         use sketchanova_sketch::{Constraint, ConstraintKind, Ref};
@@ -7768,12 +7766,23 @@ mod tests {
         let start = std::time::Instant::now();
         let out = frame_events(&mut app, &ctx, vec![]);
         let elapsed = start.elapsed();
-        let n=out.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(20.,20.) && r.fill==T.panel)).count();
+        let n = out
+            .shapes
+            .iter()
+            .filter(|s| {
+                let egui::Shape::Rect(r) = &s.shape else {
+                    return false;
+                };
+                r.rect.size() == egui::vec2(20., 20.) && r.fill == T.panel
+            })
+            .count();
         assert!((1..=59 * 37).contains(&n));
         assert!(elapsed.as_secs_f64() < 3.0, "one frame: {elapsed:?}");
         println!("10 000 constraints, {n} symbols, {elapsed:?}");
     }
 
+    /// Defect large-selection. One frame took more than 5 s in a release build. The limit is wide,
+    /// so that a debug build on a busy computer passes.
     #[test]
     fn a_large_selection_does_not_stop_the_window() {
         let ctx = egui::Context::default();
