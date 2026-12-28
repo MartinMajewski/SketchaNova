@@ -148,6 +148,11 @@ pub(crate) fn active(g: &Geometry) -> Set<Id> {
 pub(crate) struct Classes {
     parent: Map<Var, Var>,
     fixed: Map<Var, f64>,
+    protected: Set<Var>,
+}
+
+fn full_turn(g: &Geometry, e: &crate::Element) -> bool {
+    matches!(g.resolve(e),Some(crate::Entity::Arc{sweep_deg,..}) if sweep_deg>=360.)
 }
 
 impl Classes {
@@ -158,6 +163,18 @@ impl Classes {
                 let (a, b) = (classes.root(a), classes.root(b));
                 if a != b {
                     classes.parent.insert(a.max(b), a.min(b));
+                }
+            }
+        }
+        for e in &g.elements {
+            if let Shape::Arc { start, end, .. } = e.shape
+                && full_turn(g, e)
+            {
+                for (a, b) in [(X(start), X(end)), (Y(start), Y(end))] {
+                    let (a, b) = (classes.root(a), classes.root(b));
+                    if a != b {
+                        classes.parent.insert(a.max(b), a.min(b));
+                    }
                 }
             }
         }
@@ -187,11 +204,12 @@ impl Classes {
         self.fixed.contains_key(&self.root(v))
     }
     fn pin(&mut self, v: Var, value: f64) -> Result<(), SketchError> {
+        self.protected.insert(v);
         if !value.is_finite()
             || self
                 .fixed
                 .insert(self.root(v), value)
-                .is_some_and(|old| old != value)
+                .is_some_and(|old| (old - value).abs() > ACCEPT)
         {
             return Err(CONFLICT);
         }
@@ -290,6 +308,7 @@ struct System {
     weight: Vec<f64>,
     rows: Vec<Row>,
     keep_sweep: bool,
+    protected: Set<Var>,
 }
 
 impl System {
@@ -307,9 +326,27 @@ impl System {
                 classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
             }
         }
+        let mut given = Map::new();
         for &(v, value) in exact {
-            v.value(g).ok_or(SketchError::UnknownRef(v.reference()))?;
-            classes.pin(v, value)?;
+            let old = v.value(g).ok_or(SketchError::UnknownRef(v.reference()))?;
+            if classes.protected.contains(&v) && value != old {
+                return Err(crate::connect::LOCKED);
+            }
+            let root = classes.root(v);
+            if given
+                .insert(root, value)
+                .is_some_and(|prior| prior != value)
+            {
+                return Err(crate::connect::TWO_PLACES);
+            }
+            if !value.is_finite()
+                || classes
+                    .fixed
+                    .insert(root, value)
+                    .is_some_and(|prior| (prior - value).abs() > ACCEPT)
+            {
+                return Err(CONFLICT);
+            }
         }
         let mut vars = Set::new();
         let mut equations = Vec::new();
@@ -332,6 +369,7 @@ impl System {
                                 classes.pin(v, radius)?;
                             }
                         }
+                        Shape::Arc { .. } if full_turn(g, e) => {}
                         Shape::Arc { center, start, end } => {
                             let coords =
                                 vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
@@ -411,6 +449,7 @@ impl System {
             initial,
             weight,
             rows,
+            protected: classes.protected,
             keep_sweep: matches!(freedom, Freedom::FixedSweep),
         })
     }
@@ -528,6 +567,9 @@ impl System {
     fn result(&self, g: &Geometry, part: &Part, x: &[f64]) -> Result<Geometry, SketchError> {
         let mut out = g.clone();
         for (&v, &i) in &self.slots {
+            if self.protected.contains(&v) {
+                continue;
+            }
             let mut value = x[i];
             if !value.is_finite() {
                 return Err(CONFLICT);
@@ -552,7 +594,11 @@ impl System {
             .iter()
             .filter(|e| part.refs.contains(&Ref::Element(e.id)))
         {
-            out.check_geometry(e, false)?;
+            let full = matches!(e.shape, Shape::Arc { .. }) && full_turn(g, e);
+            out.check_geometry(e, full)?;
+            if full && !full_turn(&out, e) {
+                return Err(CONFLICT);
+            }
             if matches!(e.shape, Shape::Arc { .. }) {
                 let angles = |model: &Geometry| match model.resolve(e) {
                     Some(crate::Entity::Arc {
@@ -703,26 +749,6 @@ fn target_step([u, v]: &[Vec<f64>; 2], [x, y]: [f64; 2]) -> Vec<f64> {
     u.iter().zip(v).map(|(p, q)| s * p + t * q).collect()
 }
 
-fn crosses_zero(before: &Geometry, after: &Geometry, part: &Part) -> bool {
-    for r in &part.refs {
-        let Ref::Element(e) = *r else { continue };
-        let Some([a, b]) = line(before, e) else {
-            continue;
-        };
-        let vector = |g: &Geometry| {
-            let p = g.point(a)?.pos;
-            let q = g.point(b)?.pos;
-            Some(Point::new(q.x - p.x, q.y - p.y))
-        };
-        if let (Some(u), Some(v)) = (vector(before), vector(after))
-            && Point::default().distance_to_segment(u, v) <= 1e-9
-        {
-            return true;
-        }
-    }
-    false
-}
-
 /// The target has one radius or up to two coordinates of a point.
 /// The caller can hold the centre of an arc.
 pub(crate) fn drag(
@@ -739,11 +765,14 @@ pub(crate) fn drag(
     let vars: Vec<_> = target.iter().map(|&(v, _)| v).collect();
     // A point slides on its curve. If the curve itself is the target,
     // its points and radius must remain available to the solver.
+    let classes = Classes::new(g, &part.rules)?;
     let mut fixed = held.to_vec();
     let mut goal = target.to_vec();
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
         if let (K::Coincident, [Ref::Point(p), Ref::Element(e)]) = (&c.kind, c.refs.as_slice())
-            && seeds.contains(&Ref::Point(*p))
+            && let Some(Ref::Point(q)) = seeds.first()
+            && classes.root(X(*p)) == classes.root(X(*q))
+            && classes.root(Y(*p)) == classes.root(Y(*q))
             && !g
                 .element(*e)
                 .is_some_and(|curve| curve.shape.points().contains(p))
@@ -755,27 +784,43 @@ pub(crate) fn drag(
                 crate::Entity::Circle { center, radius }
                 | crate::Entity::Arc { center, radius, .. },
             ) = g.element(*e).and_then(|e| g.resolve(e))
-                && let Some(&(_, x)) = target.iter().find(|(v, _)| *v == X(*p))
-                && let Some(&(_, y)) = target.iter().find(|(v, _)| *v == Y(*p))
+                && let Some(&(_, x)) = target.iter().find(|(v, _)| *v == X(*q))
+                && let Some(&(_, y)) = target.iter().find(|(v, _)| *v == Y(*q))
             {
                 let d = center.distance(Point::new(x, y));
                 if d > 0. {
                     goal = vec![
-                        (X(*p), center.x + (x - center.x) / d * radius),
-                        (Y(*p), center.y + (y - center.y) / d * radius),
+                        (X(*q), center.x + (x - center.x) / d * radius),
+                        (Y(*q), center.y + (y - center.y) / d * radius),
                     ];
                 } else {
                     goal = vec![
-                        (X(*p), X(*p).value(g).ok_or(CONFLICT)?),
-                        (Y(*p), Y(*p).value(g).ok_or(CONFLICT)?),
+                        (X(*q), X(*q).value(g).ok_or(CONFLICT)?),
+                        (Y(*q), Y(*q).value(g).ok_or(CONFLICT)?),
                     ];
                 }
             }
         }
     }
-    let sys = System::new(g, &part, &[], &fixed, Freedom::FixedSweep, &vars)?;
+    if !fixed.is_empty() {
+        match drag_in(g, &part, &goal, &fixed, &vars) {
+            Err(crate::connect::LOCKED) | Err(CONFLICT) => {}
+            other => return other,
+        }
+    }
+    drag_in(g, &part, target, &[], &vars)
+}
+
+fn drag_in(
+    g: &mut Geometry,
+    part: &Part,
+    goal: &[(Var, f64)],
+    fixed: &[Ref],
+    vars: &[Var],
+) -> Result<(), SketchError> {
+    let sys = System::new(g, part, &[], fixed, Freedom::FixedSweep, vars)?;
     let mut axes = vec![];
-    for &(v, value) in &goal {
+    for &(v, value) in goal {
         let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
         if slot < sys.weight.len() {
             axes.push((slot, value));
@@ -795,7 +840,7 @@ pub(crate) fn drag(
     if !sys.correct(&mut x, 16) {
         return Err(CONFLICT);
     }
-    let mut best = sys.result(g, &part, &x)?;
+    let mut best = sys.result(g, part, &x)?;
     let max_step = 2. * norm2(&error(&x)).sqrt().max(1.);
     let mut gain = 1_f64;
     for _ in 0..96 {
@@ -805,6 +850,9 @@ pub(crate) fn drag(
             break;
         }
         let dirs = directions(sys.jacobian(&mut x), &axes);
+        if !fixed.is_empty() && dirs.iter().all(|d| norm2(d) < 1e-14) {
+            return Err(CONFLICT);
+        }
         let step = target_step(&dirs, e);
         // A radial error can stay after a full tangent step. Permit a
         // larger step only if the tangent cannot reach the target.
@@ -848,12 +896,10 @@ pub(crate) fn drag(
                 {
                     continue;
                 }
-                let Ok(candidate) = sys.result(g, &part, &trial) else {
+                let Ok(candidate) = sys.result(g, part, &trial) else {
                     continue;
                 };
-                if crosses_zero(&best, &candidate, &part) {
-                    continue;
-                }
+
                 x = trial;
                 best = candidate;
                 gain = if i == 0 {
@@ -935,7 +981,17 @@ pub(crate) fn conflict_names(
     g.constraints
         .iter()
         .filter(|c| remaining.contains(&c.id))
-        .map(|c| format!("{} {}", c.kind.name(), c.id.0))
+        .map(|c| {
+            format!(
+                "{} ({})",
+                c.kind.name(),
+                c.refs
+                    .iter()
+                    .map(|&r| g.ref_name(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
         .collect()
 }
 

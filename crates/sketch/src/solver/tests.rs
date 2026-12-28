@@ -251,6 +251,7 @@ fn the_fourth_right_angle_adds_no_rule() {
 fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
     let mut f = Fixture::default();
     let (_, [a, b, _, _]) = f.rectangle();
+    f.g.element_mut(a).unwrap().name = "Line 3".into();
     let h = f.rule(K::Horizontal, &[E(a)]);
     let v = f.rule(K::Vertical, &[E(a)]);
     let other = f.rule(K::Vertical, &[E(b)]);
@@ -259,7 +260,7 @@ fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
     assert!(settle(&mut f.g, &rules, &[E(a)], &[], &[]).is_err());
     assert_eq!(
         conflict_names(&f.g, &rules, &[E(a)], &[]),
-        [format!("Horizontal {}", h.0), format!("Vertical {}", v.0)]
+        ["Horizontal (Line 3)", "Vertical (Line 3)"]
     );
     assert_eq!(f.g, before);
 }
@@ -268,20 +269,7 @@ fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
 #[ignore = "Measure one drag picture in a release build."]
 fn drag_picture() {
     use std::time::Instant;
-    let mut f = Fixture::default();
-    let mut points = vec![f.point(0., 0.)];
-    for i in 1..=49 {
-        let x = 10. * f64::from(i);
-        points.push(f.point(x, x - 10.));
-        points.push(f.point(x, x));
-    }
-    points.push(f.point(0., 490.));
-    let lines: Vec<_> = (0..100)
-        .map(|i| f.line(points[i], points[(i + 1) % 100]))
-        .collect();
-    for i in 0..100 {
-        f.rule(K::Perpendicular, &[E(lines[i]), E(lines[(i + 1) % 100])]);
-    }
+    let (f, points) = stairs();
     let p = points[50];
     let target = at(p, 251., 250.5);
     let mut times = vec![];
@@ -382,4 +370,187 @@ fn a_sweep_cannot_pass_through_zero() {
         .is_err()
     );
     assert_eq!(f.g, before);
+}
+
+fn random(seed: &mut u64) -> f64 {
+    *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+    ((*seed >> 11) as f64 / (1u64 << 53) as f64) * 40. - 20.
+}
+
+#[test]
+fn unchanged_moves_match_a92a220() {
+    let mut seed = 33;
+    let mut digest = 0u64;
+    for i in 0..1000 {
+        let mut f = Fixture::default();
+        let center = f.point(0., 0.);
+        let start = f.point(2., 0.);
+        let end = f.point(0., 2.);
+        let arc = f.element(Shape::Arc { center, start, end });
+        let a = f.point(3., 3.);
+        let b = f.point(5., 4.);
+        let l = f.line(a, b);
+        let to = Point::new(random(&mut seed), random(&mut seed));
+        let result = match i % 5 {
+            0 => f.g.move_point(start, to),
+            1 => f.g.move_point(center, to),
+            2 => f.g.drag_control(arc, crate::ControlKey::Point(end), to),
+            3 => f.g.drag_control(l, crate::ControlKey::Point(a), to),
+            _ => f.g.move_points(&[(a, to), (end, to)]),
+        };
+        result.unwrap();
+        for p in &f.g.points {
+            for value in [p.pos.x, p.pos.y] {
+                digest = digest.rotate_left(7) ^ value.to_bits();
+            }
+        }
+    }
+    assert_eq!(digest, 16294126260827858407);
+}
+
+#[test]
+#[ignore = "Measure Join with active constraints in a release build."]
+fn join_many_lines() {
+    let mut f = Fixture::default();
+    let mut lines = vec![];
+    for i in 0..5000 {
+        let x = f64::from(i) * 10.;
+        let a = f.point(x, 0.);
+        let b = f.point(x + 9.9996, 0.);
+        let l = f.line(a, b);
+        f.rule(K::Horizontal, &[E(l)]);
+        lines.push(l);
+    }
+    let start = std::time::Instant::now();
+    assert_eq!(f.g.join(&lines).unwrap().len(), 4999);
+    let elapsed = start.elapsed();
+    println!("Join with 5000 active constraints took {elapsed:?}");
+    assert!(elapsed.as_secs_f64() < 3.);
+    assert_eq!(active(&f.g).len(), 5000);
+}
+
+fn stairs() -> (Fixture, Vec<Id>) {
+    let mut f = Fixture::default();
+    let mut points = vec![f.point(0., 0.)];
+    for i in 1..=49 {
+        let x = 10. * f64::from(i);
+        points.push(f.point(x, x - 10.));
+        points.push(f.point(x, x));
+    }
+    points.push(f.point(0., 490.));
+    let lines: Vec<_> = (0..100)
+        .map(|i| f.line(points[i], points[(i + 1) % 100]))
+        .collect();
+    for i in 0..100 {
+        f.rule(K::Perpendicular, &[E(lines[i]), E(lines[(i + 1) % 100])]);
+    }
+    (f, points)
+}
+
+#[test]
+#[ignore = "Measure a refusal in a release build."]
+fn refusal_time() {
+    let (f, points) = stairs();
+    let rules = active(&f.g);
+    let exact = [
+        at(points[0], 0., 0.),
+        at(points[1], 10., 0.),
+        at(points[2], 11., 10.),
+    ]
+    .concat();
+    let start = std::time::Instant::now();
+    assert!(settle(&mut f.g.clone(), &rules, &[], &exact, &[]).is_err());
+    let names = conflict_names(&f.g, &rules, &[], &exact);
+    let elapsed = start.elapsed();
+    println!("Refusal took {elapsed:?}");
+    assert!(!names.is_empty());
+    assert!(elapsed.as_secs_f64() < 1.);
+}
+
+#[test]
+fn corners_can_pass_the_opposite_corner() {
+    for tilted in [false, true] {
+        let mut f = Fixture::default();
+        let ([a, _, _, _], edges) = f.rectangle();
+        if tilted {
+            for p in &mut f.g.points {
+                p.pos = Point::new(p.pos.x - p.pos.y, p.pos.x + p.pos.y);
+            }
+            for i in 0..4 {
+                f.rule(K::Perpendicular, &[E(edges[i]), E(edges[(i + 1) % 4])]);
+            }
+        } else {
+            for (i, e) in edges.into_iter().enumerate() {
+                f.rule(
+                    if i % 2 == 0 {
+                        K::Horizontal
+                    } else {
+                        K::Vertical
+                    },
+                    &[E(e)],
+                );
+            }
+        }
+        let rules = active(&f.g);
+        let x = if tilted { 2. } else { 8. };
+        drag(&mut f.g, &rules, &at(a, x, 12.), &[]).unwrap();
+        assert!(
+            f.at(a).distance(Point::new(x, 12.)) < ACCEPT,
+            "{:?}",
+            f.at(a)
+        );
+        assert_eq!(active(&f.g), rules);
+    }
+}
+
+#[test]
+fn close_constants_keep_their_bits() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(1., 0.0000005);
+    let c = f.point(3., 0.);
+    let l = f.line(a, b);
+    f.g.element_mut(l).unwrap().locked = true;
+    f.g.point_mut(b).unwrap().link = Some(Id(91));
+    f.rule(K::Horizontal, &[E(l)]);
+    f.rule(K::Horizontal, &[P(b), P(c)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &at(c, 7., 0.0000003), &[]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(1., 0.0000005));
+    assert_eq!(f.at(c), Point::new(7., 0.0000003));
+}
+
+#[test]
+fn drag_a_coincident_partner_on_a_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let q = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    f.rule(K::Coincident, &[P(p), P(q)]);
+    let rules = active(&f.g);
+    drag(&mut f.g, &rules, &at(q, 0., 4.), &[]).unwrap();
+    assert_eq!(f.at(center), Point::default());
+    assert!(f.at(q).distance(Point::new(0., 2.)) < ACCEPT);
+    drag(&mut f.g, &rules, &at(q, 2., 0.), &[P(q)]).unwrap();
+    assert!(f.at(q).distance(Point::new(2., 0.)) < ACCEPT);
+}
+
+#[test]
+fn full_turn_ends_stay_together() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(2., 0.);
+    f.element(Shape::Arc { center, start, end });
+    let q = f.point(3., 0.);
+    f.rule(K::Horizontal, &[P(start), P(q)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &at(q, 4., 1.), &[]).unwrap();
+    assert_eq!(f.at(start), f.at(end));
+    drag(&mut f.g, &rules, &at(end, 2., 3.), &[]).unwrap();
+    assert_eq!(f.at(start), Point::new(2., 3.));
+    assert_eq!(f.at(start), f.at(end));
 }

@@ -18,7 +18,7 @@ const FULL_TURN: SketchError =
     SketchError::BadValue("An arc with a full turn keeps its start and its end together.");
 const TWO_CENTRES: SketchError =
     SketchError::BadValue("The arcs with this common centre need different centres.");
-const TWO_PLACES: SketchError =
+pub(crate) const TWO_PLACES: SketchError =
     SketchError::BadValue("A coincident point cannot follow this movement.");
 
 /// An end of a new line, or the centre of a new circle.
@@ -1090,6 +1090,7 @@ mod tests {
         for pair in all.windows(2) {
             assert_eq!(f.ends(pair[0])[0], f.ends(pair[1])[1]);
         }
+        println!("Join of arcs took {time:?}");
         assert!(time.as_secs_f64() < 3.0, "join: {time:?}");
     }
 
