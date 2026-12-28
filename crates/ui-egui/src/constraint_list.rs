@@ -287,6 +287,7 @@ mod tests {
             id: ids.fresh(),
             kind: K::Coincident,
             refs: vec![Ref::Point(a), Ref::Point(b)],
+            place: None,
         };
         assert!(warning(&g, &c).ends_with("and 1 more."));
         assert!(marks::tooltip(&g, &c, g.constraint_state(&c)).contains("Not satisfied"));

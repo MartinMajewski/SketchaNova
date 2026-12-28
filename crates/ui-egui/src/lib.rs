@@ -8866,6 +8866,7 @@ mod tests {
                 id: ids.fresh(),
                 kind: ConstraintKind::Horizontal,
                 refs: vec![Ref::Element(id)],
+                place: None,
             });
         }
         assert_eq!(g.index().constraint_counts().len(), 10000);

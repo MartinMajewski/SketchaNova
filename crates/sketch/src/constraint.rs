@@ -111,6 +111,9 @@ pub struct Constraint {
     pub id: Id,
     pub kind: ConstraintKind,
     pub refs: Vec<Ref>,
+    /// The position of a dimension, relative to its geometry (specification 039).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<[f64; 2]>,
 }
 
 /// The class of one reference, for the reference table.

@@ -321,6 +321,7 @@ mod tests {
                 id: Id(100 + g.constraints.len() as u64),
                 kind,
                 refs,
+                place: None,
             });
         }
         let index = g.index();

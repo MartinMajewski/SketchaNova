@@ -983,6 +983,7 @@ pub(crate) fn measure(g: &Geometry, kind: &K, refs: &[Ref]) -> Option<f64> {
         id: Id(0),
         kind: kind.with_value(1.),
         refs: refs.to_vec(),
+        place: None,
     };
     let (rule, vars) = equation(g, &probe)?;
     let mut values = [0.; 8];

@@ -513,7 +513,12 @@ impl Geometry {
         kind.check_value()?;
         check_refs(&kind, &refs, self)?;
         let id = ids.fresh();
-        self.constraints.push(Constraint { id, kind, refs });
+        self.constraints.push(Constraint {
+            id,
+            kind,
+            refs,
+            place: None,
+        });
         Ok(id)
     }
 
@@ -1042,6 +1047,9 @@ impl Geometry {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             next.add_constraint(&mut new_ids, c.kind.clone(), refs)?;
+            if let Some(added) = next.constraints.last_mut() {
+                added.place = c.place;
+            }
         }
         let profiles = next.elements.iter().filter(|e| made.contains(&e.id));
         let members: BTreeSet<Id> = profiles.flat_map(|e| e.members().to_vec()).collect();
@@ -1259,6 +1267,7 @@ mod tests {
             id: ids.fresh(),
             kind: ConstraintKind::Coincident,
             refs: vec![Ref::Point(p[1]), Ref::Element(l[0])],
+            place: None,
         };
         assert_eq!(
             g.elements_of_constraint(&c)
