@@ -2477,6 +2477,7 @@ impl SketchApp {
                 let new = match tool.kind {
                     DrawKind::Constrain(_) => return Ok(()),
                     DrawKind::Line => target.geometry.add_line(ids, a, b)?,
+                    DrawKind::Rectangle => target.geometry.add_rectangle(ids, a, b)?,
                     DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,
                 };
                 tool.add(new, &target.geometry);
@@ -2755,7 +2756,7 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
-    use crate::draw_tool::{CIRCLE, LINE};
+    use crate::draw_tool::{CIRCLE, LINE, RECTANGLE};
 
     /// An app with Mounting plate in the first two tabs, for the tests that need that content.
     fn plate_app(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> SketchApp {
@@ -6892,6 +6893,104 @@ mod tests {
     }
 
     #[test]
+    fn rectangle_uses_only_the_permitted_ends_and_makes_one_step() {
+        use sketchanova_doc::{Sketch, TreeNode};
+        for (connect, projected) in [(true, false), (false, false), (true, true)] {
+            let ctx = egui::Context::default();
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let page = &mut project.pages[0];
+            let sketch = page.sketches()[0].sketch.id;
+            let source = if projected {
+                let other = Sketch::new(&mut project.ids, "Source");
+                let id = other.id;
+                page.layers.push(TreeNode::Sketch(other));
+                id
+            } else {
+                sketch
+            };
+            let a = Point::new(10., 10.);
+            let c = Point::new(50., 30.);
+            let line = page
+                .sketch_mut(source)
+                .unwrap()
+                .geometry
+                .add_line(&mut project.ids, a, c)
+                .unwrap();
+            if projected {
+                page.project(
+                    &mut project.ids,
+                    sketch,
+                    source,
+                    sketchanova_sketch::Ref::Element(line),
+                )
+                .unwrap();
+            }
+            app.tabs[0] = Tab::new(project);
+            app.settings.connect_points = connect;
+            app.settings.auto_profile = false;
+            app.ribbon.start_command(RECTANGLE);
+            app_frame(&mut app, &ctx, None);
+            let before = app.tabs[0].project.clone();
+            for point in [a, c] {
+                let (at, end) = before.pages[0]
+                    .snap_end(point, 0.001, sketch, false)
+                    .unwrap();
+                assert_eq!(end.is_some(), !projected);
+                app.place_draw_point(draw_tool::Spot { at, end });
+                app_frame(&mut app, &ctx, None);
+            }
+            assert_eq!(app.step_names()[0], Some(RECTANGLE));
+            assert_eq!(app.ribbon.tool, Some(RECTANGLE));
+            assert_eq!(app.draw_tool.as_ref().unwrap().preview(a), None);
+            let after = &app.tabs[0].project;
+            let g = &after.pages[0].sketch(sketch).unwrap().geometry;
+            assert_eq!(g.points.len(), if connect && !projected { 4 } else { 6 });
+            assert_eq!(g.elements.iter().filter(|e| e.is_composed()).count(), 1);
+            let json = sketchanova_io::to_json(after).unwrap();
+            assert_eq!(sketchanova_io::from_json(&json).unwrap().project, *after);
+            undo_key(&mut app, &ctx);
+            assert_eq!(app.tabs[0].project.pages, before.pages);
+        }
+    }
+
+    #[test]
+    fn rectangle_cancellation_keeps_the_project() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Test"));
+        app.ribbon.start_command(RECTANGLE);
+        app_frame(&mut app, &ctx, None);
+        let before = app.tabs[0].project.clone();
+        for action in 0..3 {
+            app.place_draw_point(Point::default());
+            assert_eq!(app.step_names()[0], Some("Point"));
+            match action {
+                0 => undo_key(&mut app, &ctx),
+                1 => {
+                    let pos = egui::pos2(640., 400.);
+                    for pressed in [true, false] {
+                        let event = egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Secondary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos), event]);
+                    }
+                }
+                _ => app_frame(&mut app, &ctx, Some((egui::Key::Escape, true))),
+            }
+            assert_eq!(app.ribbon.tool, Some(RECTANGLE));
+            assert!(!app.draw_tool.as_ref().unwrap().has_only_first());
+        }
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, false)));
+        app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
+        assert_eq!(app.ribbon.tool, None);
+        assert_eq!(app.tabs[0].project, before);
+    }
+
+    #[test]
     fn undo_removes_the_last_line_then_the_first_point() {
         let ctx = egui::Context::default();
         let mut app = plate_app(&ctx, None);
@@ -8575,44 +8674,45 @@ mod tests {
     }
 
     #[test]
-    fn line_drops_stale_points_and_preserves_a_replacement_tool() {
+    fn draw_tool_drops_stale_points_and_preserves_a_replacement_tool() {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         let first = Point::default();
         let second = Point::new(1.0, 2.0);
-        for change in [
-            "sketch", "page", "project", "tool", "hide", "lock", "delete",
-        ] {
-            app.activate_project(0);
-            app.tabs[0] = Tab::new(Project::sample("Test"));
-            app.ribbon.start_command(LINE);
-            app.sync_draw_tool();
-            app.place_draw_point(first);
-            let target = app.draw_target().unwrap();
-            let page = &mut app.tabs[0].project.pages[0];
-            match change {
-                "page" => app.tabs[0].show_page(1),
-                "sketch" => {
-                    let other = page.sketches()[1].sketch.id;
-                    app.tabs[0].active_sketches.insert(target.page_id, other);
+        for label in [LINE, RECTANGLE] {
+            for change in [
+                "sketch", "page", "project", "tool", "hide", "lock", "delete",
+            ] {
+                app.activate_project(0);
+                app.tabs[0] = Tab::new(Project::sample("Test"));
+                app.ribbon.start_command(label);
+                app.sync_draw_tool();
+                app.place_draw_point(first);
+                let target = app.draw_target().unwrap();
+                let page = &mut app.tabs[0].project.pages[0];
+                match change {
+                    "page" => app.tabs[0].show_page(1),
+                    "sketch" => {
+                        let other = page.sketches()[1].sketch.id;
+                        app.tabs[0].active_sketches.insert(target.page_id, other);
+                    }
+                    "project" => app.activate_project(1),
+                    "tool" => app.ribbon.start_command("Arc"),
+                    "hide" => page.sketch_mut(target.sketch_id).unwrap().visible = false,
+                    "lock" => page.sketch_mut(target.sketch_id).unwrap().locked = true,
+                    "delete" => page.delete_sketch(target.sketch_id).unwrap(),
+                    _ => panic!(),
                 }
-                "project" => app.activate_project(1),
-                "tool" => app.ribbon.start_command("Rectangle"),
-                "hide" => page.sketch_mut(target.sketch_id).unwrap().visible = false,
-                "lock" => page.sketch_mut(target.sketch_id).unwrap().locked = true,
-                "delete" => page.delete_sketch(target.sketch_id).unwrap(),
-                _ => panic!(),
-            }
-            let before = app.tabs[app.active].project.clone();
-            app.place_draw_point(second);
-            assert!(app.draw_tool.is_none());
-            assert_eq!(app.tabs[app.active].project, before);
-            assert_eq!(app.ribbon.tool, (change == "tool").then_some("Rectangle"));
-            if matches!(change, "hide" | "lock" | "delete") {
-                assert!(app.ribbon.notice.is_some());
+                let before = app.tabs[app.active].project.clone();
+                app.place_draw_point(second);
+                assert!(app.draw_tool.is_none());
+                assert_eq!(app.tabs[app.active].project, before);
+                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Arc"));
+                if matches!(change, "hide" | "lock" | "delete") {
+                    assert!(app.ribbon.notice.is_some());
+                }
             }
         }
     }
-
     #[test]
     fn line_survives_an_earlier_close_and_stops_before_tab_replacement() {
         let mut app = SketchApp::new(&egui::Context::default(), None);
