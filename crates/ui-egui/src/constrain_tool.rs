@@ -212,4 +212,62 @@ mod tests {
         app.sync_draw_tool();
         assert!(matches!(app.modal, Some(crate::Modal::ShowSketch(..))));
     }
+
+    #[test]
+    fn review_pick_skips_the_first_choice() {
+        let mut g = Geometry::default();
+        let mut ids = Ids::default();
+        let a = g
+            .add_line(&mut ids, Point::default(), Point::new(10., 0.))
+            .unwrap();
+        let b = g
+            .add_line(&mut ids, Point::new(10., 0.), Point::new(20., 0.))
+            .unwrap();
+        let p = g.element(a).unwrap().shape.ends().unwrap()[1];
+        let q = g.element(b).unwrap().shape.ends().unwrap()[0];
+        let tab = Tab::new(Project::new("Test"));
+        let mut t = DrawTool::new(
+            DrawKind::Constrain(Command::Coincident),
+            DrawTarget::active(0, &tab).unwrap(),
+        );
+        t.choose(Ref::Point(q));
+        assert_eq!(t.pick(&g, Point::new(10., 0.), 0.6), Some(Ref::Point(p)));
+        assert_eq!(t.pick(&g, Point::new(15., 0.), 0.6), None);
+        let r = g.add_point(&mut ids, Point::new(5., 0.)).unwrap();
+        g.add_element(&mut ids, "P", Shape::Point { p: r }).unwrap();
+        t.first = Some(Ref::Point(r));
+        assert_eq!(t.pick(&g, Point::new(5.1, 0.), 0.6), Some(Ref::Element(a)));
+    }
+    #[test]
+    fn review_hidden_or_deleted_choice_stops_the_tool() {
+        for deleted in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let page = &mut project.pages[0];
+            let sketch = page.sketches()[0].sketch.id;
+            let l = page
+                .sketch_mut(sketch)
+                .unwrap()
+                .geometry
+                .add_line(&mut project.ids, Point::default(), Point::new(10., 0.))
+                .unwrap();
+            app.tabs = vec![Tab::new(project)];
+            app.ribbon.start_command(RIGHT);
+            app.sync_draw_tool();
+            app.draw_tool.as_mut().unwrap().choose(Ref::Element(l));
+            let g = &mut app.tabs[0].project.pages[0]
+                .sketch_mut(sketch)
+                .unwrap()
+                .geometry;
+            if deleted {
+                g.elements.clear();
+            } else {
+                g.element_mut(l).unwrap().visible = false;
+            }
+            app.sync_draw_tool();
+            assert!(app.draw_tool.is_none());
+            assert!(app.ribbon.notice.as_ref().unwrap().contains("first line"));
+        }
+    }
 }

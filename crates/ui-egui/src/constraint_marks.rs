@@ -225,4 +225,19 @@ mod tests {
         }
         assert_eq!(before, svg(page));
     }
+
+    #[test]
+    fn review_hidden_line_has_no_symbol() {
+        let mut g = Geometry::default();
+        let mut ids = sketchanova_sketch::Ids::default();
+        let l = g
+            .add_line(&mut ids, Point::default(), Point::new(10., 0.))
+            .unwrap();
+        g.add_constraint(&mut ids, K::Horizontal, vec![Ref::Element(l)])
+            .unwrap();
+        g.element_mut(l).unwrap().visible = false;
+        let mut marks = Marks::default();
+        marks.add(&g, None, &BTreeSet::from([l]), |_| Pos2::ZERO);
+        assert!(marks.items.is_empty());
+    }
 }

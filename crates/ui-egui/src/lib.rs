@@ -6538,6 +6538,51 @@ mod tests {
     }
 
     #[test]
+    fn review_typed_radius_shows_the_refusal() {
+        use sketchanova_sketch::{ConstraintKind, Ref, Shape};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Test");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let [center, p] =
+            [0., 5.].map(|x| g.add_point(&mut project.ids, Point::new(x, 0.)).unwrap());
+        let element = g
+            .add_element(
+                &mut project.ids,
+                "Circle",
+                Shape::Circle { center, radius: 5. },
+            )
+            .unwrap();
+        for p in [center, p] {
+            let id = g
+                .add_element(&mut project.ids, "P", Shape::Point { p })
+                .unwrap();
+            g.element_mut(id).unwrap().locked = true;
+        }
+        g.add_constraint(
+            &mut project.ids,
+            ConstraintKind::Coincident,
+            vec![Ref::Point(p), Ref::Element(element)],
+        )
+        .unwrap();
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selection = vec![ElementRef { sketch, element }];
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, None);
+        }
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let at = text_pos(&out, "Radius").unwrap() + egui::vec2(80., 0.);
+        click_at(&mut app, &ctx, at);
+        assert!(ctx.text_edit_focused());
+        type_text(&mut app, &ctx, "10");
+        app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
+        app_frame(&mut app, &ctx, None);
+        assert!(app.ribbon.notice.is_some());
+    }
+
+    #[test]
     fn each_constraint_tool_adds_one_step_and_stays_active() {
         use crate::constrain_tool::{AXIS, RIGHT, SAME};
         for label in [AXIS, RIGHT, SAME] {
@@ -6576,6 +6621,19 @@ mod tests {
             click_at(&mut app, &ctx, first);
             if label != AXIS {
                 assert!(app.draw_tool.as_ref().unwrap().first.is_some());
+                let frame = frame_events(&mut app, &ctx, vec![]);
+                assert!(
+                    frame.shapes.iter().any(|s| match &s.shape {
+                        egui::Shape::Circle(c) => c.stroke.color == theme::DARK.selection,
+                        egui::Shape::Path(p) =>
+                            p.stroke.color
+                                == egui::epaint::ColorMode::Solid(
+                                    theme::DARK.selection.gamma_multiply(0.45)
+                                ),
+                        _ => false,
+                    }),
+                    "{label}"
+                );
                 click_at(&mut app, &ctx, origin + egui::vec2(150., 0.));
             }
             assert_eq!(

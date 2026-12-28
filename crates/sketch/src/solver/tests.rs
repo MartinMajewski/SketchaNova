@@ -922,3 +922,230 @@ fn release_the_second_point_before_a_radius_change() {
     assert_eq!(Radius(circle).value(&f.g), Some(2.));
     assert_eq!(f.at(q), f.at(p));
 }
+
+impl Fixture {
+    fn lock_point(&mut self, p: Id) {
+        let id = self.element(Shape::Point { p });
+        self.g.element_mut(id).unwrap().locked = true;
+    }
+    fn quarter(&mut self) -> [Id; 4] {
+        let center = self.point(0., 0.);
+        let start = self.point(10., 0.);
+        let end = self.point(0., 10.);
+        let arc = self.element(Shape::Arc { center, start, end });
+        [center, start, end, arc]
+    }
+    fn pull(&mut self, e: Id, p: Id, to: Point) {
+        assert!(self.g.index().can_drag(e, crate::ControlKey::Point(p)));
+        self.g
+            .drag_control(e, crate::ControlKey::Point(p), to)
+            .unwrap();
+        assert!(
+            self.at(p).distance(to) < ACCEPT,
+            "{:?} != {to:?}",
+            self.at(p)
+        );
+    }
+}
+
+#[test]
+fn review_own_points_and_collapsed_curves_are_refused() {
+    for own in [false, true] {
+        for arc in [false, true] {
+            let mut f = Fixture::default();
+            let [center, _, _, a] = f.quarter();
+            let curve = if arc {
+                a
+            } else {
+                f.element(Shape::Circle { center, radius: 5. })
+            };
+            let p = if own {
+                center
+            } else {
+                let p = f.point(0., 0.);
+                f.lock_point(p);
+                f.lock_point(center);
+                p
+            };
+            let before = f.g.clone();
+            let error =
+                f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(curve)])
+                    .unwrap_err();
+            if own {
+                assert!(error.to_string().contains("own"));
+            }
+            assert_eq!(before, f.g);
+        }
+    }
+}
+
+#[test]
+fn review_local_classes() {
+    for case in 0..4 {
+        let mut f = Fixture::default();
+        if case == 0 {
+            let center = f.point(0., 0.);
+            let start = f.point(10., 0.);
+            let end = f.point(10.0005, 0.);
+            let arc = f.element(Shape::Arc { center, start, end });
+            f.g.element_mut(arc).unwrap().locked = true;
+        } else {
+            let a = f.point(0., 0.);
+            let b = f.point(0., 0.9e-6);
+            let c = f.point(0., 1.8e-6);
+            f.lock_point(a);
+            f.lock_point(c);
+            if case > 1 {
+                f.lock_point(b);
+            }
+            if case == 3 {
+                f.g.points.swap(1, 2);
+            }
+            let kind = if case == 1 {
+                K::Horizontal
+            } else {
+                K::Coincident
+            };
+            f.rule(kind.clone(), &[P(a), P(b)]);
+            f.rule(kind, &[P(b), P(c)]);
+            assert!(Classes::new(&f.g, &active(&f.g)).is_err());
+        }
+        let a = f.point(50., 50.);
+        let b = f.point(60., 50.);
+        let l = f.line(a, b);
+        f.rule(K::Horizontal, &[E(l)]);
+        f.pull(l, a, Point::new(45., 45.));
+    }
+}
+
+#[test]
+fn review_long_sweep() {
+    let mut f = Fixture::default();
+    let [o, _, e, arc] = f.quarter();
+    let p = f.point(0., 0.);
+    f.rule(K::Coincident, &[P(o), P(p)]);
+    let a = 290_f64.to_radians();
+    f.pull(arc, e, Point::new(10. * a.cos(), 10. * a.sin()));
+}
+
+#[test]
+fn review_release_arc_hold() {
+    for start in [true, false] {
+        let mut f = Fixture::default();
+        let [o, s, e, arc] = f.quarter();
+        if start {
+            let p = f.point(0., 10.);
+            f.lock_point(p);
+            f.rule(K::Horizontal, &[P(o), P(s)]);
+            f.rule(K::Coincident, &[P(e), P(p)]);
+            f.pull(arc, s, Point::new(15., 0.));
+        } else {
+            f.rule(K::Vertical, &[P(o), P(e)]);
+            f.pull(arc, e, Point::new(0., 20.));
+        }
+    }
+}
+
+fn tangent() -> (Fixture, Id, Id, Id, Id, Id) {
+    let mut f = Fixture::default();
+    let c = f.point(0., 0.);
+    let p = f.point(5., 0.);
+    let pe = f.element(Shape::Point { p });
+    let a = f.point(5., -5.);
+    let b = f.point(5., 5.);
+    let l = f.line(a, b);
+    let circle = f.element(Shape::Circle {
+        center: c,
+        radius: 5.,
+    });
+    (f, c, p, pe, l, circle)
+}
+
+#[test]
+fn review_release_both_curves() {
+    let (mut f, _, p, pe, l, circle) = tangent();
+    for e in [l, circle] {
+        f.rule(K::Coincident, &[P(p), E(e)]);
+    }
+    f.pull(pe, p, Point::default());
+}
+#[test]
+fn review_tangent_adds_a_rule() {
+    let (mut f, _, p, _, l, circle) = tangent();
+    for e in [l, circle] {
+        f.g.element_mut(e).unwrap().locked = true;
+    }
+    f.rule(K::Coincident, &[P(p), E(l)]);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), E(circle)])
+        .unwrap();
+}
+#[test]
+fn review_radius_keeps_center() {
+    let (mut f, center, p, _, _, circle) = tangent();
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    f.g.set_shape(
+        circle,
+        Shape::Circle {
+            center,
+            radius: 10.,
+        },
+    )
+    .unwrap();
+    assert_eq!(f.at(center), Point::default());
+    assert!((f.at(p).x - 10.).abs() < ACCEPT);
+}
+
+fn zigzag(n: usize, circles: usize) -> (Fixture, Vec<Id>) {
+    let mut f = Fixture::default();
+    let mut a = f.point(0., 0.);
+    let mut lines = vec![];
+    for i in 0..n {
+        if i < circles {
+            f.element(Shape::Circle {
+                center: a,
+                radius: 1.,
+            });
+        }
+        let b = f.point((i / 2 + 1) as f64, ((i + 1) / 2) as f64);
+        let l = f.line(a, b);
+        f.g.element_mut(l).unwrap().name = format!("L{i}");
+        if let Some(&prev) = lines.last() {
+            f.rule(K::Perpendicular, &[E(prev), E(l)]);
+        }
+        lines.push(l);
+        a = b;
+    }
+    (f, lines)
+}
+#[test]
+fn review_limit_has_no_names() {
+    let (mut f, l) = zigzag(205, 0);
+    assert_eq!(
+        f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(l[0])]),
+        Err(LIMIT)
+    );
+}
+#[test]
+fn review_rank_accepts_free_radii() {
+    let (mut f, l) = zigzag(195, 10);
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(l[0])])
+        .unwrap();
+}
+#[test]
+#[ignore = "Measure a refusal near the limit in a release build."]
+fn review_refusal_near_limit() {
+    for n in [150, 199] {
+        let (mut f, l) = zigzag(n, 0);
+        f.rule(K::Horizontal, &[E(l[0])]);
+        let now = std::time::Instant::now();
+        let why =
+            f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(l[0]), E(l[2])])
+                .unwrap_err()
+                .to_string();
+        println!("{n} lines in {:?}: {why}", now.elapsed());
+        assert!(now.elapsed().as_secs_f64() < 1.);
+        assert!(
+            why.ends_with("Perpendicular (L0, L1), Perpendicular (L1, L2), Perpendicular (L0, L2)")
+        );
+    }
+}
