@@ -21,6 +21,15 @@ pub(super) fn state_text(state: State) -> &'static str {
     }
 }
 
+fn command(k: &K) -> &'static str {
+    match k {
+        K::Horizontal | K::Vertical => crate::constrain_tool::AXIS,
+        K::Fixed => "Fix",
+        K::Radius(_) => "Radius / Diameter",
+        _ => k.name(),
+    }
+}
+
 fn reason(k: &K) -> &'static str {
     match k {
         K::Horizontal => "The ends have different Y coordinates.",
@@ -127,21 +136,13 @@ impl Marks {
             if rect == Rect::NOTHING {
                 continue;
             }
-            let (label, size, uv) = match k {
-                K::Horizontal => (
-                    "Horizontal / Vertical",
-                    vec2(16., 8.),
-                    [88., 172., 240., 244.],
-                ),
-                K::Vertical => (
-                    "Horizontal / Vertical",
-                    vec2(8., 16.),
-                    [20., 16., 92., 168.],
-                ),
-                _ => (k.name(), vec2(16., 16.), [0., 0., 256., 256.]),
+            let (size, uv) = match k {
+                K::Horizontal => (vec2(16., 8.), [88., 172., 240., 244.]),
+                K::Vertical => (vec2(8., 16.), [20., 16., 92., 168.]),
+                _ => (vec2(16., 16.), [0., 0., 256., 256.]),
             };
             let Some(icon) = CATALOGUE[0]
-                .find(label)
+                .find(command(k))
                 .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
             else {
                 continue;
@@ -172,6 +173,26 @@ mod tests {
     use super::*;
     use sketchanova_doc::Project;
     use sketchanova_io::svg::{SvgOptions, to_svg};
+
+    #[test]
+    fn each_stored_kind_has_a_command_icon() {
+        for kind in [
+            K::Fixed,
+            K::Coincident,
+            K::Horizontal,
+            K::Vertical,
+            K::Parallel,
+            K::Perpendicular,
+            K::Tangent,
+            K::Equal,
+            K::Symmetric,
+            K::Distance(1.),
+            K::Radius(1.),
+            K::Angle(90.),
+        ] {
+            assert!(CATALOGUE[0].find(command(&kind)).is_some(), "{kind:?}");
+        }
+    }
 
     #[test]
     fn symbols_keep_their_size_and_stay_out_of_the_export() {
