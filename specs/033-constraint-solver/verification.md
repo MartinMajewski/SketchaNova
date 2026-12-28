@@ -254,9 +254,7 @@ The corrections use zero additional lines from SolidCraft. The licences, attribu
   The solver checks each accepted step against the previous position.
 - A direction conflict uses the shortest path between the two directions.
   For other conflicts, the solver removes groups of rules and then checks each remaining rule separately.
-  The solver omits names if it cannot complete these checks in 450 ms or if the first solution took more than 350 ms.
-  The solution and the second rank check have an 850 ms time limit. These checks occur between numerical steps.
-- The second rank check uses a step of 0.01 in each free direction and its opposite. It restores the old rules before the comparison.
+  The second examination replaced the clock limits and the fixed step for the rank check. See the results below.
 - M4 remains a known limit. At line lengths of 1e-8 mm or 1e160 mm, the solver can refuse a valid change.
   The geometry stays unchanged.
 - The [new Perpendicular picture](evidence/perpendicular.png) uses the same offscreen method as the other pictures.
@@ -294,3 +292,75 @@ The release test `large_selection_time` also passed. A picture with 10,000 selec
 The selected profile with 10,000 edges took 16.1 ms.
 
 T019 stays open for acceptance of the corrections.
+
+## Correction after the second examination — 2026-12-28
+
+| Finding | Commit | Test | Result |
+|---|---|---|---|
+| Before correction | `7a79444` | `the_rank_check_does_not_depend_on_a_pause`, `tangency_and_redundancy_at_different_scales` | A simulated two-second pause caused a refusal. A radius of 50 mm caused a false redundancy. |
+| Clock limits | `a390937` | `the_rank_check_does_not_depend_on_a_pause`, `repeated_commands_near_the_limit` | Passed. Identical inputs use equal work. A zero allowance gives a calculation limit. |
+| Scale of the second check | `0567561` | `tangency_and_redundancy_at_different_scales` | Passed at 1, 50, 1,000 and 100,000 mm, at the origin and at (10,000, 10,000) mm. |
+
+The chain has 199 lines, 400 point coordinates and 198 right angles.
+A small rotation forces the new Horizontal constraint to move the geometry.
+The test compares two runs of the accepted command and two runs of the refusal.
+The geometry, IDs, results and refusal texts agree. The comparison includes the three conflict names.
+
+The direction check precedes the numerical attempts for a new rule.
+Each new rule has 10,000,000,000 work units for the trials, the second rank check and the conflict search.
+For n unknowns and m equations, the normal equations cost m × n² units. Each elimination costs n³ units.
+Each rank probe costs an additional n² units. Each conflict trial costs an additional 2,000,000 units plus 32 times the square of the reference count.
+These are estimates of arithmetic work. The counter uses 64-bit integers on all targets.
+If the search cannot confirm the conflict within the allowance, the refusal omits the names.
+
+The second rank check uses the larger dimension of the bounding box of the connected part.
+The step is the square root of 32 times the position tolerance times that dimension, with the tolerance as the minimum dimension.
+This accounts for the square of the displacement in the tangent error.
+At each test size, the solver accepts the new tangent rule and refuses the fourth right angle.
+
+The command `rg -n 'Instant|Duration|SystemTime|std::time' crates/{sketch,doc}/src` found clocks only in tests.
+The test modules in `connect.rs` and `solver.rs` both have `#[cfg(test)]`. The doc crate has no matches.
+Neither core crate has an existing source scan test. No new source scan test was necessary.
+
+The Rust changes from `2a81778` add 202 lines and remove 49, including tests and comments.
+They use zero additional lines from SolidCraft. The dependencies, licences and attribution did not change.
+No existing test changed its expected result.
+
+### Workspace checks
+
+`cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed.
+`cargo test --workspace` gave 636 passed tests, no failures and 11 ignored tests.
+`CARGO_TARGET_DIR=target/rel cargo build --release -p sketchanova` passed.
+The executable is `target/rel/release/sketchanova`. Clippy used `target/lint` and workspace tests used the default directory.
+
+### Release measurements after the second examination
+
+The machine is the same as in phase 1. I waited for compilation to stop.
+I ran the release test executables in sequence with one test thread and no other work from this task.
+All seven ignored sketch tests and `large_selection_time` passed.
+The random tests passed for 10,000 rectangle drags, 10,000 new constraints on random sketches and 10,000 reachable arc targets.
+
+| Test | Time in ms |
+|---|---:|
+| Drag, mean | 3.452 |
+| Drag, median | 3.462 |
+| Drag, 95th percentile | 3.685 |
+| Drag, maximum | 3.716 |
+| Move of 5,000 points without a lock | 26.010 |
+| Move of 5,000 points with a lock | 9.358 |
+| Join with 5,000 active constraints | 38.484 |
+| Refusal, 100 lines | 14.980 |
+| Direction conflict, 150 lines | 0.250 |
+| Direction conflict, 199 lines | 0.315 |
+| Numerical refusal, 49 lines | 1.975 |
+| Numerical refusal, 99 lines | 7.633 |
+| Numerical refusal, 149 lines | 11.507 |
+| Numerical refusal, 199 lines | 32.429 |
+| 10,000 selected lines, sketch closed | 7.1 |
+| 10,000 selected lines, sketch open | 20.5 |
+| Selected profile with 10,000 edges | 18.1 |
+
+The numerical refusal uses a locked point off a locked line in the chain.
+The search for names used its allowance at 199 lines. The refusal gave the reason without unrelated names.
+The measured refusals stayed below one second. A work allowance cannot guarantee a duration on all machines.
+T019 remains open for acceptance.

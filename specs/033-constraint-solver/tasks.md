@@ -49,3 +49,11 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] L2 Stop the tool if the first choice disappears. Give the correct notice and Undo name.
 - [x] Show the first choice in the selection colour. Replace the Perpendicular picture.
 - [x] Repeat the release measurements and random tests. Compare 10,000 reachable arc targets.
+
+## Correction after the second examination
+
+- [x] Replace the solver clocks with a deterministic work limit. Check directions before the numerical attempts.
+- [x] Compare the results, names and geometry of two identical commands on a chain with 400 coordinates.
+- [x] Use the size of the connected part for the tangent test. Check four radii at two positions and the fourth right angle.
+- [x] Check the core crates for clocks. Repeat the workspace checks and the release build.
+- [x] Run the release measurements and the three random tests in sequence after compilation.
