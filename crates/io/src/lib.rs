@@ -832,13 +832,46 @@ mod tests {
     }
 
     #[test]
+    fn sample_names_are_unique_in_each_sketch() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples");
+        for entry in std::fs::read_dir(path).unwrap() {
+            let file = entry.unwrap().path();
+            if !file.extension().is_some_and(|ext| ext == "sketchanova") {
+                continue;
+            }
+            let project = from_json(&std::fs::read_to_string(file).unwrap())
+                .unwrap()
+                .project;
+            for page in project.pages {
+                for view in page.sketches() {
+                    let mut names = std::collections::BTreeSet::new();
+                    for e in &view.sketch.geometry.elements {
+                        assert!(names.insert(&e.name), "{}", e.name);
+                        if let Some((_, n)) = e.name.rsplit_once(' ')
+                            && n.bytes().all(|d| d.is_ascii_digit())
+                        {
+                            assert!(!n.starts_with('0'), "{}", e.name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_old_flange_is_equal_to_the_new_flange() {
         let old = include_str!("../tests/fixtures/Flange 01.sketchcraft");
         let new = include_str!("../../../assets/samples/Flange 01.sketchanova");
         assert!(old.contains("\"app\": \"SketchCraft\""));
         assert!(new.contains("\"app\": \"SketchaNova\""));
         let (old, new) = (from_json(old).unwrap(), from_json(new).unwrap());
-        assert_eq!(old.project, new.project);
+        let mut expected = to_json(&old.project).unwrap();
+        for n in 1..=6 {
+            let name = format!("Hole 0{n}");
+            assert_eq!(expected.matches(&name).count(), 1);
+            expected = expected.replace(&name, &format!("Hole {n}"));
+        }
+        assert_eq!(from_json(&expected).unwrap().project, new.project);
         assert_eq!((old.upgraded_from, new.upgraded_from), (Some(1), Some(3)));
         let svg = |p: &Project| svg::to_svg(&p.pages[0], &svg::SvgOptions::default(), |_| {});
         assert_eq!(svg(&old.project), svg(&new.project));

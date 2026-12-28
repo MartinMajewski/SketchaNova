@@ -202,7 +202,7 @@
                       "elements": [
                         {
                           "id": 8,
-                          "name": "Hole 06",
+                          "name": "Hole 6",
                           "shape": {
                             "Circle": {
                               "center": 7,
@@ -224,7 +224,7 @@
                         },
                         {
                           "id": 10,
-                          "name": "Hole 05",
+                          "name": "Hole 5",
                           "shape": {
                             "Circle": {
                               "center": 9,
@@ -246,7 +246,7 @@
                         },
                         {
                           "id": 12,
-                          "name": "Hole 04",
+                          "name": "Hole 4",
                           "shape": {
                             "Circle": {
                               "center": 11,
@@ -268,7 +268,7 @@
                         },
                         {
                           "id": 14,
-                          "name": "Hole 03",
+                          "name": "Hole 3",
                           "shape": {
                             "Circle": {
                               "center": 13,
@@ -290,7 +290,7 @@
                         },
                         {
                           "id": 16,
-                          "name": "Hole 02",
+                          "name": "Hole 2",
                           "shape": {
                             "Circle": {
                               "center": 15,
@@ -312,7 +312,7 @@
                         },
                         {
                           "id": 18,
-                          "name": "Hole 01",
+                          "name": "Hole 1",
                           "shape": {
                             "Circle": {
                               "center": 17,
