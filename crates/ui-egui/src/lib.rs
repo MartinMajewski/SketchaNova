@@ -1226,7 +1226,13 @@ impl SketchApp {
         let history = self.tabs.get(self.active).map(|t| &t.history);
         [
             if point {
-                Some("Point")
+                Some(
+                    if self.draw_tool.as_ref().is_some_and(|t| t.first.is_some()) {
+                        "Choice"
+                    } else {
+                        "Point"
+                    },
+                )
             } else {
                 history.and_then(History::undo_name)
             },
@@ -2327,7 +2333,16 @@ impl SketchApp {
             let page = pages.and_then(|p| p.iter().find(|p| p.id == line.target.page_id));
             let first = page.and_then(|page| line.refresh(page));
             if first.is_none() {
-                self.stop_draw(Some("The first point does not exist any more."));
+                let why = match line.first {
+                    Some(sketchanova_sketch::Ref::Element(_)) => {
+                        "The first line is hidden or deleted."
+                    }
+                    Some(sketchanova_sketch::Ref::Point(_)) => {
+                        "The first point is hidden or deleted."
+                    }
+                    None => "The first point does not exist any more.",
+                };
+                self.stop_draw(Some(why));
             }
         } else if let Some(target) = target {
             let access = self.draw_access(target);

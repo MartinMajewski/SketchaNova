@@ -797,7 +797,9 @@ pub fn show(
             let Some(entity) = geometry.resolve(e) else {
                 continue;
             };
-            let highlight = if choices.contains(&Some(Ref::Element(e.id)))
+            let highlight = if choices[0] == Some(Ref::Element(e.id)) {
+                Some(T.selection)
+            } else if choices[1] == Some(Ref::Element(e.id))
                 || tab.constraint_hover.contains(&Ref::Element(e.id))
             {
                 Some(T.axis)
@@ -838,11 +840,11 @@ pub fn show(
     if let Some(t) = constraint
         && let Some(view) = t.target.sketch_view(page)
     {
-        for choice in [t.first, pick] {
+        for (choice, color) in [(t.first, T.selection), (pick, T.axis)] {
             if let Some(Ref::Point(p)) = choice
                 && let Some(point) = view.sketch.geometry.point(p)
             {
-                painter.circle_stroke(cam.to_screen(point.pos), 7., Stroke::new(2., T.axis));
+                painter.circle_stroke(cam.to_screen(point.pos), 7., Stroke::new(2., color));
             }
         }
     }

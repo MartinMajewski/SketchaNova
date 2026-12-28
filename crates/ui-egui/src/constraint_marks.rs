@@ -49,7 +49,12 @@ impl Marks {
         screen: impl Fn(Point) -> Pos2,
     ) {
         let mut anchors = BTreeMap::new();
-        for e in g.elements.iter().filter(|e| ids.contains(&e.id)) {
+        for e in g
+            .drawing()
+            .into_iter()
+            .filter(|item| item.visible && ids.contains(&item.element.id))
+            .map(|item| item.element)
+        {
             let controls = g.control_points_of(e);
             self.controls.extend(controls.iter().map(|p| screen(p.pos)));
             for p in e.shape.points() {

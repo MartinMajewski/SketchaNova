@@ -186,14 +186,15 @@ impl DrawTool {
     pub fn refresh(&mut self, page: &Page) -> Option<()> {
         let sketch = self.target.sketch_view(page)?.sketch;
         if let Some(r) = self.first {
-            match r {
-                sketchanova_sketch::Ref::Point(p) => {
-                    sketch.geometry.point(p)?;
-                }
-                sketchanova_sketch::Ref::Element(e) => {
-                    sketch.geometry.element(e)?;
-                }
-            }
+            sketch.geometry.drawing().into_iter().find(|item| {
+                item.visible
+                    && match r {
+                        sketchanova_sketch::Ref::Point(p) => {
+                            item.element.shape.points().contains(&p)
+                        }
+                        sketchanova_sketch::Ref::Element(e) => item.element.id == e,
+                    }
+            })?;
         }
         self.update(&sketch.geometry)
     }
