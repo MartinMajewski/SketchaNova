@@ -539,6 +539,16 @@ fn hover_rows(
 const FLASH: f64 = 1.5;
 const FLASH_STEP: f64 = 0.5;
 
+/// The locks and the constraint symbols use the same three flashes.
+pub(super) fn flash(ctx: &egui::Context, start: f64) -> Option<bool> {
+    let time = ctx.input(|i| i.time) - start;
+    if time >= FLASH {
+        return None;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(FLASH_STEP / 20.));
+    Some(time % FLASH_STEP < FLASH_STEP / 2.)
+}
+
 /// True if the page tree holds the group or the sketch `id`.
 fn has_node(nodes: &[TreeNode], id: Id) -> bool {
     nodes.iter().any(|n| match n {
@@ -2084,13 +2094,10 @@ pub fn show(
     };
     let mut flash = Vec::new();
     if let Some((ids, start)) = &*lock_flash {
-        let time = ui.input(|i| i.time) - start;
-        if time < FLASH {
-            if time % FLASH_STEP < FLASH_STEP / 2.0 {
+        if let Some(on) = self::flash(ui.ctx(), *start) {
+            if on {
                 flash.clone_from(ids);
             }
-            let step = std::time::Duration::from_secs_f64(FLASH_STEP / 20.0);
-            ui.ctx().request_repaint_after(step);
         } else {
             *lock_flash = None;
         }

@@ -1124,6 +1124,7 @@ impl SketchApp {
 
     fn activate_project(&mut self, index: usize) {
         if index != self.active {
+            self.dismiss_warning();
             self.stop_draw(None);
             self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
@@ -1167,6 +1168,7 @@ impl SketchApp {
     }
 
     fn apply(&mut self, action: menu_bar::MenuAction, ctx: &egui::Context) {
+        self.dismiss_warning();
         use menu_bar::MenuAction::*;
         match action {
             About => self.about_open = true,
@@ -1300,6 +1302,10 @@ impl SketchApp {
             // During a press, `shown` stays as it was before it: a drag can clear the selection.
             if tab.edit_ended || (!down && focus.is_none()) {
                 let open = tab.history.is_open(&tab.project);
+                if open && self.ribbon.warning.is_some() {
+                    self.ribbon.warning = None;
+                    tab.lock_flash = None;
+                }
                 let refused = tab.record();
                 // The notice about a refused change is old after the next step, but not after the
                 // step of the same click.
@@ -1565,6 +1571,16 @@ impl eframe::App for SketchApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(w) = &self.ribbon.warning
+            && (self.draw_target() != Some(w.target)
+                || self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.history.is_open(&t.project))
+                || ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)))
+        {
+            self.dismiss_warning();
+        }
         let tool_before = self.ribbon.tool;
         self.input.read();
         if !self.input.is_empty() {
@@ -2372,6 +2388,15 @@ impl SketchApp {
         }
     }
 
+    fn dismiss_warning(&mut self) {
+        if let Some(w) = self.ribbon.warning.take()
+            && !w.locked.is_empty()
+            && let Some(tab) = self.tabs.get_mut(w.target.tab)
+        {
+            tab.lock_flash = None;
+        }
+    }
+
     fn apply_constraint(
         &mut self,
         target: DrawTarget,
@@ -2396,7 +2421,10 @@ impl SketchApp {
                 tab.step_name = Some(kind.label());
                 self.ribbon.notice = None;
             }
-            Err(error) => self.ribbon.notice = Some(error.to_string()),
+            Err(error) => {
+                self.ribbon.notice = None;
+                self.ribbon.warning = Some(constraint_marks::Warning::new(target, error));
+            }
         }
     }
 
@@ -6637,7 +6665,85 @@ mod tests {
         app_frame(&mut app, &ctx, None);
         assert!(app.ribbon.notice.is_none());
         let output = frame_events(&mut app, &ctx, vec![]);
-        assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Perpendicular cannot apply"))));
+        let visible = |out: &egui::FullOutput| {
+            out.shapes.iter().any(|s|{
+            matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Perpendicular cannot apply"))
+        })
+        };
+        assert!(visible(&output));
+        assert_eq!(app.ribbon.warning.as_ref().unwrap().constraints.len(), 2);
+        app.tabs[0].selection.clear();
+        let count = |out: &egui::FullOutput| {
+            out.shapes.iter().filter(|s|{
+            matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(20.,20.) && r.fill==theme::DARK.panel)
+        }).count()
+        };
+        let first = frame_events(&mut app, &ctx, vec![]);
+        assert_eq!(count(&first), 2);
+        let start = ctx.input(|i| i.time);
+        app.ribbon.warning.as_mut().unwrap().start = Some(start - 0.32);
+        assert_eq!(count(&frame_events(&mut app, &ctx, vec![])), 0);
+        app.ribbon.warning.as_mut().unwrap().start = Some(start - 2.);
+        let after = frame_events(&mut app, &ctx, vec![]);
+        assert!(visible(&after));
+        assert_eq!(count(&after), 2);
+        app.ribbon.start_command("Horizontal / Vertical");
+        assert!(app.ribbon.warning.is_none());
+        app.tabs[0].selection = vec![ElementRef {
+            sketch,
+            element: edges[0],
+        }];
+        app_frame(&mut app, &ctx, None);
+        let w = app.ribbon.warning.as_ref().unwrap();
+        assert!(w.text.contains("no new rule") && w.constraints.is_empty());
+        click_at(&mut app, &ctx, egui::pos2(640., 400.));
+        assert!(app.ribbon.warning.is_none());
+    }
+
+    #[test]
+    fn a_refusal_flashes_the_lock_and_escape_also_stops_the_tool() {
+        use sketchanova_sketch::{ConstraintKind, Ref};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Test");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let [a, b] = [70., 130.].map(|y| {
+            g.add_line(&mut project.ids, Point::new(70., y), Point::new(200., y))
+                .unwrap()
+        });
+        g.add_constraint(
+            &mut project.ids,
+            ConstraintKind::Horizontal,
+            vec![Ref::Element(a)],
+        )
+        .unwrap();
+        g.element_mut(b).unwrap().locked = true;
+        app.tabs = vec![Tab::new(project.clone())];
+        app.tabs[0].expanded_sketches.insert(sketch);
+        app.tabs[0].view.fit_pending = false;
+        app.tabs[0].view.zoom = 2.;
+        app.tabs[0].view.center = egui::pos2(135., 100.);
+        app.ribbon.start_command("Perpendicular");
+        app_frame(&mut app, &ctx, None);
+        let at = egui::pos2(640., 480.);
+        frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        let p = app.tabs[0].view.cursor_mm.unwrap();
+        for y in [70., 130.] {
+            click_at(
+                &mut app,
+                &ctx,
+                at + egui::vec2(135. - p.x as f32, p.y as f32 - y) * 2.,
+            );
+        }
+        assert!(app.draw_tool.as_ref().unwrap().first.is_none());
+        assert_eq!(app.ribbon.warning.as_ref().unwrap().locked, [b]);
+        assert_eq!(app.tabs[0].lock_flash.as_ref().unwrap().0, [b]);
+        assert_eq!(app.tabs[0].project, project);
+        tap_key(&mut app, &ctx, egui::Key::Escape);
+        assert!(app.ribbon.warning.is_none() && app.draw_tool.is_none());
+        assert!(app.tabs[0].lock_flash.is_none());
     }
 
     #[test]

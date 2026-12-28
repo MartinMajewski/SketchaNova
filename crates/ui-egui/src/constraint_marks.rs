@@ -7,8 +7,70 @@ use sketchanova_sketch::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) struct Warning {
+    pub target: crate::draw_tool::DrawTarget,
+    pub text: String,
+    pub constraints: BTreeSet<Id>,
+    pub locked: Vec<Id>,
+    pub start: Option<f64>,
+}
+
+impl Warning {
+    pub fn new(
+        target: crate::draw_tool::DrawTarget,
+        error: sketchanova_sketch::SketchError,
+    ) -> Self {
+        let text = error.to_string();
+        let (constraints, locked) = match error {
+            sketchanova_sketch::SketchError::ConstraintRefused {
+                constraints,
+                locked,
+                ..
+            } => (constraints.into_iter().collect(), locked),
+            _ => Default::default(),
+        };
+        Self {
+            target,
+            text,
+            constraints,
+            locked,
+            start: None,
+        }
+    }
+
+    pub fn layout(&self, p: &Painter, clear: Rect) -> (Rect, std::sync::Arc<egui::Galley>) {
+        let pad = crate::theme::TEXT_SPACE;
+        let width = (clear.width() - 2. * pad.x - 2. * T.card_gap).clamp(1., 520.);
+        let galley = p.layout(
+            self.text.clone(),
+            egui::FontId::proportional(14.),
+            T.text,
+            width,
+        );
+        let size = galley.size() + 2. * pad;
+        let rect = Rect::from_center_size(clear.center_top() + vec2(0., 32. + size.y / 2.), size);
+        (rect, galley)
+    }
+
+    pub fn paint(p: &Painter, (rect, galley): (Rect, std::sync::Arc<egui::Galley>)) {
+        let card = crate::cards::card_frame();
+        p.add(card.shadow.as_shape(rect, card.corner_radius));
+        p.rect(
+            rect,
+            card.corner_radius,
+            card.fill,
+            egui::Stroke::new(1., T.danger),
+            egui::StrokeKind::Outside,
+        );
+        p.galley(rect.min + crate::theme::TEXT_SPACE, galley, T.text);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Marks {
+    pub causes: BTreeSet<Id>,
+    pub hide_causes: bool,
+    pub warning_box: Option<Rect>,
     controls: Vec<Pos2>,
     items: Vec<(Pos2, K, State, String)>,
 }
@@ -49,12 +111,35 @@ impl Marks {
         screen: impl Fn(Point) -> Pos2,
     ) {
         let mut anchors = BTreeMap::new();
+        let mut extra = BTreeMap::new();
+        let forced: BTreeSet<_> = if self.causes.is_empty() {
+            BTreeSet::new()
+        } else {
+            g.constraints
+                .iter()
+                .filter(|c| self.causes.contains(&c.id))
+                .flat_map(|c| c.refs.iter().copied())
+                .collect()
+        };
         for e in g
             .drawing()
             .into_iter()
-            .filter(|item| item.visible && ids.contains(&item.element.id))
+            .filter(|item| item.visible)
             .map(|item| item.element)
         {
+            let anchors = if ids.contains(&e.id) {
+                &mut anchors
+            } else if !forced.is_empty()
+                && (forced.contains(&Ref::Element(e.id))
+                    || e.shape
+                        .points()
+                        .iter()
+                        .any(|&p| forced.contains(&Ref::Point(p))))
+            {
+                &mut extra
+            } else {
+                continue;
+            };
             let controls = g.control_points_of(e);
             self.controls.extend(controls.iter().map(|p| screen(p.pos)));
             for p in e.shape.points() {
@@ -71,7 +156,15 @@ impl Marks {
             }
         }
         for c in &g.constraints {
-            let Some(&at) = c.refs.iter().find_map(|r| anchors.get(r)) else {
+            let cause = self.causes.contains(&c.id);
+            if cause && self.hide_causes {
+                continue;
+            }
+            let Some(&at) = c.refs.iter().find_map(|r| {
+                anchors
+                    .get(r)
+                    .or_else(|| if cause { extra.get(r) } else { None })
+            }) else {
                 continue;
             };
             let state = index.map_or_else(|| g.constraint_state(c), |i| i.constraint_state(c));
@@ -119,12 +212,16 @@ impl Marks {
             let mut place = Rect::NOTHING;
             // Fill the row first. If it is full, use the next row.
             let shift = |i: i32| if i % 2 == 1 { i / 2 + 1 } else { -i / 2 };
-            let limit = (used.len() as i32).saturating_add(5);
+            let limit =
+                (used.len() as i32).saturating_add(if self.warning_box.is_some() { 32 } else { 5 });
             'rows: for j in 0..limit.min((clip.height() / 11.) as i32) {
                 for i in 0..limit.min((clip.width() / 11.) as i32) {
                     let key = (x.saturating_add(shift(i)), y.saturating_add(shift(j)));
                     let rect = Rect::from_center_size(center(key), vec2(20., 20.));
-                    if clip.contains_rect(rect) && used.insert(key) {
+                    if clip.contains_rect(rect)
+                        && !self.warning_box.is_some_and(|b| b.intersects(rect))
+                        && used.insert(key)
+                    {
                         place = rect;
                         break 'rows;
                     }

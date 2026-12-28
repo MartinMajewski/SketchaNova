@@ -751,6 +751,35 @@ pub fn show(
                 .then_some(*owner)
         });
     let mut marks = crate::constraint_marks::Marks::default();
+    if let Some(w) = &mut ribbon.warning {
+        let start = *w.start.get_or_insert_with(|| {
+            let now = ui.input(|i| i.time);
+            if !w.locked.is_empty() {
+                let rows: Vec<_> = w
+                    .locked
+                    .iter()
+                    .flat_map(|&element| {
+                        crate::layers::lock_rows(
+                            page,
+                            ElementRef {
+                                sketch: w.target.sketch_id,
+                                element,
+                            },
+                            &tab.closed_groups,
+                            &tab.expanded_sketches,
+                        )
+                    })
+                    .collect();
+                tab.scroll_row = rows.last().copied();
+                tab.lock_flash = Some((rows, now));
+            }
+            now
+        });
+        if !w.constraints.is_empty() {
+            marks.causes.clone_from(&w.constraints);
+            marks.hide_causes = crate::layers::flash(ui.ctx(), start) == Some(false);
+        }
+    }
     let preview = |id: Id| project.as_deref().is_some_and(|t| t.is_source(page, id));
     for v in page
         .sketches()
@@ -771,7 +800,9 @@ pub fn show(
             .map(|t| [t.first, pick])
             .unwrap_or_default();
         if !geometry.constraints.is_empty()
-            && (!selected.is_empty() || mark_owner.is_some_and(|r| r.sketch == v.sketch.id))
+            && (!selected.is_empty()
+                || mark_owner.is_some_and(|r| r.sketch == v.sketch.id)
+                || !marks.causes.is_empty() && Some(v.sketch.id) == active)
         {
             let mut marked = with_members(geometry, v.sketch.id, mark_owner.as_slice());
             marked.extend(&selected);
@@ -887,6 +918,8 @@ pub fn show(
         }
     }
     // Control points of the selection, only when no tool accepts canvas input (FR-004, FR-006).
+    let warning = ribbon.warning.as_ref().map(|w| w.layout(&painter, clear));
+    marks.warning_box = warning.as_ref().map(|(rect, _)| rect.expand(4.));
     let boxes = marks.paint(&painter, &response);
     tab.mark_hover = mark_owner.map(|r| (r, boxes));
     if let Some(a) = active.filter(|_| !tool_input) {
@@ -996,6 +1029,9 @@ pub fn show(
         FontId::proportional(12.0),
         T.text_dim,
     );
+    if let Some(layout) = warning {
+        crate::constraint_marks::Warning::paint(&painter, layout);
+    }
     let draw_point = spot.filter(|_| place_line && constraint.is_none());
     let display = hover.map(|hover| CursorDisplay {
         painter: painter.with_clip_rect(rect),

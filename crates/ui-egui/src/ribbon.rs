@@ -38,6 +38,7 @@ pub struct RibbonState {
     pub prefs: RibbonPrefs,
     /// A message for the user, for example after a fifth pin.
     pub notice: Option<String>,
+    pub(super) warning: Option<crate::constraint_marks::Warning>,
     /// The action that the application must do (spec 019, research R8).
     pub action: Option<&'static str>,
     /// The actions that the selection does not permit, with the reason. The application sets it
@@ -98,6 +99,7 @@ impl RibbonState {
             sketch_locked: false,
             prefs,
             notice: None,
+            warning: None,
             action: None,
             refused: Vec::new(),
             query: String::new(),
@@ -181,6 +183,7 @@ impl RibbonState {
     /// A placeholder tool becomes the active tool. A placeholder action only sets a notice,
     /// because it has no effect yet. A "Coming later" command does nothing.
     pub fn start_command(&mut self, label: &str) {
+        self.warning = None;
         self.notice = None;
         let Some(cmd) = self.ws().find(label) else {
             return;
