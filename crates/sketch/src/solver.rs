@@ -1,4 +1,5 @@
 //! The constraint solver for one connected part of a sketch (specification 033).
+use crate::linalg::{Mat, rref, solve};
 use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ref, Shape, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
@@ -68,12 +69,9 @@ enum Rule {
 
 impl Rule {
     // Each pair of entries gives the coordinates of one point.
-    fn error(self, v: &[f64]) -> f64 {
+    fn error(self, v: &[f64; 8]) -> f64 {
         let p = |i: usize| Point::new(v[i], v[i + 1]);
         let (a, b) = (p(0), p(2));
-        if matches!(self, Self::Circle) {
-            return a.distance(b) - v[4];
-        }
         let c = p(4);
         let (x, y) = (b.x - a.x, b.y - a.y);
         match self {
@@ -127,8 +125,14 @@ pub(crate) fn satisfied(g: &Geometry, c: &Constraint) -> bool {
         });
     }
     equation(g, c).is_some_and(|(rule, vars)| {
-        let values: Option<Vec<_>> = vars.iter().map(|v| v.value(g)).collect();
-        values.is_some_and(|v| rule.error(&v).abs() <= ACCEPT)
+        let mut values = [0.; 8];
+        for (slot, v) in values.iter_mut().zip(vars) {
+            let Some(value) = v.value(g) else {
+                return false;
+            };
+            *slot = value;
+        }
+        rule.error(&values).abs() <= ACCEPT
     })
 }
 
@@ -236,7 +240,6 @@ impl Part {
     }
 }
 
-use crate::linalg::{Mat, rref, solve};
 const LIMIT: SketchError = SketchError::BadValue("The connected part has more than 400 unknowns.");
 
 fn variables(g: &Geometry, r: Ref) -> Result<Vec<Var>, SketchError> {
@@ -286,6 +289,7 @@ struct System {
     // The free coordinates precede the constants.
     weight: Vec<f64>,
     rows: Vec<Row>,
+    keep_sweep: bool,
 }
 
 impl System {
@@ -407,6 +411,7 @@ impl System {
             initial,
             weight,
             rows,
+            keep_sweep: matches!(freedom, Freedom::FixedSweep),
         })
     }
 
@@ -432,6 +437,47 @@ impl System {
             }
         }
         j
+    }
+
+    // At parallel lines the cosine has no slope. At a centre the distance
+    // has no direction. Give the iteration a direction in these two cases.
+    fn start(&self) -> Vec<f64> {
+        let mut x = self.initial.clone();
+        for row in &self.rows {
+            let s = &row.slots;
+            match row.rule {
+                Rule::Perpendicular if row.error(&x).abs() > 1. - 1e-12 => {
+                    for offset in [4, 0] {
+                        let dx = x[s[offset + 2]] - x[s[offset]];
+                        let dy = x[s[offset + 3]] - x[s[offset + 1]];
+                        let mut moved = false;
+                        for (i, d) in [(2, -dy), (3, dx), (0, dy), (1, -dx)] {
+                            let slot = s[offset + i];
+                            if slot < self.weight.len()
+                                && d != 0.
+                                && s[offset + i % 2] != s[offset + 2 + i % 2]
+                            {
+                                x[slot] += 0.25 * d;
+                                moved = true;
+                            }
+                        }
+                        if moved {
+                            break;
+                        }
+                    }
+                }
+                Rule::Circle | Rule::Arc if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] => {
+                    for i in [2, 3, 0, 1] {
+                        if s[i] < self.weight.len() && s[i] != s[(i + 2) % 4] {
+                            x[s[i]] += row.error(&x).abs();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        x
     }
 
     fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
@@ -507,8 +553,29 @@ impl System {
             .filter(|e| part.refs.contains(&Ref::Element(e.id)))
         {
             out.check_geometry(e, false)?;
-            if matches!(e.shape, Shape::Arc { .. }) && out.end_error(&e.shape) > ACCEPT {
-                return Err(CONFLICT);
+            if matches!(e.shape, Shape::Arc { .. }) {
+                let angles = |model: &Geometry| match model.resolve(e) {
+                    Some(crate::Entity::Arc {
+                        start_deg,
+                        sweep_deg,
+                        ..
+                    }) => Ok((start_deg, sweep_deg)),
+                    _ => Err(CONFLICT),
+                };
+                let (old_start, old_sweep) = angles(g)?;
+                let (start, sweep) = angles(&out)?;
+                // Follow each end through its shorter turn. A full turn
+                // of difference means that the ends passed each other.
+                let turn = |d: f64| (d + 180.).rem_euclid(360.) - 180.;
+                let change = sweep - old_sweep;
+                let rotation = start - old_start;
+                if out.end_error(&e.shape) > ACCEPT
+                    || (self.keep_sweep && change.abs() > ACCEPT)
+                    || (!self.keep_sweep
+                        && (turn(rotation + change) - turn(rotation) - change).abs() > 180.)
+                {
+                    return Err(CONFLICT);
+                }
             }
         }
         if out
@@ -562,7 +629,7 @@ pub(crate) fn settle(
     let mut reason = CONFLICT;
     for freedom in [Freedom::FixedSweep, Freedom::FreeSweep, Freedom::FreeRadii] {
         let sys = System::new(g, &part, exact, held, freedom, &[])?;
-        let mut x = sys.initial.clone();
+        let mut x = sys.start();
         if sys.correct(&mut x, 64) {
             match sys.result(g, &part, &x) {
                 Ok(out) => {
@@ -670,9 +737,45 @@ pub(crate) fn drag(
     let seeds: Vec<_> = target.iter().map(|(v, _)| v.reference()).collect();
     let part = Part::new(g, rules, &seeds);
     let vars: Vec<_> = target.iter().map(|&(v, _)| v).collect();
-    let sys = System::new(g, &part, &[], held, Freedom::FixedSweep, &vars)?;
+    // A point slides on its curve. If the curve itself is the target,
+    // its points and radius must remain available to the solver.
+    let mut fixed = held.to_vec();
+    let mut goal = target.to_vec();
+    for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+        if let (K::Coincident, [Ref::Point(p), Ref::Element(e)]) = (&c.kind, c.refs.as_slice())
+            && seeds.contains(&Ref::Point(*p))
+            && !g
+                .element(*e)
+                .is_some_and(|curve| curve.shape.points().contains(p))
+        {
+            fixed.push(Ref::Element(*e));
+            // On a fixed circle the nearest direction gives the same
+            // minimum. It also gives a useful step near the centre.
+            if let Some(
+                crate::Entity::Circle { center, radius }
+                | crate::Entity::Arc { center, radius, .. },
+            ) = g.element(*e).and_then(|e| g.resolve(e))
+                && let Some(&(_, x)) = target.iter().find(|(v, _)| *v == X(*p))
+                && let Some(&(_, y)) = target.iter().find(|(v, _)| *v == Y(*p))
+            {
+                let d = center.distance(Point::new(x, y));
+                if d > 0. {
+                    goal = vec![
+                        (X(*p), center.x + (x - center.x) / d * radius),
+                        (Y(*p), center.y + (y - center.y) / d * radius),
+                    ];
+                } else {
+                    goal = vec![
+                        (X(*p), X(*p).value(g).ok_or(CONFLICT)?),
+                        (Y(*p), Y(*p).value(g).ok_or(CONFLICT)?),
+                    ];
+                }
+            }
+        }
+    }
+    let sys = System::new(g, &part, &[], &fixed, Freedom::FixedSweep, &vars)?;
     let mut axes = vec![];
-    for &(v, value) in target {
+    for &(v, value) in &goal {
         let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
         if slot < sys.weight.len() {
             axes.push((slot, value));
@@ -693,7 +796,7 @@ pub(crate) fn drag(
         return Err(CONFLICT);
     }
     let mut best = sys.result(g, &part, &x)?;
-    let max_step = norm2(&error(&x)).sqrt().max(1.);
+    let max_step = 2. * norm2(&error(&x)).sqrt().max(1.);
     let mut gain = 1_f64;
     for _ in 0..96 {
         let e = error(&x);
@@ -703,6 +806,13 @@ pub(crate) fn drag(
         }
         let dirs = directions(sys.jacobian(&mut x), &axes);
         let step = target_step(&dirs, e);
+        // A radial error can stay after a full tangent step. Permit a
+        // larger step only if the tangent cannot reach the target.
+        let limited = axes
+            .iter()
+            .enumerate()
+            .any(|(i, &(s, _))| (step[s] - e[i]).abs() > 1e-7);
+        let max_gain = if limited { 1e8 } else { 1. };
         let mut accepted = false;
         // Probe both signs if the pointer is opposite a point on a circle.
         'search: for (i, d) in [&step, &dirs[0], &dirs[1]].into_iter().enumerate() {
@@ -747,7 +857,7 @@ pub(crate) fn drag(
                 x = trial;
                 best = candidate;
                 gain = if i == 0 {
-                    (alpha * 1.5).clamp(1e-8, 1e8)
+                    (alpha * 1.5).clamp(1e-8, max_gain)
                 } else {
                     1.
                 };

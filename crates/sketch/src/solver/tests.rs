@@ -263,3 +263,123 @@ fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
     );
     assert_eq!(f.g, before);
 }
+
+#[test]
+#[ignore = "Measure one drag picture in a release build."]
+fn drag_picture() {
+    use std::time::Instant;
+    let mut f = Fixture::default();
+    let mut points = vec![f.point(0., 0.)];
+    for i in 1..=49 {
+        let x = 10. * f64::from(i);
+        points.push(f.point(x, x - 10.));
+        points.push(f.point(x, x));
+    }
+    points.push(f.point(0., 490.));
+    let lines: Vec<_> = (0..100)
+        .map(|i| f.line(points[i], points[(i + 1) % 100]))
+        .collect();
+    for i in 0..100 {
+        f.rule(K::Perpendicular, &[E(lines[i]), E(lines[(i + 1) % 100])]);
+    }
+    let p = points[50];
+    let target = at(p, 251., 250.5);
+    let mut times = vec![];
+    for _ in 0..101 {
+        let mut g = f.g.clone();
+        let start = Instant::now();
+        let rules = active(&g);
+        drag(&mut g, &rules, &target, &[]).unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+        assert_eq!(active(&g).len(), 100);
+        assert!(g.point(p).unwrap().pos.distance(Point::new(251., 250.5)) < ACCEPT);
+    }
+    times.remove(0);
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / 100.;
+    println!(
+        "Drag in ms, mean {mean:.3}, median {:.3}, p95 {:.3}, maximum {:.3}",
+        times[49], times[94], times[99]
+    );
+    assert!(mean < 8.);
+}
+
+#[test]
+fn turn_a_parallel_line_and_keep_the_first_line() {
+    let mut f = Fixture::default();
+    let ([a, b, _, _], [l, _, m, _]) = f.rectangle();
+    let id = f.rule(K::Perpendicular, &[E(l), E(m)]);
+    settle(&mut f.g, &Set::from([id]), &[E(l), E(m)], &[], &[E(l)]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(4., 0.));
+    assert_eq!(active(&f.g), Set::from([id]));
+}
+
+#[test]
+fn place_a_point_at_the_centre_on_a_held_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(0., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    let id = f.rule(K::Coincident, &[P(p), E(circle)]);
+    settle(&mut f.g, &Set::from([id]), &[P(p)], &[], &[E(circle)]).unwrap();
+    assert_eq!(f.at(p).distance(f.at(center)), 2.);
+}
+
+#[test]
+fn refuse_more_than_400_free_coordinates() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let mut b = a;
+    for i in 1..=201 {
+        let p = f.point(f64::from(i), 0.);
+        f.line(b, p);
+        b = p;
+    }
+    let h = f.rule(K::Horizontal, &[P(a), P(b)]);
+    let before = f.g.clone();
+    assert_eq!(
+        drag(&mut f.g, &Set::from([h]), &at(a, -1., 0.), &[]),
+        Err(LIMIT)
+    );
+    assert_eq!(before, f.g);
+}
+
+#[test]
+fn a_point_slides_on_a_free_circle_without_a_change_of_the_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    drag(&mut f.g, &rules, &at(p, 0., 0.1), &[]).unwrap();
+    assert_eq!(f.at(center), Point::new(0., 0.));
+    assert_eq!(Radius(circle).value(&f.g), Some(2.));
+    assert!(
+        f.at(p).distance(Point::new(0., 2.)) < ACCEPT,
+        "{:?}",
+        f.at(p)
+    );
+}
+
+#[test]
+fn a_sweep_cannot_pass_through_zero() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(1., 0.);
+    let end = f.point(0., 1.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let before = f.g.clone();
+    assert!(
+        settle(
+            &mut f.g,
+            &Set::new(),
+            &[E(arc)],
+            &at(end, 0.8, -0.6),
+            &[P(center), P(start)]
+        )
+        .is_err()
+    );
+    assert_eq!(f.g, before);
+}
