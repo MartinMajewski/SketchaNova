@@ -116,3 +116,31 @@ No result contradicts `spec.md`. These points go beyond the text of `plan.md`:
 - Phase 2 must check that only a dimension has `place` (T008).
 - Phase 2 must add format 5 and clipboard 4 (T009). The field `place` is already in the model.
 - Phase 3 must use the errors of `add_dimension` and `set_dimension` in the field and the list.
+
+## Phase 2 — File format and page commands (2026-12-28)
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
+| `cargo test --workspace` | 723 tests pass, 0 fail (after phase 1: 714) |
+
+`Cargo.lock` did not change. There is no new part in the interface.
+
+The tests show these results:
+
+- Files of formats 1 to 4 and clipboard texts of versions 1 to 3 open. The present fixtures did not change.
+- A file of format 4 opens with equal data. Clipboard version 3 is read without a conversion.
+- `format-5-sample.json` opens with five satisfied dimensions. Save and open keep values and positions.
+- Paste and the move to a different sketch keep values and positions.
+- A newer file still gives the message with the two version numbers.
+- A position that is not finite, or on a constraint without a value, is refused.
+
+The page commands are `add_dimension`, `set_dimension` and `move_dimension`.
+They refuse a hidden or locked sketch.
+
+One addition to the plan: the clipboard reader also refuses a position on a constraint without a value.
+Without this check, a paste can make a project that does not open again.
+
+A file of format 4 now counts as an older format. The app thus asks before it saves over such a file.
+The sample Flange 01 has format 3 and did not change.

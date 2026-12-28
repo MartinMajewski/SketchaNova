@@ -15,7 +15,13 @@ pub const MIGRATIONS: &[Step] = &[
     profiles::fills_to_profiles,
     sketches::layers_to_sketches,
     natural::natural_profiles,
+    dimension_positions,
 ];
+
+/// Format 5 adds the optional position of a dimension (spec 039). The data does not change.
+fn dimension_positions(_: &mut Value) -> Result<(), String> {
+    Ok(())
+}
 
 /// The format version that this application writes. It follows from the step list.
 pub const FORMAT_VERSION: u32 = MIGRATIONS.len() as u32 + 1;

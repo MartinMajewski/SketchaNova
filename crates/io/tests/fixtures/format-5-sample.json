@@ -1,0 +1,280 @@
+{
+  "format": 5,
+  "app": "SketchaNova",
+  "project": {
+    "name": "Dimensions",
+    "unit": "Mm",
+    "ids": {
+      "next": 21
+    },
+    "pages": [
+      {
+        "id": 1,
+        "name": "Page 1",
+        "width_mm": 297.0,
+        "height_mm": 210.0,
+        "layers": [
+          {
+            "Sketch": {
+              "id": 2,
+              "name": "Sketch 1",
+              "visible": true,
+              "locked": false,
+              "geometry": {
+                "points": [
+                  {
+                    "id": 3,
+                    "pos": {
+                      "x": 0.0,
+                      "y": 0.0
+                    }
+                  },
+                  {
+                    "id": 4,
+                    "pos": {
+                      "x": 40.0,
+                      "y": 0.0
+                    }
+                  },
+                  {
+                    "id": 5,
+                    "pos": {
+                      "x": 30.0,
+                      "y": 30.0
+                    }
+                  },
+                  {
+                    "id": 6,
+                    "pos": {
+                      "x": 10.0,
+                      "y": 20.0
+                    }
+                  },
+                  {
+                    "id": 7,
+                    "pos": {
+                      "x": 70.0,
+                      "y": 10.0
+                    }
+                  },
+                  {
+                    "id": 8,
+                    "pos": {
+                      "x": 100.0,
+                      "y": 10.0
+                    }
+                  },
+                  {
+                    "id": 9,
+                    "pos": {
+                      "x": 105.0,
+                      "y": 10.0
+                    }
+                  },
+                  {
+                    "id": 10,
+                    "pos": {
+                      "x": 100.0,
+                      "y": 15.0
+                    }
+                  }
+                ],
+                "elements": [
+                  {
+                    "id": 11,
+                    "name": "Line 1",
+                    "shape": {
+                      "Line": {
+                        "a": 3,
+                        "b": 4
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 12,
+                    "name": "Line 2",
+                    "shape": {
+                      "Line": {
+                        "a": 3,
+                        "b": 5
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 13,
+                    "name": "Point 1",
+                    "shape": {
+                      "Point": {
+                        "p": 6
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 14,
+                    "name": "Circle 1",
+                    "shape": {
+                      "Circle": {
+                        "center": 7,
+                        "radius": 8.0
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 15,
+                    "name": "Arc 1",
+                    "shape": {
+                      "Arc": {
+                        "center": 8,
+                        "start": 9,
+                        "end": 10
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  }
+                ],
+                "constraints": [
+                  {
+                    "id": 16,
+                    "kind": {
+                      "Distance": 40.0
+                    },
+                    "refs": [
+                      {
+                        "Point": 3
+                      },
+                      {
+                        "Point": 4
+                      }
+                    ],
+                    "place": [
+                      0.0,
+                      -8.0
+                    ]
+                  },
+                  {
+                    "id": 17,
+                    "kind": {
+                      "Distance": 20.0
+                    },
+                    "refs": [
+                      {
+                        "Element": 11
+                      },
+                      {
+                        "Point": 6
+                      }
+                    ]
+                  },
+                  {
+                    "id": 18,
+                    "kind": {
+                      "Radius": 8.0
+                    },
+                    "refs": [
+                      {
+                        "Element": 14
+                      }
+                    ],
+                    "place": [
+                      12.0,
+                      9.0
+                    ]
+                  },
+                  {
+                    "id": 19,
+                    "kind": {
+                      "Radius": 5.0
+                    },
+                    "refs": [
+                      {
+                        "Element": 15
+                      }
+                    ]
+                  },
+                  {
+                    "id": 20,
+                    "kind": {
+                      "Angle": 45.0
+                    },
+                    "refs": [
+                      {
+                        "Element": 11
+                      },
+                      {
+                        "Element": 12
+                      }
+                    ],
+                    "place": [
+                      10.0,
+                      6.0
+                    ]
+                  }
+                ],
+                "projections": []
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
