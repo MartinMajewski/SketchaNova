@@ -1,6 +1,6 @@
 //! Dimensions: constraints with a value and a position (specification 039).
 //! The canvas, the hit test and the tests use the same table and the same layout.
-use crate::solver::{active, measure, satisfied};
+use crate::solver::{Lookup, active, measure, satisfied};
 use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ids, Ref, Shape, SketchError};
 use sketchanova_geom::Point;
 
@@ -75,6 +75,13 @@ fn value_error(kind: &K) -> SketchError {
         K::Angle(_) => "An angle must be more than 0 and less than 180 degrees.",
         _ => "This constraint is not a dimension.",
     })
+}
+
+impl crate::Index<'_> {
+    /// As [`Geometry::dimension_layout`], without a search in the complete lists.
+    pub fn dimension_layout(&self, c: &Constraint) -> Option<DimensionLayout> {
+        layout(self, c)
+    }
 }
 
 const BAD_PLACE: SketchError = SketchError::BadValue("A position must be a number.");
@@ -217,83 +224,9 @@ impl Geometry {
         Ok(())
     }
 
-    fn line_ends(&self, id: Id) -> Option<[Point; 2]> {
-        match self.element(id)?.shape {
-            Shape::Line { a, b } => Some([self.point(a)?.pos, self.point(b)?.pos]),
-            _ => None,
-        }
-    }
-
-    /// The centre and the radius of a circle or an arc. `true` for a circle.
-    fn round(&self, id: Id) -> Option<(Point, f64, bool)> {
-        match self.element(id)?.shape {
-            Shape::Circle { center, radius } => Some((self.point(center)?.pos, radius, true)),
-            Shape::Arc { center, start, .. } => {
-                let c = self.point(center)?.pos;
-                Some((c, c.distance(self.point(start)?.pos), false))
-            }
-            _ => None,
-        }
-    }
-
-    /// The two points of a distance, from the first part to the second part.
-    fn measured(&self, c: &Constraint) -> Option<[Point; 2]> {
-        use Ref::{Element as E, Point as P};
-        let pos = |id| Some(self.point(id)?.pos);
-        match c.refs.as_slice() {
-            [P(a), P(b)] => Some([pos(*a)?, pos(*b)?]),
-            [P(p), E(l)] => {
-                let p = pos(*p)?;
-                Some([p, foot(p, self.line_ends(*l)?).0])
-            }
-            [E(l), P(p)] => {
-                let p = pos(*p)?;
-                Some([foot(p, self.line_ends(*l)?).0, p])
-            }
-            _ => None,
-        }
-    }
-
-    /// The origin and the two axes of the position (data-model.md, "Meaning of `place`").
-    #[allow(clippy::type_complexity)]
-    fn frame(&self, c: &Constraint) -> Option<(Point, (f64, f64), (f64, f64))> {
-        match (&c.kind, c.refs.as_slice()) {
-            (K::Distance(_), refs) => {
-                let [a, b] = self.measured(c)?;
-                let (x, y) = unit(a, b).or_else(|| {
-                    // A distance of 0 to a line has the direction of its normal.
-                    let line = refs.iter().find_map(|r| match *r {
-                        Ref::Element(l) => self.line_ends(l),
-                        Ref::Point(_) => None,
-                    });
-                    Some(
-                        line.and_then(|[s, t]| unit(s, t))
-                            .map_or((1., 0.), |(x, y)| (-y, x)),
-                    )
-                })?;
-                let middle = Point::new((a.x + b.x) / 2., (a.y + b.y) / 2.);
-                Some((middle, (x, y), (-y, x)))
-            }
-            (K::Radius(_), [Ref::Element(e)]) => Some((self.round(*e)?.0, (1., 0.), (0., 1.))),
-            (K::Angle(_), [Ref::Element(l), Ref::Element(m)]) => {
-                let ([a, b], [s, t]) = (self.line_ends(*l)?, self.line_ends(*m)?);
-                let (u, v) = (unit(a, b)?, unit(s, t)?);
-                let cross = u.0 * v.1 - u.1 * v.0;
-                // Parallel lines have no intersection. Use the start of the second line.
-                let origin = if cross.abs() <= 1e-9 {
-                    s
-                } else {
-                    along(a, u, ((s.x - a.x) * v.1 - (s.y - a.y) * v.0) / cross)
-                };
-                Some((origin, u, v))
-            }
-            _ => None,
-        }
-    }
-
     /// The stored position of a dimension text at `at`. `None` for an angle of parallel lines.
     pub fn dimension_place(&self, c: &Constraint, at: Point) -> Option<[f64; 2]> {
-        let (origin, x, y) = self.frame(c)?;
+        let (origin, x, y) = frame(self, c)?;
         let det = x.0 * y.1 - x.1 * y.0;
         if det.abs() <= 1e-9 {
             return None;
@@ -302,110 +235,187 @@ impl Geometry {
         Some([(dx * y.1 - dy * y.0) / det, (x.0 * dy - x.1 * dx) / det])
     }
 
-    fn place_of(&self, c: &Constraint) -> Option<[f64; 2]> {
-        if c.place.is_some() {
-            return c.place;
-        }
-        Some(match (&c.kind, c.refs.as_slice()) {
-            (K::Radius(_), [Ref::Element(e)]) => {
-                [(self.round(*e)?.1 + OFFSET) * std::f64::consts::FRAC_1_SQRT_2; 2]
-            }
-            (K::Angle(_), _) => [OFFSET; 2],
-            _ => [0., OFFSET],
-        })
-    }
-
-    /// The stored value of a dimension that shows `shown`. The same rule gives the shown
-    /// value from the stored value, except for the factor of a diameter.
-    fn convert(&self, c: &Constraint, value: f64, diameter: f64) -> f64 {
-        match (&c.kind, c.refs.as_slice()) {
-            (K::Radius(_), [Ref::Element(e)]) if self.round(*e).is_some_and(|r| r.2) => {
-                value * diameter
-            }
-            (K::Angle(_), _) if c.place.is_some_and(|[a, b]| (a < 0.) != (b < 0.)) => 180. - value,
-            _ => value,
-        }
+    /// The drawing of a dimension. `c` can be a preview that is not in the sketch.
+    pub fn dimension_layout(&self, c: &Constraint) -> Option<DimensionLayout> {
+        layout(self, c)
     }
 
     /// The value that the user sees: a diameter for a circle, or the supplement of an angle.
     pub fn shown_value(&self, c: &Constraint) -> Option<f64> {
-        Some(self.convert(c, c.kind.value()?, 2.))
+        Some(convert(self, c, c.kind.value()?, 2.))
     }
 
     /// The stored value for the value that the user typed.
     pub fn stored_value(&self, c: &Constraint, shown: f64) -> f64 {
-        self.convert(c, shown, 0.5)
+        convert(self, c, shown, 0.5)
     }
+}
 
-    /// The drawing of a dimension. `c` can be a preview that is not in the sketch.
-    pub fn dimension_layout(&self, c: &Constraint) -> Option<DimensionLayout> {
-        let (origin, x, y) = self.frame(c)?;
-        let [p, q] = self.place_of(c)?;
-        let text = along(along(origin, x, p), y, q);
-        let value = self.shown_value(c)?;
-        let mut extensions = Vec::new();
-        let (curve, arrows) = match (&c.kind, c.refs.as_slice()) {
-            (K::Distance(_), refs) => {
-                let [a, b] = self.measured(c)?;
-                let half = a.distance(b) / 2.;
-                let ends = [along(a, y, q), along(b, y, q)];
-                extensions.extend([[a, ends[0]], [b, ends[1]]]);
-                // A distance to a line is to the infinite line.
-                for r in refs {
-                    if let Ref::Element(l) = *r {
-                        let at = if c.refs.first() == Some(r) { a } else { b };
-                        extensions.extend(extension(at, self.line_ends(l)?));
-                    }
-                }
-                let on = along(origin, y, q);
-                let line = [along(on, x, p.min(-half)), along(on, x, p.max(half))];
-                let arrows = vec![(ends[0], (-x.0, -x.1)), (ends[1], x)];
-                (DimensionCurve::Line(line), arrows)
-            }
-            (K::Radius(_), [Ref::Element(e)]) => {
-                let (center, radius, circle) = self.round(*e)?;
-                let d = unit(center, text).unwrap_or((1., 0.));
-                let from = along(center, d, if circle { -radius } else { 0. });
-                let to = along(center, d, center.distance(text).max(radius));
-                let mut arrows = vec![(along(center, d, radius), d)];
-                if circle {
-                    arrows.push((from, (-d.0, -d.1)));
-                }
-                (DimensionCurve::Line([from, to]), arrows)
-            }
-            (K::Angle(_), [Ref::Element(l), Ref::Element(m)]) => {
-                let radius = origin.distance(text);
-                let side = |d: (f64, f64), s: f64| if s < 0. { (-d.0, -d.1) } else { d };
-                let (a, b) = (side(x, p), side(y, q));
-                let from = a.1.atan2(a.0).to_degrees();
-                let turn = (b.1.atan2(b.0).to_degrees() - from + 180.).rem_euclid(360.) - 180.;
-                let way = if turn < 0. { -1. } else { 1. };
-                let ends = [along(origin, a, radius), along(origin, b, radius)];
-                for (end, line) in ends.into_iter().zip([*l, *m]) {
-                    extensions.extend(extension(end, self.line_ends(line)?));
-                }
-                let arrows = vec![
-                    (ends[0], (way * a.1, -way * a.0)),
-                    (ends[1], (-way * b.1, way * b.0)),
-                ];
-                let arc = DimensionCurve::Arc {
-                    center: origin,
-                    radius,
-                    start_deg: if turn < 0. { from + turn } else { from },
-                    sweep_deg: turn.abs(),
-                };
-                (arc, arrows)
-            }
-            _ => return None,
-        };
-        Some(DimensionLayout {
-            extensions,
-            curve,
-            arrows,
-            text,
-            value,
-        })
+fn line_ends(g: &impl Lookup, id: Id) -> Option<[Point; 2]> {
+    match g.element(id)?.shape {
+        Shape::Line { a, b } => Some([g.point(a)?.pos, g.point(b)?.pos]),
+        _ => None,
     }
+}
+
+/// The centre and the radius of a circle or an arc. `true` for a circle.
+fn round(g: &impl Lookup, id: Id) -> Option<(Point, f64, bool)> {
+    match g.element(id)?.shape {
+        Shape::Circle { center, radius } => Some((g.point(center)?.pos, radius, true)),
+        Shape::Arc { center, start, .. } => {
+            let c = g.point(center)?.pos;
+            Some((c, c.distance(g.point(start)?.pos), false))
+        }
+        _ => None,
+    }
+}
+
+/// The two points of a distance, from the first part to the second part.
+fn measured(g: &impl Lookup, c: &Constraint) -> Option<[Point; 2]> {
+    use Ref::{Element as E, Point as P};
+    let pos = |id| Some(g.point(id)?.pos);
+    match c.refs.as_slice() {
+        [P(a), P(b)] => Some([pos(*a)?, pos(*b)?]),
+        [P(p), E(l)] => {
+            let p = pos(*p)?;
+            Some([p, foot(p, line_ends(g, *l)?).0])
+        }
+        [E(l), P(p)] => {
+            let p = pos(*p)?;
+            Some([foot(p, line_ends(g, *l)?).0, p])
+        }
+        _ => None,
+    }
+}
+
+/// The origin and the two axes of the position (data-model.md, "Meaning of `place`").
+#[allow(clippy::type_complexity)]
+fn frame(g: &impl Lookup, c: &Constraint) -> Option<(Point, (f64, f64), (f64, f64))> {
+    match (&c.kind, c.refs.as_slice()) {
+        (K::Distance(_), refs) => {
+            let [a, b] = measured(g, c)?;
+            let (x, y) = unit(a, b).or_else(|| {
+                // A distance of 0 to a line has the direction of its normal.
+                let line = refs.iter().find_map(|r| match *r {
+                    Ref::Element(l) => line_ends(g, l),
+                    Ref::Point(_) => None,
+                });
+                Some(
+                    line.and_then(|[s, t]| unit(s, t))
+                        .map_or((1., 0.), |(x, y)| (-y, x)),
+                )
+            })?;
+            let middle = Point::new((a.x + b.x) / 2., (a.y + b.y) / 2.);
+            Some((middle, (x, y), (-y, x)))
+        }
+        (K::Radius(_), [Ref::Element(e)]) => Some((round(g, *e)?.0, (1., 0.), (0., 1.))),
+        (K::Angle(_), [Ref::Element(l), Ref::Element(m)]) => {
+            let ([a, b], [s, t]) = (line_ends(g, *l)?, line_ends(g, *m)?);
+            let (u, v) = (unit(a, b)?, unit(s, t)?);
+            let cross = u.0 * v.1 - u.1 * v.0;
+            // Parallel lines have no intersection. Use the start of the second line.
+            let origin = if cross.abs() <= 1e-9 {
+                s
+            } else {
+                along(a, u, ((s.x - a.x) * v.1 - (s.y - a.y) * v.0) / cross)
+            };
+            Some((origin, u, v))
+        }
+        _ => None,
+    }
+}
+
+fn place_of(g: &impl Lookup, c: &Constraint) -> Option<[f64; 2]> {
+    if c.place.is_some() {
+        return c.place;
+    }
+    Some(match (&c.kind, c.refs.as_slice()) {
+        (K::Radius(_), [Ref::Element(e)]) => {
+            [(round(g, *e)?.1 + OFFSET) * std::f64::consts::FRAC_1_SQRT_2; 2]
+        }
+        (K::Angle(_), _) => [OFFSET; 2],
+        _ => [0., OFFSET],
+    })
+}
+
+/// The stored value of a dimension that shows `shown`. The same rule gives the shown
+/// value from the stored value, except for the factor of a diameter.
+fn convert(g: &impl Lookup, c: &Constraint, value: f64, diameter: f64) -> f64 {
+    match (&c.kind, c.refs.as_slice()) {
+        (K::Radius(_), [Ref::Element(e)]) if round(g, *e).is_some_and(|r| r.2) => value * diameter,
+        (K::Angle(_), _) if c.place.is_some_and(|[a, b]| (a < 0.) != (b < 0.)) => 180. - value,
+        _ => value,
+    }
+}
+
+/// The drawing of a dimension. `c` can be a preview that is not in the sketch.
+fn layout(g: &impl Lookup, c: &Constraint) -> Option<DimensionLayout> {
+    let (origin, x, y) = frame(g, c)?;
+    let [p, q] = place_of(g, c)?;
+    let text = along(along(origin, x, p), y, q);
+    let value = convert(g, c, c.kind.value()?, 2.);
+    let mut extensions = Vec::new();
+    let (curve, arrows) = match (&c.kind, c.refs.as_slice()) {
+        (K::Distance(_), refs) => {
+            let [a, b] = measured(g, c)?;
+            let half = a.distance(b) / 2.;
+            let ends = [along(a, y, q), along(b, y, q)];
+            extensions.extend([[a, ends[0]], [b, ends[1]]]);
+            // A distance to a line is to the infinite line.
+            for r in refs {
+                if let Ref::Element(l) = *r {
+                    let at = if c.refs.first() == Some(r) { a } else { b };
+                    extensions.extend(extension(at, line_ends(g, l)?));
+                }
+            }
+            let on = along(origin, y, q);
+            let line = [along(on, x, p.min(-half)), along(on, x, p.max(half))];
+            let arrows = vec![(ends[0], (-x.0, -x.1)), (ends[1], x)];
+            (DimensionCurve::Line(line), arrows)
+        }
+        (K::Radius(_), [Ref::Element(e)]) => {
+            let (center, radius, circle) = round(g, *e)?;
+            let d = unit(center, text).unwrap_or((1., 0.));
+            let from = along(center, d, if circle { -radius } else { 0. });
+            let to = along(center, d, center.distance(text).max(radius));
+            let mut arrows = vec![(along(center, d, radius), d)];
+            if circle {
+                arrows.push((from, (-d.0, -d.1)));
+            }
+            (DimensionCurve::Line([from, to]), arrows)
+        }
+        (K::Angle(_), [Ref::Element(l), Ref::Element(m)]) => {
+            let radius = origin.distance(text);
+            let side = |d: (f64, f64), s: f64| if s < 0. { (-d.0, -d.1) } else { d };
+            let (a, b) = (side(x, p), side(y, q));
+            let from = a.1.atan2(a.0).to_degrees();
+            let turn = (b.1.atan2(b.0).to_degrees() - from + 180.).rem_euclid(360.) - 180.;
+            let way = if turn < 0. { -1. } else { 1. };
+            let ends = [along(origin, a, radius), along(origin, b, radius)];
+            for (end, line) in ends.into_iter().zip([*l, *m]) {
+                extensions.extend(extension(end, line_ends(g, line)?));
+            }
+            let arrows = vec![
+                (ends[0], (way * a.1, -way * a.0)),
+                (ends[1], (-way * b.1, way * b.0)),
+            ];
+            let arc = DimensionCurve::Arc {
+                center: origin,
+                radius,
+                start_deg: if turn < 0. { from + turn } else { from },
+                sweep_deg: turn.abs(),
+            };
+            (arc, arrows)
+        }
+        _ => return None,
+    };
+    Some(DimensionLayout {
+        extensions,
+        curve,
+        arrows,
+        text,
+        value,
+    })
 }
 
 #[cfg(test)]

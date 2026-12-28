@@ -77,6 +77,54 @@ fn reason(g: &Geometry, c: &Constraint) -> &'static str {
     }
 }
 
+/// The value of a dimension in the unit of a value field.
+pub(crate) fn field_number(g: &Geometry, c: &Constraint, unit: Unit) -> Option<f64> {
+    let value = g.shown_value(c)?;
+    Some(match c.kind {
+        K::Angle(_) => value,
+        _ => unit.from_mm(value),
+    })
+}
+
+/// The stored value for a number in the unit of a value field, or the reason why the number is
+/// not a value.
+pub(crate) fn stored_number(
+    g: &Geometry,
+    c: &Constraint,
+    mut shown: f64,
+    unit: Unit,
+) -> Result<f64, &'static str> {
+    if !matches!(c.kind, K::Angle(_)) {
+        shown = unit.to_mm(shown);
+    }
+    // The range applies to the shown angle and thus also to its supplement.
+    let value = g.stored_value(c, shown);
+    if c.kind.with_value(value).has_effect() {
+        Ok(value)
+    } else {
+        Err(reason(g, c))
+    }
+}
+
+/// The stored value for the typed `text` of a value field. The text `start`, which the field
+/// showed, keeps the exact value.
+pub(crate) fn field_value(
+    g: &Geometry,
+    c: &Constraint,
+    text: &str,
+    start: &str,
+    unit: Unit,
+) -> Result<f64, &'static str> {
+    if text == start {
+        return c.kind.value().ok_or("The dimension does not exist.");
+    }
+    let shown = text.trim().replace(',', ".").parse::<f64>();
+    let Some(shown) = shown.ok().filter(|v| v.is_finite()) else {
+        return Err("Type a number.");
+    };
+    stored_number(g, c, shown, unit)
+}
+
 /// A dimension that is not in the sketch, for the preview and the value field.
 pub(crate) fn probe(d: Dimension, place: Option<[f64; 2]>) -> Constraint {
     Constraint {
@@ -132,10 +180,11 @@ impl DrawTool {
         for item in g.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
             for id in e.shape.points() {
-                if !own.contains(&id)
-                    && fits(Ref::Point(id))
-                    && let Some(p) = g.point(id)
+                // The distance comes first: the other tests search all elements.
+                if let Some(p) = g.point(id)
                     && p.pos.distance(at) <= dp
+                    && !own.contains(&id)
+                    && fits(Ref::Point(id))
                 {
                     point = Some(Ref::Point(id));
                     dp = p.pos.distance(at);
@@ -144,9 +193,9 @@ impl DrawTool {
             if matches!(
                 e.shape,
                 Shape::Line { .. } | Shape::Circle { .. } | Shape::Arc { .. }
-            ) && fits(Ref::Element(e.id))
-                && let Some(entity) = g.resolve(e)
+            ) && let Some(entity) = g.resolve(e)
                 && entity.distance(at) <= dc
+                && fits(Ref::Element(e.id))
             {
                 curve = Some(Ref::Element(e.id));
                 dc = entity.distance(at);
@@ -291,11 +340,7 @@ impl Field {
             Edit::New(c) => c,
             Edit::Change(id) => g.constraint(*id)?,
         };
-        let mut value = g.shown_value(c)?;
-        if !matches!(c.kind, K::Angle(_)) {
-            value = unit.from_mm(value);
-        }
-        let text = format!("{value:.3}");
+        let text = format!("{:.3}", field_number(g, c, unit)?);
         let text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
         Some(Self {
             target,
@@ -320,23 +365,7 @@ impl Field {
     pub fn value(&self, unit: Unit) -> Result<f64, &'static str> {
         let g = &self.before;
         let c = self.constraint(g).ok_or("The dimension does not exist.")?;
-        if self.text == self.start {
-            return c.kind.value().ok_or("The dimension does not exist.");
-        }
-        let shown = self.text.trim().replace(',', ".").parse::<f64>();
-        let Some(mut shown) = shown.ok().filter(|v| v.is_finite()) else {
-            return Err("Type a number.");
-        };
-        if !matches!(c.kind, K::Angle(_)) {
-            shown = unit.to_mm(shown);
-        }
-        // The range applies to the shown angle and thus also to its supplement.
-        let value = g.stored_value(c, shown);
-        if c.kind.with_value(value).has_effect() {
-            Ok(value)
-        } else {
-            Err(reason(g, c))
-        }
+        field_value(g, c, &self.text, &self.start, unit)
     }
 
     /// Shows the card with the field at `at`.

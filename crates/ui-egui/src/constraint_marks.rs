@@ -3,9 +3,9 @@ use crate::{
     catalogue::CATALOGUE, dimension_marks as dimensions, scene_tree_icons, theme::DARK as T,
 };
 use egui::{Painter, Pos2, Rect, Response, pos2, vec2};
-use sketchanova_geom::Point;
+use sketchanova_geom::{Point, Unit};
 use sketchanova_sketch::{
-    ConstraintKind as K, ConstraintState as State, Geometry, Id, Index, Ref, Shape,
+    ConstraintKind as K, ConstraintState as State, DimensionLayout, Geometry, Id, Index, Ref, Shape,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -76,8 +76,8 @@ struct Mark<'a> {
 }
 
 impl Mark<'_> {
-    fn tip(&self) -> String {
-        tooltip(self.geometry, self.constraint, self.state)
+    fn tip(&self, unit: Unit) -> String {
+        tooltip(self.geometry, self.constraint, self.state, unit)
     }
 }
 
@@ -88,12 +88,17 @@ pub(super) struct Marks<'a> {
     items: Vec<Mark<'a>>,
     /// The visible dimensions. They show in place of a symbol (specification 039, FR-013).
     pub dimensions: Vec<Dimension<'a>>,
+    /// The display unit for the tooltips.
+    pub unit: Unit,
 }
 
 pub(super) struct Dimension<'a> {
     pub geometry: &'a Geometry,
     pub constraint: &'a sketchanova_sketch::Constraint,
     pub state: State,
+    /// The layout and the sign come from the index, one time for each picture.
+    pub layout: DimensionLayout,
+    pub sign: &'static str,
     /// A refusal cause in the dark phase of its blink.
     pub hidden: bool,
 }
@@ -148,14 +153,19 @@ pub(super) fn symbol(p: &Painter, rect: Rect, k: &K, side: f32, color: egui::Col
     );
 }
 
-pub(super) fn tooltip(g: &Geometry, c: &sketchanova_sketch::Constraint, state: State) -> String {
+pub(super) fn tooltip(
+    g: &Geometry,
+    c: &sketchanova_sketch::Constraint,
+    state: State,
+    unit: Unit,
+) -> String {
     let parts = c
         .refs
         .iter()
         .map(|&r| g.ref_name(r))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut tip = format!("{} ({parts})", c.kind.label());
+    let mut tip = format!("{} ({parts})", dimensions::title(g, c, unit));
     if state == State::Satisfied {
         tip.push_str("\nSatisfied");
     } else {
@@ -232,8 +242,12 @@ impl<'a> Marks<'a> {
             }) else {
                 continue;
             };
-            if c.kind.is_dimension() && g.dimension_layout(c).is_some() {
+            if c.kind.is_dimension()
+                && let Some(layout) = index.dimension_layout(c)
+            {
                 self.dimensions.push(Dimension {
+                    layout,
+                    sign: dimensions::sign_of(c, |id| index.element(id)),
                     geometry: g,
                     constraint: c,
                     state: index.constraint_state(c),
@@ -333,17 +347,15 @@ impl<'a> Marks<'a> {
     ) {
         for d in self.dimensions.iter().filter(|d| !d.hidden) {
             let (g, c) = (d.geometry, d.constraint);
-            let Some(layout) = g.dimension_layout(c) else {
-                continue;
-            };
+            let layout = &d.layout;
             let color = if d.state == State::NotSatisfied {
                 T.danger
             } else {
                 T.constraint
             };
-            let text = dimensions::text(g, c, layout.value, unit);
+            let text = dimensions::text(d.sign, &c.kind, layout.value, unit);
             let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
-            dimensions::paint(p, &screen, &layout, text, color);
+            dimensions::paint(p, &screen, layout, text, color);
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 let tip = dimensions::tooltip(g, c, d.state, unit);
                 response.clone().on_hover_text_at_pointer(tip);
@@ -365,7 +377,9 @@ impl<'a> Marks<'a> {
             };
             symbol(p, rect, k, 16., color);
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
-                response.clone().on_hover_text_at_pointer(mark.tip());
+                response
+                    .clone()
+                    .on_hover_text_at_pointer(mark.tip(self.unit));
             }
         }
     }
@@ -435,10 +449,10 @@ mod tests {
             assert!(!boxes[0].intersects(boxes[1]));
             assert!(boxes.iter().all(|b| b.size() == vec2(20., 20.)
                 && controls.iter().all(|&p| !b.expand(6.).contains(p))));
-            assert!(marks.items[1].tip().contains("different X"));
+            assert!(marks.items[1].tip(Unit::Mm).contains("different X"));
             assert!(
                 marks.items[1]
-                    .tip()
+                    .tip(Unit::Mm)
                     .contains(&g.ref_name(Ref::Element(line)))
             );
         }

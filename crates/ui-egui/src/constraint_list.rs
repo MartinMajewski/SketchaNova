@@ -2,6 +2,7 @@
 use crate::{
     constraint_marks as marks,
     controls::number,
+    dimension_tool::{field_number, field_value, stored_number},
     properties::Ask,
     scene_tree_icons as icons,
     theme::{self, DARK as T},
@@ -70,7 +71,7 @@ pub(super) fn show(
             if let Some(colour) = glow {
                 ui.painter().extend(theme::state_glow(rect, colour));
             }
-            response.on_hover_text(marks::tooltip(g, c, state));
+            response.on_hover_text(marks::tooltip(g, c, state, unit));
             let width =
                 (ui.available_width() - icons::TARGET - ui.spacing().item_spacing.x).max(1.);
             ui.allocate_ui_with_layout(
@@ -80,8 +81,10 @@ pub(super) fn show(
                     ui.set_width(width);
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
                     let free = !sketch_locked && !g.constraint_locked(c);
-                    if let Some(stored) = value_field(ui, g, c, unit, free) {
-                        ask = Ask::SetDimension(r.sketch, c.id, stored);
+                    match value_field(ui, g, c, unit, free) {
+                        Some(Ok(stored)) => ask = Ask::SetDimension(r.sketch, c.id, stored),
+                        Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
+                        None => {}
                     }
                     for other in related.iter().filter(|other| other.id != e.id) {
                         let name = g.ref_name(Ref::Element(other.id));
@@ -133,13 +136,27 @@ pub(super) fn show(
     ask
 }
 
-/// The value of a dimension (specification 039, FR-019). The result is a new stored value.
-fn value_field(ui: &mut Ui, g: &Geometry, c: &Constraint, unit: Unit, free: bool) -> Option<f64> {
+/// The value of a dimension (specification 039, FR-019). The result is a new stored value, or
+/// the reason why the typed text is not a value.
+fn value_field(
+    ui: &mut Ui,
+    g: &Geometry,
+    c: &Constraint,
+    unit: Unit,
+    free: bool,
+) -> Option<Result<f64, &'static str>> {
     let angle = matches!(c.kind, K::Angle(_));
-    let shown = g.shown_value(c)?;
-    let shown = if angle { shown } else { unit.from_mm(shown) };
+    let shown = field_number(g, c, unit)?;
+    let format = |v: f64| egui::emath::format_with_decimals_in_range(v, 1..=3);
+    // The typed text goes to the parser of the canvas field, and not to the number of egui.
+    let typed = std::cell::RefCell::new(None);
     let mut value = shown;
     let field = egui::DragValue::new(&mut value)
+        .custom_formatter(|v, _| format(v))
+        .custom_parser(|text| {
+            typed.replace(Some(text.to_owned()));
+            None
+        })
         .speed(if angle { 0.5 } else { 0.1 })
         .max_decimals(3)
         .update_while_editing(false)
@@ -150,15 +167,26 @@ fn value_field(ui: &mut Ui, g: &Geometry, c: &Constraint, unit: Unit, free: bool
             format!(" {}", unit.suffix())
         });
     let response = ui.add_enabled_ui(free, |ui| number(ui, field)).inner;
-    // A field that ends without a new text keeps the exact value.
-    if !response.changed() || (value * 1000.).round() == (shown * 1000.).round() {
+    if let Some(text) = typed.take() {
+        return match field_value(g, c, &text, &format(shown), unit) {
+            // A confirmation applies the value of a dimension that is not satisfied.
+            Ok(v)
+                if Some(v) == c.kind.value()
+                    && g.constraint_state(c) != ConstraintState::NotSatisfied =>
+            {
+                None
+            }
+            result => Some(result),
+        };
+    }
+    // A drag or an arrow key. A field that ends without a new value keeps the exact value.
+    if !response.changed() || format(value) == format(shown) {
         return None;
     }
-    let value = if angle { value } else { unit.to_mm(value) };
-    Some(g.stored_value(c, value))
+    Some(stored_number(g, c, value, unit))
 }
 
-pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
+pub(super) fn warning(g: &Geometry, c: &Constraint, unit: Unit) -> String {
     let related = g.elements_of_constraint(c);
     let mut names = related
         .iter()
@@ -176,7 +204,7 @@ pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
     };
     format!(
         "Delete {}? {effect} the constraint: {names}.",
-        c.kind.label()
+        crate::dimension_marks::title(g, c, unit)
     )
 }
 
@@ -292,14 +320,15 @@ mod tests {
         assert_eq!(list.len(), 5);
         assert!(list.iter().copied().eq(&g.constraints));
         assert_eq!(
-            warning(&g, list[0]),
+            warning(&g, list[0], Unit::Mm),
             "Delete Horizontal? This element loses the constraint: Line 1."
         );
         assert_eq!(
             items(&g, g.element(members[0]).unwrap()),
             [list[0], list[4]]
         );
-        assert!(marks::tooltip(&g, list[0], g.constraint_state(list[0])).ends_with("Satisfied"));
+        let state = g.constraint_state(list[0]);
+        assert!(marks::tooltip(&g, list[0], state, Unit::Mm).ends_with("Satisfied"));
     }
 
     #[test]
@@ -309,8 +338,12 @@ mod tests {
         g.add_constraint(&mut ids, K::Radius(3.), vec![Ref::Element(circle)])
             .unwrap();
         let c = items(&g, g.element(circle).unwrap())[0];
-        let tip = marks::tooltip(&g, c, g.constraint_state(c));
-        assert!(tip.contains("Radius 3.00 mm") && tip.contains("Satisfied"));
+        let tip = marks::tooltip(&g, c, g.constraint_state(c), Unit::Mm);
+        assert!(tip.contains("Diameter Ø 6.00 mm") && tip.contains("Satisfied"));
+        assert_eq!(
+            warning(&g, c, Unit::Mm),
+            "Delete Diameter Ø 6.00 mm? This element loses the constraint: Circle 1."
+        );
     }
 
     #[test]
@@ -331,8 +364,9 @@ mod tests {
             refs: vec![Ref::Point(a), Ref::Point(b)],
             place: None,
         };
-        assert!(warning(&g, &c).ends_with("and 1 more."));
-        assert!(marks::tooltip(&g, &c, g.constraint_state(&c)).contains("Not satisfied"));
+        assert!(warning(&g, &c, Unit::Mm).ends_with("and 1 more."));
+        let state = g.constraint_state(&c);
+        assert!(marks::tooltip(&g, &c, state, Unit::Mm).contains("Not satisfied"));
         g.constraints.push(c);
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| {

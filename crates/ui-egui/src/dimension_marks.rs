@@ -5,7 +5,7 @@ use egui::{Color32, FontId, Painter, Pos2, Rect, Shape as Paint, Stroke, vec2};
 use sketchanova_geom::{Point, Unit};
 use sketchanova_sketch::{
     Constraint, ConstraintKind as K, ConstraintState as State, DimensionCurve, DimensionLayout,
-    Geometry, Ref, Shape,
+    Element, Geometry, Id, Ref, Shape,
 };
 
 const ARROW: f32 = 9.0;
@@ -14,8 +14,16 @@ const OVERSHOOT: f32 = 4.0;
 
 /// The sign before a value: "Ø" for a diameter and "R" for a radius.
 pub(crate) fn sign(g: &Geometry, c: &Constraint) -> &'static str {
+    sign_of(c, |id| g.element(id))
+}
+
+/// As [`sign`], with an element search of the caller.
+pub(crate) fn sign_of<'a>(
+    c: &Constraint,
+    element: impl Fn(Id) -> Option<&'a Element>,
+) -> &'static str {
     match (&c.kind, c.refs.first()) {
-        (K::Radius(_), Some(&Ref::Element(id))) => match g.element(id).map(|e| &e.shape) {
+        (K::Radius(_), Some(&Ref::Element(id))) => match element(id).map(|e| &e.shape) {
             Some(Shape::Circle { .. }) => "Ø ",
             _ => "R ",
         },
@@ -24,18 +32,26 @@ pub(crate) fn sign(g: &Geometry, c: &Constraint) -> &'static str {
 }
 
 /// The shown value in the display unit, with `decimals` places.
-fn number(g: &Geometry, c: &Constraint, value: f64, unit: Unit, decimals: usize) -> String {
-    let sign = sign(g, c);
-    match c.kind {
-        K::Angle(_) => format!("{value:.decimals$}°"),
-        _ => format!("{sign}{:.decimals$} {}", unit.from_mm(value), unit.suffix()),
+/// The text of a dimension: 2 decimals for lengths and 1 decimal for angles.
+pub(crate) fn text(sign: &str, kind: &K, value: f64, unit: Unit) -> String {
+    match kind {
+        K::Angle(_) => format!("{value:.1}°"),
+        _ => format!("{sign}{:.2} {}", unit.from_mm(value), unit.suffix()),
     }
 }
 
-/// The text of a dimension: 2 decimals for lengths and 1 decimal for angles.
-pub(crate) fn text(g: &Geometry, c: &Constraint, value: f64, unit: Unit) -> String {
-    let decimals = if matches!(c.kind, K::Angle(_)) { 1 } else { 2 };
-    number(g, c, value, unit, decimals)
+/// The start of a tooltip and of a question: the type, and the value as the canvas shows it.
+pub(crate) fn title(g: &Geometry, c: &Constraint, unit: Unit) -> String {
+    let Some(value) = g.shown_value(c).filter(|_| c.kind.is_dimension()) else {
+        return c.kind.label();
+    };
+    let sign = sign(g, c);
+    let name = if sign == "Ø " {
+        "Diameter"
+    } else {
+        c.kind.name()
+    };
+    format!("{name} {}", text(sign, &c.kind, value, unit))
 }
 
 /// The exact value, if the text hides a part of it.
@@ -45,12 +61,15 @@ fn exact(g: &Geometry, c: &Constraint, unit: Unit) -> Option<String> {
         K::Angle(_) => (value, 10.),
         _ => (unit.from_mm(value), 100.),
     };
-    ((shown * scale - (shown * scale).round()).abs() > 1e-6)
-        .then(|| format!("Exact value: {}", number(g, c, value, unit, 6)))
+    let exact = || match c.kind {
+        K::Angle(_) => format!("Exact value: {shown}°"),
+        _ => format!("Exact value: {}{shown} {}", sign(g, c), unit.suffix()),
+    };
+    ((shown * scale - (shown * scale).round()).abs() > 1e-6).then(exact)
 }
 
 pub(crate) fn tooltip(g: &Geometry, c: &Constraint, state: State, unit: Unit) -> String {
-    let mut tip = crate::constraint_marks::tooltip(g, c, state);
+    let mut tip = crate::constraint_marks::tooltip(g, c, state, unit);
     if let Some(exact) = exact(g, c, unit) {
         tip.push('\n');
         tip.push_str(&exact);
@@ -137,9 +156,11 @@ mod tests {
             refs: d.refs,
             place: None,
         };
-        assert_eq!(text(&g, &c, 6., Unit::Mm), "Ø 6.00 mm");
+        assert_eq!(title(&g, &c, Unit::Mm), "Diameter Ø 6.00 mm");
         assert_eq!(exact(&g, &c, Unit::Mm), None);
         let shown = tooltip(&g, &c, State::Satisfied, Unit::In);
-        assert!(shown.contains("Exact value: Ø 0.236220 in"), "{shown}");
+        assert!(shown.starts_with("Diameter Ø 0.24 in ("), "{shown}");
+        let exact = format!("Exact value: Ø {} in", 6. / 25.4);
+        assert!(shown.ends_with(&exact), "{shown}");
     }
 }

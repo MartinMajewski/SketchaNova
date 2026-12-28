@@ -1,6 +1,7 @@
 //! The interface of the dimensions (specification 039).
 use super::*;
 use crate::dimension_tool::{ANGLE, DIMENSION, DISTANCE, RADIUS};
+use sketchanova_geom::Unit;
 use sketchanova_sketch::{Constraint, ConstraintKind as K, Geometry, Ref};
 
 const ZOOM: f32 = 5.0;
@@ -630,4 +631,185 @@ fn the_tool_badge_does_not_cover_the_value_at_the_pointer() {
     f.key(egui::Key::Escape);
     let out = f.frame();
     assert_eq!(badges(&out), 1);
+}
+
+/// A stored distance of 50 mm on the first line, which stays 40 mm (FR-020).
+fn not_satisfied(f: &mut Fix) {
+    let ends = f.g().element(f.e[0]).unwrap().shape.ends().unwrap();
+    let id = f.app.tabs[0].project.ids.fresh();
+    f.g_mut().constraints.push(Constraint {
+        id,
+        kind: K::Distance(50.),
+        refs: vec![Ref::Point(ends[0]), Ref::Point(ends[1])],
+        place: Some([0., 8.]),
+    });
+    f.app.tabs[0].selection = vec![f.element(f.e[0])];
+}
+
+/// Types `text` into the field of the list that shows `shown`.
+fn list_enter(f: &mut Fix, shown: &str, text: &str) {
+    f.wait();
+    let at = text_pos(&f.frame(), shown).expect("the field of the list");
+    click_at(&mut f.app, &f.ctx, at);
+    type_text(&mut f.app, &f.ctx, text);
+    f.key(egui::Key::Enter);
+    f.frame();
+}
+
+#[test]
+fn the_list_field_reads_the_text_as_the_canvas_field_does() {
+    let mut f = fix();
+    f.add_length();
+    f.app.tabs[0].selection = vec![f.element(f.e[0])];
+    list_enter(&mut f, "40.0", "40,5");
+    assert!((f.length(f.e[0]) - 40.5).abs() < 1e-6);
+    // A small change is a change, also in inches.
+    list_enter(&mut f, "40.5", "40.0004");
+    assert!((f.length(f.e[0]) - 40.0004).abs() < 1e-6);
+    f.app.tabs[0].project.unit = Unit::In;
+    list_enter(&mut f, "1.575", "1.5754");
+    assert!((f.length(f.e[0]) - 1.5754 * 25.4).abs() < 1e-6);
+    for (text, why) in [
+        ("abc", "Type a number."),
+        ("-3", "A distance must be more than 0 mm."),
+    ] {
+        f.app.ribbon.notice = None;
+        list_enter(&mut f, "1.575", text);
+        assert_eq!(f.app.ribbon.notice.as_deref(), Some(why), "{text}");
+        assert!((f.length(f.e[0]) - 1.5754 * 25.4).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn the_list_field_confirms_the_value_of_a_dimension_that_is_not_satisfied() {
+    let mut f = fix();
+    not_satisfied(&mut f);
+    list_enter(&mut f, "50.0", "50");
+    assert!((f.length(f.e[0]) - 50.).abs() < 1e-6);
+}
+
+#[test]
+fn a_dimension_that_is_not_satisfied_keeps_the_automatic_label() {
+    let mut f = fix();
+    not_satisfied(&mut f);
+    f.wait();
+    assert!(f.sees("50.00 mm"));
+    assert!(f.sees("40.00 mm"));
+}
+
+#[test]
+fn a_dimension_in_the_dark_phase_of_its_blink_takes_no_pointer_input() {
+    let mut f = fix();
+    f.add_length();
+    f.app.tabs[0].selection = vec![f.element(f.e[0])];
+    f.wait();
+    let at = f.screen(40., 18.);
+    let id = f.dimensions()[0].id;
+    let target = crate::draw_tool::DrawTarget {
+        tab: 0,
+        page_id: f.app.tabs[0].project.pages[0].id,
+        sketch_id: f.sketch,
+    };
+    let time = f.ctx.input(|i| i.time);
+    f.app.ribbon.warning = Some(crate::constraint_marks::Warning {
+        target,
+        text: "Refused.".to_owned(),
+        constraints: [id].into(),
+        locked: Vec::new(),
+        start: Some(time - 0.3),
+    });
+    let hover = vec![egui::Event::PointerMoved(at)];
+    let out = frame_events(&mut f.app, &f.ctx, hover);
+    assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Default);
+    frame_events(&mut f.app, &f.ctx, click_events(at, true));
+    assert!(f.app.tabs[0].control_drag.is_none());
+}
+
+/// The size of each arrow and of each text of the value, and the colours of the arrows.
+fn arrows_and_texts(out: &egui::FullOutput, text: &str) -> (Vec<f32>, Vec<egui::Vec2>) {
+    let mut arrows = Vec::new();
+    let mut texts = Vec::new();
+    for s in &out.shapes {
+        match &s.shape {
+            egui::Shape::Path(p)
+                if p.points.len() == 3
+                    && [theme::DARK.constraint, theme::DARK.danger].contains(&p.fill) =>
+            {
+                arrows.push(p.points[0].distance(p.points[1]));
+            }
+            egui::Shape::Text(t) if t.galley.text() == text => texts.push(t.galley.size()),
+            _ => {}
+        }
+    }
+    (arrows, texts)
+}
+
+#[test]
+fn the_dimension_has_a_constant_screen_size_and_the_warning_colour() {
+    let mut f = fix();
+    f.add_length();
+    f.app.tabs[0].selection = vec![f.element(f.e[0])];
+    f.wait();
+    let near = arrows_and_texts(&f.frame(), "40.00 mm");
+    f.app.tabs[0].view.zoom = 2. * ZOOM;
+    f.wait();
+    assert_eq!(arrows_and_texts(&f.frame(), "40.00 mm"), near);
+    assert_eq!((near.0.len(), near.1.len()), (2, 1));
+    let colours = |out: &egui::FullOutput| {
+        let fills = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Path(p) if p.points.len() == 3 => Some(p.fill),
+            _ => None,
+        });
+        fills
+            .filter(|c| [theme::DARK.constraint, theme::DARK.danger].contains(c))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(colours(&f.frame()), [theme::DARK.constraint; 2]);
+    let id = f.dimensions()[0].id;
+    let c = f.g_mut().constraints.iter_mut().find(|c| c.id == id);
+    c.unwrap().kind = K::Distance(50.);
+    f.frame();
+    assert_eq!(colours(&f.frame()), [theme::DARK.danger; 2]);
+}
+
+/// SC-005 on a temporary copy of the reference sample.
+#[test]
+fn dimensions_of_the_reference_sample_stay_after_save_and_open() {
+    use sketchanova_sketch::Shape;
+    let mut project = sketchanova_io::from_json(FLANGE_SAMPLE).unwrap().project;
+    let (page, sketch, circles) = project
+        .pages
+        .iter()
+        .enumerate()
+        .find_map(|(i, page)| {
+            page.sketches().into_iter().find_map(|v| {
+                let g = &v.sketch.geometry;
+                let free = |e: &&sketchanova_sketch::Element| {
+                    matches!(e.shape, Shape::Circle { center, .. }
+                        if !g.is_locked(e) && g.point(center).is_some_and(|p| p.link.is_none()))
+                };
+                let circles: Vec<_> = g.elements.iter().filter(free).map(|e| e.id).collect();
+                (!v.sketch.locked && circles.len() > 1).then_some((i, v.sketch.id, circles))
+            })
+        })
+        .expect("two free circles");
+    for parts in [
+        vec![Ref::Element(circles[0])],
+        vec![Ref::Element(circles[0]), Ref::Element(circles[1])],
+    ] {
+        let g = &project.pages[page].sketch(sketch).unwrap().geometry;
+        let d = g.dimension_of(&parts).unwrap();
+        project.pages[page]
+            .add_dimension(&mut project.ids, sketch, d.kind, d.refs, Some([3., 9.]))
+            .unwrap();
+    }
+    let path = std::env::temp_dir().join(format!("sn039-{}.sketchanova", std::process::id()));
+    sketchanova_io::save(&path, &project).unwrap();
+    let opened = sketchanova_io::open(&path);
+    std::fs::remove_file(&path).unwrap();
+    let opened = opened.unwrap().project;
+    assert_eq!(opened.pages, project.pages);
+    let g = &opened.pages[page].sketch(sketch).unwrap().geometry;
+    let dimensions = g.constraints.iter().filter(|c| c.kind.is_dimension());
+    assert_eq!(dimensions.count(), 2);
 }

@@ -1723,6 +1723,18 @@ impl eframe::App for SketchApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // A press closes the warning. A dimension that was dark at the press takes no input.
+        self.ribbon.dark_causes = self
+            .ribbon
+            .warning
+            .as_ref()
+            .filter(|w| {
+                ctx.input(|i| i.pointer.any_pressed())
+                    && w.start
+                        .is_some_and(|s| layers::flash(&ctx, s) == Some(false))
+            })
+            .map(|w| w.constraints.clone())
+            .unwrap_or_default();
         if let Some(w) = &self.ribbon.warning
             && (self.draw_target() != Some(w.target)
                 || self
@@ -2784,7 +2796,8 @@ impl SketchApp {
                     self.modal = None;
                     return;
                 };
-                (constraint_list::warning(g, c), &["Delete", "Cancel"])
+                let unit = current.map_or_else(Default::default, |t| t.project.unit);
+                (constraint_list::warning(g, c, unit), &["Delete", "Cancel"])
             }
             Modal::Dissolve(question) => {
                 let names = question.names.join("\n• ");

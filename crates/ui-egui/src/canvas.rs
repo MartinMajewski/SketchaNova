@@ -14,7 +14,7 @@ use egui::{
 };
 use sketchanova_doc::{ElementRef, Geometry, Id, Page, SAME_MM, Style};
 use sketchanova_geom::Point;
-use sketchanova_sketch::{Constraint, ConstraintKind as K, Element, Entity, Ref};
+use sketchanova_sketch::{Constraint, ConstraintKind as K, ConstraintState, Element, Entity, Ref};
 use std::collections::BTreeSet;
 
 /// Model ↔ screen mapping for one frame.
@@ -701,6 +701,10 @@ pub fn show(
                 return None;
             }
             let mut marks = crate::constraint_marks::Marks::default();
+            // A dimension in the dark phase of its blink takes no pointer input.
+            let start = ribbon.warning.as_ref().and_then(|w| w.start);
+            marks.hide_causes =
+                start.is_some_and(|s| crate::layers::flash(ui.ctx(), s) == Some(false));
             marks.add(
                 g,
                 index.as_ref(),
@@ -708,15 +712,25 @@ pub fn show(
                 causes,
                 |p| cam.to_screen(p),
             );
-            marks.dimensions.iter().rev().find_map(|d| {
-                let layout = d.geometry.dimension_layout(d.constraint)?;
-                let text =
-                    dimension_marks::text(d.geometry, d.constraint, layout.value, tab.project.unit);
-                let rect = dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
-                let grab = cam.model_point(h);
-                let offset = (layout.text.x - grab.x, layout.text.y - grab.y);
-                rect.contains(h).then_some((a, d.constraint.id, offset, h))
-            })
+            marks
+                .dimensions
+                .iter()
+                .rev()
+                .filter(|d| !d.hidden && !ribbon.dark_causes.contains(&d.constraint.id))
+                .find_map(|d| {
+                    let layout = &d.layout;
+                    let text = dimension_marks::text(
+                        d.sign,
+                        &d.constraint.kind,
+                        layout.value,
+                        tab.project.unit,
+                    );
+                    let rect =
+                        dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
+                    let grab = cam.model_point(h);
+                    let offset = (layout.text.x - grab.x, layout.text.y - grab.y);
+                    rect.contains(h).then_some((a, d.constraint.id, offset, h))
+                })
         });
     let mut edit_dimension = None;
     if let Some((sketch, id, offset, press)) = text_hit {
@@ -1077,8 +1091,8 @@ pub fn show(
         && !marks
             .dimensions
             .iter()
-            .any(|d| same_size(d.constraint, e))
-        && !field.is_some_and(|(_, c)| same_size(c, e))
+            .any(|d| d.state == ConstraintState::Satisfied && same_size(d.constraint, e))
+        && !field.is_some_and(|(_, c)| c.id == Id(0) && same_size(c, e))
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
     }
@@ -1126,6 +1140,7 @@ pub fn show(
     } else {
         Vec::new()
     };
+    marks.unit = tab.project.unit;
     if !marks.is_empty() {
         marks.paint_dimensions(&painter, &response, tab.project.unit, |p| cam.to_screen(p));
         marks.paint(
@@ -1149,7 +1164,8 @@ pub fn show(
         && let Some(s) = page.sketch(sketch)
         && let Some(layout) = s.geometry.dimension_layout(&c)
     {
-        let text = dimension_marks::text(&s.geometry, &c, layout.value, tab.project.unit);
+        let sign = dimension_marks::sign(&s.geometry, &c);
+        let text = dimension_marks::text(sign, &c.kind, layout.value, tab.project.unit);
         let screen = |p| cam.to_screen(p);
         dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
     }
