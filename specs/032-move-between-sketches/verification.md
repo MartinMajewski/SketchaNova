@@ -64,7 +64,7 @@ The pointer is over Hole 01. The bar is above the complete profile.
 
 ## Independent review
 
-The partial review of `bd9089a` identified four more problems. The reviewer will continue later.
+The partial review of `bd9089a` identified four more problems. The reviewer (`gemini-4-neon`) read all changed areas and found no loss of data. Its usage limit stopped it before the end, and the user then closed the review. It did not examine the commits after `bd9089a`. The coordinator (`claude-opus-5-6`) read the main parts of the change and all later corrections.
 The regression tests reproduced all four problems before the corrections. All tests below now pass.
 
 | Problem | Correction and test |
@@ -130,7 +130,7 @@ All 8,000 command checks passed. Each change passed project validation, the shap
 
 ## Open points
 
-The independent review, the user test and merge approval remain open.
+The user test and the merge approval remain open. The independent review is only partial.
 The checks did not include Windows, Linux or the ignored time measurements.
 The SVG comparison covers Flange 01. The random test compares model geometry.
 The panel checks a third edge only after release. A closed sketch stays closed during the drag.
