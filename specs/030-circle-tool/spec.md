@@ -144,3 +144,7 @@ While a draw tool is active, the properties panel shows the checkbox **Connect t
 - Other constructions, for example a circle through three points, are separate features.
 - A new circle has the standard style and no fill. The setting for automatic profiles applies only to Line and Join (specification 019, FR-041).
 - Line does not get the snap to centres with this feature.
+
+## Change from specification 037
+
+[Specification 037](../037-constraint-list/spec.md) gives new circles numbered names in each sketch.

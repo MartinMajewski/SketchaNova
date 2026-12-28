@@ -363,7 +363,9 @@ impl Geometry {
         };
         let line = end(ends[0])
             .and_then(|a| Ok((a, end(ends[1])?)))
-            .and_then(|(a, b)| self.add_element(&mut next, "Line", Shape::Line { a, b }));
+            .and_then(|(a, b)| {
+                self.add_element(&mut next, self.next_name("Line"), Shape::Line { a, b })
+            });
         match line {
             Ok(_) => *ids = next,
             Err(_) => self.points.truncate(old_points),
@@ -408,7 +410,7 @@ impl Geometry {
         let (profile, _) = next.create_profile(&mut new_ids, &[ab, bc, cd, da])?;
         next.element_mut(profile)
             .ok_or(SketchError::NotFound(profile))?
-            .name = "Rectangle".into();
+            .name = next.next_name("Rectangle");
         (*ids, *self) = (new_ids, next);
         Ok(profile)
     }
@@ -433,13 +435,52 @@ impl Geometry {
         ))?;
         let (mut new_ids, mut next) = (ids.clone(), self.clone());
         let center = next.add_point(&mut new_ids, at)?;
-        let circle = next.add_element(&mut new_ids, "Circle", Shape::Circle { center, radius })?;
+        let circle = next.add_element(
+            &mut new_ids,
+            next.next_name("Circle"),
+            Shape::Circle { center, radius },
+        )?;
         if let Some(on) = on {
             let refs = vec![Ref::Point(center), Ref::Point(on)];
             next.add_constraint(&mut new_ids, ConstraintKind::Coincident, refs)?;
         }
         (*ids, *self) = (new_ids, next);
         Ok(circle)
+    }
+
+    pub fn numbered_name(name: &str) -> Option<(&str, u64)> {
+        let (base, digits) = name.rsplit_once(' ')?;
+        if digits.starts_with('0') || !digits.bytes().all(|d| d.is_ascii_digit()) {
+            return None;
+        }
+        Some((base, digits.parse().ok()?))
+    }
+
+    pub(crate) fn next_number(&self, base: &str) -> u128 {
+        let last = self
+            .elements
+            .iter()
+            .filter_map(|e| Self::numbered_name(&e.name))
+            .filter_map(|(name, n)| (name == base).then_some(n))
+            .max()
+            .unwrap_or_default();
+        u128::from(last) + 1
+    }
+
+    pub(crate) fn take_name(&self, base: &str, number: &mut u128) -> String {
+        loop {
+            let name = format!("{base} {number}");
+            let in_range = *number <= u128::from(u64::MAX);
+            *number += 1;
+            // An oversized suffix does not set the maximum, but its name can exist.
+            if in_range || !self.elements.iter().any(|e| e.name == name) {
+                return name;
+            }
+        }
+    }
+
+    pub fn next_name(&self, base: &str) -> String {
+        self.take_name(base, &mut self.next_number(base))
     }
 
     pub fn add_element(
@@ -807,6 +848,20 @@ impl Geometry {
         (elements, constraints)
     }
 
+    /// Each element that uses a reference, once in draw order.
+    pub fn elements_of_constraint(&self, c: &Constraint) -> Vec<&Element> {
+        self.drawing()
+            .into_iter()
+            .map(|item| item.element)
+            .filter(|e| {
+                c.refs.iter().any(|r| match *r {
+                    Ref::Element(id) => e.id == id,
+                    Ref::Point(id) => e.shape.points().contains(&id),
+                })
+            })
+            .collect()
+    }
+
     /// The constraints of an element: those that refer to it or to one of its points.
     pub fn constraints_of(&self, id: Id) -> Vec<&Constraint> {
         let points = self
@@ -1027,7 +1082,7 @@ mod tests {
             let c = Point::new(x, y);
             let id = g.add_rectangle(&mut ids, a, c).unwrap();
             let profile = g.element(id).unwrap();
-            assert_eq!(profile.name, "Rectangle");
+            assert_eq!(profile.name, "Rectangle 1");
             assert_eq!(profile.fill, None);
             assert_eq!(
                 (
@@ -1141,7 +1196,7 @@ mod tests {
             geometry.elements,
             [Element {
                 id: Id(3),
-                name: "Line".into(),
+                name: "Line 1".into(),
                 shape: Shape::Line { a: Id(1), b: Id(2) },
                 style: Style::default(),
                 visible: true,
@@ -1168,6 +1223,52 @@ mod tests {
     use super::*;
 
     /// A square of four lines that share their corners.
+    #[test]
+    fn new_names_use_only_decimal_suffixes() {
+        let (mut g, mut ids, _, _) = square();
+        for (e, name) in g.elements.iter_mut().zip([
+            "Line 2",
+            "Line 06",
+            "Line +8",
+            "Line 99999999999999999999999",
+        ]) {
+            e.name = name.into();
+        }
+        g.elements[1].name = format!("Circle {}", u64::MAX);
+        g.elements[2].name = format!("Circle {}", u128::from(u64::MAX) + 1);
+        assert_eq!(
+            g.next_name("Circle"),
+            format!("Circle {}", u128::from(u64::MAX) + 2)
+        );
+        g.elements[1].name = "Line 06".into();
+        g.elements[2].name = "Line +8".into();
+        assert_eq!(g.next_name("Line"), "Line 3");
+        let p = g
+            .add_rectangle(&mut ids, Point::default(), Point::new(8., 9.))
+            .unwrap();
+        assert_eq!(g.element(p).unwrap().name, "Rectangle 1");
+        assert_eq!(g.next_name("Line"), "Line 7");
+        let c = g.add_circle(&mut ids, Point::default(), 1.).unwrap();
+        assert_eq!(g.element(c).unwrap().name, "Circle 1");
+    }
+
+    #[test]
+    fn a_shared_point_includes_both_lines_once() {
+        let (g, mut ids, p, l) = square();
+        let c = Constraint {
+            id: ids.fresh(),
+            kind: ConstraintKind::Coincident,
+            refs: vec![Ref::Point(p[1]), Ref::Element(l[0])],
+        };
+        assert_eq!(
+            g.elements_of_constraint(&c)
+                .iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>(),
+            [l[0], l[1]]
+        );
+    }
+
     fn square() -> (Geometry, Ids, [Id; 4], [Id; 4]) {
         let mut ids = Ids::default();
         let mut s = Geometry::default();

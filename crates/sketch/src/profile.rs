@@ -553,13 +553,14 @@ impl Geometry {
         }
         let mut new: BTreeMap<Option<Id>, Vec<Element>> = BTreeMap::new();
         let mut new_ids = Vec::new();
+        let mut number = self.next_number("Profile");
         for (i, elements) in lists.into_iter().enumerate() {
             let id = ids.fresh();
             new_ids.push(id);
             let front = fronts.get(&i).copied().flatten();
             new.entry(front).or_default().push(Element {
                 id,
-                name: "Profile".to_owned(),
+                name: self.take_name("Profile", &mut number),
                 shape: Shape::Profile { elements },
                 style: Style::default(),
                 visible: true,
@@ -1364,6 +1365,27 @@ mod tests {
         assert!(s.loops(&edges).is_closed());
         s.auto_profiles(&mut ids, &Geometry::default(), &edges[2..]);
         assert_eq!(s.rows().len(), 1);
+    }
+
+    #[test]
+    fn automatic_and_manual_profiles_share_one_sequence() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let a = square(&mut g, &mut ids, (0., 0.), 10.);
+        let b = square(&mut g, &mut ids, (20., 0.), 10.);
+        g.join(&a).unwrap();
+        g.join(&b).unwrap();
+        g.auto_profiles(&mut ids, &Geometry::default(), &[a[0], b[0]]);
+        let mut names: Vec<_> = g
+            .elements
+            .iter()
+            .filter(|e| e.is_composed())
+            .map(|e| e.name.as_str())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["Profile 1", "Profile 2"]);
+        let c = square(&mut g, &mut ids, (40., 0.), 10.);
+        let (id, _) = g.create_profile(&mut ids, &c).unwrap();
+        assert_eq!(g.element(id).unwrap().name, "Profile 3");
     }
 
     #[test]

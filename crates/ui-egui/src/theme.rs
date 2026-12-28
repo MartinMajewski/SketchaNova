@@ -44,7 +44,7 @@ pub struct Tokens {
     pub projected: Color32,
     /// Projected geometry whose source is deleted (drawn dashed).
     pub lost: Color32,
-    /// Project tool candidates (research D20).
+    /// Project tool candidates (research D20) and satisfied constraints (spec 037).
     pub candidate: Color32,
     /// The row of a chosen candidate (spec 024).
     pub candidate_fill: Color32,
@@ -204,15 +204,26 @@ pub fn later(class: Color32) -> Color32 {
 
 /// Keep the centre clear on short labels. Each band is one logical point wide.
 pub fn glow(rect: egui::Rect, tab: bool) -> Vec<egui::Shape> {
-    glow_shapes(rect, tab, 3.0)
+    glow_shapes(rect, tab, 3.0, DARK.selection_edge, DARK.accent)
 }
 
 /// The glow of a box with a larger corner radius.
 pub fn glow_rounded(rect: egui::Rect, radius: f32) -> Vec<egui::Shape> {
-    glow_shapes(rect, false, radius)
+    glow_shapes(rect, false, radius, DARK.selection_edge, DARK.accent)
 }
 
-fn glow_shapes(rect: egui::Rect, tab: bool, radius: f32) -> Vec<egui::Shape> {
+/// Keep the state colour inside the symbol box.
+pub fn state_glow(rect: egui::Rect, colour: Color32) -> Vec<egui::Shape> {
+    glow_shapes(rect, false, 3., colour, colour)
+}
+
+fn glow_shapes(
+    rect: egui::Rect,
+    tab: bool,
+    radius: f32,
+    edge: Color32,
+    glow: Color32,
+) -> Vec<egui::Shape> {
     let mut bands = Vec::new();
     let depth = if tab {
         6.0
@@ -222,10 +233,9 @@ fn glow_shapes(rect: egui::Rect, tab: bool, radius: f32) -> Vec<egui::Shape> {
     for i in 0..=depth as usize {
         let d = i as f32;
         let color = if i == 0 {
-            DARK.selection_edge
+            edge
         } else {
-            DARK.accent
-                .gamma_multiply(0.6 * (1. - (d - 1.) / depth).powi(2))
+            glow.gamma_multiply(0.6 * (1. - (d - 1.) / depth).powi(2))
         };
         if tab {
             let mut line = rect;

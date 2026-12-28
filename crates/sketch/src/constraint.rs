@@ -471,9 +471,8 @@ impl Geometry {
     /// A locked element also protects the constraints of its points.
     pub fn constraint_locked(&self, c: &Constraint) -> bool {
         let index = self.index();
-        c.refs.iter().any(|r| match *r {
-            Ref::Point(p) => index.locked_points.contains(&p),
-            Ref::Element(e) => index.element(e).is_some_and(|e| index.is_locked(e)),
-        })
+        self.elements_of_constraint(c)
+            .iter()
+            .any(|e| index.is_locked(e))
     }
 }

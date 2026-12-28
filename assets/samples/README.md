@@ -24,7 +24,7 @@ The project file stores the geometry and the states of the sketches. The applica
 
 - The Plate sheet measures 180 × 140 mm. Its centre is (90, 70) mm.
 - Profile contains three circles with one shared centre. Outer edge, Bore and Shaft have diameters of 108, 54 and 38 mm.
-- Holes contains six circles of diameter 9 mm. Hole 01 starts on the positive X axis. Each subsequent centre advances 60° counterclockwise on the 82 mm pitch circle.
+- Holes contains six circles of diameter 9 mm. Hole 1 starts on the positive X axis. Each subsequent centre advances 60° counterclockwise on the 82 mm pitch circle.
 - The locked Reference group contains Guide. Its pitch circle and two axes are construction geometry.
 - Check selection on the sheet and in the tree. Check visibility, lock, disclosure, drag and keyboard actions separately.
 - For file tests, save a temporary copy and reopen it. Compare the project data, including the shared centre and construction flags.

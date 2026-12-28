@@ -75,22 +75,7 @@ struct Mark<'a> {
 
 impl Mark<'_> {
     fn tip(&self) -> String {
-        let c = self.constraint;
-        let parts = c
-            .refs
-            .iter()
-            .map(|&r| self.geometry.ref_name(r))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut tip = format!("{} ({parts})", c.kind.label());
-        if self.state != State::Satisfied {
-            tip.push_str(&format!(
-                "\n{} — {}",
-                state_text(self.state),
-                reason(&c.kind)
-            ));
-        }
-        tip
+        tooltip(self.geometry, self.constraint, self.state)
     }
 }
 
@@ -126,6 +111,44 @@ fn reason(k: &K) -> &'static str {
         K::Coincident => "The point is away from the other part.",
         _ => "This constraint has no effect yet.",
     }
+}
+
+pub(super) fn symbol(p: &Painter, rect: Rect, k: &K, side: f32, color: egui::Color32) {
+    let (size, uv) = match k {
+        K::Horizontal => (vec2(side, side / 2.), [88., 172., 240., 244.]),
+        K::Vertical => (vec2(side / 2., side), [20., 16., 92., 168.]),
+        _ => (vec2(side, side), [0., 0., 256., 256.]),
+    };
+    let Some(icon) = CATALOGUE[0]
+        .find(command(k))
+        .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
+    else {
+        return;
+    };
+    p.rect_filled(rect, 3., T.panel);
+    let [x, y, a, b] = uv.map(|n| n / 256.);
+    p.image(
+        icon.id(),
+        Rect::from_center_size(rect.center(), size),
+        Rect::from_min_max(pos2(x, y), pos2(a, b)),
+        color,
+    );
+}
+
+pub(super) fn tooltip(g: &Geometry, c: &sketchanova_sketch::Constraint, state: State) -> String {
+    let parts = c
+        .refs
+        .iter()
+        .map(|&r| g.ref_name(r))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut tip = format!("{} ({parts})", c.kind.label());
+    if state == State::Satisfied {
+        tip.push_str("\nSatisfied");
+    } else {
+        tip.push_str(&format!("\n{} — {}", state_text(state), reason(&c.kind)));
+    }
+    tip
 }
 
 impl<'a> Marks<'a> {
@@ -281,30 +304,12 @@ impl<'a> Marks<'a> {
             if rect == Rect::NOTHING {
                 continue;
             }
-            let (size, uv) = match k {
-                K::Horizontal => (vec2(16., 8.), [88., 172., 240., 244.]),
-                K::Vertical => (vec2(8., 16.), [20., 16., 92., 168.]),
-                _ => (vec2(16., 16.), [0., 0., 256., 256.]),
-            };
-            let Some(icon) = CATALOGUE[0]
-                .find(command(k))
-                .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
-            else {
-                continue;
-            };
             let color = if mark.state == State::NotSatisfied {
                 T.danger
             } else {
                 T.constraint
             };
-            p.rect_filled(rect, 3., T.panel);
-            let [x, y, a, b] = uv.map(|n| n / 256.);
-            p.image(
-                icon.id(),
-                Rect::from_center_size(rect.center(), size),
-                Rect::from_min_max(pos2(x, y), pos2(a, b)),
-                color,
-            );
+            symbol(p, rect, k, 16., color);
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 response.clone().on_hover_text_at_pointer(mark.tip());
             }

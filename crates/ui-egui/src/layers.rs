@@ -2196,9 +2196,24 @@ pub fn show(
             *lock_flash = None;
         }
     }
-    let hovered = hover_element.map_or_else(Vec::new, |r| {
+    let mut hovered = hover_element.map_or_else(Vec::new, |r| {
         hover_rows(page, r, closed_groups, expanded_sketches)
     });
+    if let [selected] = selection.as_slice() {
+        for part in &tab.constraint_hover {
+            if let sketchanova_sketch::Ref::Element(element) = *part {
+                hovered.extend(hover_rows(
+                    page,
+                    ElementRef {
+                        sketch: selected.sketch,
+                        element,
+                    },
+                    closed_groups,
+                    expanded_sketches,
+                ));
+            }
+        }
+    }
     let rows = Rows {
         active,
         selection: selection.iter().copied().collect(),
@@ -5948,6 +5963,13 @@ mod tests {
         panel.tab.hover_sketch = None;
         panel.hover(AWAY);
         assert_eq!(panel.boxes_with(T.reference_fill), 0);
+        panel.tab.selection = vec![ElementRef {
+            sketch: id,
+            element: profile_id,
+        }];
+        panel.tab.constraint_hover = vec![sketchanova_sketch::Ref::Element(member)];
+        panel.hover(AWAY);
+        assert_eq!(panel.box_fill("Member"), T.reference_fill);
     }
 
     #[test]

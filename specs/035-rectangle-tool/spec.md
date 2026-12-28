@@ -119,3 +119,7 @@ The user removes a corner, stops the tool or removes the rectangle.
 - The project file format does not change.
 - The width and the height do not have dimensions that control them. The constraint Distance is a later feature.
 - A rectangle from the centre, a rotated rectangle, a square and rounded corners are separate features.
+
+## Change from specification 037
+
+[Specification 037](../037-constraint-list/spec.md) gives new rectangles and their sides numbered names in each sketch.
