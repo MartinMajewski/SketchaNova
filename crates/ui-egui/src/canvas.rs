@@ -790,7 +790,9 @@ pub fn show(
             let Some(entity) = geometry.resolve(e) else {
                 continue;
             };
-            let highlight = if choices.contains(&Some(Ref::Element(e.id))) {
+            let highlight = if choices.contains(&Some(Ref::Element(e.id)))
+                || tab.constraint_hover.contains(&Ref::Element(e.id))
+            {
                 Some(T.axis)
             } else if selected.contains(&e.id) {
                 Some(T.selection)
@@ -816,6 +818,14 @@ pub fn show(
                 highlight,
                 opacity,
             );
+        }
+    }
+    for part in &tab.constraint_hover {
+        if let Ref::Point(id) = part
+            && let [r] = tab.selection.as_slice()
+            && let Some(point) = page.sketch(r.sketch).and_then(|s| s.geometry.point(*id))
+        {
+            painter.circle_stroke(cam.to_screen(point.pos), 7., Stroke::new(2., T.axis));
         }
     }
     if let Some(t) = constraint

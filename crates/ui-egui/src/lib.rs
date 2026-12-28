@@ -148,6 +148,7 @@ pub struct Tab {
     pub hover_sketch: Option<Id>,
     /// The element under the pointer on the canvas, in each sketch (spec 028, FR-012).
     hover_element: Option<ElementRef>,
+    constraint_hover: Vec<sketchanova_sketch::Ref>,
     mark_hover: Option<(ElementRef, Vec<egui::Rect>)>,
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
@@ -186,6 +187,7 @@ impl Tab {
             control_press: false,
             hover_sketch: None,
             hover_element: None,
+            constraint_hover: Vec::new(),
             mark_hover: None,
             scroll_row: None,
             lock_flash: None,
@@ -1833,6 +1835,7 @@ impl eframe::App for SketchApp {
             self.layers_width = cards::used_layers_width(width, screen.width());
             ctx.request_repaint();
         }
+        let old_hover = std::mem::take(&mut tab.constraint_hover);
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.tree_tool {
@@ -1852,6 +1855,20 @@ impl eframe::App for SketchApp {
                 properties::show(ui, tab, analyse, tool, draw)
             };
         });
+        if old_hover != tab.constraint_hover {
+            ctx.request_repaint();
+        }
+        if let properties::Ask::DeleteConstraint(sketch, id) = ask
+            && let Some(page) = tab.project.pages.get_mut(tab.page)
+        {
+            match page.delete_constraint(sketch, id) {
+                Ok(()) => {
+                    tab.step_name = Some("Delete Constraint");
+                    self.ribbon.notice = None;
+                }
+                Err(e) => self.ribbon.notice = Some(e.to_string()),
+            }
+        }
         if ask == properties::Ask::RemoveProjection {
             delete_items = true;
         }
@@ -6461,6 +6478,63 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.name, "Mounting plate");
         assert!(app.tabs[0].history.undo_name().is_none());
+    }
+
+    #[test]
+    fn a_constraint_row_highlights_the_other_line_and_deletes_one_rule() {
+        use sketchanova_sketch::{ConstraintKind, Ref};
+        for locked in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = Project::new("Test");
+            let page = &mut project.pages[0];
+            let sketch = page.sketches()[0].sketch.id;
+            let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+            let a = g
+                .add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+                .unwrap();
+            let b = g
+                .add_line(&mut project.ids, Point::default(), Point::new(0., 3.))
+                .unwrap();
+            g.add_constraint(
+                &mut project.ids,
+                ConstraintKind::Perpendicular,
+                vec![Ref::Element(a), Ref::Element(b)],
+            )
+            .unwrap();
+            g.element_mut(a).unwrap().locked = locked;
+            app.tabs = vec![Tab::new(project)];
+            app.tabs[0].selection = vec![ElementRef { sketch, element: a }];
+            for _ in 0..3 {
+                app_frame(&mut app, &ctx, None);
+            }
+            let output = frame_events(&mut app, &ctx, vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().contains("●  Perpendicular") => {
+                        Some(t.pos + egui::vec2(0., 14.))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+            assert_eq!(app.tabs[0].constraint_hover, [Ref::Element(b)]);
+            click_at(&mut app, &ctx, pos - egui::vec2(20., 0.));
+            assert_eq!(
+                app.tabs[0].project.pages[0]
+                    .sketch(sketch)
+                    .unwrap()
+                    .geometry
+                    .constraints
+                    .len(),
+                usize::from(locked)
+            );
+            if !locked {
+                assert_eq!(app.step_names()[0], Some("Delete Constraint"));
+            }
+        }
     }
 
     #[test]

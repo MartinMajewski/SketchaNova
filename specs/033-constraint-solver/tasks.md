@@ -26,7 +26,7 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] T013 [US2] Add `crates/ui-egui/src/constrain_tool.rs` and its routing. Test picks, prompts, Escape, right-click, Undo, and hidden and locked sketches.
 - [x] T014 [US2] Run the commands on a selection. Make the three commands available in `catalogue.rs` and in the command catalogue of specification 002, in the same commit.
 - [x] T015 [US4] Add `crates/ui-egui/src/constraint_marks.rs`. Test the positions, the size at each zoom, the tooltip and the SVG export.
-- [ ] T016 [US4] Add the state, the delete button and the highlight in `properties.rs`. Remove the mock text.
+- [x] T016 [US4] Add the state, the delete button and the highlight in `properties.rs`. Remove the mock text.
 
 ## Phase 4 - documents and checks
 
