@@ -1259,7 +1259,13 @@ fn reduced(sys: &System) -> (Mat, Vec<usize>) {
 
 // At a tangent the gradients can agree at only one point. Move along
 // each free direction and restore the old rules before the second check.
-pub(crate) fn separates(g: &Geometry, rules: &Set<Id>, id: Id) -> Result<bool, SketchError> {
+pub(crate) fn separates(
+    g: &Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    start: Instant,
+) -> Result<bool, SketchError> {
+    let deadline = start + Duration::from_millis(850);
     let new = g.constraint(id).ok_or(SketchError::NotFound(id))?;
     let part = Part::new(g, rules, &new.refs);
     let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
@@ -1290,7 +1296,10 @@ pub(crate) fn separates(g: &Geometry, rules: &Set<Id>, id: Id) -> Result<bool, S
             for (v, d) in x.iter_mut().zip(&delta) {
                 *v += sign * step * d;
             }
-            if sys.correct(&mut x, 12)
+            if Instant::now() >= deadline {
+                return Err(TIME_LIMIT);
+            }
+            if sys.correct_until(&mut x, 12, Some(deadline))
                 && let Ok(trial) = sys.result(g, &part, &x)
                 && !satisfied(&trial, new)
             {

@@ -6594,7 +6594,20 @@ mod tests {
         type_text(&mut app, &ctx, "10");
         app_frame(&mut app, &ctx, Some((egui::Key::Enter, true)));
         app_frame(&mut app, &ctx, None);
-        assert!(app.ribbon.notice.is_some());
+        assert!(
+            app.ribbon
+                .notice
+                .as_ref()
+                .is_some_and(|s| s.contains("cannot satisfy"))
+        );
+        let g = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        assert_eq!(
+            g.element(element).unwrap().shape,
+            Shape::Circle { center, radius: 5. }
+        );
     }
 
     #[test]
