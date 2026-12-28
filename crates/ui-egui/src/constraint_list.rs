@@ -169,10 +169,11 @@ fn value_field(
     let response = ui.add_enabled_ui(free, |ui| number(ui, field)).inner;
     if let Some(text) = typed.take() {
         return match field_value(g, c, &text, &format(shown), unit) {
-            // A confirmation applies the value of a dimension that is not satisfied.
+            // Only Enter applies the same value again, if the dimension is not satisfied.
             Ok(v)
                 if Some(v) == c.kind.value()
-                    && g.constraint_state(c) != ConstraintState::NotSatisfied =>
+                    && (g.constraint_state(c) != ConstraintState::NotSatisfied
+                        || !ui.input(|i| i.key_pressed(egui::Key::Enter))) =>
             {
                 None
             }

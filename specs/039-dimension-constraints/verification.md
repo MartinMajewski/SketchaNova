@@ -302,3 +302,8 @@ T017 stays open for the test of the user in a real window.
 |---|---|---|
 | `constraint_list::tests::a_circle_shows_the_value_and_the_state` | The tooltip has "Diameter Ø 6.00 mm", not "Radius 3.00 mm". | FR-016, M6 |
 | `dimension_marks::tests::the_text_has_the_unit_the_sign_and_the_exact_value_in_the_tooltip` | The exact value has all its decimals, not 6. | FR-016, M6 |
+
+### Correction after the examination of T018
+
+In the constraint list, the focus alone applied the value of a dimension that is not satisfied. The geometry thus moved without a confirmation.
+Now only Enter applies an unchanged value. The test `the_focus_alone_does_not_apply_a_value_that_is_not_satisfied` fails without the correction.

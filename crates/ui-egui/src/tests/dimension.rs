@@ -689,6 +689,18 @@ fn the_list_field_confirms_the_value_of_a_dimension_that_is_not_satisfied() {
 }
 
 #[test]
+fn the_focus_alone_does_not_apply_a_value_that_is_not_satisfied() {
+    let mut f = fix();
+    not_satisfied(&mut f);
+    f.wait();
+    let at = text_pos(&f.frame(), "50.0").expect("the field of the list");
+    click_at(&mut f.app, &f.ctx, at);
+    f.key(egui::Key::Tab);
+    f.wait();
+    assert!((f.length(f.e[0]) - 40.).abs() < 1e-6);
+}
+
+#[test]
 fn a_dimension_that_is_not_satisfied_keeps_the_automatic_label() {
     let mut f = fix();
     not_satisfied(&mut f);

@@ -31,7 +31,6 @@ pub(crate) fn sign_of<'a>(
     }
 }
 
-/// The shown value in the display unit, with `decimals` places.
 /// The text of a dimension: 2 decimals for lengths and 1 decimal for angles.
 pub(crate) fn text(sign: &str, kind: &K, value: f64, unit: Unit) -> String {
     match kind {
