@@ -1,6 +1,6 @@
 # Implementation plan for constraint and construction indicators
 
-**Branch** `036-constraint-construction-indicators` · **Date** 2026-12-28 · **Status** Proposed
+**Branch** `036-constraint-construction-indicators` · **Date** 2026-12-28 · **Status** Approved on 2026-12-28 at `ccb31cd`
 
 The user approved [specification 036](spec.md) on 2026-12-28.
 
