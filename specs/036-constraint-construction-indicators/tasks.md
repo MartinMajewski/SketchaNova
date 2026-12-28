@@ -6,13 +6,13 @@
 
 ## Phase 2 · Shared query
 
-- [ ] T002 Add indexed state checks in crates/sketch/src/solver.rs and index.rs. Test parity with Geometry.
+- [x] T002 Add indexed state checks in crates/sketch/src/solver.rs and index.rs. Test parity with Geometry.
 
 ## Phase 3 · US1 · Read the tree (P1)
 
 Check all four combinations in Flange 01 and a temporary sketch.
 
-- [ ] T003 [P] [US1] Build and test per-element counts in crates/sketch/src/index.rs per [Attachment](data-model.md#attachment).
+- [x] T003 [P] [US1] Build and test per-element counts in crates/sketch/src/index.rs per [Attachment](data-model.md#attachment).
 - [ ] T004 [P] [US1] Add and test the dashed texture variant in crates/ui-egui/src/scene_tree_icons.rs for Element.style.construction.
 - [ ] T005 [US1] Integrate the bar, icon, Rename and tooltips in crates/ui-egui/src/layers.rs. Test the row layout and tints.
 

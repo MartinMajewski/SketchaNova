@@ -3,7 +3,15 @@
 use crate::connect::LOCKED;
 use crate::profile::check_members;
 use crate::{ControlKey, Element, Geometry, Id, Loops, Shape, SketchError};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Each attached constraint contributes to one state.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ConstraintCounts {
+    pub satisfied: usize,
+    pub not_satisfied: usize,
+    pub no_effect: usize,
+}
 
 /// Finds the elements, the users of a point and the profiles of an element without a search in
 /// the complete lists. It borrows the sketch, so it can never be out of date.
@@ -73,18 +81,51 @@ impl<'a> Index<'a> {
     pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
         use crate::{ConstraintKind as K, ConstraintState as S};
         match self.active.get() {
-            None => self.geometry.constraint_state(c),
-            Some(a) if a.rules.contains(&c.id) => S::Satisfied,
-            Some(_)
-                if matches!(
-                    c.kind,
-                    K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+            _ if !matches!(
+                c.kind,
+                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+            ) =>
+            {
+                S::NoEffect
+            }
+            active
+                if active.map_or_else(
+                    || crate::solver::satisfied(self, c),
+                    |a| a.rules.contains(&c.id),
                 ) =>
             {
-                S::NotSatisfied
+                S::Satisfied
             }
-            Some(_) => S::NoEffect,
+            _ => S::NotSatisfied,
         }
+    }
+
+    /// Count a constraint once even if two references identify the same element.
+    pub fn constraint_counts(&self) -> BTreeMap<Id, ConstraintCounts> {
+        use crate::{ConstraintState as State, Ref};
+        let mut counts = BTreeMap::<Id, ConstraintCounts>::new();
+        let mut attached = BTreeSet::new();
+        for c in &self.geometry.constraints {
+            for r in &c.refs {
+                match *r {
+                    Ref::Point(p) => attached.extend(self.users(p).map(|e| e.id)),
+                    Ref::Element(e) => {
+                        attached.insert(e);
+                    }
+                }
+            }
+            let state = self.constraint_state(c);
+            for &id in &attached {
+                let n = counts.entry(id).or_default();
+                match state {
+                    State::Satisfied => n.satisfied += 1,
+                    State::NotSatisfied => n.not_satisfied += 1,
+                    State::NoEffect => n.no_effect += 1,
+                }
+            }
+            attached.clear();
+        }
+        counts
     }
 
     pub fn element(&self, id: Id) -> Option<&'a Element> {
@@ -252,6 +293,58 @@ mod tests {
         let e = shapes.map(|shape| s.add_element(&mut ids, "E", shape).unwrap());
         s.create_profile(&mut ids, &e[2..5]).unwrap();
         s
+    }
+
+    #[test]
+    fn counts_match_properties_for_shared_points_and_multiple_references() {
+        use crate::{Constraint, ConstraintKind::*, Ref};
+        let mut g = sample();
+        let line = g.elements[4].id;
+        let edge = Ref::Element(line);
+        let start = Ref::Point(g.points[6].id);
+        let end = Ref::Point(g.points[1].id);
+        for (i, (kind, refs)) in [
+            (Horizontal, vec![edge]),
+            (Vertical, vec![edge]),
+            (Coincident, vec![start, edge]),
+            (Coincident, vec![start, end]),
+            (Perpendicular, vec![edge, Ref::Element(g.elements[2].id)]),
+            (Coincident, vec![end, Ref::Element(g.elements[0].id)]),
+            (Fixed, vec![start]),
+            (Parallel, vec![edge]),
+            (Tangent, vec![edge]),
+            (Equal, vec![edge]),
+            (Symmetric, vec![edge]),
+            (Distance(1.), vec![edge]),
+            (Radius(1.), vec![edge]),
+            (Angle(1.), vec![edge]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            g.constraints.push(Constraint {
+                id: Id(100 + i as u64),
+                kind,
+                refs,
+            });
+        }
+        let index = g.index();
+        let counts = index.constraint_counts();
+        assert!(index.active.get().is_none());
+        for c in &g.constraints {
+            assert_eq!(index.constraint_state(c), g.constraint_state(c));
+        }
+        for e in &g.elements {
+            let n = counts.get(&e.id).copied().unwrap_or_default();
+            assert_eq!(
+                n.satisfied + n.not_satisfied + n.no_effect,
+                g.constraints_of(e.id).len()
+            );
+        }
+        assert_eq!(counts[&line].no_effect, 8);
+        assert!(counts[&line].not_satisfied > 0);
+        assert!(counts[&line].satisfied > 0);
+        assert_eq!(counts[&g.elements[3].id].no_effect, 1);
     }
 
     #[test]

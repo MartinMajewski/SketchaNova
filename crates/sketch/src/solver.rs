@@ -16,6 +16,30 @@ pub(crate) enum Var {
 }
 use Var::*;
 
+/// The solver reads geometry directly. Bulk display queries use the sketch index.
+pub(crate) trait Lookup {
+    fn element(&self, id: Id) -> Option<&crate::Element>;
+    fn point(&self, id: Id) -> Option<&crate::SketchPoint>;
+}
+
+impl Lookup for Geometry {
+    fn element(&self, id: Id) -> Option<&crate::Element> {
+        self.element(id)
+    }
+    fn point(&self, id: Id) -> Option<&crate::SketchPoint> {
+        self.point(id)
+    }
+}
+
+impl Lookup for crate::Index<'_> {
+    fn element(&self, id: Id) -> Option<&crate::Element> {
+        self.element(id)
+    }
+    fn point(&self, id: Id) -> Option<&crate::SketchPoint> {
+        self.geometry.point(id)
+    }
+}
+
 impl Var {
     fn reference(self) -> Ref {
         match self {
@@ -23,7 +47,7 @@ impl Var {
             Radius(e) => Ref::Element(e),
         }
     }
-    fn value(self, g: &Geometry) -> Option<f64> {
+    fn value(self, g: &impl Lookup) -> Option<f64> {
         match self {
             X(p) => Some(g.point(p)?.pos.x),
             Y(p) => Some(g.point(p)?.pos.y),
@@ -35,7 +59,7 @@ impl Var {
     }
 }
 
-fn line(g: &Geometry, id: Id) -> Option<[Id; 2]> {
+fn line(g: &impl Lookup, id: Id) -> Option<[Id; 2]> {
     if let Shape::Line { a, b } = g.element(id)?.shape {
         Some([a, b])
     } else {
@@ -43,7 +67,7 @@ fn line(g: &Geometry, id: Id) -> Option<[Id; 2]> {
     }
 }
 
-fn equal(g: &Geometry, c: &Constraint) -> Option<Vec<(Var, Var)>> {
+fn equal(g: &impl Lookup, c: &Constraint) -> Option<Vec<(Var, Var)>> {
     let [a, b] = match c.refs.as_slice() {
         [Ref::Point(a), Ref::Point(b)] => [*a, *b],
         [Ref::Element(e)] => line(g, *e)?,
@@ -90,7 +114,7 @@ impl Rule {
     }
 }
 
-fn equation(g: &Geometry, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
+fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     use Ref::{Element, Point};
     let pair = |p| [X(p), Y(p)];
     match (&c.kind, c.refs.as_slice()) {
@@ -118,7 +142,7 @@ fn equation(g: &Geometry, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     }
 }
 
-pub(crate) fn satisfied(g: &Geometry, c: &Constraint) -> bool {
+pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
     if let (K::Coincident, [Ref::Point(a), Ref::Point(b)]) = (&c.kind, c.refs.as_slice()) {
         return g
             .point(*a)
