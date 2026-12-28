@@ -836,6 +836,20 @@ impl Geometry {
         (elements, constraints)
     }
 
+    /// Each element that uses a reference, once in draw order.
+    pub fn elements_of_constraint(&self, c: &Constraint) -> Vec<&Element> {
+        self.drawing()
+            .into_iter()
+            .map(|item| item.element)
+            .filter(|e| {
+                c.refs.iter().any(|r| match *r {
+                    Ref::Element(id) => e.id == id,
+                    Ref::Point(id) => e.shape.points().contains(&id),
+                })
+            })
+            .collect()
+    }
+
     /// The constraints of an element: those that refer to it or to one of its points.
     pub fn constraints_of(&self, id: Id) -> Vec<&Constraint> {
         let points = self
@@ -1216,6 +1230,23 @@ mod tests {
         assert_eq!(g.next_name("Line"), "Line 7");
         let c = g.add_circle(&mut ids, Point::default(), 1.).unwrap();
         assert_eq!(g.element(c).unwrap().name, "Circle 1");
+    }
+
+    #[test]
+    fn a_shared_point_includes_both_lines_once() {
+        let (g, mut ids, p, l) = square();
+        let c = Constraint {
+            id: ids.fresh(),
+            kind: ConstraintKind::Coincident,
+            refs: vec![Ref::Point(p[1]), Ref::Element(l[0])],
+        };
+        assert_eq!(
+            g.elements_of_constraint(&c)
+                .iter()
+                .map(|e| e.id)
+                .collect::<Vec<_>>(),
+            [l[0], l[1]]
+        );
     }
 
     fn square() -> (Geometry, Ids, [Id; 4], [Id; 4]) {
