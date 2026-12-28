@@ -6982,6 +6982,19 @@ mod tests {
                     .unwrap()
             });
             assert!(!w.intersects(h));
+            let badge = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == theme::DARK.panel && r.rect.center().distance(pos) < 45.0 =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(!w.intersects(badge) && !h.intersects(badge));
             assert_eq!(app.tabs[0].project, before);
             app.draw_tool.as_mut().unwrap().end_series();
         }

@@ -194,7 +194,6 @@ fn draw_item(
     }
 }
 
-/// A cosmetic dimension label for the selection. Driving dimensions come with the solver spec.
 fn length_text(unit: sketchanova_geom::Unit, mm: f64) -> String {
     format!("{:.2} {}", unit.from_mm(mm), unit.suffix())
 }
@@ -1005,20 +1004,21 @@ pub fn show(
             DrawKind::Rectangle => {
                 let rect = Rect::from_two_pos(ends[0], ends[1]);
                 painter.rect_stroke(rect, 0, stroke, StrokeKind::Middle);
-                // Keep the labels above and to the right, even for a one-pixel preview.
+                // Keep both labels clear of the tool badge at the second corner.
+                let gap = icons::SIZE / 2.0 + 5.0;
                 let unit = tab.project.unit;
                 paint_dimension(
                     &painter,
-                    rect.center_top() - vec2(0., 5.),
+                    rect.center_top() - vec2(0., gap),
                     Align2::CENTER_BOTTOM,
                     length_text(unit, (a.x - b.x).abs()),
                 );
-                paint_dimension(
-                    &painter,
-                    pos2(rect.right() + 5., rect.center().y.max(rect.top() + 12.)),
-                    Align2::LEFT_CENTER,
-                    length_text(unit, (a.y - b.y).abs()),
-                );
+                let (at, align) = if rect.height() < 4.0 * gap {
+                    (rect.right_bottom() + vec2(5.0, gap), Align2::LEFT_TOP)
+                } else {
+                    (rect.right_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER)
+                };
+                paint_dimension(&painter, at, align, length_text(unit, (a.y - b.y).abs()));
             }
             DrawKind::Circle if a != b => {
                 painter.circle_stroke(ends[0], ends[0].distance(ends[1]), stroke);
