@@ -459,6 +459,7 @@ impl System {
                             } else {
                                 equations.push((Rule::Arc, coords));
                                 if matches!(freedom, Freedom::FreeEnd(_))
+                                    && held.contains(&Ref::Point(center))
                                     && targets.contains(&X(start))
                                 {
                                     let c = g.point(center).ok_or(CONFLICT)?.pos;
@@ -1028,9 +1029,9 @@ pub(crate) fn drag_with_arc(
                 .any(|(v, old)| v.value(model) != *old)
         };
         if let Some((id, _)) = free
-            && let Some(mut trial) = arc_path(g, id, &goal, &part, &fixed, &vars, freedom)
+            && let Some(trial) = arc_path(g, id, &goal, &part, &fixed, &vars, freedom)
         {
-            std::mem::swap(g, &mut trial);
+            *g = trial;
             return Ok(());
         }
         match drag_in(g, &part, &goal, &fixed, &vars, freedom) {
@@ -1049,18 +1050,7 @@ pub(crate) fn drag_with_arc(
             return Ok(());
         }
     }
-    drag_in(
-        g,
-        &part,
-        target,
-        &[],
-        &vars,
-        if free.is_some() {
-            Freedom::FreeSweep
-        } else {
-            freedom
-        },
-    )
+    drag_in(g, &part, target, &[], &vars, freedom)
 }
 
 // A long turn can first increase the distance to the pointer. Use intermediate

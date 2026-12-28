@@ -1106,7 +1106,7 @@ fn zigzag(n: usize, circles: usize) -> (Fixture, Vec<Id>) {
                 radius: 1.,
             });
         }
-        let b = f.point((i / 2 + 1) as f64, ((i + 1) / 2) as f64);
+        let b = f.point((i / 2 + 1) as f64, i.div_ceil(2) as f64);
         let l = f.line(a, b);
         f.g.element_mut(l).unwrap().name = format!("L{i}");
         if let Some(&prev) = lines.last() {
