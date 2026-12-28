@@ -1,5 +1,10 @@
 //! Control points: the grab points of an element and the atomic drag of one of them
 //! (`specs/012-geometry-control-points/data-model.md`, L1).
+use crate::Ref;
+use crate::solver::{
+    self,
+    Var::{Radius, X, Y},
+};
 use crate::{Element, Geometry, Id, Index, Shape, SketchError};
 use sketchanova_geom::Point;
 
@@ -178,6 +183,17 @@ impl Geometry {
         if index.is_locked(e) {
             return Err(SketchError::BadValue("A locked element uses this point."));
         }
+        if let Some(&(p, _)) = moves
+            .iter()
+            .find(|(p, _)| index.active().refs.contains(&Ref::Point(*p)))
+        {
+            let classes = index.active().classes.as_ref().map_err(Clone::clone)?;
+            let id = moves.get(1).map_or(p, |m| m.0);
+            if classes.constant(X(id)) && classes.constant(Y(id)) {
+                return Err(crate::connect::LOCKED);
+            }
+            return Ok(());
+        }
         let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();
         // An arc edit with a list of points keeps the centre, the first point in the list.
         let fixed = ids.first().copied().filter(|_| ids.len() > 1);
@@ -201,6 +217,45 @@ impl Geometry {
             .ok_or(SketchError::NotFound(element))?;
         let moves = self.drag_moves(&index, e, key, to)?;
         self.drag_refusals(&index, e, &moves)?;
+        if index.active().refs.contains(&Ref::Element(element)) {
+            let rules = index.active().rules.clone();
+            match key {
+                ControlKey::Point(p) => {
+                    let target = moves
+                        .iter()
+                        .find(|m| m.0 == p)
+                        .ok_or(SketchError::NotFound(p))?
+                        .1;
+                    let values = [(X(p), target.x), (Y(p), target.y)];
+                    if moves.len() > 1
+                        && let Shape::Arc { center, start, .. } = e.shape
+                    {
+                        let mut held = vec![Ref::Point(center)];
+                        if p != start {
+                            held.push(Ref::Point(start));
+                        }
+                        return solver::drag_with_arc(self, &rules, &values, &held, Some(element));
+                    }
+                    return solver::drag(self, &rules, &values, &[]);
+                }
+                ControlKey::Circumference => {
+                    if let Shape::Circle { center, .. } = e.shape {
+                        let radius = self
+                            .point(center)
+                            .ok_or(SketchError::NotFound(center))?
+                            .pos
+                            .distance(to);
+                        return solver::drag(
+                            self,
+                            &rules,
+                            &[(Radius(element), radius)],
+                            &[Ref::Point(center)],
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
         if !moves.is_empty() {
             // The centre is in the list only for an arc with a free opposite end.
             let free = (moves.len() > 1).then_some(element);
@@ -620,10 +675,9 @@ mod tests {
         // the drag agree.
         let c = s.element(circle).unwrap().shape.points()[0];
         s.point_mut(c).unwrap().pos = Point::new(3.0, 0.0);
-        assert!(!s.index().can_drag(arc, ControlKey::Point(end)));
-        assert!(
-            s.drag_control(arc, ControlKey::Point(end), Point::new(0.0, 10.0))
-                .is_err()
-        );
+        assert!(s.index().can_drag(arc, ControlKey::Point(end)));
+        s.drag_control(arc, ControlKey::Point(end), Point::new(0., 10.))
+            .unwrap();
+        assert_eq!(s.point(c).unwrap().pos, Point::new(3., 0.));
     }
 }

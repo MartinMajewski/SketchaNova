@@ -574,3 +574,39 @@ fn exact_model_changes_obey_the_active_rules() {
     assert_eq!(Radius(circle).value(&f.g), Some(5.));
     assert_eq!(active(&f.g), rules);
 }
+
+#[test]
+fn one_free_axis_permits_a_drag() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 0.);
+    let l = f.line(a, b);
+    let locked = f.element(Shape::Point { p: a });
+    f.g.element_mut(locked).unwrap().locked = true;
+    f.rule(K::Horizontal, &[E(l)]);
+    for (p, editable) in [(a, false), (b, true)] {
+        let key = crate::ControlKey::Point(p);
+        assert_eq!(f.g.index().can_drag(l, key), editable);
+        assert_eq!(
+            f.g.drag_control(l, key, Point::new(8., 4.)).is_ok(),
+            editable
+        );
+    }
+    assert_eq!(f.at(b), Point::new(8., 0.));
+}
+
+#[test]
+fn a_free_arc_start_changes_the_radius_and_the_sweep() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(0., 2.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let p = f.point(0., 0.);
+    f.rule(K::Coincident, &[P(center), P(p)]);
+    f.g.drag_control(arc, crate::ControlKey::Point(start), Point::new(3., -4.))
+        .unwrap();
+    assert_eq!(f.at(center), Point::default());
+    assert!(f.at(start).distance(Point::new(3., -4.)) < ACCEPT);
+    assert!(f.at(end).distance(Point::new(0., 5.)) < ACCEPT);
+}

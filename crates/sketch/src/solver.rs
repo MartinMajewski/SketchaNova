@@ -63,6 +63,7 @@ enum Rule {
     Line,
     Circle,
     Arc,
+    Direction(f64, f64),
     CentreX(f64),
     CentreY(f64),
 }
@@ -82,6 +83,7 @@ impl Rule {
             Self::Line => (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b),
             Self::Circle => a.distance(b) - v[4],
             Self::Arc => a.distance(b) - a.distance(c),
+            Self::Direction(dx, dy) => dx * y - dy * x,
             Self::CentreX(k) => x * 0.5 - (c.y - b.y) * k + (c.x - a.x) * 0.5,
             Self::CentreY(k) => (b.y - a.y) * 0.5 + (c.y - a.y) * 0.5 + (c.x - b.x) * k,
         }
@@ -217,6 +219,38 @@ impl Classes {
     }
 }
 
+pub(crate) struct Active {
+    pub(crate) rules: Set<Id>,
+    pub(crate) refs: Set<Ref>,
+    pub(crate) classes: Result<Classes, SketchError>,
+}
+impl Active {
+    pub(crate) fn new(g: &Geometry) -> Self {
+        let rules = active(g);
+        let seeds: Vec<_> = g
+            .constraints
+            .iter()
+            .filter(|c| rules.contains(&c.id))
+            .flat_map(|c| c.refs.iter().copied())
+            .collect();
+        let refs = if seeds.is_empty() {
+            Set::new()
+        } else {
+            Part::new(g, &rules, &seeds).refs
+        };
+        let classes = if rules.is_empty() {
+            Ok(Classes::default())
+        } else {
+            Classes::new(g, &rules)
+        };
+        Self {
+            rules,
+            refs,
+            classes,
+        }
+    }
+}
+
 struct Part {
     refs: Set<Ref>,
     rules: Set<Id>,
@@ -297,8 +331,19 @@ impl Row {
 #[derive(Clone, Copy)]
 enum Freedom {
     FixedSweep,
+    FreeEnd(Id),
     FreeSweep,
     FreeRadii,
+}
+
+impl Freedom {
+    fn keeps(self, id: Id) -> bool {
+        match self {
+            Self::FixedSweep => true,
+            Self::FreeEnd(e) => e != id,
+            _ => false,
+        }
+    }
 }
 
 struct System {
@@ -307,7 +352,7 @@ struct System {
     // The free coordinates precede the constants.
     weight: Vec<f64>,
     rows: Vec<Row>,
-    keep_sweep: bool,
+    freedom: Freedom,
     protected: Set<Var>,
 }
 
@@ -318,7 +363,7 @@ impl System {
         exact: &[(Var, f64)],
         held: &[Ref],
         freedom: Freedom,
-        drag_radii: &[Var],
+        targets: &[Var],
     ) -> Result<Self, SketchError> {
         let mut classes = Classes::new(g, &part.rules)?;
         for &r in held {
@@ -347,14 +392,10 @@ impl System {
             {
                 return Err(crate::connect::LOCKED);
             }
-            if !value.is_finite()
-                || classes
-                    .fixed
-                    .insert(root, value)
-                    .is_some_and(|prior| (prior - value).abs() > ACCEPT)
-            {
+            if !value.is_finite() {
                 return Err(CONFLICT);
             }
+            classes.fixed.insert(root, value);
         }
         let mut vars = Set::new();
         let mut equations = Vec::new();
@@ -371,7 +412,7 @@ impl System {
                             let v = Radius(id);
                             vars.insert(v);
                             if !matches!(freedom, Freedom::FreeRadii)
-                                && !drag_radii.contains(&v)
+                                && !targets.contains(&v)
                                 && !exact.iter().any(|&(target, _)| target == v)
                             {
                                 classes.pin(v, radius)?;
@@ -381,7 +422,7 @@ impl System {
                         Shape::Arc { center, start, end } => {
                             let coords =
                                 vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
-                            if matches!(freedom, Freedom::FixedSweep) {
+                            if freedom.keeps(id) {
                                 let Some(crate::Entity::Arc { sweep_deg, .. }) = g.resolve(e)
                                 else {
                                     return Err(CONFLICT);
@@ -394,6 +435,17 @@ impl System {
                                 equations.push((Rule::CentreY(k), coords));
                             } else {
                                 equations.push((Rule::Arc, coords));
+                                if matches!(freedom, Freedom::FreeEnd(_))
+                                    && targets.contains(&X(start))
+                                {
+                                    let c = g.point(center).ok_or(CONFLICT)?.pos;
+                                    let p = g.point(end).ok_or(CONFLICT)?.pos;
+                                    let r = c.distance(p);
+                                    equations.push((
+                                        Rule::Direction((p.x - c.x) / r, (p.y - c.y) / r),
+                                        vec![X(center), Y(center), X(end), Y(end)],
+                                    ));
+                                }
                             }
                         }
                         _ => {}
@@ -478,7 +530,7 @@ impl System {
             weight,
             rows,
             protected: classes.protected,
-            keep_sweep: matches!(freedom, Freedom::FixedSweep),
+            freedom,
         })
     }
 
@@ -644,8 +696,8 @@ impl System {
                 let change = sweep - old_sweep;
                 let rotation = start - old_start;
                 if out.end_error(&e.shape) > ACCEPT
-                    || (self.keep_sweep && change.abs() > ACCEPT)
-                    || (!self.keep_sweep
+                    || (self.freedom.keeps(e.id) && change.abs() > ACCEPT)
+                    || (!self.freedom.keeps(e.id)
                         && (turn(rotation + change) - turn(rotation) - change).abs() > 180.)
                 {
                     return Err(CONFLICT);
@@ -785,6 +837,17 @@ pub(crate) fn drag(
     target: &[(Var, f64)],
     held: &[Ref],
 ) -> Result<(), SketchError> {
+    drag_with_arc(g, rules, target, held, None)
+}
+
+pub(crate) fn drag_with_arc(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    target: &[(Var, f64)],
+    held: &[Ref],
+    free: Option<Id>,
+) -> Result<(), SketchError> {
+    let freedom = free.map_or(Freedom::FixedSweep, Freedom::FreeEnd);
     if target.is_empty() || target.len() > 2 || target.iter().any(|(_, v)| !v.is_finite()) {
         return Err(CONFLICT);
     }
@@ -831,12 +894,18 @@ pub(crate) fn drag(
         }
     }
     if !fixed.is_empty() {
-        match drag_in(g, &part, &goal, &fixed, &vars) {
+        match drag_in(g, &part, &goal, &fixed, &vars, freedom) {
             Err(crate::connect::LOCKED) | Err(CONFLICT) => {}
             other => return other,
         }
     }
-    drag_in(g, &part, target, &[], &vars)
+    if free.is_some() {
+        if fixed == held {
+            return Ok(());
+        }
+        return drag_in(g, &part, target, held, &vars, freedom);
+    }
+    drag_in(g, &part, target, &[], &vars, freedom)
 }
 
 fn drag_in(
@@ -845,8 +914,9 @@ fn drag_in(
     goal: &[(Var, f64)],
     fixed: &[Ref],
     vars: &[Var],
+    freedom: Freedom,
 ) -> Result<(), SketchError> {
-    let sys = System::new(g, part, &[], fixed, Freedom::FixedSweep, vars)?;
+    let sys = System::new(g, part, &[], fixed, freedom, vars)?;
     let mut axes = vec![];
     for &(v, value) in goal {
         let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
@@ -875,6 +945,12 @@ fn drag_in(
         let e = error(&x);
         let cost = norm2(&e);
         if cost < 1e-14 {
+            for &(slot, value) in &axes {
+                x[slot] = value;
+            }
+            if let Ok(candidate) = sys.result(g, part, &x) {
+                best = candidate
+            }
             break;
         }
         let dirs = directions(sys.jacobian(&mut x), &axes);

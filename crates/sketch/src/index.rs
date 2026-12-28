@@ -20,6 +20,7 @@ pub struct Index<'a> {
     groups: Groups,
     /// No point is locked or projected, so no drag can touch one.
     all_free: bool,
+    active: std::cell::OnceCell<crate::solver::Active>,
 }
 
 /// The entries of `list` with this id.
@@ -55,6 +56,7 @@ impl Geometry {
             locked_points: BTreeSet::new(),
             groups: Groups::new(self),
             all_free: false,
+            active: Default::default(),
         };
         let locked = self.elements.iter().filter(|e| index.is_locked(e));
         index.locked_points = locked.flat_map(|e| e.shape.points()).collect();
@@ -65,6 +67,10 @@ impl Geometry {
 }
 
 impl<'a> Index<'a> {
+    pub(crate) fn active(&self) -> &crate::solver::Active {
+        self.active
+            .get_or_init(|| crate::solver::Active::new(self.geometry))
+    }
     pub fn element(&self, id: Id) -> Option<&'a Element> {
         find(&self.elements, id).next()
     }
