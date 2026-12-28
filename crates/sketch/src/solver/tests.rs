@@ -50,3 +50,96 @@ fn classes_follow_a_chain_and_stop_at_an_inactive_rule() {
     assert!(classes.constant(X(c)));
     assert!(Classes::new(&f.g, &Set::from([h, same, other])).is_err());
 }
+
+fn at(p: Id, x: f64, y: f64) -> [(Var, f64); 2] {
+    [(X(p), x), (Y(p), y)]
+}
+
+#[test]
+fn exact_change_keeps_the_other_part_and_refuses_a_zero_length() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 2.);
+    let b = f.point(4., 2.);
+    let c = f.point(-0., 3.);
+    let d = f.point(8., 3.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    f.rule(K::Horizontal, &[E(l)]);
+    f.rule(K::Horizontal, &[E(m)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &at(a, 1., 7.), &[]).unwrap();
+    assert_eq!(f.at(b), Point::new(4., 7.));
+    assert_eq!(f.at(c).x.to_bits(), (-0_f64).to_bits());
+    assert_eq!(f.at(d), Point::new(8., 3.));
+    let before = f.g.clone();
+    assert!(settle(&mut f.g, &rules, &[], &at(a, 4., 7.), &[]).is_err());
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn exact_radius_and_last_resort_radius_change() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    settle(&mut f.g, &rules, &[], &[(Radius(circle), 3.)], &[P(center)]).unwrap();
+    assert_eq!(Radius(circle).value(&f.g), Some(3.));
+    assert!((f.at(p).x - 3.).abs() < ACCEPT);
+    settle(&mut f.g, &rules, &[], &at(p, 4., 0.), &[P(center)]).unwrap();
+    assert!((Radius(circle).value(&f.g).unwrap() - 4.).abs() < ACCEPT);
+    let before = f.g.clone();
+    assert!(settle(&mut f.g, &rules, &[], &[(Radius(circle), 0.)], &[]).is_err());
+    assert_eq!(before, f.g);
+}
+
+#[test]
+fn keep_the_sweep_unless_the_centre_and_start_must_stay() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(1., 0.);
+    let end = f.point(0., 1.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let p = f.point(-1., 0.);
+    f.rule(K::Coincident, &[P(p), E(arc)]);
+    let rules = active(&f.g);
+    for fixed in [false, true] {
+        let mut g = f.g.clone();
+        let held = if fixed {
+            vec![P(center), P(start)]
+        } else {
+            vec![]
+        };
+        settle(&mut g, &rules, &[], &at(end, -1., 0.), &held).unwrap();
+        let crate::Entity::Arc { sweep_deg, .. } = g.resolve(g.element(arc).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert!((sweep_deg - if fixed { 180. } else { 90. }).abs() < ACCEPT);
+        assert_eq!(active(&g), rules);
+    }
+}
+
+#[test]
+fn perpendicular_chain_keeps_the_first_line_and_a_projected_coordinate() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(4., 1.);
+    let c = f.point(4., 3.);
+    let d = f.point(8., 3.);
+    let l = f.line(a, b);
+    let m = f.line(b, c);
+    let n = f.line(c, d);
+    f.g.element_mut(l).unwrap().locked = true;
+    f.g.point_mut(d).unwrap().link = Some(Id(91));
+    let rules = Set::from([
+        f.rule(K::Perpendicular, &[E(l), E(m)]),
+        f.rule(K::Perpendicular, &[E(m), E(n)]),
+    ]);
+    settle(&mut f.g, &rules, &[E(m)], &[], &[]).unwrap();
+    assert_eq!(active(&f.g), rules);
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(4., 1.));
+    assert_eq!(f.at(d), Point::new(8., 3.));
+}

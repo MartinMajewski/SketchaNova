@@ -236,5 +236,345 @@ impl Part {
     }
 }
 
+use crate::linalg::{Mat, rref, solve};
+const LIMIT: SketchError = SketchError::BadValue("The connected part has more than 400 unknowns.");
+
+fn variables(g: &Geometry, r: Ref) -> Result<Vec<Var>, SketchError> {
+    match r {
+        Ref::Point(p) if g.point(p).is_some() => Ok(vec![X(p), Y(p)]),
+        Ref::Element(id) => {
+            let e = g.element(id).ok_or(SketchError::UnknownRef(r))?;
+            let mut vars: Vec<_> = e
+                .shape
+                .points()
+                .into_iter()
+                .flat_map(|p| [X(p), Y(p)])
+                .collect();
+            if matches!(e.shape, Shape::Circle { .. }) {
+                vars.push(Radius(id));
+            }
+            Ok(vars)
+        }
+        _ => Err(SketchError::UnknownRef(r)),
+    }
+}
+
+struct Row {
+    rule: Rule,
+    slots: Vec<usize>,
+}
+impl Row {
+    fn error(&self, x: &[f64]) -> f64 {
+        let mut v = [0.; 8];
+        for (value, &i) in v.iter_mut().zip(&self.slots) {
+            *value = x[i];
+        }
+        self.rule.error(&v)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Freedom {
+    FixedSweep,
+    FreeSweep,
+    FreeRadii,
+}
+
+struct System {
+    slots: Map<Var, usize>,
+    initial: Vec<f64>,
+    // The free coordinates precede the constants.
+    weight: Vec<f64>,
+    rows: Vec<Row>,
+}
+
+impl System {
+    fn new(
+        g: &Geometry,
+        part: &Part,
+        exact: &[(Var, f64)],
+        held: &[Ref],
+        freedom: Freedom,
+        drag_radii: &[Var],
+    ) -> Result<Self, SketchError> {
+        let mut classes = Classes::new(g, &part.rules)?;
+        for &r in held {
+            for v in variables(g, r)? {
+                classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
+            }
+        }
+        for &(v, value) in exact {
+            v.value(g).ok_or(SketchError::UnknownRef(v.reference()))?;
+            classes.pin(v, value)?;
+        }
+        let mut vars = Set::new();
+        let mut equations = Vec::new();
+        let mut slide = Set::new();
+        for &r in &part.refs {
+            match r {
+                Ref::Point(p) => {
+                    vars.extend([X(p), Y(p)]);
+                }
+                Ref::Element(id) => {
+                    let e = g.element(id).ok_or(SketchError::NotFound(id))?;
+                    match e.shape {
+                        Shape::Circle { radius, .. } => {
+                            let v = Radius(id);
+                            vars.insert(v);
+                            if !matches!(freedom, Freedom::FreeRadii)
+                                && !drag_radii.contains(&v)
+                                && !exact.iter().any(|&(target, _)| target == v)
+                            {
+                                classes.pin(v, radius)?;
+                            }
+                        }
+                        Shape::Arc { center, start, end } => {
+                            let coords =
+                                vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
+                            if matches!(freedom, Freedom::FixedSweep) {
+                                let Some(crate::Entity::Arc { sweep_deg, .. }) = g.resolve(e)
+                                else {
+                                    return Err(CONFLICT);
+                                };
+                                if sweep_deg >= 360. {
+                                    return Err(CONFLICT);
+                                }
+                                let k = 0.5 / (sweep_deg.to_radians() * 0.5).tan();
+                                equations.push((Rule::CentreX(k), coords.clone()));
+                                equations.push((Rule::CentreY(k), coords));
+                            } else {
+                                equations.push((Rule::Arc, coords));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+            if let Some((rule, v)) = equation(g, c) {
+                if let Some(Ref::Point(p)) = c.refs.first() {
+                    slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
+                }
+                equations.push((rule, v));
+            } else if equal(g, c).is_none() {
+                return Err(SketchError::WrongRefs(c.kind.clone()));
+            }
+        }
+        let roots: Set<_> = vars.iter().map(|&v| classes.root(v)).collect();
+        let mut slots = Map::new();
+        let mut initial = vec![];
+        let mut weight = vec![];
+        for fixed in [false, true] {
+            for &v in &roots {
+                if classes.constant(v) != fixed {
+                    continue;
+                }
+                if !fixed {
+                    weight.push(if slide.contains(&v) { 0.01 } else { 1. });
+                }
+                slots.insert(v, initial.len());
+                initial.push(
+                    classes
+                        .fixed
+                        .get(&v)
+                        .copied()
+                        .or_else(|| v.value(g))
+                        .ok_or(CONFLICT)?,
+                );
+            }
+        }
+        if weight.len() > 400 {
+            return Err(LIMIT);
+        }
+        for v in vars {
+            slots.insert(v, slots[&classes.root(v)]);
+        }
+        let mut rows = vec![];
+        for (rule, vars) in equations {
+            let indices = vars
+                .iter()
+                .map(|v| slots.get(v).copied())
+                .collect::<Option<_>>()
+                .ok_or(CONFLICT)?;
+            rows.push(Row {
+                rule,
+                slots: indices,
+            });
+        }
+        Ok(Self {
+            slots,
+            initial,
+            weight,
+            rows,
+        })
+    }
+
+    fn residuals(&self, x: &[f64]) -> Vec<f64> {
+        self.rows.iter().map(|r| r.error(x)).collect()
+    }
+
+    fn jacobian(&self, x: &mut [f64]) -> Mat {
+        let mut j = Mat::zeros(self.rows.len(), self.weight.len());
+        for (i, row) in self.rows.iter().enumerate() {
+            for (k, &col) in row.slots.iter().enumerate() {
+                if col >= j.cols || row.slots[..k].contains(&col) {
+                    continue;
+                }
+                let old = x[col];
+                let h = 1e-6_f64.max(old.abs() * 1e-14);
+                x[col] = old + h;
+                let plus = row.error(x);
+                x[col] = old - h;
+                let minus = row.error(x);
+                x[col] = old;
+                j.set(i, col, (plus - minus) / ((old + h) - (old - h)));
+            }
+        }
+        j
+    }
+
+    fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
+        let n = self.weight.len();
+        let mut lambda = 1e-3;
+        let mut r = self.residuals(x);
+        for _ in 0..iterations {
+            if r.iter().all(|v| v.abs() < 1e-10) {
+                return true;
+            }
+            let cost = norm2(&r);
+            if !cost.is_finite() || n == 0 {
+                break;
+            }
+            let mut gradient = vec![0.; n];
+            let a = normal_equations(&self.jacobian(x), &r, n, &mut gradient);
+            let mut improved = false;
+            for _ in 0..16 {
+                let mut m = a.clone();
+                for (i, w) in self.weight.iter().enumerate() {
+                    m.add(i, i, lambda * w + 1e-12);
+                }
+                let Some(step) = solve(m, gradient.iter().map(|v| -v).collect()) else {
+                    lambda *= 10.;
+                    continue;
+                };
+                let mut trial = x.clone();
+                for (v, d) in trial.iter_mut().zip(step) {
+                    *v += d;
+                }
+                let next = self.residuals(&trial);
+                if norm2(&next) < cost {
+                    *x = trial;
+                    r = next;
+                    lambda = (lambda / 3.).max(1e-12);
+                    improved = true;
+                    break;
+                }
+                lambda *= 4.;
+            }
+            if !improved {
+                break;
+            }
+        }
+        r.iter().all(|v| v.abs() <= ACCEPT)
+    }
+
+    fn result(&self, g: &Geometry, part: &Part, x: &[f64]) -> Result<Geometry, SketchError> {
+        let mut out = g.clone();
+        for (&v, &i) in &self.slots {
+            let mut value = x[i];
+            if !value.is_finite() {
+                return Err(CONFLICT);
+            }
+            if i < self.weight.len() && (value - self.initial[i]).abs() < 1e-9 {
+                value = self.initial[i];
+            }
+            match v {
+                X(p) => out.point_mut(p).ok_or(CONFLICT)?.pos.x = value,
+                Y(p) => out.point_mut(p).ok_or(CONFLICT)?.pos.y = value,
+                Radius(e) => {
+                    if let Shape::Circle { radius, .. } =
+                        &mut out.element_mut(e).ok_or(CONFLICT)?.shape
+                    {
+                        *radius = value
+                    }
+                }
+            }
+        }
+        for e in out
+            .elements
+            .iter()
+            .filter(|e| part.refs.contains(&Ref::Element(e.id)))
+        {
+            out.check_geometry(e, false)?;
+            if matches!(e.shape, Shape::Arc { .. }) && out.end_error(&e.shape) > ACCEPT {
+                return Err(CONFLICT);
+            }
+        }
+        if out
+            .constraints
+            .iter()
+            .any(|c| part.rules.contains(&c.id) && !satisfied(&out, c))
+        {
+            return Err(CONFLICT);
+        }
+        Ok(out)
+    }
+}
+
+fn norm2(x: &[f64]) -> f64 {
+    x.iter().map(|v| v * v).sum()
+}
+fn normal_equations(j: &Mat, r: &[f64], n: usize, g: &mut [f64]) -> Mat {
+    let mut a = Mat::zeros(n, n);
+    let mut nz = Vec::new();
+    for row in 0..j.rows {
+        let ri = r.get(row).copied().unwrap_or(0.0);
+        nz.clear();
+        nz.extend(
+            (0..n)
+                .map(|li| (li, j.get(row, li)))
+                .filter(|(_, d)| *d != 0.0),
+        );
+        for &(li, di) in &nz {
+            if let Some(gi) = g.get_mut(li) {
+                *gi += di * ri;
+            }
+            for &(lk, dk) in &nz {
+                a.add(li, lk, di * dk);
+            }
+        }
+    }
+    a
+}
+
+/// Supply the references of a new constraint as seeds, even if it has no exact values.
+pub(crate) fn settle(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    held: &[Ref],
+) -> Result<(), SketchError> {
+    let mut refs = seeds.to_vec();
+    refs.extend(exact.iter().map(|(v, _)| v.reference()));
+    let part = Part::new(g, rules, &refs);
+    let mut reason = CONFLICT;
+    for freedom in [Freedom::FixedSweep, Freedom::FreeSweep, Freedom::FreeRadii] {
+        let sys = System::new(g, &part, exact, held, freedom, &[])?;
+        let mut x = sys.initial.clone();
+        if sys.correct(&mut x, 64) {
+            match sys.result(g, &part, &x) {
+                Ok(out) => {
+                    *g = out;
+                    return Ok(());
+                }
+                Err(error) => reason = error,
+            }
+        }
+    }
+    Err(reason)
+}
+
 #[cfg(test)]
 mod tests;
