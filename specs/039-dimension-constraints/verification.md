@@ -96,3 +96,23 @@ A drag of the right edge or of the fillet thus also moves the left side.
   The interface (phase 3) must refuse this choice and give the reason.
 - The project file does not yet have its new format version (phase 2).
   No command of the app writes a position before that phase.
+
+### Deviations from the plan
+
+No result contradicts `spec.md`. These points go beyond the text of `plan.md`:
+
+1. A drag in a part with a dimension makes a second correction. It holds the dragged coordinates.
+2. The search for a conflict uses the same movement as the command for the open dimension.
+3. A dimension that was "Not satisfied" before a change of a projection source stays without an effect.
+4. Join names a dimension that does not permit the connection.
+5. `set_dimension` and `place_dimension` refuse a dimension with a locked element (FR-018).
+   `add_dimension` accepts a locked element, which then does not move.
+6. `dimension.rs` also has `shown_value`, `stored_value` and `dimension_place` for phase 3.
+7. An angle of parallel lines has no intersection. Its layout uses the start of the second line.
+8. The distance of a dimension without a stored position is 8 mm.
+
+### Open items for later phases
+
+- Phase 2 must check that only a dimension has `place` (T008).
+- Phase 2 must add format 5 and clipboard 4 (T009). The field `place` is already in the model.
+- Phase 3 must use the errors of `add_dimension` and `set_dimension` in the field and the list.
