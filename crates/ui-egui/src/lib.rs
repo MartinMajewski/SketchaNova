@@ -1296,6 +1296,26 @@ impl SketchApp {
         }
     }
 
+    /// Why a menu command is disabled now, if it is. The two menu locations use it.
+    fn why_disabled(
+        &self,
+        action: menu_bar::MenuAction,
+        window: egui::Vec2,
+    ) -> Option<&'static str> {
+        use menu_bar::MenuAction::*;
+        match action {
+            DeletePage => {
+                let pages = self.tabs.get(self.active);
+                let pages = pages.map_or(0, |t| t.project.pages.len());
+                delete_page_lock(pages, self.blocked())
+            }
+            Undo | Redo => self.step_lock(action),
+            _ => self
+                .next_interface_size(action, window)
+                .and_then(Result::err),
+        }
+    }
+
     /// Why Undo or Redo is disabled, if it is (spec 022, FR-013).
     fn step_lock(&self, action: menu_bar::MenuAction) -> Option<&'static str> {
         if let Some(why) = lock_reason(self.blocked(), false, Guarded::TreeChange) {
@@ -1699,7 +1719,7 @@ impl eframe::App for SketchApp {
         let busy = pointer_busy(&ctx);
         if !busy
             && (!self.window_open() || matches!(self.modal, Some(Modal::CloseProfile(_))))
-            && let Some(action) = menu_bar::shortcuts(&ctx, editing)
+            && let Some(action) = menu_bar::shortcuts(&ctx, editing, &|_| false)
             && (!self.window_open() || action == menu_bar::MenuAction::Undo)
         {
             egui::Popup::close_all(&ctx);
@@ -1766,18 +1786,7 @@ impl eframe::App for SketchApp {
             )
             .exact_size(MENU_HEIGHT)
             .show(ui, |ui| {
-                let pages = self
-                    .tabs
-                    .get(self.active)
-                    .map_or(0, |t| t.project.pages.len());
-                let tool = self.blocked();
-                let disabled = |a| match a {
-                    menu_bar::MenuAction::DeletePage => delete_page_lock(pages, tool),
-                    menu_bar::MenuAction::Undo | menu_bar::MenuAction::Redo => self.step_lock(a),
-                    a => self
-                        .next_interface_size(a, window_at_standard(&ctx))
-                        .and_then(Result::err),
-                };
+                let disabled = |a| self.why_disabled(a, window_at_standard(&ctx));
                 action = menu_bar::show(ui, &disabled, self.step_names(), self.build);
             });
         if let Some(action) = action {
@@ -8019,6 +8028,41 @@ mod tests {
         assert_eq!(app.tabs[0].project, project);
     }
 
+    /// Spec 038, T002: the two menu locations have the same availability and shortcut rules.
+    #[test]
+    fn the_six_menus_share_their_rules() {
+        use menu_bar::MenuAction::*;
+        assert_eq!(menu_bar::MENUS.len(), 6);
+        let ctx = egui::Context::default();
+        let app = plate_app(&ctx, None);
+        let window = egui::vec2(1440.0, 900.0);
+        assert!(app.why_disabled(Undo, window).is_some());
+        assert!(app.why_disabled(StandardInterface, window).is_some());
+        assert!(app.why_disabled(Save, window).is_none());
+        assert_eq!(
+            menu_bar::label("Undo", Undo, [Some("Line"), None]),
+            "Undo Line"
+        );
+        assert_eq!(menu_bar::label("Save", Save, [Some("Line"), None]), "Save");
+        let shortcut = |key, editing, owned: menu_bar::MenuAction| {
+            let input = egui::RawInput {
+                events: vec![command_key(key, false)],
+                ..Default::default()
+            };
+            let mut got = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                got = got.or(menu_bar::shortcuts(ui.ctx(), editing, &|a| a == owned));
+            });
+            output.textures_delta.clear();
+            got
+        };
+        assert_eq!(shortcut(egui::Key::Z, false, Quit), Some(Undo));
+        // A text field keeps Undo. The system menu keeps its own shortcuts.
+        assert_eq!(shortcut(egui::Key::Z, true, Quit), None);
+        assert_eq!(shortcut(egui::Key::Q, false, Quit), None);
+        assert_eq!(shortcut(egui::Key::S, false, Quit), Some(Save));
+    }
+
     #[test]
     fn ctrl_y_is_redo_except_on_macos() {
         use egui::os::OperatingSystem::{Mac, Nix, Windows};
@@ -8033,7 +8077,7 @@ mod tests {
                 };
                 let mut got = None;
                 let mut output = ctx.run_ui(input, |ui| {
-                    got = got.or(menu_bar::shortcuts(ui.ctx(), editing));
+                    got = got.or(menu_bar::shortcuts(ui.ctx(), editing, &|_| false));
                 });
                 output.textures_delta.clear();
                 assert_eq!(got, expected.filter(|_| !editing), "{os:?}");

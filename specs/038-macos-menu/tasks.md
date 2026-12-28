@@ -5,11 +5,11 @@ Use [the menu contract](contracts/menu.md) and [the validation guide](quickstart
 
 ## Phase 1 — Setup
 
-- [ ] T001 Add macOS dependencies to apps/sketchanova/Cargo.toml and crates/ui-egui/Cargo.toml. Update Cargo.lock. Run scripts/third-party-licenses.sh to regenerate THIRD-PARTY-LICENSES.txt. Examine the licence results.
+- [X] T001 Add macOS dependencies to apps/sketchanova/Cargo.toml and crates/ui-egui/Cargo.toml. Update Cargo.lock. Run scripts/third-party-licenses.sh to regenerate THIRD-PARTY-LICENSES.txt. Examine the licence results.
 
 ## Phase 2 — Shared commands
 
-- [ ] T002 Extract the shared labels, availability and shortcut rules in menu_bar.rs and lib.rs. Test the six menus, disabled entries and text input. Preserve the integrated layout.
+- [X] T002 Extract the shared labels, availability and shortcut rules in menu_bar.rs and lib.rs. Test the six menus, disabled entries and text input. Preserve the integrated layout.
 
 ## Phase 3 — US1, identify the active application (P1)
 

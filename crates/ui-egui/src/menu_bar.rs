@@ -143,6 +143,19 @@ pub const MENUS: &[Menu] = &[
 /// Why an enabled command is disabled now, if it is. The caller knows the state.
 pub type Disabled<'a> = &'a dyn Fn(MenuAction) -> Option<&'static str>;
 
+/// The text of a command. Undo and Redo show the name of their step. The two menu locations use it.
+pub(crate) fn label(label: &str, action: MenuAction, steps: [Option<&str>; 2]) -> String {
+    let step = match action {
+        Undo => steps[0],
+        Redo => steps[1],
+        _ => None,
+    };
+    match step {
+        Some(name) => format!("{label} {name}"),
+        None => label.to_owned(),
+    }
+}
+
 /// The menu bar. `steps` has the names of the steps for Undo and Redo. The result is the command
 /// that the user selected in this frame. `build` shows at the right end if it fits (spec 034).
 pub fn show(
@@ -215,15 +228,7 @@ fn add_entries(
                 action: Some(a),
                 shortcut,
             } => {
-                let step = match a {
-                    Undo => steps[0],
-                    Redo => steps[1],
-                    _ => None,
-                };
-                let mut button = match step {
-                    Some(name) => Button::new(format!("{label} {name}")),
-                    None => Button::new(*label),
-                };
+                let mut button = Button::new(self::label(label, *a, steps));
                 if let Some(s) = shortcut {
                     button = button.shortcut_text(crate::theme::shortcut_label(ui.ctx(), s));
                 }
@@ -266,13 +271,18 @@ fn commands(
 }
 
 /// Consumes the shortcut of one enabled command and gives its action (FR-012, FR-013). During the
-/// edit of a text, Undo and Redo stay for the text field (spec 022, FR-014).
-pub fn shortcuts(ctx: &egui::Context, editing: bool) -> Option<MenuAction> {
+/// edit of a text, Undo and Redo stay for the text field (spec 022, FR-014). `owned` is true for a
+/// command whose shortcut the system menu handles (spec 038, FR-008).
+pub fn shortcuts(
+    ctx: &egui::Context,
+    editing: bool,
+    owned: &dyn Fn(MenuAction) -> bool,
+) -> Option<MenuAction> {
     let mut all = Vec::new();
     for menu in MENUS {
         commands(menu.entries, &mut all);
     }
-    all.retain(|(_, a, _)| !(editing && matches!(a, Some(Undo | Redo))));
+    all.retain(|(_, a, _)| !(editing && matches!(a, Some(Undo | Redo)) || a.is_some_and(owned)));
     let ctrl_y = !editing && !ctx.os().is_mac();
     // `Cmd+S` also matches `Cmd+Shift+S`, so the shortcuts with Shift go first.
     all.sort_by_key(|(_, _, s)| !s.is_some_and(|s| s.modifiers.shift));
