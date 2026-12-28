@@ -63,3 +63,5 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] T020 [US2] Keep the length of the second line of Perpendicular and turn it around the correct point.
 - [x] T021 [US3] Return the ids of the constraints and of the locked elements that prevent a new constraint. Separate the texts.
 - [x] T022 [US3] Show the warning on the canvas and let the symbols or the lock blink (FR-025).
+- [x] T023 [US2] Select the elements after the tool adds a constraint. Keep the symbols visible.
+- [x] T024 [US3] Explain why a constraint cannot move projected geometry.

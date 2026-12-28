@@ -77,7 +77,7 @@ The user selects a command in the category Constrain and then the geometry, or f
 2. **Given** two selected lines, **When** the user clicks Perpendicular, **Then** the second line turns until the angle is 90 degrees, if the other constraints permit it.
 3. **Given** no applicable selection, **When** the user clicks a command, **Then** the command becomes the active tool. The prompt names the next click, and the canvas highlights only geometry that the command accepts.
 4. **Given** the active tool Coincident, **When** the user clicks a point and then a point, a line, a circle or an arc, **Then** the first point moves onto the second geometry.
-5. **Given** a completed constraint, **When** the tool is active, **Then** it stays active for the next constraint.
+5. **Given** a completed constraint, **When** the tool is active, **Then** it selects the elements of the completed constraint and stays active for the next constraint.
 6. **Given** one click of two, **When** the user presses Escape or right-clicks the canvas, **Then** the first choice goes away. The next Escape stops the tool.
 
 ### User Story 3 - Refuse a constraint that cannot apply (Priority: P1)
@@ -145,9 +145,9 @@ The user finds out why a line does not move as expected and deletes the constrai
 - **FR-013**: If the selection is applicable, a click on the command MUST add the constraint immediately and MUST NOT start a tool. If not, the command MUST become the active tool.
 - **FR-014**: Horizontal / Vertical as a tool MUST accept a click on a line, or clicks on two points.
 - **FR-015**: For a new constraint between two parts, the first part of Coincident and the second part of Perpendicular MUST move, if the constraints permit it. For Horizontal / Vertical, the start point of the line MUST stay, if the constraints permit it. For Perpendicular, the second line MUST keep its length and MUST turn around the point that it has in common with the first line, or else around its start point, if the constraints permit it.
-- **FR-016**: The tools MUST obey the common rules: they stay active, Escape and a right-click go back one level, and a prompt shows the next action.
+- **FR-016**: The tools MUST obey the common rules: they stay active, Escape and a right-click go back one level, and a prompt shows the next action. After success, the tool MUST select the elements of the constraint so that their symbols stay visible. A partial choice or a refusal MUST keep the selection.
 - **FR-017**: Each new or deleted constraint MUST be one step with the name of the command. All lines of one selection are one step.
-- **FR-018**: The app MUST refuse a constraint that contradicts the others and MUST name the constraints of the conflict. It MUST also refuse a constraint that adds no new rule. If one line of a selection fails, no line gets the constraint. The text MUST separate the new constraint from the constraints that prevent it. If locked or projected geometry prevents it, the text MUST say this and name the elements.
+- **FR-018**: The app MUST refuse a constraint that contradicts the others and MUST name the constraints of the conflict. It MUST also refuse a constraint that adds no new rule. If one line of a selection fails, no line gets the constraint. The text MUST separate the new constraint from the constraints that prevent it. If locked or projected geometry prevents it, the text MUST say this and name the elements. For a projection, the text MUST explain that a constraint can apply only if the projected geometry stays in position.
 - **FR-019**: The tools MUST react to locked, hidden and missing active sketches as the draw tools do (specification 030, FR-009).
 
 **Display**

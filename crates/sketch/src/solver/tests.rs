@@ -1426,7 +1426,7 @@ fn refusal_names_only_necessary_locks_and_rules() {
         assert_eq!(locked, if projection { vec![] } else { vec![second] });
         assert_eq!(projected, if projection { vec![second] } else { vec![] });
         assert!(text.contains(if projection {
-            "projected: Line 2."
+            "projected: Line 2. Projected geometry is locked. The constraint can apply only if this geometry stays in position."
         } else {
             "locked: Line 2."
         }));
@@ -1465,4 +1465,35 @@ fn refusal_with_only_locks_has_no_constraint_ids() {
         "Perpendicular cannot apply to Base and Top. These elements are locked: Base, Top."
     );
     assert_eq!(f.g, before);
+}
+
+#[test]
+fn a_projected_line_explains_why_it_cannot_turn() {
+    for rise in [0., 4.] {
+        let mut f = Fixture::default();
+        f.g.add_projection(
+            &mut f.ids,
+            Id(101),
+            E(Id(102)),
+            &[Point::new(0., 0.), Point::new(20., rise)],
+            Some(&Shape::Line {
+                a: Id(103),
+                b: Id(104),
+            }),
+            "Base",
+        )
+        .unwrap();
+        let line = f.g.elements[0].id;
+        let before = f.g.clone();
+        let error =
+            f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(line)])
+                .unwrap_err();
+        let text = error.to_string();
+        assert_eq!(f.g, before);
+        assert!(
+            text.contains("Base") && text.contains("Projected geometry is locked"),
+            "{text}"
+        );
+        assert_eq!(text.contains("adds no new rule"), rise == 0.);
+    }
 }

@@ -283,6 +283,8 @@ impl Geometry {
         }
     }
 
+    const PROJECTION_LIMIT: &str = " Projected geometry is locked. The constraint can apply only if this geometry stays in position.";
+
     fn constraint_refusal(
         &self,
         kind: &ConstraintKind,
@@ -340,6 +342,9 @@ impl Geometry {
             "This element is projected",
             "These elements are projected",
         );
+        if !projected.is_empty() {
+            text.push_str(Self::PROJECTION_LIMIT);
+        }
         SketchError::ConstraintRefused {
             text,
             constraints,
@@ -431,15 +436,24 @@ impl Geometry {
             let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
             let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
             if after >= before && !crate::solver::separates(&next, &rules, id, &mut budget)? {
+                let projected = parts.iter().all(|&part| match part {
+                    Ref::Point(id) => self.point(id).is_some_and(|p| p.link.is_some()),
+                    Ref::Element(id) => self.element(id).is_some_and(|e| e.link.is_some()),
+                });
                 return Err(SketchError::ConstraintRefused {
                     text: format!(
-                        "{} adds no new rule for {}.",
+                        "{} adds no new rule for {}.{}",
                         kind.name(),
                         parts
                             .iter()
                             .map(|&r| self.ref_name(r))
                             .collect::<Vec<_>>()
-                            .join(", ")
+                            .join(", "),
+                        if projected {
+                            Self::PROJECTION_LIMIT
+                        } else {
+                            ""
+                        }
                     ),
                     constraints: vec![],
                     locked: vec![],

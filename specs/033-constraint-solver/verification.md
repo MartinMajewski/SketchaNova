@@ -413,3 +413,9 @@ The random tests passed for 10,000 rectangle drags, 10,000 sketches and 10,000 a
 | Selected profile with 10,000 edges | 18.0 |
 
 At 199 lines the numerical search reached its work limit. The warning identified the command and its parts only.
+
+## Selection and projection messages
+
+- T023. `each_constraint_tool_adds_one_step_and_stays_active` first failed with an empty selection. All three tools now keep the symbols visible after the pointer moves away. For a shared point, the tool selects the last visible owner in draw order. I checked the [off-screen picture](evidence/completed-selection.png) after Coincident.
+- T024. `refusal_names_only_necessary_locks_and_rules` and `a_projected_line_explains_why_it_cannot_turn` first failed without the explanation. The tests cover a projected line at an angle, an aligned projection and a constraint with another line that can move.
+- The format check, Clippy and the release build passed. The workspace tests gave 644 passes, 0 failures and 11 ignored tests.

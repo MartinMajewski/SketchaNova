@@ -107,6 +107,40 @@ impl DrawTool {
     }
 }
 
+/// Keep the symbols visible after the pointer leaves the last pick.
+pub fn completed_selection(
+    sketch: &sketchanova_doc::Sketch,
+    parts: &[Ref],
+) -> Vec<sketchanova_doc::ElementRef> {
+    let mut selected = Vec::new();
+    for &part in parts {
+        let element = match part {
+            Ref::Element(id) => id,
+            Ref::Point(p) => {
+                // For a shared point, use the last visible owner as in pick.
+                let Some(item) = sketch
+                    .geometry
+                    .drawing()
+                    .into_iter()
+                    .rev()
+                    .find(|item| item.visible && item.element.shape.points().contains(&p))
+                else {
+                    continue;
+                };
+                item.element.id
+            }
+        };
+        let r = sketchanova_doc::ElementRef {
+            sketch: sketch.id,
+            element,
+        };
+        if !selected.contains(&r) {
+            selected.push(r);
+        }
+    }
+    selected
+}
+
 /// Only Point elements supply points from the selection. A pick can also supply an end or a centre.
 pub fn selection(
     command: Command,

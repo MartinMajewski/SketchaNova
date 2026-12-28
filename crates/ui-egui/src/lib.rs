@@ -2418,6 +2418,11 @@ impl SketchApp {
         };
         match page.constrain(ids, target.sketch_id, command, parts) {
             Ok(_) => {
+                if self.draw_tool.is_some()
+                    && let Some(sketch) = page.sketch(target.sketch_id)
+                {
+                    tab.selection = constrain_tool::completed_selection(sketch, parts);
+                }
                 tab.step_name = Some(kind.label());
                 self.ribbon.notice = None;
             }
@@ -6767,6 +6772,15 @@ mod tests {
                 Point::new(130., 110.),
             )
             .unwrap();
+            let expected: Vec<_> = g
+                .elements
+                .iter()
+                .take(if label == AXIS { 1 } else { 2 })
+                .map(|e| ElementRef {
+                    sketch,
+                    element: e.id,
+                })
+                .collect();
             app.tabs = vec![Tab::new(project)];
             app.tabs[0].view.fit_pending = false;
             app.tabs[0].view.center = egui::pos2(100., 100.);
@@ -6784,6 +6798,7 @@ mod tests {
             };
             click_at(&mut app, &ctx, first);
             if label != AXIS {
+                assert!(app.tabs[0].selection.is_empty());
                 assert!(app.draw_tool.as_ref().unwrap().first.is_some());
                 let frame = frame_events(&mut app, &ctx, vec![]);
                 assert!(
@@ -6806,7 +6821,13 @@ mod tests {
                 "{label} {:?}",
                 app.ribbon.notice
             );
-            assert!(app.tabs[0].selection.is_empty());
+            let frame = frame_events(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(egui::pos2(350., 350.))],
+            );
+            assert_eq!(app.tabs[0].selection, expected, "{label}");
+            assert!(frame.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(20.,20.) && r.fill==theme::DARK.panel)), "{label}");
             assert_eq!(app.ribbon.tool, Some(label));
             assert!(app.draw_tool.as_ref().unwrap().first.is_none());
         }
