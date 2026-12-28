@@ -25,10 +25,15 @@ const TWO_CENTRES: SketchError =
 pub(crate) const TWO_PLACES: SketchError =
     SketchError::BadValue("A coincident point cannot follow this movement.");
 
-fn refused_connection(kind: &ConstraintKind) -> SketchError {
+/// A dimension also has its parts, because its value can have a different unit on the screen.
+fn refused_connection(g: &Geometry, c: &crate::Constraint) -> SketchError {
+    let name = if c.kind.is_dimension() {
+        solver::names(g, &BTreeSet::from([c.id])).join(", ")
+    } else {
+        c.kind.name().to_owned()
+    };
     SketchError::Refused(format!(
-        "The constraint \"{}\" does not permit this connection.",
-        kind.label()
+        "The constraint \"{name}\" does not permit this connection."
     ))
 }
 
@@ -99,6 +104,7 @@ fn place(to: &mut BTreeMap<Id, Point>, id: Id, p: Point) -> Result<(), SketchErr
 
 /// The elements at each point while points move and connect. It follows the connections, so one
 /// step of a join needs no search in the complete sketch (`docs/defects/slow-join.md`).
+#[derive(Clone)]
 struct Net {
     /// The positions in [`Geometry::elements`], so each set has the drawing order.
     users: BTreeMap<Id, BTreeSet<usize>>,
@@ -593,10 +599,11 @@ impl Geometry {
             });
             if changes_rule {
                 self.solve_moves(net, &[(gone, at)], &[Ref::Point(keep)])
-                    .map_err(|e| match self.dimension_at(&[gone, keep]) {
-                        _ if e == solver::LIMIT => e,
-                        Some(c) => refused_connection(&c.kind),
-                        None => TWO_PLACES,
+                    .map_err(|e| match e {
+                        solver::LIMIT => e,
+                        _ => self
+                            .blocking_dimension(net, (keep, gone, at))
+                            .unwrap_or(TWO_PLACES),
                     })?
             } else {
                 self.move_plain(net, &[(gone, at)], None)?
@@ -631,17 +638,32 @@ impl Geometry {
         Ok(())
     }
 
-    /// A dimension of one of the points, or of an element that uses one of them.
-    fn dimension_at(&self, points: &[Id]) -> Option<&crate::Constraint> {
-        self.constraints.iter().find(|c| {
+    /// The refusal that names a dimension, if the move of `gone` is possible without it.
+    fn blocking_dimension(
+        &self,
+        net: &Net,
+        (keep, gone, at): (Id, Id, Point),
+    ) -> Option<SketchError> {
+        let touches = |r: Ref| match r {
+            Ref::Point(p) => p == gone || p == keep,
+            Ref::Element(e) => self
+                .element(e)
+                .is_some_and(|e| e.shape.uses(gone) || e.shape.uses(keep)),
+        };
+        let found = self.constraints.iter().find(|c| {
             c.kind.is_dimension()
-                && c.refs.iter().any(|r| match *r {
-                    Ref::Point(p) => points.contains(&p),
-                    Ref::Element(e) => self
-                        .element(e)
-                        .is_some_and(|e| points.iter().any(|&p| e.shape.uses(p))),
-                })
-        })
+                && net.active.contains(&c.id)
+                && c.refs.iter().any(|&r| touches(r))
+                && {
+                    let mut without = net.clone();
+                    without.active.remove(&c.id);
+                    let mut trial = self.clone();
+                    trial
+                        .solve_moves(&without, &[(gone, at)], &[Ref::Point(keep)])
+                        .is_ok()
+                }
+        })?;
+        Some(refused_connection(self, found))
     }
 
     /// Removes the points that are gone and uses the kept points in the constraints. A Coincident
@@ -719,7 +741,7 @@ impl Geometry {
                     .constraint(c.id)
                     .is_some_and(|old| own_end(before, &old.refs));
             if new || check_refs(&c.kind, &c.refs, self).is_err() {
-                return Err(refused_connection(&c.kind));
+                return Err(refused_connection(before, c));
             }
         }
         Ok(())
@@ -1190,6 +1212,19 @@ mod tests {
         let x = f.ends(a)[1];
         f.bind(K::Distance(3.0), vec![pt(x), Ref::Element(b)]);
         check(&mut f, &[a, b], "does not permit");
+
+        // A dimension without an effect does not prevent a connection. The lock does.
+        let mut f = Fix::default();
+        let a = f.free((0.0, 0.0), (10.0, 0.0));
+        let b = f.free((13.0, 5.0), (20.0, 9.0));
+        let (start, end) = (f.ends(a)[0], f.ends(a)[1]);
+        f.bind(K::Horizontal, vec![Ref::Element(a)]);
+        f.bind(K::Distance(7.0), vec![pt(start), pt(end)]);
+        let lock = f.pt(-5.0, 0.0);
+        let holder = f.line(lock, start);
+        f.s.element_mut(holder).unwrap().locked = true;
+        let error = f.s.join(&[b, a]).unwrap_err().to_string();
+        assert!(!error.contains("Distance"), "{error}");
 
         // The second ends of two connected lines: the lines would be identical.
         let mut f = Fix::default();

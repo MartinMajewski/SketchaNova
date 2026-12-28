@@ -725,6 +725,33 @@ impl System {
         x
     }
 
+    /// Moves one end of each distance at a right angle. Exactly straight links have no slope,
+    /// thus the solver cannot bend them. The sides alternate, so that a chain makes a zigzag.
+    fn bend(&self, x: &mut [f64]) {
+        let rows = self
+            .rows
+            .iter()
+            .filter(|r| matches!(r.rule, Rule::Distance(_)));
+        for (i, row) in rows.enumerate() {
+            let s = &row.slots;
+            let (dx, dy) = (
+                self.initial[s[2]] - self.initial[s[0]],
+                self.initial[s[3]] - self.initial[s[1]],
+            );
+            let by = if i % 2 == 0 { 0.01 } else { -0.01 };
+            let end = if s[2].max(s[3]) < self.weight.len() {
+                2
+            } else {
+                0
+            };
+            for (k, d) in [(0, -dy), (1, dx)] {
+                if s[end + k] < self.weight.len() {
+                    x[s[end + k]] += by * d;
+                }
+            }
+        }
+    }
+
     fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
         self.correct_with(x, iterations, &mut Budget(u64::MAX))
             .unwrap_or(false)
@@ -909,6 +936,7 @@ pub(crate) fn settle(
         exact,
         &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
         &mut Budget(u64::MAX),
+        false,
     )
 }
 
@@ -1114,6 +1142,7 @@ fn reach(
     rules: &Set<Id>,
     id: Id,
     budget: &mut Budget,
+    bend: bool,
 ) -> Result<(), SketchError> {
     use Freedom::*;
     let c = g.constraint(id).ok_or(SketchError::NotFound(id))?.clone();
@@ -1126,6 +1155,7 @@ fn reach(
             &exact,
             &[(held, FixedSweep), (held, FreeSweep)],
             budget,
+            bend,
         ) {
             Ok(()) => return Ok(()),
             Err(WORK_LIMIT) => return Err(WORK_LIMIT),
@@ -1155,11 +1185,96 @@ fn reach(
             (&[], FreeRadii),
         ],
         budget,
+        bend,
     )
 }
 
-/// Move the geometry to the value of the dimension `id`. A value that the direct solution
-/// cannot reach gets 8 equal steps from the present value. All of them share `budget`.
+/// The values on the way to `to`, for a large change. A small change has none.
+///
+/// The direct solution of a large change can be the other solution of the same equations, for
+/// example a folded parallelogram. The limits come from experiments with parallelograms and
+/// quadrilaterals (verification.md): angle steps of 5 degrees and length steps of 25 percent
+/// stay on their side. Near a flat angle the two solutions are close, thus an angle step is
+/// 1/16 of the distance to the flat angle. This limit gave no fold for side ratios up to 10.
+fn large_steps(kind: &K, from: f64, to: f64) -> Vec<f64> {
+    let mut values = Vec::new();
+    if matches!(kind, K::Angle(_)) {
+        let step = |v: f64| (v.min(180. - v) / 16.).clamp(0.25, 5.);
+        let mut v = from;
+        while (to - v).abs() > step(v) {
+            v += step(v).copysign(to - v);
+            values.push(v);
+        }
+    } else if from > 0. {
+        let ratio = to / from;
+        // shortcut: 64 steps at most, use smaller steps if a fold occurs above a ratio of 1e6.
+        let n = (ratio.ln().abs() / 1.25_f64.ln()).ceil().min(64.) as u32;
+        values.extend((1..n).map(|i| from * ratio.powf(f64::from(i) / f64::from(n))));
+    }
+    if !values.is_empty() {
+        values.push(to);
+    }
+    values
+}
+
+/// Goes to each value in turn. A failure changes nothing.
+fn stepped(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    values: &[f64],
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
+    let mut trial = g.clone();
+    for &value in values {
+        if let Some(c) = trial.constraints.iter_mut().find(|c| c.id == id) {
+            c.kind = c.kind.with_value(value);
+        }
+        reach(&mut trial, rules, id, budget, bend)?;
+    }
+    *g = trial;
+    Ok(())
+}
+
+/// A large change goes in `steps` first, then directly. A small change goes directly, then in
+/// 8 equal steps from `from`. The large steps get half of the work, thus a large sketch keeps
+/// work for the direct solution.
+// shortcut: a fold is possible if the steps need more than half of the work (large linked
+// sketches), make the steps cheaper if this occurs in use.
+fn drive(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    (from, steps): (Option<f64>, &[f64]),
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
+    if !steps.is_empty() {
+        let mut share = Budget(budget.0 / 2);
+        let result = stepped(g, rules, id, steps, &mut share, bend);
+        budget.0 -= budget.0 / 2 - share.0;
+        return result.or_else(|_| reach(g, rules, id, budget, bend));
+    }
+    let reason = match reach(g, rules, id, budget, bend) {
+        Err(e) if e != WORK_LIMIT => e,
+        result => return result,
+    };
+    let to = g.constraint(id).and_then(|c| c.kind.value());
+    let (Some(from), Some(to)) = (from, to) else {
+        return Err(reason);
+    };
+    let values: Vec<_> = (1..8)
+        .map(|step| from + (to - from) * f64::from(step) / 8.)
+        .chain([to])
+        .collect();
+    stepped(g, rules, id, &values, budget, bend).map_err(|e| match e {
+        WORK_LIMIT => e,
+        _ => reason,
+    })
+}
+
+/// Move the geometry to the value of the dimension `id`. All trials share `budget`.
 pub(crate) fn add_dimension(
     g: &mut Geometry,
     rules: &Set<Id>,
@@ -1171,33 +1286,29 @@ pub(crate) fn add_dimension(
     if satisfied(g, c) {
         return Ok(());
     }
-    let (kind, refs) = (c.kind.clone(), c.refs.clone());
-    let reason = match reach(g, rules, id, budget) {
-        Err(WORK_LIMIT) => return Err(WORK_LIMIT),
-        Err(reason) => reason,
-        Ok(()) => return Ok(()),
+    let from = measure(g, &c.kind, &c.refs);
+    let steps = from
+        .zip(c.kind.value())
+        .map(|(from, to)| large_steps(&c.kind, from, to))
+        .unwrap_or_default();
+    let way = (from, steps.as_slice());
+    let reason = match drive(g, rules, id, way, budget, false) {
+        Err(e) if e != WORK_LIMIT => e,
+        result => return result,
     };
-    let (Some(from), Some(to)) = (measure(g, &kind, &refs), kind.value()) else {
+    // Exactly straight links can need a start beside their line. Only after a failure, so
+    // that a present result does not change.
+    let distance = g
+        .constraints
+        .iter()
+        .any(|c| matches!(c.kind, K::Distance(_)) && (c.id == id || rules.contains(&c.id)));
+    if !distance {
         return Err(reason);
-    };
-    let mut trial = g.clone();
-    for step in 1..=8 {
-        let value = if step == 8 {
-            to
-        } else {
-            from + (to - from) * f64::from(step) / 8.
-        };
-        if let Some(c) = trial.constraints.iter_mut().find(|c| c.id == id) {
-            c.kind = kind.with_value(value);
-        }
-        match reach(&mut trial, rules, id, budget) {
-            Ok(()) => {}
-            Err(WORK_LIMIT) => return Err(WORK_LIMIT),
-            Err(_) => return Err(reason),
-        }
     }
-    *g = trial;
-    Ok(())
+    drive(g, rules, id, way, budget, true).map_err(|e| match e {
+        WORK_LIMIT => e,
+        _ => reason,
+    })
 }
 
 /// Release the preferred hold before a change of radius.
@@ -1231,6 +1342,7 @@ pub(crate) fn add_rule(
                 &exact,
                 &[(fixed, FixedSweep), (fixed, FreeSweep)],
                 budget,
+                false,
             ) {
                 Ok(()) => return Ok(()),
                 Err(WORK_LIMIT) => return Err(WORK_LIMIT),
@@ -1253,6 +1365,7 @@ pub(crate) fn add_rule(
             (&[], FreeRadii),
         ],
         budget,
+        false,
     )
 }
 
@@ -1263,6 +1376,7 @@ fn attempts(
     exact: &[(Var, f64)],
     options: &[(&[Ref], Freedom)],
     budget: &mut Budget,
+    bend: bool,
 ) -> Result<(), SketchError> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
@@ -1293,6 +1407,9 @@ fn attempts(
             }
         };
         let mut x = sys.start();
+        if bend {
+            sys.bend(&mut x);
+        }
         if sys.correct_with(&mut x, 64, budget)? {
             match sys.result(g, &part, &x) {
                 Ok(out) => {
@@ -1908,6 +2025,7 @@ pub(crate) fn conflict_ids(
                 exact,
                 &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
                 budget,
+                false,
             ),
         };
         match result {

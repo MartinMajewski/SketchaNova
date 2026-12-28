@@ -34,7 +34,13 @@ The solver of specification 033 gets error values for Distance, Radius and Angle
 2. **Side**: the sign of a point-to-line distance and of an angle comes from the geometry at the start of the calculation. The point and the line thus stay on their side. The check "satisfied" uses the value without the sign.
 3. **Circle radius**: a circle with an active Radius constraint has a free radius with one equation. All other radii stay constant as now.
 4. **Preferred movement (FR-003)**: the solver first tries the exact target position of the second part, with the first part held. This is the present method of Perpendicular, and its function gets an angle in place of the fixed 90 degrees. If the target is not possible, the present sequence of attempts follows.
-5. **Large changes**: if the direct solution fails, the solver goes to the new value in 8 equal steps. All steps use the present work limit of one command. This prevents a refusal of a value that is possible.
+5. **Large changes**: the direct solution of a large change can be a different solution, for example a folded parallelogram. Thus the solver goes to the new value of a large change in steps first.
+   - An angle step is 5 degrees at most. Near a flat angle it is 1/16 of the distance to the flat angle, and 0.25 degrees at least.
+   - A length step is a factor of 1.25 at most. A change has 64 steps at most.
+   - The steps get half of the present work limit. If they fail, the solver uses the direct solution.
+   - A small change uses the direct solution first. If it fails, the solver goes to the new value in 8 equal steps.
+   - The limits come from experiments (see `verification.md`). They do not depend on time.
+   - If no attempt is successful and a distance dimension applies, the solver starts again from exactly straight links with a small fixed movement.
 6. **One test for the effect**: `ConstraintKind::has_effect` replaces the three equal lists of solved types in `constraint.rs`, `index.rs` and `solver.rs`. A value outside FR-005 has no effect.
 7. **One function to enforce**: the part of `Geometry::constrain` that solves, finds the conflict and checks for a new rule becomes a private function. The present commands, a new dimension and a changed value use it.
 

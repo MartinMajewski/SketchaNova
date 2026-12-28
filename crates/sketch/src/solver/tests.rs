@@ -1831,7 +1831,106 @@ fn random_sketches_with_dimensions_and_drags() {
     random_dimensions(200);
 }
 
+/// A parallelogram with a length on each side. `deg` is the angle of sides 1 and 2.
+fn parallelogram(w: f64, h: f64, deg: f64) -> (Fixture, [Id; 4], [Id; 4]) {
+    let mut f = Fixture::default();
+    let (s, c) = deg.to_radians().sin_cos();
+    let p = [(0., 0.), (w, 0.), (w + h * c, h * s), (h * c, h * s)].map(|(x, y)| f.point(x, y));
+    let l = [0, 1, 2, 3].map(|i| f.line(p[i], p[(i + 1) % 4]));
+    for e in l {
+        let d = f.g.dimension_of(&[E(e)]).unwrap();
+        f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+    }
+    (f, p, l)
+}
+
+/// The diagonals of a parallelogram have one middle. A fold onto the other solution of the
+/// lengths breaks this.
+fn assert_parallelogram(f: &Fixture, p: [Id; 4], case: &str) {
+    let [a, b, c, d] = p.map(|p| f.at(p));
+    let off = (a.x + c.x - b.x - d.x).hypot(a.y + c.y - b.y - d.y);
+    assert!(off < 1e-3, "{case}: {:?}", [a, b, c, d]);
+}
+
+#[test]
+fn a_large_angle_change_does_not_fold_a_rhombus() {
+    for (w, h) in [(30., 30.), (30., 29.9), (30., 29.), (30., 27.)] {
+        let (mut f, p, l) = parallelogram(w, h, 60.);
+        let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+        let id = f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+        for to in [135., 60., 175., 5.] {
+            f.g.set_dimension(id, to).unwrap();
+            assert_parallelogram(&f, p, &format!("{w} x {h} to {to}"));
+        }
+    }
+    // The same change as a new dimension.
+    let (mut f, p, l) = parallelogram(30., 30., 60.);
+    let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+    f.g.add_dimension(&mut f.ids, K::Angle(135.), d.refs, None)
+        .unwrap();
+    assert_parallelogram(&f, p, "new");
+    assert!(
+        f.at(p[3])
+            .distance(Point::new(-30. / 2_f64.sqrt(), 30. / 2_f64.sqrt()))
+            < 1e-3
+    );
+}
+
+/// Random parallelograms with large angle changes (specification 039, review finding I1).
+fn random_parallelograms(n: usize) {
+    let mut seed = 139_u64;
+    for i in 0..n {
+        let mut next = || (random(&mut seed) + 20.) / 40.;
+        let (w, h) = (10. + next() * 40., 10. + next() * 40.);
+        let (from, to) = (10. + next() * 160., 5. + next() * 170.);
+        // Each fourth shape is a near-rhombus.
+        let h = if i % 4 == 0 {
+            w * (0.97 + h / 1000.)
+        } else {
+            h
+        };
+        let (mut f, p, l) = parallelogram(w, h, from);
+        let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+        if f.g
+            .add_dimension(&mut f.ids, K::Angle(to), d.refs, None)
+            .is_ok()
+        {
+            assert_parallelogram(&f, p, &format!("{i}: {w} x {h}, {from} to {to}"));
+        }
+    }
+}
+
+#[test]
+fn exactly_straight_links_bend_to_a_possible_distance() {
+    for value in [19., 15., 5.] {
+        let mut f = Fixture::default();
+        let p = [0., 10., 20.].map(|x| f.point(x, 0.));
+        for e in [f.line(p[0], p[1]), f.line(p[1], p[2])] {
+            let d = f.g.dimension_of(&[E(e)]).unwrap();
+            f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+        }
+        let refs = vec![P(p[0]), P(p[2])];
+        f.g.add_dimension(&mut f.ids, K::Distance(value), refs.clone(), None)
+            .unwrap();
+        assert!((f.at(p[0]).distance(f.at(p[2])) - value).abs() < ACCEPT);
+    }
+    // A distance that is longer than the two links stays refused.
+    let mut f = Fixture::default();
+    let p = [0., 10., 20.].map(|x| f.point(x, 0.));
+    for e in [f.line(p[0], p[1]), f.line(p[1], p[2])] {
+        let d = f.g.dimension_of(&[E(e)]).unwrap();
+        f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+    }
+    let before = f.g.clone();
+    assert!(
+        f.g.add_dimension(&mut f.ids, K::Distance(25.), vec![P(p[0]), P(p[2])], None)
+            .is_err()
+    );
+    assert_eq!(f.g, before);
+}
+
 fn random_dimensions(n: usize) {
+    random_parallelograms(n);
     let mut seed = 39_u64;
     let (mut added, mut changed, mut refused, mut dragged) = (0, 0, 0, 0);
     for i in 0..n {
@@ -1959,4 +2058,21 @@ fn drag_with_50_dimensions() {
             assert!(total.as_secs_f64() / 60. < 1. / 60.);
         }
     }
+}
+
+#[test]
+fn a_large_change_keeps_work_for_the_direct_solution() {
+    let (mut f, _, l) = parallelogram(30., 20., 60.);
+    let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+    let id = f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+    let mut g = f.g.clone();
+    for c in g.constraints.iter_mut().filter(|c| c.id == id) {
+        c.kind = c.kind.with_value(135.);
+    }
+    let rules: Set<Id> = g.constraints.iter().map(|c| c.id).collect();
+    let mut direct = Budget::command();
+    reach(&mut g.clone(), &rules, id, &mut direct, false).unwrap();
+    let cost = Budget::command().0 - direct.0;
+    // The steps need more work than this. The direct solution does not.
+    add_dimension(&mut g, &rules, id, &mut Budget(3 * cost)).unwrap();
 }
