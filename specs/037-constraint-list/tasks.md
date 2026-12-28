@@ -14,4 +14,4 @@ Use [the specification](spec.md) and [the plan](plan.md).
 
 ## Correction after the user feedback
 
-- [ ] T010 [US1] Show the state as a glow around a larger symbol in the class colour. Remove the state text. Replace the pictures.
+- [x] T010 [US1] Show the state as a glow around a larger symbol in the class colour. Remove the state text. Replace the pictures.
