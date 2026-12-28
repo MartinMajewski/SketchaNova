@@ -9,6 +9,9 @@ mod index;
 mod linalg;
 mod model;
 mod profile;
+// Phase 2 connects the solver to the model.
+#[allow(dead_code)]
+mod solver;
 mod transfer;
 pub use transfer::Transfer;
 

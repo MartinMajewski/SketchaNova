@@ -6,7 +6,7 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 ## Phase 1 - solver
 
 - [x] T001 [US1] Take `Mat`, `solve` and the rank functions of SolidCraft into `crates/sketch/src/linalg.rs`, with their tests. Remove the counters. Add the rows to `ATTRIBUTION.md`.
-- [ ] T002 [US1] Make the coordinate classes, the constants, the connected part and the active constraints in `crates/sketch/src/solver.rs`. Test common points, chains and two different constants.
+- [x] T002 [US1] Make the coordinate classes, the constants, the connected part and the active constraints in `crates/sketch/src/solver.rs`. Test common points, chains and two different constants.
 - [ ] T003 [US1] Add the error values, the arc rules, the iteration and `settle` with its steps. Test each constraint, the exact old values and the checks after a solution.
 - [ ] T004 [US1] Add `drag` with the method of `cursor.rs`. Test a rectangle, a point on each curve and a target that is not possible.
 - [ ] T005 [US3] Add the degrees of freedom and the names of the conflict.
