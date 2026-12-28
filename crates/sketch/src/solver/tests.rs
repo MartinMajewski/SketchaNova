@@ -380,7 +380,15 @@ fn random(seed: &mut u64) -> f64 {
 #[test]
 fn unchanged_moves_match_a92a220() {
     let mut seed = 33;
-    let mut digest = 0u64;
+    // These expressions are the operations of connect.rs and control.rs
+    // at a92a220. Compare the bits on the same platform.
+    let centre = |s: Point, e: Point| {
+        let k = 0.5 / (90_f64.to_radians() / 2.).tan();
+        Point::new(
+            (s.x + e.x) / 2. - (e.y - s.y) * k,
+            (s.y + e.y) / 2. + (e.x - s.x) * k,
+        )
+    };
     for i in 0..1000 {
         let mut f = Fixture::default();
         let center = f.point(0., 0.);
@@ -399,13 +407,35 @@ fn unchanged_moves_match_a92a220() {
             _ => f.g.move_points(&[(a, to), (end, to)]),
         };
         result.unwrap();
-        for p in &f.g.points {
-            for value in [p.pos.x, p.pos.y] {
-                digest = digest.rotate_left(7) ^ value.to_bits();
-            }
-        }
+        let origin = Point::default();
+        let s = Point::new(2., 0.);
+        let e = Point::new(0., 2.);
+        let line_start = Point::new(3., 3.);
+        let len = to.x.hypot(to.y);
+        let expected = match i % 5 {
+            0 => [centre(to, e), to, e, line_start],
+            1 => [
+                to,
+                Point::new(2. + to.x, to.y),
+                Point::new(to.x, 2. + to.y),
+                line_start,
+            ],
+            2 => [
+                origin,
+                s,
+                Point::new(2. * (to.x / len), 2. * (to.y / len)),
+                line_start,
+            ],
+            3 => [origin, s, e, to],
+            _ => [centre(s, to), s, to, to],
+        };
+        let bits = |p: Point| [p.x.to_bits(), p.y.to_bits()];
+        assert_eq!(
+            [center, start, end, a].map(|p| bits(f.at(p))),
+            expected.map(bits)
+        );
+        assert_eq!(bits(f.at(b)), bits(Point::new(5., 4.)));
     }
-    assert_eq!(digest, 16294126260827858407);
 }
 
 #[test]
@@ -544,13 +574,14 @@ fn full_turn_ends_stay_together() {
     let center = f.point(0., 0.);
     let start = f.point(2., 0.);
     let end = f.point(2., 0.);
-    f.element(Shape::Arc { center, start, end });
+    let arc = f.element(Shape::Arc { center, start, end });
     let q = f.point(3., 0.);
     f.rule(K::Horizontal, &[P(start), P(q)]);
     let rules = active(&f.g);
     settle(&mut f.g, &rules, &[], &at(q, 4., 1.), &[]).unwrap();
     assert_eq!(f.at(start), f.at(end));
-    drag(&mut f.g, &rules, &at(end, 2., 3.), &[]).unwrap();
+    f.g.drag_control(arc, crate::ControlKey::Point(end), Point::new(2., 3.))
+        .unwrap();
     assert_eq!(f.at(start), Point::new(2., 3.));
     assert_eq!(f.at(start), f.at(end));
 }
@@ -732,4 +763,131 @@ fn refuse_the_fourth_perpendicular_command() {
         assert_eq!(result.is_ok(), i < 3);
     }
     assert_eq!(f.g.constraints.len(), 3);
+}
+
+#[test]
+fn ten_thousand_commands_and_drags() {
+    let n = 10_000;
+    let mut seed = 33_u64;
+    let mut f = Fixture::default();
+    let (corners, edges) = f.rectangle();
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &edges.map(E))
+        .unwrap();
+    for i in 0..n {
+        let j = i % 4;
+        let target = Point::new(random(&mut seed), random(&mut seed));
+        let opposite = corners[(j + 2) % 4];
+        let fixed = f.at(opposite);
+        f.g.drag_control(edges[j], crate::ControlKey::Point(corners[j]), target)
+            .unwrap();
+        assert_eq!(f.at(corners[j]), target);
+        assert_eq!(f.at(opposite), fixed);
+        assert_eq!(active(&f.g).len(), 4);
+    }
+    let mut accepted = 0;
+    for i in 0..n {
+        let mut f = Fixture::default();
+        let mut next = || random(&mut seed);
+        let (x, y) = (next(), next());
+        let p = f.point(x, y);
+        let q = f.point(x, y);
+        let r = f.point(x, y);
+        f.rule(K::Coincident, &[P(p), P(q)]);
+        f.rule(K::Coincident, &[P(q), P(r)]);
+        let a = f.point(next(), next());
+        let b = f.point(next(), next());
+        let line = f.line(a, b);
+        let locked = i % 3 == 0;
+        f.g.element_mut(line).unwrap().locked = locked;
+        let c = f.point(next(), next());
+        let other = f.line(r, c);
+        let radius = next().abs() + 1.;
+        let center = f.point(0., 0.);
+        let start = f.point(radius, 0.);
+        let end = f.point(0., radius);
+        let arc = f.element(Shape::Arc { center, start, end });
+        let circle = f.element(Shape::Circle { center, radius });
+        let projected = Point::new(next(), next());
+        let link =
+            f.g.add_projection(
+                &mut f.ids,
+                Id(900),
+                P(Id(901)),
+                &[projected],
+                None,
+                "Projection",
+            )
+            .unwrap();
+        let copy = f.g.projection_points(link)[0];
+        let (command, refs) = match i % 8 {
+            0 => (Command::HorizontalVertical, vec![E(line)]),
+            1 => (Command::HorizontalVertical, vec![P(copy), P(p)]),
+            2 => (Command::Coincident, vec![P(p), E(line)]),
+            3 => (Command::Coincident, vec![P(p), E(circle)]),
+            4 => (Command::Coincident, vec![P(p), E(arc)]),
+            5 => (Command::Perpendicular, vec![E(line), E(other)]),
+            6 => (Command::Coincident, vec![P(p), P(copy)]),
+            _ => (Command::Coincident, vec![P(copy), E(line)]),
+        };
+        let before = (f.g.clone(), f.ids.clone());
+        match f.g.constrain(&mut f.ids, command, &refs) {
+            Ok(_) => {
+                accepted += 1;
+                assert_eq!(active(&f.g).len(), 3);
+                assert_eq!(f.at(copy), projected);
+                if locked {
+                    for id in [a, b] {
+                        assert_eq!(f.at(id), before.0.point(id).unwrap().pos);
+                    }
+                }
+                for e in &f.g.elements {
+                    f.g.check_geometry(e, false).unwrap();
+                    assert!(f.g.end_error(&e.shape) <= ACCEPT);
+                }
+            }
+            Err(_) => assert_eq!((f.g, f.ids), before),
+        }
+    }
+    println!("{n} rectangle drags and {n} sketches, {accepted} accepted");
+    assert!(accepted > n / 2);
+}
+
+#[test]
+fn an_exact_move_can_mix_a_free_arc_and_a_constrained_line() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(0., 2.);
+    f.element(Shape::Arc { center, start, end });
+    let a = f.point(3., 3.);
+    let b = f.point(5., 3.);
+    let l = f.line(a, b);
+    f.rule(K::Horizontal, &[E(l)]);
+    let mut free = f.g.clone();
+    free.constraints.clear();
+    let to = Point::new(4., 2.);
+    free.move_point(start, to).unwrap();
+    f.g.move_points(&[(a, Point::new(4., 8.)), (start, to)])
+        .unwrap();
+    assert_eq!(f.at(b), Point::new(5., 8.));
+    for p in [center, start, end] {
+        assert_eq!(f.at(p), free.point(p).unwrap().pos);
+    }
+}
+
+#[test]
+fn release_a_curve_that_prevents_all_movement() {
+    let mut f = Fixture::default();
+    let p = f.point(0., 0.);
+    let q = f.point(0., 0.);
+    let b = f.point(2., 0.);
+    let l = f.line(q, b);
+    f.rule(K::Coincident, &[P(p), P(q)]);
+    f.rule(K::Coincident, &[P(p), E(l)]);
+    let key = crate::ControlKey::Point(q);
+    assert!(f.g.index().can_drag(l, key));
+    f.g.drag_control(l, key, Point::new(1., 3.)).unwrap();
+    assert_eq!(f.at(q), Point::new(1., 3.));
+    assert_eq!(f.at(p), f.at(q));
+    assert_eq!(active(&f.g).len(), 2);
 }

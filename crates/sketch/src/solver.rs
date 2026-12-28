@@ -119,6 +119,12 @@ fn equation(g: &Geometry, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
 }
 
 pub(crate) fn satisfied(g: &Geometry, c: &Constraint) -> bool {
+    if let (K::Coincident, [Ref::Point(a), Ref::Point(b)]) = (&c.kind, c.refs.as_slice()) {
+        return g
+            .point(*a)
+            .zip(g.point(*b))
+            .is_some_and(|(a, b)| a.pos.distance(b.pos) <= ACCEPT);
+    }
     if let Some(pairs) = equal(g, c) {
         return pairs.iter().all(|&(a, b)| {
             a.value(g)
@@ -219,6 +225,20 @@ impl Classes {
     }
 }
 
+pub(crate) fn active_refs(g: &Geometry, rules: &Set<Id>) -> Set<Ref> {
+    let seeds: Vec<_> = g
+        .constraints
+        .iter()
+        .filter(|c| rules.contains(&c.id))
+        .flat_map(|c| c.refs.iter().copied())
+        .collect();
+    if seeds.is_empty() {
+        Set::new()
+    } else {
+        Part::new(g, rules, &seeds).refs
+    }
+}
+
 pub(crate) struct Active {
     pub(crate) rules: Set<Id>,
     pub(crate) refs: Set<Ref>,
@@ -227,17 +247,7 @@ pub(crate) struct Active {
 impl Active {
     pub(crate) fn new(g: &Geometry) -> Self {
         let rules = active(g);
-        let seeds: Vec<_> = g
-            .constraints
-            .iter()
-            .filter(|c| rules.contains(&c.id))
-            .flat_map(|c| c.refs.iter().copied())
-            .collect();
-        let refs = if seeds.is_empty() {
-            Set::new()
-        } else {
-            Part::new(g, &rules, &seeds).refs
-        };
+        let refs = active_refs(g, &rules);
         let classes = if rules.is_empty() {
             Ok(Classes::default())
         } else {
@@ -251,13 +261,13 @@ impl Active {
     }
 }
 
-struct Part {
-    refs: Set<Ref>,
-    rules: Set<Id>,
+pub(crate) struct Part {
+    pub(crate) refs: Set<Ref>,
+    pub(crate) rules: Set<Id>,
 }
 
 impl Part {
-    fn new(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Self {
+    pub(crate) fn new(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Self {
         let mut edges = Map::<Ref, Vec<Ref>>::new();
         let mut connect = |a, b| {
             edges.entry(a).or_default().push(b);
@@ -1099,9 +1109,6 @@ pub(crate) fn conflict_names(
         .collect()
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {
     let all: Set<_> = g
         .constraints
@@ -1150,3 +1157,6 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
         *g = best;
     }
 }
+
+#[cfg(test)]
+mod tests;

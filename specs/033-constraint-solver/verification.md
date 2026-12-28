@@ -59,3 +59,86 @@ The other 1,310 lines include the new implementation of the SolidCraft methods, 
 | `cargo clippy --workspace --all-targets -- -D warnings` | Passed with no warnings |
 | `cargo test --workspace` | 592 passed, 0 failed, 6 ignored |
 | Release test for the drag picture | 1 passed |
+
+## Phase 2 — 2026-12-28
+
+The machine and compiler were the same as in phase 1.
+The comparison starts at `bb53faf`. Phase 2 took no more code from SolidCraft.
+The Rust diff has 1,272 added lines and 258 removed lines, with tests and comments.
+
+### Review corrections
+
+- The final line length must be positive. The drag can reverse the direction of a line.
+  The axis-parallel rectangle reached (8, 12) mm from (0, 0) mm.
+  The tilted rectangle reached (2, 12) mm from (0, 0) mm within 0.000001 mm.
+  Its opposite corner started at (1, 7) mm.
+- A coordinate class accepts constants within 0.000001 mm.
+  The solver preserves the positions of locked and projected points. It checks exact inputs separately.
+- A coincident point can slide on the curve of its partner.
+  If a temporary hold prevents all movement, the solver tries again without that hold.
+- A full turn connects both coordinates of the two ends.
+- Conflict names include the names of the parts from `ref_name`.
+  The refusal test uses the same 100 lines and 100 Perpendicular constraints as T006.
+  Three exact point positions force a nonperpendicular pair.
+  The time includes the refusal and the search for the names by removal of one rule at a time.
+
+### Release measurements
+
+The times are in milliseconds. Each Join test measures one command.
+The line test has 5,000 Horizontal constraints and gaps of 0.0004 mm along the lines.
+Join checks the rules at each affected point. A move along a line can keep its direction without an iteration.
+The chain test includes the first calculation of the coordinate classes in the control check.
+
+| Test | Before phase 2 | After phase 2 | Limit |
+|---|---:|---:|---:|
+| Join of 5,000 arcs with small gaps | 17.356 | 13.541 | 3,000 |
+| Join of 5,000 lines with active constraints | 12.804 | 39.543 | 3,000 |
+| Join of 10,000 lines with 2,500 automatic profiles | 112.1 | 119.8 | 5,000 |
+| Chain of 5,000 free points, check / move | 0.001 / 3.199 | 4.587 / 25.375 | — |
+| Chain with a locked point, check / move | 0.201 / 2.357 | 4.101 / 6.979 | — |
+| Open sketch with 10,000 selected elements, one picture | 21.6 | 27.8 | — |
+| Refusal and conflict names | — | 261.312 | 1,000 |
+| Drag picture, mean | 3.336 | 3.551 | 8 |
+
+The final drag run had a median of 3.544 ms, a 95th percentile of 3.843 ms and a maximum of 4.108 ms.
+An earlier run had a mean of 4.983 ms and a maximum of 18.835 ms.
+The 8 ms check applies to the mean. Individual pictures can take more time.
+
+```sh
+cargo test --release -p sketchanova-sketch -- --ignored --nocapture --test-threads=1
+cargo test --release -p sketchanova-sketch a_join_of_many -- --nocapture
+cargo test --release -p sketchanova-ui-egui a_join_of_many -- --nocapture
+cargo test --release -p sketchanova-ui-egui large_selection_time -- --ignored --nocapture
+```
+
+### Random tests and compatibility
+
+- Seed 33 gave 10,000 rectangle drags. Each target was exact. Each opposite corner stayed in place.
+- The same sequence then gave 10,000 sketches with new commands.
+  The test includes locks, projected points, arcs, circles and coincident chains.
+  All 9,166 accepted changes obeyed the rules. All 834 refusals preserved the geometry and the next ID.
+- Before integration, the move and control code matched `a92a220`.
+  The same 1,000 random unconstrained moves gave the same bit checksum before and after integration (16294126260827858407).
+  The permanent test compares each coordinate bit with the operations from that revision on the same platform.
+- A mixed selection uses the previous arc rules in a part without active constraints.
+  Each constrained part has its own limit of 400 free unknowns.
+- The page records satisfied rules before it updates the projections.
+  A failed solution retries all supported rules of the affected part in order of priority.
+
+### Changes to test expectations
+
+- `a_point_at_the_new_position_does_not_stop_a_chain` became `inactive_links_do_not_move_or_lock_a_chain`.
+  The two Coincident constraints start outside the tolerance. They cannot move or lock the other points.
+- `a_circle_follows_each_step_of_a_join` now accepts a locked circle when a change to the arc permits the connection.
+  The circle stays in place.
+- `a_locked_circle_on_the_centre_permits_an_arc_edit_with_a_fixed_centre` now permits the edit after the circle moves away.
+  The unsatisfied Coincident constraint has no effect.
+- `the_conflict_names_only_the_two_rules_that_collapse_a_line` now checks the element name in place of each numeric constraint ID.
+- No test in the user interface or the file format changed.
+
+### Workspace checks
+
+`cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed.
+Clippy used `target/lint` while `cargo test --workspace` used the default directory.
+The workspace had 609 passed tests, no failures and eight ignored tests.
+All four ignored sketch measurements passed separately in the release build.

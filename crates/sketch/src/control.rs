@@ -219,6 +219,11 @@ impl Geometry {
             let rules = index.active().rules.clone();
             match key {
                 ControlKey::Point(p) => {
+                    // The two ends of a full turn are one point.
+                    if matches!(self.resolve(e),Some(crate::Entity::Arc{sweep_deg,..}) if sweep_deg>=360.)
+                    {
+                        return solver::drag(self, &rules, &[(X(p), to.x), (Y(p), to.y)], &[]);
+                    }
                     let target = moves
                         .iter()
                         .find(|m| m.0 == p)

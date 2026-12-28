@@ -191,9 +191,8 @@ impl Geometry {
         }
     }
 
-    /// Moves points. An arc with a moved end keeps its sweep and its other end; its centre
-    /// follows. An arc with a moved centre moves as a whole. Coincident points follow. If a rule
-    /// fails, the sketch stays unchanged.
+    /// Move the points to the exact positions. A part without active constraints
+    /// keeps the arc rules of specification 019. A refusal keeps the sketch unchanged.
     pub fn move_points(&mut self, moves: &[(Id, Point)]) -> Result<(), SketchError> {
         self.move_points_except(moves, None)
     }
@@ -207,6 +206,46 @@ impl Geometry {
         self.move_in(&Net::new(self), moves, free)
     }
 
+    fn move_in(
+        &mut self,
+        net: &Net,
+        moves: &[(Id, Point)],
+        free: Option<Id>,
+    ) -> Result<(), SketchError> {
+        if net.active.is_empty() {
+            return self.move_plain(net, moves, free);
+        }
+        if let [(p, _)] = moves {
+            let part = solver::Part::new(self, &net.active, &[Ref::Point(*p)]);
+            return if part.rules.is_empty() {
+                self.move_plain(net, moves, free)
+            } else {
+                self.solve_moves(net, moves)
+            };
+        }
+        // Keep the 400-unknown limit local to each constrained part.
+        let connected = solver::active_refs(self, &net.active);
+        let (mut remaining, plain): (Vec<_>, Vec<_>) = moves
+            .iter()
+            .copied()
+            .partition(|m| connected.contains(&Ref::Point(m.0)));
+        if remaining.is_empty() {
+            return self.move_plain(net, moves, free);
+        }
+        let mut next = self.clone();
+        next.move_plain(net, &plain, free)?;
+        while let Some(&(p, _)) = remaining.last() {
+            let part = solver::Part::new(self, &net.active, &[Ref::Point(p)]);
+            let (local, rest): (Vec<_>, Vec<_>) = remaining
+                .into_iter()
+                .partition(|m| part.refs.contains(&Ref::Point(m.0)));
+            next.solve_moves(net, &local)?;
+            remaining = rest;
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Record the satisfied rules before the source updates its projections.
     pub fn active_constraints(&self) -> BTreeSet<Id> {
         solver::active(self)
@@ -218,41 +257,24 @@ impl Geometry {
         solver::follow(self, moved, before);
     }
 
-    /// Changes only the points in its result, and nothing on an error.
-    fn move_in(
+    fn solve_moves(&mut self, net: &Net, moves: &[(Id, Point)]) -> Result<(), SketchError> {
+        check_free(self, &net.locked, &moves.iter().map(|m| m.0).collect())?;
+        let exact: Vec<_> = moves
+            .iter()
+            .flat_map(|&(id, p)| [(X(id), p.x), (Y(id), p.y)])
+            .collect();
+        solver::settle(self, &net.active, &[], &exact, &[])
+    }
+
+    fn move_plain(
         &mut self,
         net: &Net,
         moves: &[(Id, Point)],
         free: Option<Id>,
     ) -> Result<(), SketchError> {
         let listed: BTreeMap<Id, Point> = moves.iter().copied().collect();
-        let ids: Vec<Id> = listed.keys().copied().collect();
+        let ids: Vec<_> = listed.keys().copied().collect();
         let points = touched(|p| net.users(self, p), &ids);
-        // A Join along a horizontal or vertical line does not change its rule.
-        // Check only the constraints at the points that can move.
-        let needs_solver = points.iter().any(|p| {
-            net.rules.get(p).into_iter().flatten().any(|&i| {
-                let Some(c) = self.constraints.get(i) else {
-                    return false;
-                };
-                let Some((old, to)) = self.point(*p).zip(listed.get(p)) else {
-                    return true;
-                };
-                match c.kind {
-                    ConstraintKind::Horizontal => old.pos.y != to.y,
-                    ConstraintKind::Vertical => old.pos.x != to.x,
-                    _ => true,
-                }
-            })
-        });
-        if needs_solver {
-            check_free(self, &net.locked, &ids.iter().copied().collect())?;
-            let exact: Vec<_> = moves
-                .iter()
-                .flat_map(|&(id, p)| [(X(id), p.x), (Y(id), p.y)])
-                .collect();
-            return solver::settle(self, &net.active, &[], &exact, &[]);
-        }
         check_free(self, &net.locked, &points)?;
 
         let to = self.new_positions(net, &listed, free)?;
@@ -542,7 +564,26 @@ impl Geometry {
         }
         // An equal position needs no move, and an arc with a full turn would refuse it.
         if old_point.pos != at {
-            self.move_in(net, &[(gone, at)], None)?;
+            // A move along a horizontal or vertical line keeps its rule.
+            // Check only the affected rules in each step of a large Join.
+            let points = touched(|p| net.users(self, p), &[gone]);
+            let changes_rule = points.iter().any(|p| {
+                net.rules.get(p).into_iter().flatten().any(|&i| {
+                    if *p != gone {
+                        return true;
+                    }
+                    match self.constraints.get(i).map(|c| &c.kind) {
+                        Some(ConstraintKind::Horizontal) => old_point.pos.y != at.y,
+                        Some(ConstraintKind::Vertical) => old_point.pos.x != at.x,
+                        _ => true,
+                    }
+                })
+            });
+            if changes_rule {
+                self.move_in(net, &[(gone, at)], None)?
+            } else {
+                self.move_plain(net, &[(gone, at)], None)?
+            }
             // A coincident arc can also move the kept point.
             if self
                 .point(keep)
@@ -615,6 +656,16 @@ impl Geometry {
         let index = self.index();
         for e in self.elements.iter().filter(|e| e.is_composed()) {
             index.check_members(e.members())?;
+        }
+        let active = solver::active(before);
+        if self
+            .constraints
+            .iter()
+            .any(|c| active.contains(&c.id) && !solver::satisfied(self, c))
+        {
+            return Err(SketchError::BadValue(
+                "The connection would break an active constraint.",
+            ));
         }
         // A constraint of an element with its own end has no meaning.
         let own_end = |s: &Geometry, refs: &[Ref]| {
