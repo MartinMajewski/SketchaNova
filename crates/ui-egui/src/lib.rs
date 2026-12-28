@@ -18,6 +18,8 @@ mod input;
 mod insert_tool;
 mod interface_size;
 mod layers;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 mod menu_bar;
 mod page_tabs;
 mod project_tool;
@@ -1042,6 +1044,12 @@ pub struct SketchApp {
     text_view: Option<(u64, Option<Id>)>,
     /// The SVG export: its options and the export in progress (spec 016).
     export: export::SvgExport,
+    /// The menu in the macOS menu bar (spec 038). Only the program start installs it.
+    #[cfg(target_os = "macos")]
+    active_menu: Option<macos_menu::NativeMenu>,
+    /// Where the menus are now. A failure can keep the menus in the window.
+    #[cfg(target_os = "macos")]
+    effective_mode: settings::MainMenuMode,
 }
 
 impl SketchApp {
@@ -1057,6 +1065,8 @@ impl SketchApp {
         let mut app = Self::with_fonts(ctx, storage, &theme::ARIAL_PATHS);
         app.pointer_colours = hand_cursor::PointerColours::read();
         app.build = build;
+        #[cfg(target_os = "macos")]
+        app.install_menu(ctx);
         app
     }
 
@@ -1113,6 +1123,10 @@ impl SketchApp {
             text_focus: None,
             text_view: None,
             export: export::SvgExport::default(),
+            #[cfg(target_os = "macos")]
+            active_menu: None,
+            #[cfg(target_os = "macos")]
+            effective_mode: settings::MainMenuMode::Integrated,
         }
     }
 
@@ -1293,6 +1307,26 @@ impl SketchApp {
             // The close request comes back in the next frame and asks for changes (research
             // D15). eframe saves the preferences when the window closes (FR-010).
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// Why a menu command is disabled now, if it is. The two menu locations use it.
+    fn why_disabled(
+        &self,
+        action: menu_bar::MenuAction,
+        window: egui::Vec2,
+    ) -> Option<&'static str> {
+        use menu_bar::MenuAction::*;
+        match action {
+            DeletePage => {
+                let pages = self.tabs.get(self.active);
+                let pages = pages.map_or(0, |t| t.project.pages.len());
+                delete_page_lock(pages, self.blocked())
+            }
+            Undo | Redo => self.step_lock(action),
+            _ => self
+                .next_interface_size(action, window)
+                .and_then(Result::err),
         }
     }
 
@@ -1518,8 +1552,10 @@ impl SketchApp {
             .add_filter(FILE_FILTER.0, FILE_FILTER.1)
             .pick_file()
         else {
+            self.discard_menu_events();
             return;
         };
+        self.discard_menu_events();
         self.open_path(path);
     }
 
@@ -1562,6 +1598,24 @@ impl SketchApp {
     /// Saves tab `i`. `ask` or a project with no file opens the file window first. `Ok(false)`:
     /// the user cancelled the file window.
     fn save_tab(&mut self, i: usize, ask: bool) -> Result<bool, sketchanova_io::FileError> {
+        let Some(tab) = self.tabs.get(i) else {
+            return Ok(false);
+        };
+        let new_path = if ask || tab.path.is_none() {
+            let window = rfd::FileDialog::new()
+                .add_filter(FILE_FILTER.0, FILE_FILTER.1)
+                .set_file_name(proposed_file_name(tab));
+            let chosen = export::ask_new_path(project_path, |again| {
+                export::save_window(window.clone(), again)
+            });
+            self.discard_menu_events();
+            let Some(path) = chosen else {
+                return Ok(false);
+            };
+            Some(path)
+        } else {
+            None
+        };
         let Some(tab) = self.tabs.get_mut(i) else {
             return Ok(false);
         };
@@ -1570,19 +1624,8 @@ impl SketchApp {
         if let Some(why) = tab.record() {
             return Err(sketchanova_io::FileError::Invalid(why));
         }
-        let path = match (&tab.path, ask) {
-            (Some(p), false) => p.clone(),
-            _ => {
-                let window = rfd::FileDialog::new()
-                    .add_filter(FILE_FILTER.0, FILE_FILTER.1)
-                    .set_file_name(proposed_file_name(tab));
-                match export::ask_new_path(project_path, |again| {
-                    export::save_window(window.clone(), again)
-                }) {
-                    Some(p) => p,
-                    None => return Ok(false),
-                }
-            }
+        let Some(path) = new_path.or_else(|| tab.path.clone()) else {
+            return Ok(false);
         };
         sketchanova_io::save(&path, &tab.project)?;
         tab.saved = tab.project.clone();
@@ -1634,6 +1677,10 @@ impl SketchApp {
             return;
         }
         self.stop_tool();
+        // A name that the user typed is a change too.
+        for tab in &mut self.tabs {
+            tab.end_name_edit();
+        }
         if self.tabs.iter().any(Tab::changed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.modal = Some(Modal::ConfirmQuit);
@@ -1656,6 +1703,17 @@ impl eframe::App for SketchApp {
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
         eframe::set_value(storage, LAYERS_WIDTH_KEY, &self.layers_width);
         eframe::set_value(storage, PREFS_KEY, &self.ribbon.to_prefs());
+    }
+
+    // A minimized window has no frame. A menu command shows the window, so that it can run.
+    #[cfg(target_os = "macos")]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.active_menu.as_ref().is_some_and(|m| m.has_pending())
+            && ctx.input(|i| i.viewport().minimized) == Some(true)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1699,12 +1757,14 @@ impl eframe::App for SketchApp {
         let busy = pointer_busy(&ctx);
         if !busy
             && (!self.window_open() || matches!(self.modal, Some(Modal::CloseProfile(_))))
-            && let Some(action) = menu_bar::shortcuts(&ctx, editing)
+            && let Some(action) = menu_bar::shortcuts(&ctx, editing, &|a| self.menu_owns(a))
             && (!self.window_open() || action == menu_bar::MenuAction::Undo)
         {
             egui::Popup::close_all(&ctx);
             self.apply(action, &ctx);
         }
+        #[cfg(target_os = "macos")]
+        self.run_menu_command(&ctx, busy, editing);
         let search_open = self.ribbon.search_open();
         // Esc cancels only the drag, not also the active tool (FR-010).
         let dragging = ctx.input(|i| i.pointer.primary_down());
@@ -1766,19 +1826,14 @@ impl eframe::App for SketchApp {
             )
             .exact_size(MENU_HEIGHT)
             .show(ui, |ui| {
-                let pages = self
-                    .tabs
-                    .get(self.active)
-                    .map_or(0, |t| t.project.pages.len());
-                let tool = self.blocked();
-                let disabled = |a| match a {
-                    menu_bar::MenuAction::DeletePage => delete_page_lock(pages, tool),
-                    menu_bar::MenuAction::Undo | menu_bar::MenuAction::Redo => self.step_lock(a),
-                    a => self
-                        .next_interface_size(a, window_at_standard(&ctx))
-                        .and_then(Result::err),
-                };
-                action = menu_bar::show(ui, &disabled, self.step_names(), self.build);
+                let disabled = |a| self.why_disabled(a, window_at_standard(&ctx));
+                action = menu_bar::show(
+                    ui,
+                    &disabled,
+                    self.step_names(),
+                    self.build,
+                    self.system_mode(),
+                );
             });
         if let Some(action) = action {
             self.apply(action, &ctx);
@@ -1794,7 +1849,7 @@ impl eframe::App for SketchApp {
             .show(ui, |ui| self.project_tabs(ui));
 
         menu_bar::about(&ctx, &mut self.about_open, self.build);
-        settings::window(&ctx, &mut self.settings_open, &mut self.settings);
+        self.settings_window(&ctx);
         glossary::window(&ctx, &mut self.glossary_open);
         // Only the question of a page keeps the selection of the page (spec 027, FR-016).
         let page_question = matches!(self.modal, Some(Modal::DeletePage { .. }));
@@ -2144,6 +2199,8 @@ impl eframe::App for SketchApp {
             ctx.request_repaint();
         }
         self.record_steps(&ctx);
+        #[cfg(target_os = "macos")]
+        self.sync_menu(&ctx);
         // A hand cursor is painted, not drawn by the system (FR-029).
         if let Some(hand) = hand_cursor::Hand::from_cursor(ctx.output(|o| o.cursor_icon))
             && let Some(pointer) = ctx.input(|i| i.pointer.hover_pos())
@@ -2879,6 +2936,38 @@ impl SketchApp {
             }
             _ => {}
         }
+    }
+
+    /// Forgets the menu commands that wait. A command from the time of a file window must not run.
+    fn discard_menu_events(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &mut self.active_menu {
+            menu.discard();
+        }
+    }
+
+    /// True if the system menu handles the shortcut of the command (spec 038, FR-008).
+    fn menu_owns(&self, action: menu_bar::MenuAction) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.active_menu.as_ref().is_some_and(|m| m.owns(action));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = action;
+            false
+        }
+    }
+
+    /// True if the macOS menu bar has the main menu.
+    fn system_mode(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.effective_mode == settings::MainMenuMode::System;
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        settings::window(ctx, &mut self.settings_open, &mut self.settings, |_| {});
     }
 
     fn quit(&mut self, ctx: &egui::Context) {
@@ -8019,6 +8108,343 @@ mod tests {
         assert_eq!(app.tabs[0].project, project);
     }
 
+    /// Spec 038, T002: the two menu locations have the same availability and shortcut rules.
+    #[test]
+    fn the_six_menus_share_their_rules() {
+        use menu_bar::MenuAction::*;
+        assert_eq!(menu_bar::MENUS.len(), 6);
+        let ctx = egui::Context::default();
+        let app = plate_app(&ctx, None);
+        let window = egui::vec2(1440.0, 900.0);
+        assert!(app.why_disabled(Undo, window).is_some());
+        assert!(app.why_disabled(StandardInterface, window).is_some());
+        assert!(app.why_disabled(Save, window).is_none());
+        assert_eq!(
+            menu_bar::label("Undo", Undo, [Some("Line"), None]),
+            "Undo Line"
+        );
+        assert_eq!(menu_bar::label("Save", Save, [Some("Line"), None]), "Save");
+        let shortcut = |key, editing, owned: menu_bar::MenuAction| {
+            let input = egui::RawInput {
+                events: vec![command_key(key, false)],
+                ..Default::default()
+            };
+            let mut got = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                got = got.or(menu_bar::shortcuts(ui.ctx(), editing, &|a| a == owned));
+            });
+            output.textures_delta.clear();
+            got
+        };
+        assert_eq!(shortcut(egui::Key::Z, false, Quit), Some(Undo));
+        // A text field keeps Undo. The system menu keeps its own shortcuts.
+        assert_eq!(shortcut(egui::Key::Z, true, Quit), None);
+        assert_eq!(shortcut(egui::Key::Q, false, Quit), None);
+        assert_eq!(shortcut(egui::Key::S, false, Quit), Some(Save));
+    }
+
+    /// An app with a system menu that does not use `AppKit`.
+    #[cfg(target_os = "macos")]
+    fn menu_app(ctx: &egui::Context) -> (SketchApp, macos_menu::tests::Fake) {
+        let mut app = plate_app(ctx, None);
+        let fake = macos_menu::tests::Fake::default();
+        let queue = macos_menu::Queue::default();
+        app.active_menu = Some(macos_menu::NativeMenu::new(Box::new(fake.clone()), queue));
+        app_frame(&mut app, ctx, None);
+        (app, fake)
+    }
+
+    /// Selects a command in the installed system menu and runs the frame.
+    #[cfg(target_os = "macos")]
+    fn select_item(app: &mut SketchApp, ctx: &egui::Context, action: menu_bar::MenuAction) {
+        let menu = app.active_menu.as_ref().unwrap();
+        menu.pending.lock().unwrap().push_back(menu.id(action));
+        app_frame(app, ctx, None);
+    }
+
+    /// Spec 038, FR-009: Quit in the system menu asks for a decision, and Cancel keeps all changes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quit_from_the_system_menu_asks_first_and_cancel_keeps_the_changes() {
+        use menu_bar::MenuAction::{About, Quit, Settings};
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        for tab in &mut app.tabs[..2] {
+            tab.project.name.push('!');
+        }
+        let changed = app.tabs[0].project.clone();
+        select_item(&mut app, &ctx, Quit);
+        // eframe reports the close request of the Quit command in the next frame.
+        let close = || egui::RawInput {
+            viewports: std::iter::once((
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    events: vec![egui::ViewportEvent::Close],
+                    ..Default::default()
+                },
+            ))
+            .collect(),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(close(), |ui| app.check_quit(ui.ctx()));
+        output.textures_delta.clear();
+        assert!(matches!(app.modal, Some(Modal::ConfirmQuit)));
+        // The question blocks a second Quit and the other commands.
+        for action in [About, Settings, Quit] {
+            select_item(&mut app, &ctx, action);
+        }
+        assert!(matches!(app.modal, Some(Modal::ConfirmQuit)));
+        assert!(!app.settings_open && !app.about_open && !app.quit_confirmed);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Cancel").unwrap());
+        app_frame(&mut app, &ctx, None);
+        assert!(app.modal.is_none() && !app.quit_confirmed);
+        assert_eq!(app.tabs[0].project, changed);
+    }
+
+    /// Spec 038, FR-009: a save that fails stops the exit.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_save_all_keeps_the_application_open() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.tabs[0].project.name.push('!');
+        let missing = std::env::temp_dir().join("sketchanova-038-missing/a.sketchanova");
+        app.tabs[0].path = Some(missing);
+        app.modal = Some(Modal::ConfirmQuit);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Save All").unwrap());
+        assert!(matches!(app.modal, Some(Modal::Error(_))));
+        assert!(!app.quit_confirmed && app.tabs[0].changed());
+    }
+
+    /// Spec 038, FR-009: a successful Save All writes each changed file and then quits.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_successful_save_all_writes_each_file_and_quits() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        let folder = std::env::temp_dir().join(format!("sketchanova-038-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let paths = ["a", "b"].map(|n| folder.join(format!("{n}.sketchanova")));
+        for (tab, path) in app.tabs.iter_mut().zip(&paths) {
+            tab.project.name.push('!');
+            tab.path = Some(path.clone());
+        }
+        app.modal = Some(Modal::ConfirmQuit);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "Save All").unwrap());
+        assert!(app.quit_confirmed);
+        for (tab, path) in app.tabs.iter().zip(&paths) {
+            assert!(!tab.changed());
+            assert_eq!(sketchanova_io::open(path).unwrap().project, tab.project);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Spec 038, FR-002 and FR-008.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_menu_runs_each_command_one_time_and_owns_its_keys() {
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        assert_eq!(fake.0.borrow().titles, ["SketchaNova"]);
+        assert!(app.menu_owns(menu_bar::MenuAction::Settings));
+        // The window ignores the key, so the menu is the only way.
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::Comma, false)]);
+        assert!(!app.settings_open);
+        select_item(&mut app, &ctx, menu_bar::MenuAction::Settings);
+        assert!(app.settings_open);
+    }
+
+    /// Spec 038, US2: the Settings choice moves all menus, and the setting stays.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_choice_installs_all_menus_and_stays() {
+        use settings::MainMenuMode::{Integrated, System};
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        assert_eq!(app.settings.main_menu, Integrated);
+        app.settings_open = true;
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&output, "System").unwrap());
+        app_frame(&mut app, &ctx, None);
+        assert!(app.system_mode() && app.settings_open);
+        let titles = ["SketchaNova", "Project", "Edit", "View", "Window", "Help"];
+        assert_eq!(fake.0.borrow().titles, titles);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert!(text_pos(&output, "Project").is_none());
+
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert_eq!(again.settings.main_menu, System);
+        // A choice that is not in the storage, or not known, gives Integrated.
+        for old in ["(auto_profile:true)", "(main_menu:Other)"] {
+            eframe::Storage::set_string(&mut storage, SETTINGS_KEY, old.to_owned());
+            let again = SketchApp::new(&ctx, Some(&storage));
+            assert_eq!(again.settings.main_menu, Integrated, "{old}");
+        }
+    }
+
+    /// Spec 038, FR-008: text Undo stays in the field, and one selection reverses one step.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn system_mode_keeps_text_undo_and_blocks_commands_in_the_wrong_state() {
+        use menu_bar::MenuAction::{NewProject, Redo, Save, StandardInterface, Undo};
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.set_main_menu(&ctx, settings::MainMenuMode::System);
+        app_frame(&mut app, &ctx, None);
+        assert!([Undo, Redo, Save].iter().all(|a| app.menu_owns(*a)));
+        let first = app.tabs[0].project.clone();
+        app.tabs[0].project.name.push('1');
+        app_frame(&mut app, &ctx, None);
+        let second = app.tabs[0].project.clone();
+        app.tabs[0].project.name.push('2');
+        app_frame(&mut app, &ctx, None);
+        let third = app.tabs[0].project.clone();
+        // The key alone does nothing: the menu has it.
+        frame_events(&mut app, &ctx, vec![command_key(egui::Key::Z, false)]);
+        assert_eq!(app.tabs[0].project, third);
+        select_item(&mut app, &ctx, Undo);
+        assert_eq!(app.tabs[0].project, second);
+        // Two fast selections are two steps, one in each frame.
+        let menu = app.active_menu.as_ref().unwrap();
+        let ids = [menu.id(Undo), menu.id(Redo)];
+        menu.pending.lock().unwrap().extend(ids);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project, first);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project, second);
+
+        // A question and a disabled command do not run, and do not run later.
+        let tabs = app.tabs.len();
+        app.modal = Some(Modal::Info("Question".to_owned()));
+        for action in [Undo, NewProject, Save] {
+            select_item(&mut app, &ctx, action);
+        }
+        app.modal = None;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!((app.tabs.len(), &app.tabs[0].project), (tabs, &second));
+        app.interface_size = 1.0;
+        select_item(&mut app, &ctx, StandardInterface);
+        assert!((app.interface_size - 1.0).abs() < f32::EPSILON);
+
+        // A name field: the menu has no Undo key, and the project history does not change.
+        app.tabs[0].name_edit = app.tabs[0].project.pages.first().map(page_tabs::rename);
+        app_frame(&mut app, &ctx, None);
+        app_frame(&mut app, &ctx, None);
+        assert!(ctx.text_edit_focused());
+        assert!(!app.menu_owns(Undo) && !app.menu_owns(Redo) && app.menu_owns(Save));
+        select_item(&mut app, &ctx, Undo);
+        assert_eq!(app.tabs[0].project, second);
+    }
+
+    /// Spec 038, FR-010: a failed switch keeps the menus and the saved choice, and permits a retry.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_switch_keeps_the_window_menus_and_the_choice() {
+        use settings::MainMenuMode::{Integrated, System};
+        for build in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, fake) = menu_app(&ctx);
+            fake.0.borrow_mut().fail_build = build;
+            fake.0.borrow_mut().fail_titles = !build;
+            app.set_main_menu(&ctx, System);
+            app_frame(&mut app, &ctx, None);
+            assert!(!app.system_mode());
+            assert_eq!(app.settings.main_menu, Integrated);
+            assert_eq!(fake.0.borrow().titles, ["SketchaNova"]);
+            assert!(matches!(&app.modal, Some(Modal::Error(e)) if e.contains("menu bar")));
+            // The message comes one time.
+            app.modal = None;
+            app_frame(&mut app, &ctx, None);
+            assert!(app.modal.is_none());
+            fake.0.borrow_mut().fail_build = false;
+            fake.0.borrow_mut().fail_titles = false;
+            app.set_main_menu(&ctx, System);
+            app_frame(&mut app, &ctx, None);
+            assert!(app.system_mode() && app.modal.is_none());
+            assert_eq!(app.settings.main_menu, System);
+        }
+    }
+
+    /// Spec 038, FR-010: a saved System choice stays if macOS refuses the menus, also after a
+    /// failure of an update.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_full_menu_shows_the_window_menus_and_keeps_the_saved_choice() {
+        use settings::MainMenuMode::System;
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        // At the start.
+        app.settings.main_menu = System;
+        fake.0.borrow_mut().fail_build = true;
+        app.set_main_menu(&ctx, System);
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.system_mode() && app.settings.main_menu == System);
+        assert!(matches!(app.modal.take(), Some(Modal::Error(_))));
+        // Later: a text field needs a new menu, and macOS refuses it.
+        fake.0.borrow_mut().fail_build = false;
+        app.set_main_menu(&ctx, System);
+        app_frame(&mut app, &ctx, None);
+        fake.0.borrow_mut().fail_build = true;
+        app.tabs[0].name_edit = app.tabs[0].project.pages.first().map(page_tabs::rename);
+        app_frame(&mut app, &ctx, None);
+        assert!(!app.system_mode() && app.settings.main_menu == System);
+    }
+
+    /// Spec 038, US3: the return to Integrated keeps the tabs, the selection and the history.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_return_to_integrated_keeps_the_work_and_stays() {
+        use menu_bar::MenuAction::{Quit, Undo};
+        use settings::MainMenuMode::{Integrated, System};
+        let ctx = egui::Context::default();
+        let (mut app, fake) = menu_app(&ctx);
+        app.tabs[0].project.name.push('!');
+        app_frame(&mut app, &ctx, None);
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
+        let element = app.tabs[0].project.pages[0].sketch(holes).unwrap();
+        let element = element.geometry.elements[0].id;
+        app.tabs[0].selection = vec![ElementRef {
+            sketch: holes,
+            element,
+        }];
+        let before = (app.tabs.len(), app.active, app.tabs[0].selection.clone());
+        let project = app.tabs[0].project.clone();
+        for _ in 0..5 {
+            app.set_main_menu(&ctx, System);
+            app_frame(&mut app, &ctx, None);
+            let old = app.active_menu.as_ref().unwrap().id(Undo);
+            app.set_main_menu(&ctx, Integrated);
+            app_frame(&mut app, &ctx, None);
+            // A selection in the menu before does nothing.
+            let menu = app.active_menu.as_ref().unwrap();
+            menu.pending.lock().unwrap().push_back(old);
+            app_frame(&mut app, &ctx, None);
+        }
+        assert_eq!(fake.0.borrow().titles, ["SketchaNova"]);
+        assert!(app.menu_owns(Quit) && !app.menu_owns(Undo));
+        assert_eq!(
+            (app.tabs.len(), app.active, app.tabs[0].selection.clone()),
+            before
+        );
+        assert_eq!(app.tabs[0].project, project);
+        assert!(app.tabs[0].history.undo_name().is_some());
+        let output = frame_events(&mut app, &ctx, vec![]);
+        assert!(text_pos(&output, "Project").is_some());
+        let mut storage = MemoryStorage::default();
+        eframe::App::save(&mut app, &mut storage);
+        let again = SketchApp::new(&ctx, Some(&storage));
+        assert_eq!(again.settings.main_menu, Integrated);
+    }
+
     #[test]
     fn ctrl_y_is_redo_except_on_macos() {
         use egui::os::OperatingSystem::{Mac, Nix, Windows};
@@ -8033,7 +8459,7 @@ mod tests {
                 };
                 let mut got = None;
                 let mut output = ctx.run_ui(input, |ui| {
-                    got = got.or(menu_bar::shortcuts(ui.ctx(), editing));
+                    got = got.or(menu_bar::shortcuts(ui.ctx(), editing, &|_| false));
                 });
                 output.textures_delta.clear();
                 assert_eq!(got, expected.filter(|_| !editing), "{os:?}");
@@ -10066,6 +10492,30 @@ mod tests {
         tab.project.pages[0].name.push('x');
         assert!(tab.changed());
         (app, before)
+    }
+
+    /// Spec 038, FR-008: discard a command that arrives during a control point drag.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_control_drag_discards_the_system_menu_command() {
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.set_main_menu(&ctx, settings::MainMenuMode::System);
+        let (drag, _) = app_with_control_drag(&ctx);
+        app.tabs = drag.tabs;
+        let count = app.tabs.len();
+        let menu = app.active_menu.as_ref().unwrap();
+        let id = menu.id(menu_bar::MenuAction::NewProject);
+        assert!(!id.is_empty());
+        menu.pending.lock().unwrap().push_back(id);
+        app.run_menu_command(&ctx, false, false);
+        assert_eq!(app.tabs.len(), count);
+        assert!(!app.active_menu.as_ref().unwrap().has_pending());
+        app.tabs[0].control_drag = None;
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs.len(), count);
+        select_item(&mut app, &ctx, menu_bar::MenuAction::NewProject);
+        assert_eq!(app.tabs.len(), count + 1);
     }
 
     #[test]

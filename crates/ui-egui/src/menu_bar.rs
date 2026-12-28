@@ -143,28 +143,63 @@ pub const MENUS: &[Menu] = &[
 /// Why an enabled command is disabled now, if it is. The caller knows the state.
 pub type Disabled<'a> = &'a dyn Fn(MenuAction) -> Option<&'static str>;
 
+/// The text of a command. Undo and Redo show the name of their step. The two menu locations use it.
+pub(crate) fn label(label: &str, action: MenuAction, steps: [Option<&str>; 2]) -> String {
+    let step = match action {
+        Undo => steps[0],
+        Redo => steps[1],
+        _ => None,
+    };
+    match step {
+        Some(name) => format!("{label} {name}"),
+        None => label.to_owned(),
+    }
+}
+
+/// The mark and the name, as the first menu title shows them.
+fn logo(ui: &egui::Ui, name: &str) -> (egui::Atom<'static>, RichText) {
+    let size = egui::TextStyle::Button.resolve(ui.style()).size;
+    let mark = atom(ui, MARK_SMALL, crate::scene_tree_icons::SIZE, Some(NO_TINT));
+    let name = RichText::new(name)
+        .font(crate::theme::display(size))
+        .color(T.accent);
+    (mark, name)
+}
+
 /// The menu bar. `steps` has the names of the steps for Undo and Redo. The result is the command
 /// that the user selected in this frame. `build` shows at the right end if it fits (spec 034).
+/// If `system` is true, the macOS menu bar has the menus and the window shows only the mark and
+/// the name (spec 038, FR-006).
 pub fn show(
     ui: &mut egui::Ui,
     disabled: Disabled<'_>,
     steps: [Option<&str>; 2],
     build: &str,
+    system: bool,
 ) -> Option<MenuAction> {
     let mut action = None;
     egui::MenuBar::new().ui(ui, |ui| {
         ui.spacing_mut().button_padding = crate::theme::TEXT_SPACE;
-        let size = egui::TextStyle::Button.resolve(ui.style()).size;
-        for (i, menu) in MENUS.iter().enumerate() {
+        let menus = if system {
+            // No control: it has no click area and no keyboard focus.
+            let name = MENUS[0].title;
+            let label = Button::new(logo(ui, name))
+                .frame(false)
+                .sense(egui::Sense::hover());
+            // A button with no frame has no padding, but the name stays at its position.
+            ui.add_space(crate::theme::TEXT_SPACE.x);
+            ui.add(label)
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+            &[]
+        } else {
+            MENUS
+        };
+        for (i, menu) in menus.iter().enumerate() {
             let add =
                 |ui: &mut egui::Ui| add_entries(ui, menu.entries, disabled, steps, &mut action);
             // The first title is the logo (FR-001a): the mark and the name.
             let response = if i == 0 {
-                let mark = atom(ui, MARK_SMALL, crate::scene_tree_icons::SIZE, Some(NO_TINT));
-                let name = RichText::new(menu.title)
-                    .font(crate::theme::display(size))
-                    .color(T.accent);
-                ui.menu_button((mark, name), add).response
+                ui.menu_button(logo(ui, menu.title), add).response
             } else {
                 // A short title also gets the minimum hit area (spec 017, FR-009).
                 let button = Button::new(menu.title).min_size(egui::vec2(28.0, 0.0));
@@ -215,15 +250,7 @@ fn add_entries(
                 action: Some(a),
                 shortcut,
             } => {
-                let step = match a {
-                    Undo => steps[0],
-                    Redo => steps[1],
-                    _ => None,
-                };
-                let mut button = match step {
-                    Some(name) => Button::new(format!("{label} {name}")),
-                    None => Button::new(*label),
-                };
+                let mut button = Button::new(self::label(label, *a, steps));
                 if let Some(s) = shortcut {
                     button = button.shortcut_text(crate::theme::shortcut_label(ui.ctx(), s));
                 }
@@ -266,13 +293,18 @@ fn commands(
 }
 
 /// Consumes the shortcut of one enabled command and gives its action (FR-012, FR-013). During the
-/// edit of a text, Undo and Redo stay for the text field (spec 022, FR-014).
-pub fn shortcuts(ctx: &egui::Context, editing: bool) -> Option<MenuAction> {
+/// edit of a text, Undo and Redo stay for the text field (spec 022, FR-014). `owned` is true for a
+/// command whose shortcut the system menu handles (spec 038, FR-008).
+pub fn shortcuts(
+    ctx: &egui::Context,
+    editing: bool,
+    owned: &dyn Fn(MenuAction) -> bool,
+) -> Option<MenuAction> {
     let mut all = Vec::new();
     for menu in MENUS {
         commands(menu.entries, &mut all);
     }
-    all.retain(|(_, a, _)| !(editing && matches!(a, Some(Undo | Redo))));
+    all.retain(|(_, a, _)| !(editing && matches!(a, Some(Undo | Redo)) || a.is_some_and(owned)));
     let ctrl_y = !editing && !ctx.os().is_mac();
     // `Cmd+S` also matches `Cmd+Shift+S`, so the shortcuts with Shift go first.
     all.sort_by_key(|(_, _, s)| !s.is_some_and(|s| s.modifiers.shift));
@@ -463,7 +495,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut out = ctx.run_ui(input, |ui| {
-                    show(ui, &|_| None, [None; 2], BUILD);
+                    show(ui, &|_| None, [None; 2], BUILD, false);
                     about(ui.ctx(), &mut open, BUILD);
                 });
                 out.textures_delta.clear();
@@ -500,7 +532,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    show(ui, &|_| None, [None; 2], BUILD);
+                    show(ui, &|_| None, [None; 2], BUILD, false);
                 },
             );
             out.textures_delta.clear();
@@ -528,6 +560,78 @@ mod tests {
         assert_eq!(node.label(), Some("SketchaNova"));
     }
 
+    /// Spec 038, FR-006: the mark, the name and the build label stay. No menu control stays.
+    #[test]
+    fn the_system_mode_bar_is_a_static_name_at_the_same_position() {
+        let run = |system: bool, width: f32, events: Vec<egui::Event>, ctx: &egui::Context| {
+            let mut height = 0.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(ui, &|_| None, [None; 2], BUILD, system);
+                height = ui.min_rect().height();
+            });
+            out.textures_delta.clear();
+            (out, height)
+        };
+        let has = |out: &egui::FullOutput, label: &str| {
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+        };
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        ctx.enable_accesskit();
+        run(false, 960.0, vec![], &ctx);
+        let (window, window_height) = run(false, 960.0, vec![], &ctx);
+        run(true, 960.0, vec![], &ctx);
+        let (system, system_height) = run(true, 960.0, vec![], &ctx);
+        assert_eq!(window_height, system_height);
+        for label in ["SketchaNova", BUILD] {
+            assert_eq!(text_rect(&window, label), text_rect(&system, label));
+        }
+        for title in ["Project", "Edit", "View", "Window", "Help"] {
+            assert!(has(&window, title) && !has(&system, title), "{title}");
+        }
+        // A click at the old positions opens nothing, and Tab finds no control.
+        for label in ["SketchaNova", "Project"] {
+            let pos = text_rect(&window, label).center();
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                run(
+                    true,
+                    960.0,
+                    vec![egui::Event::PointerMoved(pos), click],
+                    &ctx,
+                );
+            }
+            assert!(!egui::Popup::is_any_open(&ctx), "{label}");
+        }
+        let tab = egui::Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        run(true, 960.0, vec![tab], &ctx);
+        assert_eq!(ctx.memory(egui::Memory::focused), None);
+        // A narrow window keeps the name and has no space for the build label.
+        let narrow = run(true, 200.0, vec![], &ctx).0;
+        assert!(has(&narrow, "SketchaNova") && !has(&narrow, BUILD));
+    }
+
     #[test]
     fn brand_titles_use_semibold_and_menu_focus_skips_disabled_entries() {
         let ctx = egui::Context::default();
@@ -535,12 +639,12 @@ mod tests {
         crate::theme::apply(&ctx, &T);
         let mut open = true;
         let mut first_bar = ctx.run_ui(egui::RawInput::default(), |ui| {
-            show(ui, &|_| None, [None; 2], BUILD);
+            show(ui, &|_| None, [None; 2], BUILD, false);
             about(ui.ctx(), &mut open, BUILD);
         });
         first_bar.textures_delta.clear();
         let mut bar = ctx.run_ui(egui::RawInput::default(), |ui| {
-            show(ui, &|_| None, [None; 2], BUILD);
+            show(ui, &|_| None, [None; 2], BUILD, false);
             about(ui.ctx(), &mut open, BUILD);
         });
         bar.textures_delta.clear();

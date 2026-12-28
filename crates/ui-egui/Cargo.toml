@@ -21,3 +21,9 @@ lyon_tessellation = "1.0"
 
 [lints]
 workspace = true
+
+# The macOS menu bar (spec 038). Windows and Linux do not get these crates.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22.0", default-features = false }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
