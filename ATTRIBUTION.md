@@ -2,6 +2,7 @@
 
 | What | From | Licence | Where |
 |---|---|---|---|
+| Cursor steps and the correction of a drag | [SolidCraft `crates/sketch/src/cursor.rs` at `80b6a368753a2e63836b88cb6806eae6cc8507fd`](https://github.com/tangency-labs/solidcraft/blob/80b6a368753a2e63836b88cb6806eae6cc8507fd/crates/sketch/src/cursor.rs) | MIT OR Apache-2.0 | `crates/sketch/src/solver.rs` |
 | Constraint errors, local equations and iteration | [SolidCraft `crates/sketch/src/solver.rs` at `80b6a368753a2e63836b88cb6806eae6cc8507fd`](https://github.com/tangency-labs/solidcraft/blob/80b6a368753a2e63836b88cb6806eae6cc8507fd/crates/sketch/src/solver.rs) | MIT OR Apache-2.0 | `crates/sketch/src/solver.rs` |
 | Dense matrix, elimination, rank and tests | [SolidCraft `crates/sketch/src/linalg.rs` at `80b6a368753a2e63836b88cb6806eae6cc8507fd`](https://github.com/tangency-labs/solidcraft/blob/80b6a368753a2e63836b88cb6806eae6cc8507fd/crates/sketch/src/linalg.rs) | MIT OR Apache-2.0 | `crates/sketch/src/linalg.rs` |
 | Workspace layout idea (layered `crates/*`, `apps/*`), "never crash" and "colours from tokens" rules, and constraint (193,99,88) colour | [SolidCraft](https://github.com/tangency-labs/solidcraft) | MIT OR Apache-2.0 | `Cargo.toml`, `AGENTS.md`, `crates/ui-egui/src/theme.rs` |

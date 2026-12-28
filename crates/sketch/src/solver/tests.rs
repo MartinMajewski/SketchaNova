@@ -143,3 +143,93 @@ fn perpendicular_chain_keeps_the_first_line_and_a_projected_coordinate() {
     assert_eq!(f.at(b), Point::new(4., 1.));
     assert_eq!(f.at(d), Point::new(8., 3.));
 }
+
+impl Fixture {
+    fn rectangle(&mut self) -> ([Id; 4], [Id; 4]) {
+        let a = self.point(0., 0.);
+        let b = self.point(4., 0.);
+        let c = self.point(4., 3.);
+        let d = self.point(0., 3.);
+        (
+            [a, b, c, d],
+            [
+                self.line(a, b),
+                self.line(b, c),
+                self.line(c, d),
+                self.line(d, a),
+            ],
+        )
+    }
+}
+
+#[test]
+fn rectangle_drag_is_exact() {
+    let mut f = Fixture::default();
+    let ([a, b, c, d], [l, m, n, o]) = f.rectangle();
+    for e in [l, n] {
+        f.rule(K::Horizontal, &[E(e)]);
+    }
+    for e in [m, o] {
+        f.rule(K::Vertical, &[E(e)]);
+    }
+    let rules = active(&f.g);
+    let before = f.at(c);
+    drag(&mut f.g, &rules, &at(a, -2.3, -4.7), &[]).unwrap();
+    assert_eq!(f.at(a), Point::new(-2.3, -4.7));
+    assert_eq!(f.at(c).x.to_bits(), before.x.to_bits());
+    assert_eq!(f.at(c).y.to_bits(), before.y.to_bits());
+    assert_eq!(f.at(b), Point::new(4., -4.7));
+    assert_eq!(f.at(d), Point::new(-2.3, 3.));
+}
+
+#[test]
+fn the_nearest_point_can_be_outside_the_curve() {
+    for kind in 0..3 {
+        let mut f = Fixture::default();
+        let center = f.point(0., 0.);
+        let start = f.point(2., 0.);
+        let end = f.point(0., 2.);
+        let p = f.point(2., 0.);
+        let curve = match kind {
+            0 => f.line(center, start),
+            1 => f.element(Shape::Circle { center, radius: 2. }),
+            _ => f.element(Shape::Arc { center, start, end }),
+        };
+        f.g.element_mut(curve).unwrap().locked = true;
+        f.rule(K::Coincident, &[P(p), E(curve)]);
+        let rules = active(&f.g);
+        drag(&mut f.g, &rules, &at(p, 3., -4.), &[]).unwrap();
+        let expected = if kind == 0 {
+            Point::new(3., 0.)
+        } else {
+            Point::new(1.2, -1.6)
+        };
+        assert!(f.at(p).distance(expected) < ACCEPT, "{kind} {:?}", f.at(p));
+        assert_eq!(active(&f.g), rules);
+        if kind == 1 {
+            let radius = Radius(curve);
+            assert_eq!(radius.value(&f.g), Some(2.));
+            f.g.element_mut(curve).unwrap().locked = false;
+            drag(&mut f.g, &rules, &[(radius, 3.)], &[P(center)]).unwrap();
+            assert!((radius.value(&f.g).unwrap() - 3.).abs() < ACCEPT);
+            assert_eq!(active(&f.g), rules);
+        }
+    }
+}
+
+#[test]
+fn drag_across_a_fixed_circle() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let p = f.point(2., 0.);
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    let rules = active(&f.g);
+    drag(&mut f.g, &rules, &at(p, -2., 0.), &[P(center)]).unwrap();
+    assert!(
+        f.at(p).distance(Point::new(-2., 0.)) < ACCEPT,
+        "{:?}",
+        f.at(p)
+    );
+    assert_eq!(Radius(circle).value(&f.g), Some(2.));
+}

@@ -576,5 +576,192 @@ pub(crate) fn settle(
     Err(reason)
 }
 
+// Project only the cursor axes onto the null space. A full basis costs more
+// when the sketch has many free coordinates.
+fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
+    let mut basis: Vec<Vec<f64>> = vec![];
+    let remove = |v: &mut [f64], q: &[f64]| {
+        let d: f64 = v.iter().zip(q).map(|(a, b)| a * b).sum();
+        if d != 0. {
+            for (a, b) in v.iter_mut().zip(q) {
+                *a -= d * b;
+            }
+        }
+    };
+    for row in j.data.chunks_exact(j.cols.max(1)) {
+        let mut v = row.to_vec();
+        let initial = norm2(&v).sqrt();
+        for _ in 0..2 {
+            for q in &basis {
+                remove(&mut v, q);
+            }
+        }
+        let len = norm2(&v).sqrt();
+        if len > initial * 1e-7 {
+            for a in &mut v {
+                *a /= len;
+            }
+            basis.push(v);
+        }
+    }
+    std::array::from_fn(|i| {
+        let mut v = vec![0.; j.cols];
+        if let Some(&(slot, _)) = axes.get(i) {
+            v[slot] = 1.;
+            for q in &basis {
+                remove(&mut v, q);
+            }
+        }
+        v
+    })
+}
+
+// Use the inverse on the axes that permit a movement.
+fn target_step([u, v]: &[Vec<f64>; 2], [x, y]: [f64; 2]) -> Vec<f64> {
+    let a = norm2(u);
+    let b: f64 = u.iter().zip(v).map(|(p, q)| p * q).sum();
+    let c = norm2(v);
+    let high = 0.5 * (a + c + (a - c).hypot(2. * b));
+    let det = a * c - b * b;
+    let (s, t) = if high < 1e-12 {
+        (0., 0.)
+    } else if det > high * high * 1e-8 {
+        ((c * x - b * y) / det, (a * y - b * x) / det)
+    } else {
+        (
+            (a * x + b * y) / (high * high),
+            (b * x + c * y) / (high * high),
+        )
+    };
+    u.iter().zip(v).map(|(p, q)| s * p + t * q).collect()
+}
+
+fn crosses_zero(before: &Geometry, after: &Geometry, part: &Part) -> bool {
+    for r in &part.refs {
+        let Ref::Element(e) = *r else { continue };
+        let Some([a, b]) = line(before, e) else {
+            continue;
+        };
+        let vector = |g: &Geometry| {
+            let p = g.point(a)?.pos;
+            let q = g.point(b)?.pos;
+            Some(Point::new(q.x - p.x, q.y - p.y))
+        };
+        if let (Some(u), Some(v)) = (vector(before), vector(after))
+            && Point::default().distance_to_segment(u, v) <= 1e-9
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The target has one radius or up to two coordinates of a point.
+/// The caller can hold the centre of an arc.
+pub(crate) fn drag(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    target: &[(Var, f64)],
+    held: &[Ref],
+) -> Result<(), SketchError> {
+    if target.is_empty() || target.len() > 2 || target.iter().any(|(_, v)| !v.is_finite()) {
+        return Err(CONFLICT);
+    }
+    let seeds: Vec<_> = target.iter().map(|(v, _)| v.reference()).collect();
+    let part = Part::new(g, rules, &seeds);
+    let vars: Vec<_> = target.iter().map(|&(v, _)| v).collect();
+    let sys = System::new(g, &part, &[], held, Freedom::FixedSweep, &vars)?;
+    let mut axes = vec![];
+    for &(v, value) in target {
+        let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
+        if slot < sys.weight.len() {
+            axes.push((slot, value));
+        }
+    }
+    if axes.is_empty() {
+        return Err(crate::connect::LOCKED);
+    }
+    let error = |x: &[f64]| {
+        let mut e = [0.; 2];
+        for (i, &(s, t)) in axes.iter().enumerate() {
+            e[i] = t - x[s];
+        }
+        e
+    };
+    let mut x = sys.initial.clone();
+    if !sys.correct(&mut x, 16) {
+        return Err(CONFLICT);
+    }
+    let mut best = sys.result(g, &part, &x)?;
+    let max_step = norm2(&error(&x)).sqrt().max(1.);
+    let mut gain = 1_f64;
+    for _ in 0..96 {
+        let e = error(&x);
+        let cost = norm2(&e);
+        if cost < 1e-14 {
+            break;
+        }
+        let dirs = directions(sys.jacobian(&mut x), &axes);
+        let step = target_step(&dirs, e);
+        let mut accepted = false;
+        // Probe both signs if the pointer is opposite a point on a circle.
+        'search: for (i, d) in [&step, &dirs[0], &dirs[1]].into_iter().enumerate() {
+            let len = norm2(d).sqrt();
+            if len < 1e-12 {
+                continue;
+            }
+            let scale = if i == 0 {
+                gain.min(max_step / len)
+            } else {
+                0.25 * max_step / len
+            };
+            for k in 0..if i == 0 { 8 } else { 2 } {
+                let alpha = scale
+                    * if i == 0 {
+                        0.5_f64.powi(k)
+                    } else if k == 0 {
+                        1.
+                    } else {
+                        -1.
+                    };
+                let mut trial = x.clone();
+                for (t, delta) in trial.iter_mut().zip(d) {
+                    *t += alpha * delta;
+                }
+                if sys.rows.is_empty() && i == 0 && k == 0 {
+                    for &(s, t) in &axes {
+                        trial[s] = t;
+                    }
+                }
+                if !sys.correct(&mut trial, 12)
+                    || norm2(&error(&trial)) >= cost - 1e-14 * cost.max(1.)
+                {
+                    continue;
+                }
+                let Ok(candidate) = sys.result(g, &part, &trial) else {
+                    continue;
+                };
+                if crosses_zero(&best, &candidate, &part) {
+                    continue;
+                }
+                x = trial;
+                best = candidate;
+                gain = if i == 0 {
+                    (alpha * 1.5).clamp(1e-8, 1e8)
+                } else {
+                    1.
+                };
+                accepted = true;
+                break 'search;
+            }
+        }
+        if !accepted {
+            break;
+        }
+    }
+    *g = best;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;
