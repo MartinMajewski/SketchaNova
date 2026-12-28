@@ -10,6 +10,8 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-010: Help contains Glossary and not "Coming later". This changes FR-006.
 
+**Changed by [specification 034](../034-build-number/spec.md)**: the version in About includes the build number (FR-011). The menu bar shows the same label at the right end if the space is sufficient (FR-002).
+
 **Input**: User description: "Menu: At the top-most position introducing a menu containing "SolidCraft" (About, Settings, Update, Quit), "Project" (New, Open, Open Recent, Project Settings, Close Project), View (TBA), Window (TBA), Help (TBA)."
 
 ## Context
