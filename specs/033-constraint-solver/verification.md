@@ -142,3 +142,82 @@ cargo test --release -p sketchanova-ui-egui large_selection_time -- --ignored --
 Clippy used `target/lint` while `cargo test --workspace` used the default directory.
 The workspace had 609 passed tests, no failures and eight ignored tests.
 All four ignored sketch measurements passed separately in the release build.
+
+## Phase 3 and tasks T017 and T018 — 2026-12-28
+
+### Changes and checks
+
+| Commit | Change |
+|---|---|
+| `f213e82` | Hold the point that Join keeps. Release the preferred hold before a change of radius. |
+| `1539a62` | Reuse the draw tool for constraint picks, prompts and cancellation. |
+| `aa296d8` | Apply each command to the selection. Update both catalogues. |
+| `464e6b0` | Draw the symbols. Reuse the control point index for the constraint states. |
+| `e72f610` | Show the state, highlight the other parts and delete a constraint. |
+| `de32334` | Update the glossary, architecture, README and four earlier specifications. |
+| `4b6f9a3` | Test each tool with pointer input. Move the symbols away from the length label. |
+| `47105a4` | Check the command icon for each stored constraint kind. |
+
+The Rust changes from `6bf49af` add 1,056 lines and remove 46 lines, including tests and comments.
+This phase uses zero additional lines from SolidCraft. The licences, dependencies and attribution did not change.
+Only `the_window_and_the_file_have_the_same_terms` changed its expected result.
+The four new terms increase the count from 21 to 25. The test still compares each complete table.
+
+The first Clippy check found a function after a test module. The function now comes before the tests.
+An intermediate Join test reported an arc error when the kept point could not stay.
+Join now gives the previous refusal in this case. It keeps the separate error for more than 400 unknowns.
+
+| Final check | Result |
+|---|---|
+| `cargo fmt --all --check` | Passed |
+| `CARGO_TARGET_DIR=target/lint cargo clippy --workspace --all-targets -- -D warnings` | Passed |
+| `cargo test --workspace` | 619 passed, 0 failed, 8 ignored |
+| `CARGO_TARGET_DIR=target/rel cargo build --release -p sketchanova` | Passed |
+
+The executable is `target/rel/release/sketchanova` in this worktree.
+The build, Clippy and the workspace tests ran in parallel with separate target directories.
+
+### Release measurements
+
+The machine and the drag test are the same as in phase 1.
+The four ignored sketch tests passed with `cargo test --release -p sketchanova-sketch -- --ignored --nocapture --test-threads=1`.
+The first run overlapped the builds. The mean drag time was 4.751 ms and the maximum was 16.700 ms.
+The next run started after the builds and tests stopped.
+
+| Test | Time in ms |
+|---|---:|
+| Drag of 100 lines, mean | 3.611 |
+| Median | 3.640 |
+| 95th percentile | 3.827 |
+| Maximum | 3.925 |
+| Refusal with 100 lines | 266.985 |
+| Join with 5,000 active constraints | 41.081 |
+| Move of a chain of 5,000 points without a lock | 26.157 |
+| Move of the same chain with a lock | 10.220 |
+
+The release test `large_selection_time` also passed.
+One picture with 10,000 selected lines took 7.4 ms with the sketch closed and 20.3 ms with the sketch open in the layer tree.
+A selected profile with 10,000 edges took 17.1 ms.
+
+### Screenshots and decisions
+
+The temporary test used application frames and synthetic input as in specification 032.
+To keep the window in the background, the test used an offscreen frame and a CPU rasterizer for the egui meshes.
+No native window opened. No mouse input went to the desktop.
+The PNG files show the application content at 1440 × 900 pixels. The native GPU can give different edge smoothing.
+The temporary capture code is outside the commits.
+
+I inspected these four pictures.
+
+- [Rectangle](evidence/rectangle.png) shows Line 1 selected and the pointer over Line 2. The two directions have different symbols.
+- [Perpendicular](evidence/perpendicular.png) shows the first line and the prompt for the second line.
+- [Refusal](evidence/refusal.png) names both Horizontal constraints and the requested Perpendicular constraint.
+- [Unsatisfied constraint](evidence/unsatisfied.png) shows the warning colour and the state in Properties.
+
+The symbols use 20-point boxes on a 22-point grid. A full row uses the next free row.
+If the visible area has no free position, the canvas omits the excess symbols.
+The first picture showed the length label close to the horizontal symbol. The horizontal symbol now goes below the line.
+The vertical symbol goes to the right. Each direction uses its part of the existing icon.
+The pointer can move from an element to its symbol to read the tooltip. The symbol takes no clicks.
+The delete step has the name "Delete Constraint". The row shows "Satisfied" for an active rule.
+The independent review in T019 remains open.
