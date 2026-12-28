@@ -589,9 +589,10 @@ fn element(
                     }
                     _ => {}
                 }
-                if shape != e.shape {
-                    // A refused value (for example a radius of 0) does not apply.
-                    let _ = geometry.set_shape(e.id, shape);
+                if shape != e.shape
+                    && let Err(error) = geometry.set_shape(e.id, shape)
+                {
+                    ask = Ask::Refused(error.to_string());
                 }
             });
 

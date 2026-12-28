@@ -53,7 +53,9 @@ impl DrawTool {
             let e = item.element;
             if command != Command::Perpendicular {
                 for id in e.shape.points() {
-                    if let Some(p) = g.point(id) {
+                    if self.first != Some(Ref::Point(id))
+                        && let Some(p) = g.point(id)
+                    {
                         let d = p.pos.distance(at);
                         if d <= dp {
                             point = Some(Ref::Point(id));
@@ -67,7 +69,7 @@ impl DrawTool {
                     self.first.is_none() && matches!(e.shape, Shape::Line { .. })
                 }
                 Command::Coincident => {
-                    self.first.is_some()
+                    matches!(self.first,Some(Ref::Point(p)) if !e.shape.points().contains(&p))
                         && matches!(
                             e.shape,
                             Shape::Line { .. } | Shape::Circle { .. } | Shape::Arc { .. }
@@ -75,7 +77,10 @@ impl DrawTool {
                 }
                 Command::Perpendicular => matches!(e.shape, Shape::Line { .. }),
             };
-            if allowed && let Some(entity) = g.resolve(e) {
+            if allowed
+                && self.first != Some(Ref::Element(e.id))
+                && let Some(entity) = g.resolve(e)
+            {
                 let d = entity.distance(at);
                 if d <= dc {
                     curve = Some(Ref::Element(e.id));
@@ -83,7 +88,7 @@ impl DrawTool {
                 }
             }
         }
-        point.or(curve).filter(|r| Some(*r) != self.first)
+        point.or(curve)
     }
 
     pub fn choose(&mut self, part: Ref) -> Option<Vec<Ref>> {

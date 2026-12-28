@@ -330,6 +330,15 @@ impl Geometry {
                 }
                 C::Coincident => {
                     check_refs(&K::Coincident, parts, self)?;
+                    if let [Ref::Point(p), Ref::Element(e)] = parts
+                        && self
+                            .element(*e)
+                            .is_some_and(|e| e.shape.points().contains(p))
+                    {
+                        return Err(SketchError::BadValue(
+                            "An element cannot have a Coincident constraint with its own point.",
+                        ));
+                    }
                     (K::Coincident, parts[1])
                 }
                 C::Perpendicular => {

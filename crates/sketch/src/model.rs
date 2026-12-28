@@ -468,13 +468,9 @@ impl Geometry {
                 .iter()
                 .any(|c| rules.contains(&c.id) && c.refs.contains(&Ref::Element(id)))
             {
-                return crate::solver::settle(
-                    self,
-                    &rules,
-                    &[],
-                    &[(crate::solver::Var::Radius(id), *radius)],
-                    &[],
-                );
+                let value = [(crate::solver::Var::Radius(id), *radius)];
+                return crate::solver::settle(self, &rules, &[], &value, &[Ref::Point(*center)])
+                    .or_else(|_| crate::solver::settle(self, &rules, &[], &value, &[]));
             }
         }
         let e = self.element_mut(id).ok_or(SketchError::NotFound(id))?;

@@ -675,6 +675,9 @@ impl System {
                     if let Shape::Circle { radius, .. } =
                         &mut out.element_mut(e).ok_or(CONFLICT)?.shape
                     {
+                        if value != *radius && value <= ACCEPT {
+                            return Err(CONFLICT);
+                        }
                         *radius = value
                     }
                 }
@@ -690,7 +693,17 @@ impl System {
             if full && !full_turn(&out, e) {
                 return Err(CONFLICT);
             }
-            if matches!(e.shape, Shape::Arc { .. }) {
+            if let Shape::Arc { center, start, .. } = e.shape {
+                let radius = |model: &Geometry| -> Result<f64, SketchError> {
+                    Ok(model
+                        .point(center)
+                        .ok_or(CONFLICT)?
+                        .pos
+                        .distance(model.point(start).ok_or(CONFLICT)?.pos))
+                };
+                if radius(&out)? <= ACCEPT && radius(&out)? != radius(g)? {
+                    return Err(CONFLICT);
+                }
                 let angles = |model: &Geometry| match model.resolve(e) {
                     Some(crate::Entity::Arc {
                         start_deg,
