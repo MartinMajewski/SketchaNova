@@ -156,6 +156,7 @@ pub(crate) fn active(g: &Geometry) -> Set<Id> {
 pub(crate) struct Classes {
     parent: Map<Var, Var>,
     fixed: Map<Var, f64>,
+    upper: Map<Var, f64>,
     protected: Set<Var>,
 }
 
@@ -165,6 +166,13 @@ fn full_turn(g: &Geometry, e: &crate::Element) -> bool {
 
 impl Classes {
     pub(crate) fn new(g: &Geometry, rules: &Set<Id>) -> Result<Self, SketchError> {
+        Self::build(g, rules, None)
+    }
+    pub(crate) fn local(g: &Geometry, part: &Part) -> Result<Self, SketchError> {
+        Self::build(g, &part.rules, Some(&part.refs))
+    }
+    fn build(g: &Geometry, rules: &Set<Id>, refs: Option<&Set<Ref>>) -> Result<Self, SketchError> {
+        let contains = |r| refs.is_none_or(|set| set.contains(&r));
         let mut classes = Self::default();
         for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
             for (a, b) in equal(g, c).unwrap_or_default() {
@@ -174,7 +182,7 @@ impl Classes {
                 }
             }
         }
-        for e in &g.elements {
+        for e in g.elements.iter().filter(|e| contains(Ref::Element(e.id))) {
             if let Shape::Arc { start, end, .. } = e.shape
                 && full_turn(g, e)
             {
@@ -187,13 +195,13 @@ impl Classes {
             }
         }
         let index = g.index();
-        for p in &g.points {
+        for p in g.points.iter().filter(|p| contains(Ref::Point(p.id))) {
             if p.link.is_some() || index.locked_points.contains(&p.id) {
                 classes.pin(X(p.id), p.pos.x)?;
                 classes.pin(Y(p.id), p.pos.y)?;
             }
         }
-        for e in &g.elements {
+        for e in g.elements.iter().filter(|e| contains(Ref::Element(e.id))) {
             if (e.link.is_some() || index.is_locked(e))
                 && let Shape::Circle { radius, .. } = e.shape
             {
@@ -213,12 +221,12 @@ impl Classes {
     }
     fn pin(&mut self, v: Var, value: f64) -> Result<(), SketchError> {
         self.protected.insert(v);
-        if !value.is_finite()
-            || self
-                .fixed
-                .insert(self.root(v), value)
-                .is_some_and(|old| (old - value).abs() > ACCEPT)
-        {
+        let root = self.root(v);
+        let lo = self.fixed.entry(root).or_insert(value);
+        let hi = self.upper.entry(root).or_insert(value);
+        *lo = lo.min(value);
+        *hi = hi.max(value);
+        if !value.is_finite() || *hi - *lo > ACCEPT {
             return Err(CONFLICT);
         }
         Ok(())
@@ -376,7 +384,7 @@ impl System {
         freedom: Freedom,
         targets: &[Var],
     ) -> Result<Self, SketchError> {
-        let mut classes = Classes::new(g, &part.rules)?;
+        let mut classes = Classes::local(g, part)?;
         for &r in held {
             for v in variables(g, r)? {
                 classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
@@ -928,7 +936,7 @@ pub(crate) fn drag_with_arc(
     let vars: Vec<_> = target.iter().map(|&(v, _)| v).collect();
     // A point slides on its curve. If the curve itself is the target,
     // its points and radius must remain available to the solver.
-    let classes = Classes::new(g, &part.rules)?;
+    let classes = Classes::local(g, &part)?;
     let mut fixed = held.to_vec();
     let mut goal = target.to_vec();
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
@@ -1129,7 +1137,7 @@ pub(crate) fn conflict_names(
     // If both axes must be equal, test that cause directly. A trial with
     // only one rule can still collapse a line at its initial position.
     let collapse = |ids: &Set<Id>| {
-        Classes::new(g, ids).is_ok_and(|classes| {
+        Classes::build(g, ids, Some(&part.refs)).is_ok_and(|classes| {
             part.refs.iter().any(|r| {
                 let Ref::Element(e) = *r else { return false };
                 line(g, e).is_some_and(|[a, b]| {

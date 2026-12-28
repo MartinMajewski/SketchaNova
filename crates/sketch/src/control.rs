@@ -187,7 +187,15 @@ impl Geometry {
             .iter()
             .find(|(p, _)| index.active().refs.contains(&Ref::Point(*p)))
         {
-            let classes = index.active().classes.as_ref().map_err(Clone::clone)?;
+            let local;
+            let classes = match &index.active().classes {
+                Ok(all) => all,
+                Err(_) => {
+                    let part = solver::Part::new(self, &index.active().rules, &[Ref::Point(p)]);
+                    local = solver::Classes::local(self, &part)?;
+                    &local
+                }
+            };
             let id = moves.get(1).map_or(p, |m| m.0);
             if classes.constant(X(id)) && classes.constant(Y(id)) {
                 return Err(crate::connect::LOCKED);
