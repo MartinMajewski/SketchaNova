@@ -134,6 +134,25 @@ impl Role {
         })
     }
 
+    /// The icon of an element row. Construction geometry has gaps (spec 036, FR-001).
+    pub(super) fn tree_texture(self, ctx: &Context, construction: bool) -> Option<TextureHandle> {
+        let gaps = (construction && self.has_gaps()).then_some(self);
+        cached(ctx, self.svg(), SIZE, gaps).or_else(|| self.texture(ctx))
+    }
+
+    fn has_gaps(self) -> bool {
+        matches!(
+            self,
+            Self::Geometry
+                | Self::Point
+                | Self::Line
+                | Self::Circle
+                | Self::Arc
+                | Self::Polygon
+                | Self::Profile
+        )
+    }
+
     pub(super) fn atom(self, ui: &Ui, tint: Option<Color32>) -> egui::Atom<'static> {
         atom(ui, self.svg(), SIZE, tint)
     }
@@ -183,8 +202,8 @@ pub(super) fn caret(ui: &Ui) -> egui::Atom<'static> {
 struct IconCache {
     /// The bits of the density of the textures.
     density: u32,
-    /// The key is the SVG and its side in pixels.
-    handles: BTreeMap<(&'static str, u32), Option<TextureHandle>>,
+    /// The key is the SVG, its side in pixels and the gap state.
+    handles: BTreeMap<(&'static str, u32, bool), Option<TextureHandle>>,
 }
 
 pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
@@ -199,6 +218,74 @@ pub(super) fn rasterize(svg: &str, pixels: u32) -> Option<ColorImage> {
         [pixels as usize; 2],
         pixmap.data(),
     ))
+}
+
+/// Makes transparent gaps in the white mask of an element icon.
+fn cut_gaps(image: &mut ColorImage, role: Role) {
+    let side = image.size[0];
+    for (i, pixel) in image.pixels.iter_mut().enumerate() {
+        if in_gap(role, i % side, i / side, side) {
+            // All four premultiplied channels become zero together.
+            *pixel = Color32::TRANSPARENT;
+        }
+    }
+}
+
+/// True if the pixel (`column`, `row`) of an icon of `side` pixels is in a gap.
+fn in_gap(role: Role, column: usize, row: usize, side: usize) -> bool {
+    // The position of the pixel centre on the 256 grid of the SVG files.
+    let unit = 256.0 / side as f32;
+    let (x, y) = ((column as f32 + 0.5) * unit, (row as f32 + 0.5) * unit);
+    // Degrees from the centre of the icon, anticlockwise from the right.
+    let angle = (128.0 - y).atan2(x - 128.0).to_degrees();
+    // True near each multiple of `period` degrees.
+    let near = |period: f32, half: f32| {
+        let t = angle.rem_euclid(period);
+        t < half || t > period - half
+    };
+    match role {
+        // Two cuts along the shaft. The end points stay.
+        Role::Line => {
+            let along = (x - y) / std::f32::consts::SQRT_2;
+            (along.abs() - 30.0).abs() < 14.0
+        }
+        // One cut at the top and one at the bottom. The centre is empty in the SVG.
+        Role::Point => {
+            let width = (side / 18).max(1);
+            if row < side / 2 {
+                (side / 2..side / 2 + width).contains(&column)
+            } else {
+                (side / 2 - width..side / 2).contains(&column)
+            }
+        }
+        Role::Circle => near(45.0, 8.0),
+        // The gaps are at the middle of the edges. The corners stay.
+        Role::Polygon => near(60.0, 9.0),
+        // The distance keeps the inner loop complete.
+        Role::Profile => near(90.0, 9.0) && (x - 116.0).hypot(y - 144.0) > 44.0,
+        // The sweep starts at -45 degrees and has five dashes and four gaps.
+        Role::Arc => {
+            let t = (angle + 45.0).rem_euclid(360.0);
+            t < 270.0 && t % 57.6 > 39.6
+        }
+        // The middle of each edge of the triangle, the circle and the rectangle.
+        Role::Geometry => [
+            (44.0, 130.0),
+            (84.0, 130.0),
+            (64.0, 184.0),
+            (156.0, 32.0),
+            (156.0, 120.0),
+            (112.0, 76.0),
+            (200.0, 76.0),
+            (176.0, 152.0),
+            (176.0, 200.0),
+            (136.0, 176.0),
+            (216.0, 176.0),
+        ]
+        .iter()
+        .any(|&(gx, gy)| (x - gx).hypot(y - gy) < 12.0),
+        _ => false,
+    }
 }
 
 /// The image of the application icon for the window and the Dock. `None` if it cannot be made.
@@ -227,6 +314,16 @@ pub fn app_icon() -> Option<egui::IconData> {
 
 /// The image of `svg`. A white icon gets its colour from the paint operation.
 pub(super) fn texture(ctx: &Context, svg: &'static str, size: f32) -> Option<TextureHandle> {
+    cached(ctx, svg, size, None)
+}
+
+/// As [`texture`]. With `gaps`, the image has the gaps of that role.
+fn cached(
+    ctx: &Context,
+    svg: &'static str,
+    size: f32,
+    gaps: Option<Role>,
+) -> Option<TextureHandle> {
     let density = ctx.pixels_per_point().to_bits();
     let pixels = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
     let id = egui::Id::unique(CACHE_ID);
@@ -236,18 +333,22 @@ pub(super) fn texture(ctx: &Context, svg: &'static str, size: f32) -> Option<Tex
             cache.density = density;
             cache.handles.clear();
         }
-        cache.handles.get(&(svg, pixels)).cloned()
+        cache.handles.get(&(svg, pixels, gaps.is_some())).cloned()
     });
     if let Some(handle) = entry {
         return handle;
     }
 
-    let handle = rasterize(svg, pixels)
-        .map(|image| ctx.load_texture(CACHE_ID, image, TextureOptions::LINEAR));
+    let handle = rasterize(svg, pixels).map(|mut image| {
+        if let Some(role) = gaps {
+            cut_gaps(&mut image, role);
+        }
+        ctx.load_texture(CACHE_ID, image, TextureOptions::LINEAR)
+    });
     ctx.data_mut(|data| {
         data.get_temp_mut_or_default::<IconCache>(id)
             .handles
-            .insert((svg, pixels), handle.clone());
+            .insert((svg, pixels, gaps.is_some()), handle.clone());
     });
     handle
 }
@@ -477,5 +578,80 @@ mod tests {
             Role::Line.texture_at(&ctx, RIBBON_SIZE).unwrap().id(),
             ribbon.id()
         );
+    }
+    const ELEMENT_ROLES: [Role; 7] = [
+        Role::Geometry,
+        Role::Point,
+        Role::Line,
+        Role::Circle,
+        Role::Arc,
+        Role::Polygon,
+        Role::Profile,
+    ];
+
+    #[test]
+    fn construction_gaps_are_premultiplied_and_keep_most_ink() {
+        // 18 points at the densities 1, 1.5 and 2.
+        for side in [18, 27, 36] {
+            for role in ELEMENT_ROLES {
+                let solid = rasterize(role.svg(), side).unwrap();
+                let mut dashed = solid.clone();
+                cut_gaps(&mut dashed, role);
+                let (mut ink, mut cut) = (0_u32, 0_u32);
+                for (a, b) in solid.pixels.iter().zip(&dashed.pixels) {
+                    // No pixel keeps colour without alpha.
+                    assert!(a == b || *b == Color32::TRANSPARENT);
+                    ink += u32::from(a.a());
+                    cut += u32::from(a.a() - b.a());
+                }
+                assert!(cut > 0, "{role:?} {side}: no gap");
+                assert!(cut * 2 < ink, "{role:?} {side}: {cut} of {ink} is cut");
+            }
+        }
+    }
+
+    #[test]
+    fn construction_gaps_keep_ends_and_the_inner_loop() {
+        for side in [18_usize, 27, 36] {
+            for row in 0..side {
+                for column in 0..side {
+                    let unit = 256.0 / side as f32;
+                    let (x, y) = ((column as f32 + 0.5) * unit, (row as f32 + 0.5) * unit);
+                    let at = |role| in_gap(role, column, row, side);
+                    // The two end points of the Line and the inner loop of the Profile.
+                    if (x - 54.6).hypot(y - 201.4) < 32.0 || (x - 201.4).hypot(y - 54.6) < 32.0 {
+                        assert!(!at(Role::Line));
+                    }
+                    if (x - 116.0).hypot(y - 144.0) <= 36.0 {
+                        assert!(!at(Role::Profile));
+                    }
+                }
+            }
+        }
+        // The smallest Point has two cuts of one pixel.
+        for row in 0..18 {
+            assert_eq!(
+                (0..18).filter(|&c| in_gap(Role::Point, c, row, 18)).count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn tree_textures_keep_the_solid_ids() {
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+            for role in ELEMENT_ROLES {
+                let solid = role.texture(&ctx).unwrap().id();
+                assert_eq!(role.tree_texture(&ctx, false).unwrap().id(), solid);
+                let dashed = role.tree_texture(&ctx, true).unwrap().id();
+                assert_ne!(dashed, solid);
+                assert_eq!(role.tree_texture(&ctx, true).unwrap().id(), dashed);
+                assert_eq!(role.texture(&ctx).unwrap().id(), solid);
+            }
+            let group = Role::Group.texture(&ctx).unwrap().id();
+            assert_eq!(Role::Group.tree_texture(&ctx, true).unwrap().id(), group);
+        });
+        output.textures_delta.clear();
     }
 }

@@ -149,7 +149,6 @@ pub struct Tab {
     /// The element under the pointer on the canvas, in each sketch (spec 028, FR-012).
     hover_element: Option<ElementRef>,
     constraint_hover: Vec<sketchanova_sketch::Ref>,
-    mark_hover: Option<(ElementRef, Vec<egui::Rect>)>,
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
     /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
@@ -188,7 +187,6 @@ impl Tab {
             hover_sketch: None,
             hover_element: None,
             constraint_hover: Vec::new(),
-            mark_hover: None,
             scroll_row: None,
             lock_flash: None,
             view: View::default(),
@@ -2430,6 +2428,7 @@ impl SketchApp {
                 if self.draw_tool.is_some()
                     && let Some(sketch) = page.sketch(target.sketch_id)
                 {
+                    tab.selected_nodes.clear();
                     tab.selection = constrain_tool::completed_selection(sketch, parts);
                 }
                 tab.step_name = Some(kind.label());
@@ -6795,6 +6794,7 @@ mod tests {
             app.tabs[0].view.fit_pending = false;
             app.tabs[0].view.center = egui::pos2(100., 100.);
             app.tabs[0].view.zoom = 5.;
+            app.tabs[0].selected_nodes.insert(sketch);
             app.ribbon.start_command(label);
             app_frame(&mut app, &ctx, None);
             let at = egui::pos2(640., 480.);
@@ -6825,6 +6825,7 @@ mod tests {
                 );
                 click_at(&mut app, &ctx, origin + egui::vec2(150., 0.));
             }
+            assert!(app.tabs[0].selected_nodes.is_empty());
             assert_eq!(
                 app.step_names()[0],
                 Some(label),
@@ -6840,6 +6841,12 @@ mod tests {
             assert!(frame.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(20.,20.) && r.fill==theme::DARK.panel)), "{label}");
             assert_eq!(app.ribbon.tool, Some(label));
             assert!(app.draw_tool.as_ref().unwrap().first.is_none());
+            let tab = &mut app.tabs[0];
+            tab.step(false).unwrap();
+            assert!(tab.selected_nodes.contains(&sketch));
+            tab.step(true).unwrap();
+            assert_eq!(tab.selection, expected);
+            assert!(tab.selected_nodes.is_empty());
         }
     }
 
@@ -7729,6 +7736,49 @@ mod tests {
         time("frame, profile with 10 000 edges", &mut || {
             app_frame(&mut app, &ctx, None)
         });
+    }
+
+    #[test]
+    fn a_large_sketch_with_axis_constraints_has_a_bounded_symbol_count() {
+        use sketchanova_sketch::{Constraint, ConstraintKind, Ref};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Dense");
+        let Project { pages, ids, .. } = &mut project;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        for i in 0..10_000 {
+            let (x, y) = (f64::from(i % 100) * 2., f64::from(i / 100) * 2.);
+            let id = g
+                .add_line(ids, Point::new(x, y), Point::new(x + 1., y))
+                .unwrap();
+            g.constraints.push(Constraint {
+                id: ids.fresh(),
+                kind: ConstraintKind::Horizontal,
+                refs: vec![Ref::Element(id)],
+            });
+        }
+        assert_eq!(g.index().constraint_counts().len(), 10000);
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selected_nodes.insert(sketch);
+        app.tabs[0].expanded_sketches.insert(sketch);
+        app_frame(&mut app, &ctx, None);
+        let start = std::time::Instant::now();
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let elapsed = start.elapsed();
+        let n = out
+            .shapes
+            .iter()
+            .filter(|s| {
+                let egui::Shape::Rect(r) = &s.shape else {
+                    return false;
+                };
+                r.rect.size() == egui::vec2(20., 20.) && r.fill == T.panel
+            })
+            .count();
+        assert!((1..=59 * 37).contains(&n));
+        assert!(elapsed.as_secs_f64() < 3.0, "one frame: {elapsed:?}");
+        println!("10 000 constraints, {n} symbols, {elapsed:?}");
     }
 
     /// Defect large-selection. One frame took more than 5 s in a release build. The limit is wide,

@@ -66,13 +66,39 @@ impl Warning {
     }
 }
 
+struct Mark<'a> {
+    at: Pos2,
+    geometry: &'a Geometry,
+    constraint: &'a sketchanova_sketch::Constraint,
+    state: State,
+}
+
+impl Mark<'_> {
+    fn tip(&self) -> String {
+        let c = self.constraint;
+        let parts = c
+            .refs
+            .iter()
+            .map(|&r| self.geometry.ref_name(r))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut tip = format!("{} ({parts})", c.kind.label());
+        if self.state != State::Satisfied {
+            tip.push_str(&format!(
+                "\n{} — {}",
+                state_text(self.state),
+                reason(&c.kind)
+            ));
+        }
+        tip
+    }
+}
+
 #[derive(Default)]
-pub(super) struct Marks {
-    pub causes: BTreeSet<Id>,
+pub(super) struct Marks<'a> {
     pub hide_causes: bool,
     pub warning_box: Option<Rect>,
-    controls: Vec<Pos2>,
-    items: Vec<(Pos2, K, State, String)>,
+    items: Vec<Mark<'a>>,
 }
 
 pub(super) fn state_text(state: State) -> &'static str {
@@ -102,46 +128,44 @@ fn reason(k: &K) -> &'static str {
     }
 }
 
-impl Marks {
+impl<'a> Marks<'a> {
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// None selects the entire sketch. An empty set selects only refusal causes.
     pub fn add(
         &mut self,
-        g: &Geometry,
+        g: &'a Geometry,
         index: Option<&Index>,
-        ids: &BTreeSet<Id>,
+        ids: Option<&BTreeSet<Id>>,
+        causes: Option<&BTreeSet<Id>>,
         screen: impl Fn(Point) -> Pos2,
     ) {
+        let local;
+        let index = match index {
+            Some(i) => i,
+            None => {
+                local = g.index();
+                &local
+            }
+        };
         let mut anchors = BTreeMap::new();
         let mut extra = BTreeMap::new();
-        let forced: BTreeSet<_> = if self.causes.is_empty() {
-            BTreeSet::new()
-        } else {
-            g.constraints
-                .iter()
-                .filter(|c| self.causes.contains(&c.id))
-                .flat_map(|c| c.refs.iter().copied())
-                .collect()
-        };
         for e in g
             .drawing()
             .into_iter()
             .filter(|item| item.visible)
             .map(|item| item.element)
         {
-            let anchors = if ids.contains(&e.id) {
+            let anchors = if ids.is_none_or(|set| set.contains(&e.id)) {
                 &mut anchors
-            } else if !forced.is_empty()
-                && (forced.contains(&Ref::Element(e.id))
-                    || e.shape
-                        .points()
-                        .iter()
-                        .any(|&p| forced.contains(&Ref::Point(p))))
-            {
+            } else if causes.is_some() {
                 &mut extra
             } else {
                 continue;
             };
             let controls = g.control_points_of(e);
-            self.controls.extend(controls.iter().map(|p| screen(p.pos)));
             for p in e.shape.points() {
                 if let Some(point) = g.point(p) {
                     anchors.insert(Ref::Point(p), screen(point.pos));
@@ -156,7 +180,7 @@ impl Marks {
             }
         }
         for c in &g.constraints {
-            let cause = self.causes.contains(&c.id);
+            let cause = causes.is_some_and(|set| set.contains(&c.id));
             if cause && self.hide_causes {
                 continue;
             }
@@ -167,64 +191,82 @@ impl Marks {
             }) else {
                 continue;
             };
-            let state = index.map_or_else(|| g.constraint_state(c), |i| i.constraint_state(c));
-            let parts = c
-                .refs
-                .iter()
-                .map(|&r| g.ref_name(r))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let mut tip = format!("{} ({parts})", c.kind.label());
-            if state != State::Satisfied {
-                tip.push_str(&format!("\n{} — {}", state_text(state), reason(&c.kind)));
-            }
-            self.items.push((at, c.kind.clone(), state, tip));
+            self.items.push(Mark {
+                at,
+                geometry: g,
+                constraint: c,
+                state: index.constraint_state(c),
+            });
         }
     }
 
-    fn boxes(&self, clip: Rect) -> Vec<Rect> {
-        let mut boxes = Vec::new();
-        let mut used = BTreeSet::new();
-        let cell = |at: Pos2| ((at.x / 22.).round() as i32, (at.y / 22.).round() as i32);
-        let center = |(x, y): (i32, i32)| pos2(x as f32 * 22., y as f32 * 22.);
-        for &p in &self.controls {
+    fn boxes(&self, clip: Rect, controls: impl Iterator<Item = Pos2>) -> Vec<Rect> {
+        let cell = |p: Pos2| ((p.x / 22.).round() as i32, (p.y / 22.).round() as i32);
+        let center = |x: i32, y: i32| pos2(x as f32 * 22., y as f32 * 22.);
+        let mut blocked = BTreeSet::new();
+        for p in controls.filter(|p| clip.expand(16.).contains(*p)) {
             let (x, y) = cell(p);
-            for i in -1..=1 {
-                for j in -1..=1 {
-                    let key = (x.saturating_add(i), y.saturating_add(j));
-                    if Rect::from_center_size(center(key), vec2(32., 32.)).contains(p) {
-                        used.insert(key);
+            for i in x - 1..=x + 1 {
+                for j in y - 1..=y + 1 {
+                    if Rect::from_center_size(center(i, j), vec2(32., 32.)).contains(p) {
+                        blocked.insert((i, j));
                     }
                 }
             }
         }
-        for (at, k, _, _) in &self.items {
-            if !clip.expand(22.).contains(*at) {
+        // Only a row that receives a symbol needs a set of free columns.
+        let (left, top) = cell(clip.min);
+        let (right, bottom) = cell(clip.max);
+        let mut rows: BTreeMap<i32, Option<BTreeSet<i32>>> =
+            (top..=bottom).map(|y| (y, None)).collect();
+        let mut boxes = Vec::with_capacity(self.items.len());
+        for mark in &self.items {
+            if rows.is_empty() {
+                break;
+            }
+            if !clip.expand(22.).contains(mark.at) {
                 boxes.push(Rect::NOTHING);
                 continue;
             }
-            let offset = if *k == K::Vertical {
+            let offset = if mark.constraint.kind == K::Vertical {
                 vec2(22., 0.)
             } else {
                 vec2(0., 26.)
             };
-            let (x, y) = cell(*at + offset);
+            let (x, y) = cell(mark.at + offset);
             let mut place = Rect::NOTHING;
-            // Fill the row first. If it is full, use the next row.
-            let shift = |i: i32| if i % 2 == 1 { i / 2 + 1 } else { -i / 2 };
-            let limit =
-                (used.len() as i32).saturating_add(if self.warning_box.is_some() { 32 } else { 5 });
-            'rows: for j in 0..limit.min((clip.height() / 11.) as i32) {
-                for i in 0..limit.min((clip.width() / 11.) as i32) {
-                    let key = (x.saturating_add(shift(i)), y.saturating_add(shift(j)));
-                    let rect = Rect::from_center_size(center(key), vec2(20., 20.));
-                    if clip.contains_rect(rect)
-                        && !self.warning_box.is_some_and(|b| b.intersects(rect))
-                        && used.insert(key)
-                    {
-                        place = rect;
-                        break 'rows;
-                    }
+            while let Some(row) = nearest(
+                y,
+                rows.range(..=y).next_back().map(|(&r, _)| r),
+                rows.range(y..).next().map(|(&r, _)| r),
+            ) {
+                let Some(cols) = rows.get_mut(&row) else {
+                    break;
+                };
+                let free = cols.get_or_insert_with(|| {
+                    (left..=right)
+                        .filter(|&col| {
+                            let rect = Rect::from_center_size(center(col, row), vec2(20., 20.));
+                            clip.contains_rect(rect)
+                                && !blocked.contains(&(col, row))
+                                && !self.warning_box.is_some_and(|b| b.intersects(rect))
+                        })
+                        .collect()
+                });
+                let column = nearest(
+                    x,
+                    free.range(..=x).next_back().copied(),
+                    free.range(x..).next().copied(),
+                );
+                if let Some(col) = column {
+                    free.remove(&col);
+                    place = Rect::from_center_size(center(col, row), vec2(20., 20.));
+                }
+                if free.is_empty() {
+                    rows.remove(&row);
+                }
+                if column.is_some() {
+                    break;
                 }
             }
             boxes.push(place);
@@ -232,9 +274,10 @@ impl Marks {
         boxes
     }
 
-    pub fn paint(&self, p: &Painter, response: &Response) -> Vec<Rect> {
-        let boxes = self.boxes(p.clip_rect());
-        for (rect, (_, k, state, tip)) in boxes.iter().copied().zip(&self.items) {
+    pub fn paint(&self, p: &Painter, response: &Response, controls: impl Iterator<Item = Pos2>) {
+        let boxes = self.boxes(p.clip_rect(), controls);
+        for (rect, mark) in boxes.into_iter().zip(&self.items) {
+            let k = &mark.constraint.kind;
             if rect == Rect::NOTHING {
                 continue;
             }
@@ -249,7 +292,7 @@ impl Marks {
             else {
                 continue;
             };
-            let color = if *state == State::NotSatisfied {
+            let color = if mark.state == State::NotSatisfied {
                 T.danger
             } else {
                 T.constraint
@@ -263,10 +306,17 @@ impl Marks {
                 color,
             );
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
-                response.clone().on_hover_text_at_pointer(tip);
+                response.clone().on_hover_text_at_pointer(mark.tip());
             }
         }
-        boxes
+    }
+}
+
+/// Prefer the positive direction when two cells have the same distance.
+fn nearest(at: i32, lower: Option<i32>, upper: Option<i32>) -> Option<i32> {
+    match (lower, upper) {
+        (Some(a), Some(b)) if at.abs_diff(a) < at.abs_diff(b) => Some(a),
+        _ => upper.or(lower),
     }
 }
 
@@ -314,18 +364,57 @@ mod tests {
         }
         for zoom in [0.01, 1., 100.] {
             let mut marks = Marks::default();
-            marks.add(g, None, &BTreeSet::from([line]), |p| {
+            marks.add(g, None, Some(&BTreeSet::from([line])), None, |p| {
                 pos2(p.x as f32 * zoom, 0.)
             });
-            let boxes = marks.boxes(Rect::EVERYTHING);
+            let controls = [Pos2::ZERO, pos2(4. * zoom, 0.)];
+            let boxes = marks.boxes(
+                Rect::from_center_size(Pos2::ZERO, vec2(1000., 800.)),
+                controls.into_iter(),
+            );
             assert_eq!(boxes.len(), 2);
             assert!(!boxes[0].intersects(boxes[1]));
             assert!(boxes.iter().all(|b| b.size() == vec2(20., 20.)
-                && marks.controls.iter().all(|&p| !b.expand(6.).contains(p))));
-            assert!(marks.items[1].3.contains("different X"));
-            assert!(marks.items[1].3.contains(&g.ref_name(Ref::Element(line))));
+                && controls.iter().all(|&p| !b.expand(6.).contains(p))));
+            assert!(marks.items[1].tip().contains("different X"));
+            assert!(
+                marks.items[1]
+                    .tip()
+                    .contains(&g.ref_name(Ref::Element(line)))
+            );
         }
         assert_eq!(before, svg(page));
+    }
+
+    #[test]
+    fn one_shared_symbol_and_a_bounded_search_for_a_full_grid() {
+        let mut g = Geometry::default();
+        let mut ids = sketchanova_sketch::Ids::default();
+        let lines = [Point::new(0., 2.), Point::new(3., 0.)]
+            .map(|p| g.add_line(&mut ids, Point::default(), p).unwrap());
+        g.add_constraint(&mut ids, K::Perpendicular, lines.map(Ref::Element).to_vec())
+            .unwrap();
+        let mut marks = Marks::default();
+        marks.add(&g, None, Some(&lines.into_iter().collect()), None, |_| {
+            Pos2::ZERO
+        });
+        assert_eq!(marks.items.len(), 1);
+        let mut crowded = Marks::default();
+        for _ in 0..10000 {
+            crowded.items.push(Mark {
+                at: Pos2::ZERO,
+                geometry: &g,
+                constraint: &g.constraints[0],
+                state: State::Satisfied,
+            });
+        }
+        let clip = Rect::from_center_size(Pos2::ZERO, vec2(65., 65.));
+        let boxes = crowded.boxes(clip, std::iter::once(Pos2::ZERO));
+        assert_eq!(boxes.len(), 8);
+        for (i, b) in boxes.iter().enumerate() {
+            assert!(clip.contains_rect(*b) && !b.contains(Pos2::ZERO));
+            assert!(boxes[..i].iter().all(|other| !other.intersects(*b)));
+        }
     }
 
     #[test]
@@ -339,7 +428,7 @@ mod tests {
             .unwrap();
         g.element_mut(l).unwrap().visible = false;
         let mut marks = Marks::default();
-        marks.add(&g, None, &BTreeSet::from([l]), |_| Pos2::ZERO);
+        marks.add(&g, None, Some(&BTreeSet::from([l])), None, |_| Pos2::ZERO);
         assert!(marks.items.is_empty());
     }
 }

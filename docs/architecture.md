@@ -40,6 +40,16 @@ The project file is `{format, app, project}`. A file of an older format goes thr
   After confirmation, the app checks the tab, page and project. Then it calculates the change again.
   The history records one step.
 
+## Constraint and construction indicators (specification 036)
+
+- In `sketch`, `Index::constraint_counts` counts a constraint once per element, also for references to shared points.
+  The solver and the index use the same satisfaction checks.
+- In `ui-egui`, `layers.rs` reads the counts once per open sketch. The bar uses the canvas constraint or warning colour.
+  The construction flag selects a dashed mask in `scene_tree_icons.rs`. All rows of a shared member use the same indicators.
+- `canvas.rs` expands selected groups into sketches and selected composed profiles into members. A parent highlight does not expand the selection.
+  `constraint_marks.rs` places one symbol per eligible constraint, subject to the available space.
+  The pointer can show a tooltip for a visible symbol. A refusal can show causes outside the selection in the target sketch.
+
 ## UI layout (`crates/ui-egui/src`)
 
 Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window below the project tab bar. All other parts are floating cards on the canvas (spec 002, FR-019 to FR-025).

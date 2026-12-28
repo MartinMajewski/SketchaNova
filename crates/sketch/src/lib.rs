@@ -18,6 +18,6 @@ pub use constraint::{Constraint, ConstraintCommand, ConstraintKind, ConstraintSt
 pub use control::{ControlKey, ControlPoint};
 pub use entity::Entity;
 pub use error::SketchError;
-pub use index::Index;
+pub use index::{ConstraintCounts, Index};
 pub use model::{Element, Geometry, Id, Ids, Projection, Ref, Rgba, Shape, SketchPoint, Style};
 pub use profile::{Drawn, Edge, Loops, ProfileChanges, contains};
