@@ -1801,13 +1801,16 @@ fn resolve_sketch_drop(
     contains_profile: bool,
 ) -> Option<DropTarget> {
     let y = pointer.y;
-    let hit = hits
-        .iter()
-        .find(|h| y <= h.rect.bottom())
-        .or_else(|| hits.last())?;
-    if y < hit.rect.top() - 8. || y > hit.rect.bottom() + 8. {
+    let last = hits.last()?;
+    if y < hits.first()?.rect.top() - 8. || y > last.rect.bottom() + 8. {
         return None;
     }
+    // Each row includes half of the gap to the next row.
+    let midpoint = |above: egui::Rect, below: egui::Rect| (above.bottom() + below.top()) * 0.5;
+    let hit = hits
+        .windows(2)
+        .find(|pair| y <= midpoint(pair[0].rect, pair[1].rect))
+        .map_or(last, |pair| &pair[0]);
     let drop = |sketch, profile, index, depth, preview_y, highlight| {
         Some(DropTarget::Geometry {
             target: MoveTarget {
@@ -1863,9 +1866,12 @@ fn resolve_sketch_drop(
             };
             let inside =
                 |index, at, highlight| drop(*sketch, Some(id), index, hit.depth + 1, at, highlight);
-            if y <= header.bottom() || children.is_empty() {
+            if children
+                .first()
+                .is_none_or(|first| y <= midpoint(*header, *first))
+            {
                 let fraction = (y - header.top()) / header.height().max(1.);
-                if !(0.25..=0.75).contains(&fraction) {
+                if fraction < 0.25 || (fraction > 0.75 && children.is_empty()) {
                     return beside(fraction < 0.25);
                 }
                 return inside(
@@ -1878,7 +1884,9 @@ fn resolve_sketch_drop(
                 if y < row.center().y {
                     return inside(count - i, row.top(), None);
                 }
-                if y <= row.bottom() && i + 1 < count {
+                if let Some(next) = children.get(i + 1)
+                    && y <= midpoint(*row, *next)
+                {
                     return inside(count - i - 1, row.bottom(), None);
                 }
             }
@@ -2220,7 +2228,7 @@ pub fn show(
         drag.target = pointer.and_then(|pos| {
             if matches!(drag.item, DragItem::Element { .. })
                 && (tool_active
-                    || !view.expand(2.).contains(pos)
+                    || !view.contains(pos)
                     || pos.distance(drag.start) <= DRAG_START_DISTANCE)
             {
                 return None;
@@ -4502,6 +4510,106 @@ mod tests {
     }
 
     #[test]
+    fn the_lower_quarter_of_the_profile_header_depends_on_the_open_state() {
+        for open in [false, true] {
+            let mut panel = profile_panel();
+            if open {
+                panel.toggle(panel.pos("Middle"));
+            }
+            let header = panel.row_box_rect("Middle");
+            let to = egui::pos2(header.center().x, header.bottom() - 1.);
+            panel.drag_start(panel.grab_pos("Edge"));
+            panel.drag_move(to);
+            let bar = panel.preview_bar().unwrap();
+            assert!((bar.center().y - header.bottom()).abs() < 0.01);
+            assert_eq!(bar.left() > header.left(), open);
+            panel.drag_end(to);
+            assert!(panel.notice.is_none());
+            assert_eq!(panel.row_inset("Edge") > panel.row_inset("Middle"), open);
+            assert!(panel.pos("Edge").y > panel.pos("Middle").y);
+            if open {
+                assert!(panel.pos("Edge").y < panel.pos("Middle 3").y);
+            }
+        }
+    }
+
+    #[test]
+    fn the_bar_changes_sides_at_the_middle_of_each_gap_in_a_profile() {
+        let mut panel = profile_panel();
+        panel.toggle(panel.pos("Middle"));
+        let from = panel.grab_pos("Edge");
+        panel.drag_start(from);
+        for (above, below) in [("Middle", "Middle 3"), ("Middle 3", "Middle 2")] {
+            let bottom = panel.row_box_rect(above).bottom();
+            let top = panel.row_box_rect(below).top();
+            assert!(top > bottom);
+            for (fraction, expected) in [(0.25, bottom), (0.5, bottom), (0.75, top)] {
+                panel.drag_move(egui::pos2(from.x, bottom + (top - bottom) * fraction));
+                assert!((panel.preview_bar().unwrap().center().y - expected).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn the_gap_before_a_group_keeps_the_element_target_to_the_midpoint() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let group = group(&mut p.ids, "Next", Vec::new());
+        p.pages[0].layers.insert(0, group);
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        let bottom = panel.row_box_rect("Bottom edge").bottom();
+        let top = panel.row_box_rect("Next").top();
+        assert!(top > bottom);
+        let from = panel.grab_pos("Left edge");
+        panel.drag_start(from);
+        for fraction in [0.25, 0.5, 0.75] {
+            panel.drag_move(egui::pos2(from.x, bottom + (top - bottom) * fraction));
+            assert_eq!(panel.preview_bar().is_some(), fraction <= 0.5);
+        }
+        panel.drag_end(egui::pos2(from.x, (top + bottom) * 0.5));
+        assert!(panel.pos("Left edge").y > panel.pos("Bottom edge").y);
+    }
+
+    #[test]
+    fn an_element_drag_outside_the_scroll_area_has_no_target() {
+        let mut p = sketchanova_doc::Project::new("Rows");
+        let s = p.pages[0].sketches()[0].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(s).unwrap().geometry;
+        for i in 0..40 {
+            let id = g
+                .add_circle(
+                    &mut p.ids,
+                    sketchanova_geom::Point::default(),
+                    f64::from(i + 1),
+                )
+                .unwrap();
+            g.element_mut(id).unwrap().name = format!("Row {i}");
+        }
+        let middle = g.elements[16].id;
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Sketch 1"));
+        let top = panel.row_box_rect("Sketch 1").top();
+        panel.tab.scroll_row = Some(middle);
+        panel.refresh();
+        panel.refresh();
+        let from = panel.grab_pos("Row 20");
+        panel.drag_start(from);
+        for (y, inside) in [
+            (top + 1., true),
+            (top - 1., false),
+            (599., true),
+            (601., false),
+        ] {
+            panel.drag_move(egui::pos2(from.x, y));
+            assert_eq!(
+                panel.tab.tree_drag.as_ref().unwrap().target.is_some(),
+                inside,
+                "{y}"
+            );
+        }
+    }
+
+    #[test]
     fn the_profile_grips_and_depth_select_the_exact_gap() {
         let mut p = sketchanova_doc::Project::sample("Plate");
         let sketch = p.pages[0].sketches()[0].sketch.id;
@@ -4530,7 +4638,7 @@ mod tests {
         for (y, expected) in [
             (header.top() + 1., (None, 1)),
             (header.center().y, (Some(id), 5)),
-            (header.bottom() - 1., (None, 0)),
+            (header.bottom() - 1., (Some(id), 5)),
             (last, (Some(id), 0)),
         ] {
             panel.drag_move(egui::pos2(from.x, y));

@@ -20,7 +20,7 @@ The user approved the [plan](plan.md) on 2026-12-28.
 |---|---|
 | `cargo fmt --all --check` | Passed |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Passed |
-| `cargo test --workspace` | 568 passed, 0 failed, 5 ignored |
+| `cargo test --workspace` | 574 passed, 0 failed, 5 ignored |
 | `cargo build --release -p sketchanova` | Passed |
 | `cargo run -p sketchanova` with temporary input and screenshot code | The target name and controls stay visible |
 | Flange 01 in the panel test | All nine SVG circles have the same attributes after the move. The project file round trip and Undo passed. |
@@ -62,6 +62,24 @@ The pointer is over Hole 01. The bar is above the complete profile.
 
 ![A drag of Holes 04 to 06 over Hole 01](evidence/profile-drop.png)
 
+## Independent review
+
+The partial review of `bd9089a` identified four more problems. The reviewer will continue later.
+The regression tests reproduced all four problems before the corrections. All tests below now pass.
+
+| Problem | Correction and test |
+|---|---|
+| FR-010. The panel offered a drop of a composed profile into another profile. | Commit `1fb324c` put the target beside the complete profile. The tests above include a selection and a drop on the same profile. |
+| FR-014. Remove from Profile left the removed elements at their old positions when the profile dissolved. | All elements that no other profile keeps now replace the profile in their previous sequence. The test moves the profile past a circle and removes one or all edges. A drag still puts the dragged rows at the target. |
+| FR-012. The lower quarter of an open profile header put the bar below the last child. | The bar now shows the front position in the profile. The test checks the bar and the result for an open and a closed profile. |
+| FR-006. The notice counted a Coincident constraint after a join. | The count includes only constraints between a moved part and a part that stays. The test checks that two points become one and the count stays zero. |
+| The target changed too soon in a gap. A pointer outside the scroll area could select a hidden row. | The tests check both halves and the midpoint of gaps before a group and inside a profile. They also check both limits of the scroll area. |
+
+The native window test used a temporary copy of Flange 01.
+The pointer is in the lower quarter of the open profile header. The bar is above Hole 01.
+
+![A drag of Hole 06 to the front of the open profile](evidence/header-drop.png)
+
 ## Temporary random test
 
 The test used seed `0x20261228` and 8,000 pages. Each page had three sketches.
@@ -84,6 +102,19 @@ All checks passed before and after the correction for a shared edge.
 Each result passed project validation. Each refusal left the input project and ids unchanged.
 Each change passed Undo and Redo. The test found no change of shape or position and no missing internal constraint.
 The temporary test and capture code are outside the commits.
+
+After the four corrections, the same seed gave the same results.
+The test also used seed `0x20261229` to select a profile, its position and the elements to remove on a copy of each page.
+
+| Remove from Profile | Count |
+|---|---:|
+| Profiles that dissolved with the correct row sequence | 5,181 |
+| Of these, commands that removed all members | 1,001 |
+| Of these 5,181 profiles, profiles with shared members | 1,564 |
+| Profiles that stayed closed or became their last closed shape | 1,635 |
+| Refusals without a change | 1,184 |
+
+All 8,000 command checks passed. Each change passed project validation, the shape comparison, Undo and Redo.
 
 ## Findings and decisions
 

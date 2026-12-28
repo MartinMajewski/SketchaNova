@@ -190,9 +190,7 @@ impl Page {
         if let Some(profile) = target.profile
             && !add.is_empty()
         {
-            let count = g.constraints.len();
             merged = g.add_to_profile(profile, &add)?;
-            removed += count - g.constraints.len();
         }
         if !sources.is_empty() {
             page.follow_move(source, target.sketch, &sources);
@@ -505,6 +503,31 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_join_in_the_target_profile_does_not_count_as_a_removed_constraint() {
+        let (mut p, a, _, _) = project();
+        let [u, v, w] = [0., 1., 2.].map(|x| line(&mut p, a, x));
+        let chain = profile(&mut p, a, &[u, v]);
+        let g = p.pages[0].open_sketch(a).unwrap();
+        let end = g.element(v).unwrap().shape.points()[1];
+        let start = g.element(w).unwrap().shape.points()[0];
+        assert_ne!(end, start);
+        g.add_constraint(
+            &mut p.ids,
+            sketchanova_sketch::ConstraintKind::Coincident,
+            vec![Ref::Point(end), Ref::Point(start)],
+        )
+        .unwrap();
+        let out = drag(&p, a, None, &[w], a, Some(chain), 2).unwrap();
+        let g = &out.page.sketch(a).unwrap().geometry;
+        assert_eq!(
+            g.element(v).unwrap().shape.points()[1],
+            g.element(w).unwrap().shape.points()[0]
+        );
+        assert!(g.constraints.is_empty());
+        assert_eq!(out.removed, 0);
     }
 
     #[test]

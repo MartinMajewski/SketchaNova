@@ -739,7 +739,8 @@ impl Geometry {
                 .flat_map(|p| p.members().iter().copied())
                 .collect();
             let mut shown = BTreeSet::new();
-            for p in next.elements.iter().filter(|p| gone.contains(&p.id)) {
+            // Include the elements that the command took out of the profile.
+            for p in self.elements.iter().filter(|p| gone.contains(&p.id)) {
                 for &id in p.members().iter().filter(|id| !stay.contains(id)) {
                     if p.visible || !shown.contains(&id) {
                         places.insert(id, p.id);
@@ -1034,7 +1035,7 @@ mod tests {
             .unwrap();
         assert_eq!(names.dissolved.len(), 1);
         assert!(s.element(profile).is_none());
-        assert_eq!(s.rows(), [edges[1], edges[0], edges[2], edges[3], front]);
+        assert_eq!(s.rows(), [edges[0], edges[1], edges[2], edges[3], front]);
         let (profile, _) = s
             .create_profile(&mut ids, &[edges[0], edges[2], edges[3]])
             .unwrap();
@@ -1053,6 +1054,24 @@ mod tests {
         let names = s.take_from_profiles(&[(profile, edges)].into()).unwrap();
         assert_eq!(names.dissolved.len(), 1);
         assert_eq!((s.element(profile), s.elements.len()), (None, 5));
+    }
+
+    #[test]
+    fn remove_from_profile_puts_all_released_rows_at_the_profile_position() {
+        let (mut s, mut ids) = (Geometry::default(), Ids::default());
+        let edges = square(&mut s, &mut ids, (0., 0.), 10.);
+        let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
+        let circle = circle(&mut s, &mut ids, 15., 15., 1.);
+        s.reorder_element(profile, 2).unwrap();
+        assert_eq!(s.rows(), [circle, profile]);
+        for removed in [&edges[1..2], &edges[..]] {
+            let mut copy = s.clone();
+            assert_eq!(copy.remove_from_profile(profile, removed).unwrap().len(), 1);
+            assert_eq!(
+                copy.rows(),
+                [circle, edges[0], edges[1], edges[2], edges[3]]
+            );
+        }
     }
 
     #[test]

@@ -36,3 +36,10 @@ Complete each phase before the next phase. Test one line first. Then test the ot
 - [X] T017 [US2] Test and correct drops of composed profiles in `crates/ui-egui/src/layers.rs`.
 - [X] T018 [US1] Use the same validation notice for moves and other changes in `crates/ui-egui/src/lib.rs`.
 - [X] T019 Repeat the workspace checks and release build. Update `specs/032-move-between-sketches/verification.md`.
+
+## Independent review
+
+- [X] T020 [US5] Keep all released rows at the position of the profile in `crates/sketch/src/profile.rs`.
+- [X] T021 [US3] Exclude joined points from the constraint count in `crates/doc/src/move_elements.rs`.
+- [X] T022 [US4] Test and correct the open profile target, row gaps and scroll limits in `crates/ui-egui/src/layers.rs`.
+- [X] T023 Repeat the random test with a check of the row sequence. Record all results in `specs/032-move-between-sketches/verification.md`.
