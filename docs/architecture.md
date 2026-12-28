@@ -10,7 +10,7 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 | L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save; format 4 since spec 031) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
 | L4 | `crates/engine` (`sketchanova-engine`) | `History`: the steps for Undo and Redo of one open project (spec 022). Each step keeps a full copy of the project, so an action needs no undo code. `name.rs` finds the name of a step from the difference between two copies. |
 | L5 | `crates/ui-egui` (`sketchanova-ui-egui`) | The egui front end. |
-| app | `apps/sketchanova` | `main.rs`: window + `SketchApp`. |
+| app | `apps/sketchanova` | `main.rs`: window + `SketchApp`. On macOS, `build.rs` links `Info.plist` into the executable. It gives the application name to the menu bar (spec 038). |
 
 ## Data model (spec 004)
 
@@ -76,6 +76,10 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 ```
 
 - `menu_bar.rs`: the main menu bar as constant data (`MENUS`), the menu shortcuts and the About window. Application and project commands go here. Sketch and export commands go into the ribbon. Unit tests check the content against `specs/003-main-menu/contracts/menu-bar.md`.
+- `macos_menu.rs` (macOS only, spec 038): the menu in the macOS menu bar. It makes the menu data from `MENUS`, and `muda` shows it.
+  The application menu is always there. With the setting "Main menu: System", all menus are there and the window bar shows only the mark, the name and the build label.
+  A selected item goes into a queue. The app reads one item in each frame and checks it against the current state.
+  All Quit commands use the close request of the window, so that the question about changes comes first.
 - `catalogue.rs`: the command catalogue as constant data. A workspace has tabs, a tab has categories, and a category has commands. Unit tests check the content rules (spec 002, FR-026 to FR-035).
 - `ribbon.rs`: `RibbonState` (workspace, last tab of each workspace, contextual tab, active tool, pins) and the ribbon UI. `RibbonPrefs` is saved with eframe persistence. A category is a set of ribbon commands. "Group" is only a tree group in the layers panel.
 - `search.rs`: the command search with its rank (`Cmd/Ctrl+K` or `S`).

@@ -36,8 +36,8 @@ Use [the menu contract](contracts/menu.md) and [the validation guide](quickstart
 
 ## Phase 6 — Verification
 
-- [ ] T011 Update docs/architecture.md and the menu references in specs/003-main-menu/spec.md and specs/004-datamodel-and-file-operations/research.md. Preserve D15 as history.
-- [ ] T012 Run the workspace, licence and release checks. Follow specs/038-macos-menu/quickstart.md with temporary sample copies. Save screenshots, build number, results and limits in specs/038-macos-menu/verification.md.
+- [X] T011 Update docs/architecture.md and the menu references in specs/003-main-menu/spec.md and specs/004-datamodel-and-file-operations/research.md. Preserve D15 as history.
+- [X] T012 Run the workspace, licence and release checks. Follow specs/038-macos-menu/quickstart.md with temporary sample copies. Save screenshots, build number, results and limits in specs/038-macos-menu/verification.md.
 
 ## Dependencies and implementation strategy
 

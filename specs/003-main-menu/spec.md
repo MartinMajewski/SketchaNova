@@ -101,7 +101,7 @@ The menu bar shows View, Window and Help. Their content comes in later specifica
 - **FR-013**: A shortcut MUST NOT do a function while its command is disabled.
 - **FR-014**: Menu shortcuts MUST NOT use a key that the ribbon or the command search uses (spec 002: `S` with no modifier, `Cmd/Ctrl+K`, Esc).
 - **FR-015**: The menus MUST use the menu look of spec 002 (the card look of menus and popups).
-- **FR-016**: The menu bar MUST be in the window on all platforms, macOS included. It MUST NOT use the macOS system menu bar. (User decision.)
+- **FR-016**: The menu bar MUST be in the window on all platforms, macOS included. It MUST NOT use the macOS system menu bar. (User decision.) On macOS, [038](../038-macos-menu/spec.md) replaces this requirement.
 - **FR-017**: The menu bar MUST NOT contain ribbon commands. A sketch or export command goes into the ribbon with the rules of spec 002 (FR-026 to FR-035).
 - **FR-018**: All menu text MUST obey ASD-STE100, except names and shortcuts.
 
