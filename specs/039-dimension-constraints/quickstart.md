@@ -13,7 +13,7 @@ cargo build --release -p sketchanova
 
 Use a temporary copy of [Flange 01](../../assets/samples/README.md).
 
-1. Start Radius / Diameter. Click Hole 1, click beside it, type `9` and press Enter. The hole has the diameter 9 mm, and its centre stays.
+1. Start Radius / Diameter. Click Hole 1, click beside it, type `10` and press Enter. The hole has the diameter 10 mm, and its centre stays.
 2. Start Distance. Click Hole 1, Hole 2 and an empty position. Press Enter. Nothing moves, and the dimension shows the present distance.
 3. Double-click this dimension, type a value that is 5 mm larger and press Enter. Hole 2 moves.
 4. Drag the dimension text. Only the dimension moves. Use Undo two times.
