@@ -2,7 +2,7 @@
 
 **Branch**: `039-dimension-constraints` | **Date**: 2026-12-28 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. The approval of the user is open.
+**Status**: Approved. The user approved this plan on 2026-12-28.
 
 ## Summary
 
