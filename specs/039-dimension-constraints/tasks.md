@@ -35,4 +35,4 @@ Do the tasks in sequence. Only the tasks with `[P]` can run in parallel. Each fi
 ## Phase 4 — Verification
 
 - [ ] T017 Run all checks and [quickstart.md](quickstart.md) with temporary copies. Save the screenshots, the build number, the results and the limits in `verification.md`.
-- [ ] T018 Correct the accepted findings of the independent review.
+- [x] T018 Correct the accepted findings of the independent review.

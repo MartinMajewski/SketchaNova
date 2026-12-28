@@ -184,7 +184,7 @@ The app did not open a window. The temporary code is not in the repository. The 
 - [Constraint list with value fields](evidence/list.png)
 
 The pictures do not show native GPU output. They do not show the build number of the release build.
-They do not show the size 960 × 600 (T017).
+The pictures for 960 × 600 and 1440 × 900 points are in the section of the review corrections.
 
 ### Present tests with a new expected value
 
@@ -199,7 +199,7 @@ Two present tests changed only their setup, because a control point drag now has
 
 1. The value field is a transparent modal card. It takes each click outside, also a click on the ribbon or the layer tree.
 2. In the constraint list, a drag of a number applies each movement. The history makes one step at the release.
-3. The tooltip of a dimension symbol in the constraint list does not contain the value. The field beside it shows the value.
+3. The tooltip in the constraint list starts with the type and the value of the canvas text (corrected in T018).
 4. A dimension text can overlap a constraint symbol or a different dimension text. The user can drag the text.
 5. The text uses 5 points at the sides and 2 points at the top and bottom, as the automatic label does.
 
@@ -211,3 +211,94 @@ Two present tests changed only their setup, because a control point drag now has
 | The test for a text under the pointer made a new index of the sketch in each frame. | It uses the present index, and it does nothing without dimensions. |
 
 The regression test `the_tool_badge_does_not_cover_the_value_at_the_pointer` fails without the correction.
+
+## Corrections after the independent review (T018, 2026-12-28)
+
+Each defect had a failing test before the correction, except M7. M7 is a speed defect and has a measurement.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
+| `cargo test --workspace` | 753 tests pass, 0 fail, 13 ignored |
+| Ignored tests of `sketchanova-sketch` in a release build | 9 pass, 0 fail |
+| `scripts/third-party-licenses.sh --check` | Pass |
+| `cargo build --release -p sketchanova --target-dir target/rel` | Pass, build 0.1.0-20261228192744, copy in `target/sketchanova-039-test3` |
+
+`Cargo.lock` did not change.
+
+### Findings and corrections
+
+| Finding | Defect | Correction |
+|---|---|---|
+| I1 | A large change folded a parallelogram onto its other solution. | A large change goes in steps first (plan decision 5). |
+| M1 | Exactly straight links refused a possible distance. | If all attempts fail, one more attempt starts with a small fixed movement. |
+| M2 | The list field ignored a decimal comma and a bad text. | The list and the canvas field use one parser. A bad text gives the reason. |
+| M3 | The list field ignored a small change. | The list field compares the text with the start text. |
+| M4 | The list field did not apply the value of a dimension that is "Not satisfied". | A confirmation applies it. |
+| M5 | A dimension that is "Not satisfied" hid the automatic label. | Only a satisfied dimension hides it. |
+| M6 | The tooltip and the delete question showed a different value. | They show the canvas text. The exact value has no fixed number of decimals. |
+| M7 | The search and the layout were slow in large sketches. | The distance test comes first. The layout uses the sketch index, one time for each picture. |
+| M8 | Join named a dimension that had no effect. | Join names a dimension only if it is active and the connection is possible without it. |
+| S2 | A dimension in the dark phase of its blink took pointer input. | It takes no pointer input, also for the press that closes the warning. |
+
+S1 was not accepted and did not change. New tests also cover FR-015 and SC-005 (a temporary copy of Flange 01).
+
+### I1: experiments for the step limits
+
+A temporary test (not in the repository) changed angles of random parallelograms.
+A fold shows if the two diagonals do not have one middle.
+
+- With the direct solution, approximately 1 of 4 changes folded.
+- An angle step of 5 degrees alone still folded shapes near a flat angle.
+- With a step of 1/4 of the distance to the flat angle: 37 folds in 4,000 changes (angles 2 to 178 degrees, side ratios up to 10).
+- With 1/8: 7 folds. With 1/16: 0 folds. The solver uses 1/16.
+- Random convex quadrilaterals: the direct solution differed from 400 small steps in 38 of 1,213 angle changes and 1 of 1,002 length changes.
+  With steps of 5 degrees near 1/4 and length steps of 25 percent: 0 and 0.
+
+A simple and reliable fold criterion for all sketches does not exist.
+For a parallelogram, the middle of the diagonals is reliable. The random test now uses this criterion.
+
+Limits:
+
+- A large angle change in 200 linked lines can reach the calculation limit. The direct solution also reached it.
+- The steps get half of the work limit. If they need more, the direct solution applies, and it can fold.
+- A large change needs more time. A change from 2 to 170 degrees in 100 linked lines took 117 ms (direct: 40 ms).
+
+### M7: times in a release build
+
+| Case | Before | After |
+|---|---|---|
+| One picture, 2,000 point-to-line dimensions selected | 27 ms | 4.7 ms |
+| One picture, 10,000 lines, tool Distance with a first point | 89 ms | 3.0 ms |
+
+### SC-001 and SC-002, measured again
+
+SC-001 is a pass: 26,117 dimensions added, 17,862 values changed, 5,995 refused, 27,743 drags.
+
+| Variant of SC-002 | Dragged point | Mean | Worst |
+|---|---|---|---|
+| A | first | 1.12 ms | 2.63 ms |
+| A | middle | 0.72 ms | 1.44 ms |
+| A | last | 0.70 ms | 1.21 ms |
+| B | first | 2.70 ms | 3.07 ms |
+| B | middle | 3.44 ms | 4.27 ms |
+| B | last | 2.99 ms | 3.63 ms |
+
+### Pictures
+
+The same temporary rasterizer made all pictures of `evidence/` again.
+
+- 960 × 600: [open field](evidence/field-960x600.png), [constraint list](evidence/list-960x600.png)
+- 1440 × 900: [open field](evidence/field-1440x900.png), [constraint list](evidence/list-1440x900.png)
+
+At 960 × 600, the field of this angle covers a part of the bottom bar. The field stays usable.
+The list is in the scroll area of the properties panel.
+T017 stays open for the test of the user in a real window.
+
+### Present tests with a new expected value
+
+| Test | Change | Reason |
+|---|---|---|
+| `constraint_list::tests::a_circle_shows_the_value_and_the_state` | The tooltip has "Diameter Ø 6.00 mm", not "Radius 3.00 mm". | FR-016, M6 |
+| `dimension_marks::tests::the_text_has_the_unit_the_sign_and_the_exact_value_in_the_tooltip` | The exact value has all its decimals, not 6. | FR-016, M6 |
