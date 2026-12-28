@@ -69,6 +69,24 @@ impl<'a> Index<'a> {
         self.active
             .get_or_init(|| crate::solver::Active::new(self.geometry))
     }
+    /// Use the result of the control point check if it is available.
+    pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
+        use crate::{ConstraintKind as K, ConstraintState as S};
+        match self.active.get() {
+            None => self.geometry.constraint_state(c),
+            Some(a) if a.rules.contains(&c.id) => S::Satisfied,
+            Some(_)
+                if matches!(
+                    c.kind,
+                    K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
+                ) =>
+            {
+                S::NotSatisfied
+            }
+            Some(_) => S::NoEffect,
+        }
+    }
+
     pub fn element(&self, id: Id) -> Option<&'a Element> {
         find(&self.elements, id).next()
     }

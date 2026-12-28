@@ -515,8 +515,19 @@ pub fn show(
     let mut hot = None;
     let mut hover_editable = false;
     let mut hover_locked = false;
-    if let Some(a) = active.filter(|_| !tool_input && !menu_open) {
-        let shown = control::collect(page, &tab.selection, a);
+    let index = active
+        .filter(|_| !tool_input && !tab.selection.is_empty())
+        .and_then(|a| page.sketch(a))
+        .map(|s| s.geometry.index());
+    let controls = |selection: &[ElementRef]| {
+        active
+            .zip(index.as_ref())
+            .map(|(a, i)| control::collect_with_index(page, selection, a, i))
+            .unwrap_or_default()
+    };
+    let before = tab.selection.clone();
+    let shown = controls(&before);
+    if !tool_input && !menu_open {
         let under = hover
             .and_then(|h| control::hit(&shown, |p| cam.to_screen(p), h))
             .map(|i| shown[i]);
@@ -528,7 +539,7 @@ pub fn show(
                 tab.control_press = true;
                 tab.control_drag = Some(control::ControlDrag {
                     page: tab.page,
-                    sketch: a,
+                    sketch: s.target.sketch,
                     target: s.target,
                     key: s.cp.key,
                     press: hover.unwrap_or_default(),
@@ -723,7 +734,18 @@ pub fn show(
                 });
         });
     }
+    let controls_before = shown;
     let shown = project.as_deref().map(|t| t.shown(page));
+    // Keep the symbols while the pointer moves from an element to its tooltip.
+    let mark_owner = hovered.or_else(|| {
+        let at = hover?;
+        let (owner, boxes) = tab.mark_hover.as_ref()?;
+        boxes
+            .iter()
+            .any(|b| b.expand(17.).contains(at))
+            .then_some(*owner)
+    });
+    let mut marks = crate::constraint_marks::Marks::default();
     let preview = |id: Id| project.as_deref().is_some_and(|t| t.is_source(page, id));
     for v in page
         .sketches()
@@ -743,6 +765,16 @@ pub fn show(
             .filter(|t| t.target.sketch_id == v.sketch.id)
             .map(|t| [t.first, pick])
             .unwrap_or_default();
+        let mut marked = with_members(geometry, v.sketch.id, mark_owner.as_slice());
+        marked.extend(&selected);
+        if !marked.is_empty() && !geometry.constraints.is_empty() {
+            marks.add(
+                geometry,
+                index.as_ref().filter(|_| active == Some(v.sketch.id)),
+                &marked,
+                |p| cam.to_screen(p),
+            );
+        }
         for item in geometry.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
             if let Some([r, g, b, a]) = e.fill
@@ -836,8 +868,18 @@ pub fn show(
         }
     }
     // Control points of the selection, only when no tool accepts canvas input (FR-004, FR-006).
+    let boxes = marks.paint(&painter, &response);
+    tab.mark_hover = mark_owner.map(|r| (r, boxes));
     if let Some(a) = active.filter(|_| !tool_input) {
-        let shown = control::collect(page, &tab.selection, a);
+        let shown = if before == tab.selection {
+            controls_before
+        } else if index.is_some() {
+            controls(&tab.selection)
+        } else {
+            page.sketch(a)
+                .map(|s| control::collect_with_index(page, &tab.selection, a, &s.geometry.index()))
+                .unwrap_or_default()
+        };
         control::draw(&painter, |p| cam.to_screen(p), &shown, hot);
     }
     // The hand cursor: open over an editable control point, closed during a press (FR-012, FR-013).
