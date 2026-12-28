@@ -363,4 +363,9 @@ The random tests passed for 10,000 rectangle drags, 10,000 new constraints on ra
 The numerical refusal uses a locked point off a locked line in the chain.
 The search for names used its allowance at 199 lines. The refusal gave the reason without unrelated names.
 The measured refusals stayed below one second. A work allowance cannot guarantee a duration on all machines.
-T019 remains open for acceptance.
+## Acceptance of the review — 2026-12-28
+
+Gemini `gemini-4-neon` examined `8affd99` and reported 12 findings. The coordinator (Claude `claude-opus-5-6`) accepted 11 and declined M4.
+The coordinator examined each correction and found two more defects, which are the clock limits and the fixed step.
+No second independent review examined the corrections. The coordinator ran the workspace tests again on `b0e61ca`: 636 passed, 0 failed, 11 ignored.
+The user test is open.
