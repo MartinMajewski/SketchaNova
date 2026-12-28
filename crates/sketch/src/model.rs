@@ -786,11 +786,15 @@ impl Geometry {
         match r {
             Ref::Element(id) => self
                 .element(id)
+                .filter(|e| !e.name.trim().is_empty())
                 .map_or_else(|| format!("#{}", id.0), |e| e.name.clone()),
             Ref::Point(p) => self
                 .elements
                 .iter()
                 .find_map(|e| {
+                    if e.name.trim().is_empty() {
+                        return None;
+                    }
                     let role = match e.shape {
                         Shape::Line { a, .. } if a == p => "start",
                         Shape::Line { b, .. } if b == p => "end",

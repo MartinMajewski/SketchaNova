@@ -1301,6 +1301,7 @@ fn numerical_refusal_near_the_limit() {
                 .unwrap_err();
         let elapsed = now.elapsed();
         println!("Numerical refusal, {count} lines in {elapsed:?}: {why}");
+        assert!(why.to_string().contains("Point #"));
         assert!(elapsed.as_secs_f64() < 1.);
         assert_eq!(f.g, before);
         assert!(!why.to_string().contains("Perpendicular"));
