@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft
+**Status**: Approved. The user approved the specification on 2026-12-28.
 
 **Input**: User description (2026-12-28): "Start Rectangle", stopped for the constraint solver (specification 033), and continued after it.
 
@@ -103,7 +103,7 @@ The user removes a corner, stops the tool or removes the rectangle.
 - **FR-004**: The full rectangle MUST be one step with the name "Rectangle". If a part fails, the project MUST NOT change, and the app MUST give the reason.
 - **FR-005**: After the first click, the canvas MUST show a preview with the width and the height. A preview MUST NOT change the project.
 - **FR-006**: The snap rules of Line (specification 019, FR-002) and the setting "Connect to existing points" (specification 030, FR-011 to FR-013) MUST apply to both clicked corners.
-- **FR-007**: A width or a height of zero MUST NOT make a rectangle.
+- **FR-007**: A width or a height of 0.001 mm or less MUST NOT make a rectangle, because Join uses this distance for "the same position".
 - **FR-008**: The tool MUST stay active after each rectangle. Escape, a right-click, Undo, the prompts and the rules for the target MUST be the same as for Circle.
 - **FR-009**: Rectangle MUST be available in the category Draw, at its present location.
 
