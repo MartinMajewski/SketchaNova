@@ -369,3 +369,47 @@ Gemini `gemini-4-neon` examined `8affd99` and reported 12 findings. The coordina
 The coordinator examined each correction and found two more defects, which are the clock limits and the fixed step.
 No second independent review examined the corrections. The coordinator ran the workspace tests again on `b0e61ca`: 636 passed, 0 failed, 11 ignored.
 The user test is open.
+
+## Corrections after the user test — 2026-12-28
+
+The regression tests in `d0cbf25` reproduced the change of length and the incorrect refusal display.
+
+| Task | Commit | Check | Result |
+| --- | --- | --- | --- |
+| T020 | `d2004ae` | `perpendicular_turns_about_the_nearest_common_end`, `perpendicular_releases_length_if_a_rule_requires_it` | Passed at 0, 5, 30, 80, 100 and 170 degrees. A constraint can force a different length. |
+| T021 | `e40818e` | `refusal_separates_the_command_from_its_causes`, `refusal_names_only_necessary_locks_and_rules`, `refusal_with_only_locks_has_no_constraint_ids` | Passed for constraints, locks and projections. |
+| T022 | `5593da2` | `a_constraint_refusal_uses_the_canvas`, `a_refusal_flashes_the_lock_and_escape_also_stops_the_tool` | Passed for the warning, symbols, lock, tool and Escape. |
+| T021 | `fc92d99` | `numerical_refusal_near_the_limit` | The test first showed a blank name. It now shows the id of an unnamed part. |
+
+If the nearer end position fails, the solver tries the other perpendicular position at the same length before it releases the hold.
+The warning leaves space for the tool prompt. The symbols avoid the warning box.
+I inspected [the two constraints](evidence/refusal.png) and [the constraint and lock](evidence/refusal-lock.png).
+The pictures show the visible phase of the flash with an empty selection. A temporary test drew the egui meshes off screen.
+
+The tests `a_contradiction_names_both_horizontal_lines`, `review_refusal_near_limit` and `repeated_commands_near_the_limit` now separate the command from its causes.
+The tests `the_conflict_names_only_the_two_rules_that_collapse_a_line` and `refusal_time` use the ids from the conflict search.
+No UI test lost an expectation.
+
+The format check and Clippy with all workspace targets and warnings as errors passed.
+The workspace tests gave 643 passes, 0 failures and 11 ignored tests.
+The release build produced `target/rel/release/sketchanova`.
+The changes from `b0e61ca` added 650 Rust lines with tests and removed 43. No additional lines came from SolidCraft.
+
+### Release measurements on the Apple M4 Max
+
+After all builds and workspace tests stopped, I ran the release tests in sequence with one test thread.
+The random tests passed for 10,000 rectangle drags, 10,000 sketches and 10,000 arc targets.
+
+| Test | Time in ms |
+| --- | ---: |
+| Drag, mean / median / p95 / maximum | 3.585 / 3.591 / 3.897 / 4.422 |
+| Join, 5,000 active constraints | 39.172 |
+| Chain of 5,000 points, check / move | 9.774 / 39.588 |
+| Locked chain, check / move | 4.660 / 9.823 |
+| Refusal, 100 lines | 15.019 |
+| Direction conflict, 150 / 199 lines | 0.233 / 0.332 |
+| Numerical refusal, 49 / 99 / 149 / 199 lines | 4.060 / 13.307 / 32.474 / 34.801 |
+| 10,000 selected lines, sketch closed / open | 8.4 / 20.3 |
+| Selected profile with 10,000 edges | 18.0 |
+
+At 199 lines the numerical search reached its work limit. The warning identified the command and its parts only.
