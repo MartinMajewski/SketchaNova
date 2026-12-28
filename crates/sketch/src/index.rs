@@ -79,15 +79,9 @@ impl<'a> Index<'a> {
     }
     /// Use the result of the control point check if it is available.
     pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
-        use crate::{ConstraintKind as K, ConstraintState as S};
+        use crate::ConstraintState as S;
         match self.active.get() {
-            _ if !matches!(
-                c.kind,
-                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
-            ) =>
-            {
-                S::NoEffect
-            }
+            _ if !c.kind.has_effect() => S::NoEffect,
             active
                 if active.map_or_else(
                     || crate::solver::satisfied(self, c),

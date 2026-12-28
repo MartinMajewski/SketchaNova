@@ -1613,12 +1613,7 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
     let all: Set<_> = g
         .constraints
         .iter()
-        .filter(|c| {
-            matches!(
-                c.kind,
-                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
-            )
-        })
+        .filter(|c| c.kind.has_effect())
         .map(|c| c.id)
         .collect();
     if all.is_empty() {

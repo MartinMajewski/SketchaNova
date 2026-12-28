@@ -7,7 +7,7 @@ Do the tasks in sequence. Only the tasks with `[P]` can run in parallel. Each fi
 
 **Test**: all rows of FR-004 work through the `Geometry` functions, without the interface.
 
-- [ ] T001 [US1] In `crates/sketch/src/{constraint,index,solver}.rs`, replace the three equal lists of solved types with `ConstraintKind::has_effect`. Dimensions stay without an effect in this commit. All present tests pass without a change.
+- [x] T001 [US1] In `crates/sketch/src/{constraint,index,solver}.rs`, replace the three equal lists of solved types with `ConstraintKind::has_effect`. Dimensions stay without an effect in this commit. All present tests pass without a change.
 - [ ] T002 [US1] In `crates/sketch/src/constraint.rs`, move the part of `constrain` that solves, finds the conflict and checks for a new rule into one private function. No behaviour changes.
 - [ ] T003 [US1] In `crates/sketch/src/solver.rs`, add the error values for Distance, Radius and Angle with the side of plan decision 2, and the free radius of decision 3. Accept a line before a point for Distance in `check_refs`. Let `has_effect` accept valid dimensions. Test each type, both sides, arcs, full arcs, locks and projections.
 - [ ] T004 [US1] [US2] In `crates/sketch/src/solver.rs`, add the preferred movements (decision 4) and the 8 steps for a large change (decision 5). Test FR-003, a rectangle side, two parallel lines and the change from 5 to 175 degrees.

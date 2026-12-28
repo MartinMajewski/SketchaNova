@@ -46,6 +46,17 @@ impl ConstraintKind {
         }
     }
 
+    /// True if the solver obeys the constraint.
+    pub const fn has_effect(&self) -> bool {
+        matches!(
+            self,
+            ConstraintKind::Horizontal
+                | ConstraintKind::Vertical
+                | ConstraintKind::Coincident
+                | ConstraintKind::Perpendicular
+        )
+    }
+
     /// The value rules (data-model.md, `Constraint.kind`).
     pub fn check_value(&self) -> Result<(), SketchError> {
         match *self {
@@ -270,11 +281,7 @@ pub enum ConstraintState {
 
 impl Geometry {
     pub fn constraint_state(&self, c: &Constraint) -> ConstraintState {
-        use ConstraintKind as K;
-        if !matches!(
-            c.kind,
-            K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
-        ) {
+        if !c.kind.has_effect() {
             ConstraintState::NoEffect
         } else if crate::solver::satisfied(self, c) {
             ConstraintState::Satisfied
