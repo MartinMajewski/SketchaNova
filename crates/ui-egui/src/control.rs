@@ -16,15 +16,22 @@ const DOT_HOT: f32 = 10.0;
 /// The picking tolerance around the centre of a control point, in screen points.
 pub(crate) const PICK: f32 = 6.0;
 
-/// A press on an editable control point, until its release or cancel (data model §4).
+/// What a drag on the canvas moves.
+#[derive(Clone, Copy)]
+pub(crate) enum Grab {
+    /// A control point and the element that owns its key.
+    Point(ElementRef, ControlKey),
+    /// The text of a dimension, with the distance from the pointer to the text in millimetres.
+    Dimension { id: Id, offset: (f64, f64) },
+}
+
+/// A press on an editable control point or on a dimension text, until its release or cancel (data model §4).
 pub(crate) struct ControlDrag {
     /// The index of the page in `Tab.project.pages`.
     pub page: usize,
     /// The active sketch at the press.
     pub sketch: Id,
-    /// The element that owns the key.
-    pub target: ElementRef,
-    pub key: ControlKey,
+    pub grab: Grab,
     /// The screen position of the press.
     pub press: Pos2,
     /// True after more than 3 screen points of movement.

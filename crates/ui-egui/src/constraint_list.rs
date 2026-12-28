@@ -1,13 +1,17 @@
 //! The constraints of one element or of the members of a composed profile.
 use crate::{
     constraint_marks as marks,
+    controls::number,
     properties::Ask,
     scene_tree_icons as icons,
     theme::{self, DARK as T},
 };
 use egui::{RichText, Ui, vec2};
 use sketchanova_doc::ElementRef;
-use sketchanova_sketch::{Constraint, ConstraintState, Element, Geometry, Ref};
+use sketchanova_geom::Unit;
+use sketchanova_sketch::{
+    Constraint, ConstraintKind as K, ConstraintState, Element, Geometry, Ref,
+};
 
 fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
     if !e.is_composed() {
@@ -41,6 +45,7 @@ pub(super) fn show(
     e: &Element,
     sketch_locked: bool,
     hover: &mut Vec<Ref>,
+    unit: Unit,
 ) -> Ask {
     crate::heading(ui, "Constraints");
     let mut ask = Ask::Nothing;
@@ -74,6 +79,10 @@ pub(super) fn show(
                 |ui| {
                     ui.set_width(width);
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
+                    let free = !sketch_locked && !g.constraint_locked(c);
+                    if let Some(stored) = value_field(ui, g, c, unit, free) {
+                        ask = Ask::SetDimension(r.sketch, c.id, stored);
+                    }
                     for other in related.iter().filter(|other| other.id != e.id) {
                         let name = g.ref_name(Ref::Element(other.id));
                         let button = ui
@@ -124,6 +133,31 @@ pub(super) fn show(
     ask
 }
 
+/// The value of a dimension (specification 039, FR-019). The result is a new stored value.
+fn value_field(ui: &mut Ui, g: &Geometry, c: &Constraint, unit: Unit, free: bool) -> Option<f64> {
+    let angle = matches!(c.kind, K::Angle(_));
+    let shown = g.shown_value(c)?;
+    let shown = if angle { shown } else { unit.from_mm(shown) };
+    let mut value = shown;
+    let field = egui::DragValue::new(&mut value)
+        .speed(if angle { 0.5 } else { 0.1 })
+        .max_decimals(3)
+        .update_while_editing(false)
+        .prefix(crate::dimension_marks::sign(g, c))
+        .suffix(if angle {
+            "°".to_owned()
+        } else {
+            format!(" {}", unit.suffix())
+        });
+    let response = ui.add_enabled_ui(free, |ui| number(ui, field)).inner;
+    // A field that ends without a new text keeps the exact value.
+    if !response.changed() || (value * 1000.).round() == (shown * 1000.).round() {
+        return None;
+    }
+    let value = if angle { value } else { unit.to_mm(value) };
+    Some(g.stored_value(c, value))
+}
+
 pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
     let related = g.elements_of_constraint(c);
     let mut names = related
@@ -150,7 +184,7 @@ pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
 mod tests {
     use super::*;
     use sketchanova_geom::Point;
-    use sketchanova_sketch::{ConstraintKind as K, Ids, LineEnd};
+    use sketchanova_sketch::{Ids, LineEnd};
 
     #[test]
     fn the_glow_shows_the_state_and_all_single_rows_have_equal_height() {
@@ -175,7 +209,15 @@ mod tests {
                 sketch: ids.fresh(),
                 element: a,
             };
-            show(ui, &g, r, g.element(a).unwrap(), false, &mut Vec::new());
+            show(
+                ui,
+                &g,
+                r,
+                g.element(a).unwrap(),
+                false,
+                &mut Vec::new(),
+                Unit::Mm,
+            );
         });
         out.textures_delta.clear();
         let mut edges = Vec::new();
@@ -300,7 +342,15 @@ mod tests {
                 sketch: ids.fresh(),
                 element: line,
             };
-            show(ui, &g, r, g.element(line).unwrap(), false, &mut Vec::new());
+            show(
+                ui,
+                &g,
+                r,
+                g.element(line).unwrap(),
+                false,
+                &mut Vec::new(),
+                Unit::Mm,
+            );
             assert!(ui.min_rect().right() <= left + 261.);
         });
         output.textures_delta.clear();

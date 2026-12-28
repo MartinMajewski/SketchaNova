@@ -1,5 +1,7 @@
 //! Constraint symbols use screen coordinates. They take no pointer input.
-use crate::{catalogue::CATALOGUE, scene_tree_icons, theme::DARK as T};
+use crate::{
+    catalogue::CATALOGUE, dimension_marks as dimensions, scene_tree_icons, theme::DARK as T,
+};
 use egui::{Painter, Pos2, Rect, Response, pos2, vec2};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{
@@ -84,6 +86,16 @@ pub(super) struct Marks<'a> {
     pub hide_causes: bool,
     pub warning_box: Option<Rect>,
     items: Vec<Mark<'a>>,
+    /// The visible dimensions. They show in place of a symbol (specification 039, FR-013).
+    pub dimensions: Vec<Dimension<'a>>,
+}
+
+pub(super) struct Dimension<'a> {
+    pub geometry: &'a Geometry,
+    pub constraint: &'a sketchanova_sketch::Constraint,
+    pub state: State,
+    /// A refusal cause in the dark phase of its blink.
+    pub hidden: bool,
 }
 
 pub(super) fn state_text(state: State) -> &'static str {
@@ -109,6 +121,7 @@ fn reason(k: &K) -> &'static str {
         K::Vertical => "The ends have different X coordinates.",
         K::Perpendicular => "The angle between the lines is not 90 degrees.",
         K::Coincident => "The point is away from the other part.",
+        K::Distance(_) | K::Radius(_) | K::Angle(_) => "The geometry does not have this value.",
         _ => "This constraint has no effect yet.",
     }
 }
@@ -146,14 +159,18 @@ pub(super) fn tooltip(g: &Geometry, c: &sketchanova_sketch::Constraint, state: S
     if state == State::Satisfied {
         tip.push_str("\nSatisfied");
     } else {
-        tip.push_str(&format!("\n{} — {}", state_text(state), reason(&c.kind)));
+        let why = match state {
+            State::NoEffect => "This constraint has no effect yet.",
+            _ => reason(&c.kind),
+        };
+        tip.push_str(&format!("\n{} — {why}", state_text(state)));
     }
     tip
 }
 
 impl<'a> Marks<'a> {
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.dimensions.is_empty()
     }
 
     /// None selects the entire sketch. An empty set selects only refusal causes.
@@ -204,7 +221,8 @@ impl<'a> Marks<'a> {
         }
         for c in &g.constraints {
             let cause = causes.is_some_and(|set| set.contains(&c.id));
-            if cause && self.hide_causes {
+            let hidden = cause && self.hide_causes;
+            if hidden && !c.kind.is_dimension() {
                 continue;
             }
             let Some(&at) = c.refs.iter().find_map(|r| {
@@ -214,6 +232,15 @@ impl<'a> Marks<'a> {
             }) else {
                 continue;
             };
+            if c.kind.is_dimension() && g.dimension_layout(c).is_some() {
+                self.dimensions.push(Dimension {
+                    geometry: g,
+                    constraint: c,
+                    state: index.constraint_state(c),
+                    hidden,
+                });
+                continue;
+            }
             self.items.push(Mark {
                 at,
                 geometry: g,
@@ -295,6 +322,33 @@ impl<'a> Marks<'a> {
             boxes.push(place);
         }
         boxes
+    }
+
+    pub fn paint_dimensions(
+        &self,
+        p: &Painter,
+        response: &Response,
+        unit: sketchanova_geom::Unit,
+        screen: impl Fn(Point) -> Pos2,
+    ) {
+        for d in self.dimensions.iter().filter(|d| !d.hidden) {
+            let (g, c) = (d.geometry, d.constraint);
+            let Some(layout) = g.dimension_layout(c) else {
+                continue;
+            };
+            let color = if d.state == State::NotSatisfied {
+                T.danger
+            } else {
+                T.constraint
+            };
+            let text = dimensions::text(g, c, layout.value, unit);
+            let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
+            dimensions::paint(p, &screen, &layout, text, color);
+            if response.hover_pos().is_some_and(|at| rect.contains(at)) {
+                let tip = dimensions::tooltip(g, c, d.state, unit);
+                response.clone().on_hover_text_at_pointer(tip);
+            }
+        }
     }
 
     pub fn paint(&self, p: &Painter, response: &Response, controls: impl Iterator<Item = Pos2>) {

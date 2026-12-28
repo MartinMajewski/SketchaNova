@@ -1,3 +1,4 @@
+use crate::dimension_tool::{self as dimension, DimensionCommand};
 use crate::{Tab, constrain_tool as constraint};
 use sketchanova_doc::ConstraintCommand;
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
@@ -72,6 +73,7 @@ pub enum DrawKind {
     Rectangle,
     Circle,
     Constrain(ConstraintCommand),
+    Dimension(DimensionCommand),
 }
 
 impl DrawKind {
@@ -81,6 +83,10 @@ impl DrawKind {
             Some(constraint::AXIS) => Some(Self::Constrain(ConstraintCommand::HorizontalVertical)),
             Some(constraint::SAME) => Some(Self::Constrain(ConstraintCommand::Coincident)),
             Some(constraint::RIGHT) => Some(Self::Constrain(ConstraintCommand::Perpendicular)),
+            Some(dimension::DIMENSION) => Some(Self::Dimension(DimensionCommand::Any)),
+            Some(dimension::DISTANCE) => Some(Self::Dimension(DimensionCommand::Distance)),
+            Some(dimension::RADIUS) => Some(Self::Dimension(DimensionCommand::Radius)),
+            Some(dimension::ANGLE) => Some(Self::Dimension(DimensionCommand::Angle)),
             Some(LINE) => Some(Self::Line),
             Some(RECTANGLE) => Some(Self::Rectangle),
             Some(CIRCLE) => Some(Self::Circle),
@@ -94,6 +100,7 @@ impl DrawKind {
             Self::Circle => CIRCLE,
             Self::Rectangle => RECTANGLE,
             Self::Constrain(c) => constraint::label(c),
+            Self::Dimension(c) => c.label(),
         }
     }
 }
@@ -123,6 +130,8 @@ pub struct DrawTool {
     pub kind: DrawKind,
     pub target: DrawTarget,
     pub first: Option<sketchanova_sketch::Ref>,
+    /// The second part of a dimension.
+    pub second: Option<sketchanova_sketch::Ref>,
     /// The first point of the series.
     start: Option<Spot>,
     /// The lines of the series (spec 029). The last line gives the start of the next line.
@@ -138,6 +147,7 @@ impl DrawTool {
             kind,
             target,
             first: None,
+            second: None,
             start: None,
             lines: Vec::new(),
             from: None,
@@ -193,7 +203,7 @@ impl DrawTool {
     /// first point does not exist any more.
     pub fn refresh(&mut self, page: &Page) -> Option<()> {
         let sketch = self.target.sketch_view(page)?.sketch;
-        if let Some(r) = self.first {
+        for r in [self.first, self.second].into_iter().flatten() {
             sketch.geometry.drawing().into_iter().find(|item| {
                 item.visible
                     && match r {
@@ -243,12 +253,12 @@ impl DrawTool {
     /// was no point.
     pub fn end_series(&mut self) -> bool {
         self.lines.clear();
-        (self.from, self.retry) = (None, false);
+        (self.from, self.retry, self.second) = (None, false, None);
         self.start.take().is_some() || self.first.take().is_some()
     }
 
     pub fn prompt(&self) -> &'static str {
-        if let Some(text) = self.constraint_prompt() {
+        if let Some(text) = self.dimension_prompt().or(self.constraint_prompt()) {
             return text;
         }
         if self.kind == DrawKind::Rectangle {

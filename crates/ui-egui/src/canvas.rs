@@ -2,6 +2,7 @@
 //! Scroll pans, pinch or Cmd/Ctrl+scroll zooms, middle or right drag pans, click selects.
 use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
+use crate::dimension_marks;
 use crate::draw_tool::{DrawKind, DrawTool, Spot};
 use crate::project_tool::{Hit, Part, ProjectTool, Shown, parents};
 use crate::ribbon::RibbonState;
@@ -13,7 +14,7 @@ use egui::{
 };
 use sketchanova_doc::{ElementRef, Geometry, Id, Page, SAME_MM, Style};
 use sketchanova_geom::Point;
-use sketchanova_sketch::{Entity, Ref};
+use sketchanova_sketch::{Constraint, ConstraintKind as K, Element, Entity, Ref};
 use std::collections::BTreeSet;
 
 /// Model ↔ screen mapping for one frame.
@@ -258,6 +259,18 @@ fn dimension_label(
     paint_dimension(painter, pos, Align2::CENTER_CENTER, text);
 }
 
+/// True if the dimension gives the size that the automatic label of `e` gives.
+fn same_size(c: &Constraint, e: &Element) -> bool {
+    use sketchanova_sketch::Shape as S;
+    match (&c.kind, c.refs.as_slice(), &e.shape) {
+        (K::Radius(_), [Ref::Element(id)], S::Circle { .. } | S::Arc { .. }) => *id == e.id,
+        (K::Distance(_), [Ref::Point(p), Ref::Point(q)], S::Line { a, b }) => {
+            (p, q) == (a, b) || (p, q) == (b, a)
+        }
+        _ => false,
+    }
+}
+
 fn paint_dimension(painter: &egui::Painter, pos: Pos2, align: Align2, text: String) {
     let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
     let bg = align.anchor_size(pos, galley.size() + vec2(10.0, 4.0));
@@ -339,6 +352,10 @@ pub struct Out {
     pub draw_point: Option<Spot>,
     pub constraint_part: Option<Ref>,
     pub cancel_draw: bool,
+    /// A click of a dimension tool: the chosen part, and the position.
+    pub dimension_click: Option<(Option<Ref>, Point)>,
+    /// A double-click on a dimension text.
+    pub edit_dimension: Option<Id>,
 }
 
 pub struct CursorDisplay {
@@ -462,6 +479,7 @@ const DRAG_START: f32 = 3.0;
 /// It reads the pointer outside the canvas too. Returns the drag position once the drag started.
 fn drag_step(ui: &egui::Ui, tab: &mut Tab, clear: Rect) -> Option<Point> {
     let drag = tab.control_drag.as_mut()?;
+    let was_started = drag.started;
     let pointer = ui.input(|i| i.pointer.latest_pos())?;
     drag.started |= pointer.distance(drag.press) > DRAG_START;
     if !drag.started {
@@ -474,16 +492,80 @@ fn drag_step(ui: &egui::Ui, tab: &mut Tab, clear: Rect) -> Option<Point> {
     };
     let to = cursor_position(&cam, &tab.view, pointer);
     let mut next = drag.before.clone();
-    if next.drag_control(drag.target, drag.key, to).is_ok()
-        && let Some(page) = tab.project.pages.get_mut(drag.page)
-    {
+    let moved = match drag.grab {
+        control::Grab::Point(target, key) => next.drag_control(target, key, to).is_ok(),
+        control::Grab::Dimension { id, offset } => {
+            let at = cam.model_point(pointer);
+            let at = Point::new(at.x + offset.0, at.y + offset.1);
+            let sketch = drag.sketch;
+            if !was_started && dimension_locked(&next, sketch, id) {
+                // The lock reaction (FR-018). The press stays, so that it does not select.
+                tab.control_drag = None;
+                lock_dimension(ui, tab, sketch, id);
+                return None;
+            }
+            let place = next.sketch(sketch).and_then(|s| {
+                let c = s.geometry.constraint(id)?;
+                s.geometry.dimension_place(c, at)
+            });
+            place.is_some_and(|place| next.move_dimension(sketch, id, place).is_ok())
+        }
+    };
+    if moved && let Some(page) = tab.project.pages.get_mut(drag.page) {
         *page = next;
     }
     Some(to)
 }
 
+fn dimension_locked(page: &Page, sketch: Id, id: Id) -> bool {
+    page.sketches()
+        .into_iter()
+        .find(|v| v.sketch.id == sketch)
+        .is_some_and(|v| {
+            let g = &v.sketch.geometry;
+            v.locked || g.constraint(id).is_some_and(|c| g.constraint_locked(c))
+        })
+}
+
+/// Shows the locks that keep the dimension `id` (specification 028).
+fn lock_dimension(ui: &egui::Ui, tab: &mut Tab, sketch: Id, id: Id) {
+    let Some(page) = tab.project.pages.get(tab.page) else {
+        return;
+    };
+    let Some(g) = page.sketch(sketch).map(|s| &s.geometry) else {
+        return;
+    };
+    let Some(c) = g.constraint(id) else {
+        return;
+    };
+    let rows: Vec<_> = g
+        .elements_of_constraint(c)
+        .into_iter()
+        .flat_map(|e| {
+            let r = ElementRef {
+                sketch,
+                element: e.id,
+            };
+            crate::layers::lock_rows(page, r, &tab.closed_groups, &tab.expanded_sketches)
+        })
+        .collect();
+    tab.scroll_row = rows.last().copied();
+    tab.lock_flash = Some((rows, ui.input(|i| i.time)));
+    ui.ctx().request_repaint();
+}
+
+pub(crate) fn screen_pos(view: &View, clear: Rect, at: Point) -> Pos2 {
+    let cam = Camera {
+        screen_center: clear.center(),
+        center: view.center,
+        zoom: view.zoom,
+    };
+    cam.to_screen(at)
+}
+
 /// `clear` is the canvas space that no card covers. Fit and the hint line use it. If `menu_open`,
 /// a menu or the About window was open at the frame start: the click was for it, not for the canvas.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
@@ -492,6 +574,7 @@ pub fn show(
     menu_open: bool,
     mut project: Option<&mut ProjectTool>,
     line: Option<&DrawTool>,
+    field: Option<(Id, &Constraint)>,
 ) -> (Out, Option<CursorDisplay>) {
     let tool = ribbon.tool;
     let active = tab.active_sketch();
@@ -575,8 +658,7 @@ pub fn show(
                 tab.control_drag = Some(control::ControlDrag {
                     page: tab.page,
                     sketch: s.target.sketch,
-                    target: s.target,
-                    key: s.cp.key,
+                    grab: control::Grab::Point(s.target, s.cp.key),
                     press: hover.unwrap_or_default(),
                     started: false,
                     before: page.clone(),
@@ -584,8 +666,67 @@ pub fn show(
                 });
             }
         }
-        if let Some(d) = &tab.control_drag {
-            hot = Some((d.target, d.key));
+        if let Some(d) = &tab.control_drag
+            && let control::Grab::Point(target, key) = d.grab
+        {
+            hot = Some((target, key));
+        }
+    }
+    // The dimension text under the pointer. A control point has priority, and the text has
+    // priority over an element (specification 039, FR-018).
+    let text_hit = active
+        .zip(hover)
+        .filter(|_| tool.is_none() && !tool_input && !menu_open && hot.is_none() && !hover_locked)
+        .and_then(|(a, h)| {
+            let v = page.sketches().into_iter().find(|v| v.sketch.id == a)?;
+            let g = &v.sketch.geometry;
+            if !v.visible || g.constraints.is_empty() {
+                return None;
+            }
+            let all = selected_sketches(page, &tab.selected_nodes, &tab.selection).contains(&a);
+            let selected = with_members(g, a, &tab.selection);
+            let causes = ribbon
+                .warning
+                .as_ref()
+                .filter(|w| w.target.sketch_id == a && !w.constraints.is_empty())
+                .map(|w| &w.constraints);
+            if !all && selected.is_empty() && causes.is_none() {
+                return None;
+            }
+            let mut marks = crate::constraint_marks::Marks::default();
+            marks.add(g, None, (!all).then_some(&selected), causes, |p| {
+                cam.to_screen(p)
+            });
+            marks.dimensions.iter().rev().find_map(|d| {
+                let layout = d.geometry.dimension_layout(d.constraint)?;
+                let text =
+                    dimension_marks::text(d.geometry, d.constraint, layout.value, tab.project.unit);
+                let rect = dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
+                let grab = cam.model_point(h);
+                let offset = (layout.text.x - grab.x, layout.text.y - grab.y);
+                rect.contains(h).then_some((a, d.constraint.id, offset, h))
+            })
+        });
+    let mut edit_dimension = None;
+    if let Some((sketch, id, offset, press)) = text_hit {
+        if !was_press && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
+            tab.control_press = true;
+            tab.control_drag = Some(control::ControlDrag {
+                page: tab.page,
+                sketch,
+                grab: control::Grab::Dimension { id, offset },
+                press,
+                started: false,
+                before: page.clone(),
+                tool,
+            });
+        }
+        if response.double_clicked() {
+            if dimension_locked(page, sketch, id) {
+                edit_dimension = Some(Err((sketch, id)));
+            } else {
+                edit_dimension = Some(Ok(id));
+            }
         }
     }
     // Hover, pick and draw. Picking tolerance is 6 screen points.
@@ -601,7 +742,10 @@ pub fn show(
     });
     let own = at.and_then(|(p, tol, a)| page.pick(p, tol, a));
     let constraint = line.filter(|t| t.command().is_some());
-    let pick = constraint.filter(|_| !menu_open).and_then(|t| {
+    let dimension = line.filter(|t| t.dimension_command().is_some());
+    // A tool that chooses geometry, not a position on the grid.
+    let picking = constraint.or(dimension);
+    let pick = picking.filter(|_| !menu_open).and_then(|t| {
         let g = &t.target.sketch_view(page)?.sketch.geometry;
         t.pick(g, cam.model_point(hover?), f64::from(6. / cam.zoom))
     });
@@ -664,6 +808,8 @@ pub fn show(
             Some((part.0, format!("{sketch}: {point}{}", e.name)))
         })
         .or(reference);
+    let reference = reference.filter(|_| text_hit.is_none());
+    let hovered = hovered.filter(|_| text_hit.is_none());
     tab.hover_sketch = reference.as_ref().map(|(id, _)| *id);
     // The Project tool shows its candidate in the tree.
     tab.hover_element = at.filter(|_| project.is_none()).and_then(|(p, tol, _)| {
@@ -671,6 +817,9 @@ pub fn show(
             .or(hovered)
             .or_else(|| page.pick_any(p, tol))
     });
+    if text_hit.is_some() {
+        tab.hover_element = None;
+    }
     if let Some((_, name)) = &reference {
         response.clone().on_hover_text_at_pointer(name);
     }
@@ -698,7 +847,8 @@ pub fn show(
     // shortcut: the guard blocks only selection clicks, extend it to tool clicks with the first drawing tool spec.
     // A right-click on a selected element keeps the selection for its context menu.
     // A control point press and its release do not select, also after a cancel (FR-015, FR-022).
-    if tool.is_none() && !menu_open && !was_press && !tab.control_press {
+    // A click on a dimension text does not change the selection (specification 039).
+    if tool.is_none() && !menu_open && !was_press && !tab.control_press && text_hit.is_none() {
         // The canvas has no sequence for a range, so both keys add (spec 021, FR-007).
         // An element of an inactive sketch starts a new selection (spec 026, FR-002).
         let other = hovered.filter(|r| Some(r.sketch) != active);
@@ -816,9 +966,9 @@ pub fn show(
         // An element has the highlight of its profile.
         let selected = with_members(geometry, v.sketch.id, &tab.selection);
         let under_pointer = with_members(geometry, v.sketch.id, hovered.as_slice());
-        let choices = constraint
+        let choices = picking
             .filter(|t| t.target.sketch_id == v.sketch.id)
-            .map(|t| [t.first, pick])
+            .map(|t| [t.first, t.second, pick])
             .unwrap_or_default();
         let causes = ribbon
             .warning
@@ -850,15 +1000,14 @@ pub fn show(
             let Some(entity) = geometry.resolve(e) else {
                 continue;
             };
-            let highlight = if choices[0] == Some(Ref::Element(e.id)) {
+            let chosen = Some(Ref::Element(e.id));
+            let highlight = if choices[0] == chosen || choices[1] == chosen {
                 Some(T.selection)
-            } else if choices[1] == Some(Ref::Element(e.id))
-                || tab.constraint_hover.contains(&Ref::Element(e.id))
-            {
+            } else if choices[2] == chosen || tab.constraint_hover.contains(&Ref::Element(e.id)) {
                 Some(T.axis)
             } else if selected.contains(&e.id) {
                 Some(T.selection)
-            } else if constraint.is_none() && under_pointer.contains(&e.id) {
+            } else if picking.is_none() && under_pointer.contains(&e.id) {
                 Some(T.axis)
             } else {
                 None
@@ -890,10 +1039,15 @@ pub fn show(
             painter.circle_stroke(cam.to_screen(point.pos), 7., Stroke::new(2., T.axis));
         }
     }
-    if let Some(t) = constraint
+    if let Some(t) = picking
         && let Some(view) = t.target.sketch_view(page)
     {
-        for (choice, color) in [(t.first, T.selection), (pick, T.axis)] {
+        let choices = [
+            (t.first, T.selection),
+            (t.second, T.selection),
+            (pick, T.axis),
+        ];
+        for (choice, color) in choices {
             if let Some(Ref::Point(p)) = choice
                 && let Some(point) = view.sketch.geometry.point(p)
             {
@@ -908,6 +1062,12 @@ pub fn show(
     if let [r] = tab.selection[..]
         && let Some((sketch, e)) = page.element(r)
         && let Some(entity) = sketch.geometry.resolve(e)
+        // A dimension with the same size replaces the automatic label (FR-017).
+        && !marks
+            .dimensions
+            .iter()
+            .any(|d| same_size(d.constraint, e))
+        && !field.is_some_and(|(_, c)| same_size(c, e))
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
     }
@@ -956,18 +1116,37 @@ pub fn show(
         Vec::new()
     };
     if !marks.is_empty() {
+        marks.paint_dimensions(&painter, &response, tab.project.unit, |p| cam.to_screen(p));
         marks.paint(
             &painter,
             &response,
             displayed.iter().map(|s| cam.to_screen(s.cp.pos)),
         );
     }
+    // The preview of a new dimension, or the new dimension below its field (FR-006).
+    let preview = field
+        .map(|(sketch, c)| (sketch, c.clone()))
+        .filter(|(_, c)| c.id == Id(0))
+        .or_else(|| {
+            let t = dimension.filter(|_| !menu_open && pick.is_none())?;
+            let g = &t.target.sketch_view(page)?.sketch.geometry;
+            let c = t.dimension_preview(g, cam.model_point(hover?))?;
+            Some((t.target.sketch_id, c))
+        });
+    if let Some((sketch, c)) = preview
+        && let Some(s) = page.sketch(sketch)
+        && let Some(layout) = s.geometry.dimension_layout(&c)
+    {
+        let text = dimension_marks::text(&s.geometry, &c, layout.value, tab.project.unit);
+        let screen = |p| cam.to_screen(p);
+        dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
+    }
     control::draw(&painter, |p| cam.to_screen(p), &displayed, hot);
     // The hand cursor: open over an editable control point, closed during a press (FR-012, FR-013).
     let primary_down = ui.input(|i| i.pointer.primary_down());
     if tab.control_drag.is_some() && primary_down {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-    } else if hover_editable {
+    } else if hover_editable || text_hit.is_some() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
 
@@ -991,7 +1170,7 @@ pub fn show(
     };
     // An end point has priority over the grid (spec 019, FR-002).
     let snap = line
-        .filter(|_| constraint.is_none() && view.snap_points)
+        .filter(|_| picking.is_none() && view.snap_points)
         .zip(screen)
         .and_then(|(line, screen)| {
             let sketch = line.target.sketch_id;
@@ -1004,7 +1183,7 @@ pub fn show(
                     page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch, all)
                 })
         });
-    let spot = if constraint.is_some() {
+    let spot = if picking.is_some() {
         screen.map(|s| Spot::from(cam.model_point(s)))
     } else {
         snap.map_or_else(
@@ -1048,7 +1227,7 @@ pub fn show(
                 let circle = Entity::Circle { center, radius };
                 dimension_label(&painter, &cam, &circle, tab.project.unit);
             }
-            DrawKind::Circle | DrawKind::Constrain(_) => {}
+            DrawKind::Circle | DrawKind::Constrain(_) | DrawKind::Dimension(_) => {}
         }
     }
 
@@ -1080,7 +1259,11 @@ pub fn show(
     if let Some(layout) = warning {
         crate::constraint_marks::Warning::paint(&painter, layout);
     }
-    let draw_point = spot.filter(|_| place_line && constraint.is_none());
+    let draw_point = spot.filter(|_| place_line && picking.is_none());
+    let dimension_click = dimension
+        .filter(|_| place_line)
+        .and(spot)
+        .map(|s| (pick, s.at));
     let display = hover.map(|hover| CursorDisplay {
         painter: painter.with_clip_rect(rect),
         bounds: rect.intersect(painter.clip_rect()),
@@ -1091,9 +1274,20 @@ pub fn show(
     // shortcut: a drag back to the start can differ in the last bit for a polygon or an arc, compare with a tolerance when this shows as a false change.
     // A release commits the drag. The page keeps its last state: one project change, or no
     // change if the geometry is back at its start (FR-021).
+    let edit_dimension = match edit_dimension {
+        Some(Ok(id)) => Some(id),
+        Some(Err((sketch, id))) => {
+            lock_dimension(ui, tab, sketch, id);
+            None
+        }
+        None => None,
+    };
     if !primary_down {
-        if tab.control_drag.take().is_some_and(|d| d.started) {
-            tab.step_name = Some("Move Point");
+        if let Some(d) = tab.control_drag.take().filter(|d| d.started) {
+            tab.step_name = Some(match d.grab {
+                control::Grab::Point(..) => "Move Point",
+                control::Grab::Dimension { .. } => "Move Dimension",
+            });
         }
         tab.control_press = false;
     }
@@ -1102,7 +1296,9 @@ pub fn show(
             finish,
             clip,
             draw_point,
-            constraint_part: pick.filter(|_| place_line),
+            constraint_part: pick.filter(|_| place_line && constraint.is_some()),
+            dimension_click,
+            edit_dimension,
             cancel_draw,
         },
         display,
@@ -2506,6 +2702,7 @@ pub(crate) mod tests {
                         menu_open,
                         self.project.as_mut(),
                         line,
+                        None,
                     );
                     out = actions;
                     self.line_anchor = display.as_ref().and_then(|d| d.line);
