@@ -220,7 +220,7 @@ impl Geometry {
             return if part.rules.is_empty() {
                 self.move_plain(net, moves, free)
             } else {
-                self.solve_moves(net, moves)
+                self.solve_moves(net, moves, &[])
             };
         }
         // Keep the 400-unknown limit local to each constrained part.
@@ -239,7 +239,7 @@ impl Geometry {
             let (local, rest): (Vec<_>, Vec<_>) = remaining
                 .into_iter()
                 .partition(|m| part.refs.contains(&Ref::Point(m.0)));
-            next.solve_moves(net, &local)?;
+            next.solve_moves(net, &local, &[])?;
             remaining = rest;
         }
         *self = next;
@@ -257,13 +257,18 @@ impl Geometry {
         solver::follow(self, moved, before);
     }
 
-    fn solve_moves(&mut self, net: &Net, moves: &[(Id, Point)]) -> Result<(), SketchError> {
+    fn solve_moves(
+        &mut self,
+        net: &Net,
+        moves: &[(Id, Point)],
+        held: &[Ref],
+    ) -> Result<(), SketchError> {
         check_free(self, &net.locked, &moves.iter().map(|m| m.0).collect())?;
         let exact: Vec<_> = moves
             .iter()
             .flat_map(|&(id, p)| [(X(id), p.x), (Y(id), p.y)])
             .collect();
-        solver::settle(self, &net.active, &[], &exact, &[])
+        solver::settle(self, &net.active, &[], &exact, held)
     }
 
     fn move_plain(
@@ -580,7 +585,8 @@ impl Geometry {
                 })
             });
             if changes_rule {
-                self.move_in(net, &[(gone, at)], None)?
+                self.solve_moves(net, &[(gone, at)], &[Ref::Point(keep)])
+                    .map_err(|_| TWO_PLACES)?
             } else {
                 self.move_plain(net, &[(gone, at)], None)?
             }

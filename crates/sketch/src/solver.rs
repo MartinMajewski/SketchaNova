@@ -759,12 +759,60 @@ pub(crate) fn settle(
     exact: &[(Var, f64)],
     held: &[Ref],
 ) -> Result<(), SketchError> {
+    use Freedom::*;
+    attempts(
+        g,
+        rules,
+        seeds,
+        exact,
+        &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+    )
+}
+
+/// Release the preferred hold before a change of radius.
+pub(crate) fn add_rule(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    hold: Ref,
+) -> Result<(), SketchError> {
+    use Freedom::*;
+    let held = &[hold][..];
+    attempts(
+        g,
+        rules,
+        seeds,
+        &[],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (&[], FixedSweep),
+            (&[], FreeSweep),
+            (held, FreeRadii),
+            (&[], FreeRadii),
+        ],
+    )
+}
+
+fn attempts(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    options: &[(&[Ref], Freedom)],
+) -> Result<(), SketchError> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
     let part = Part::new(g, rules, &refs);
     let mut reason = CONFLICT;
-    for freedom in [Freedom::FixedSweep, Freedom::FreeSweep, Freedom::FreeRadii] {
-        let sys = System::new(g, &part, exact, held, freedom, &[])?;
+    for &(held, freedom) in options {
+        let sys = match System::new(g, &part, exact, held, freedom, &[]) {
+            Ok(sys) => sys,
+            Err(error) => {
+                reason = error;
+                continue;
+            }
+        };
         let mut x = sys.start();
         if sys.correct(&mut x, 64) {
             match sys.result(g, &part, &x) {

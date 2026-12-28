@@ -891,3 +891,34 @@ fn release_a_curve_that_prevents_all_movement() {
     assert_eq!(f.at(p), f.at(q));
     assert_eq!(active(&f.g).len(), 2);
 }
+
+#[test]
+fn join_holds_the_kept_point_when_the_other_line_turns() {
+    let mut f = Fixture::default();
+    let keep = f.point(0., 0.);
+    let a = f.point(4., 0.);
+    let gone = f.point(1., 1.);
+    let b = f.point(1., 5.);
+    let l = f.line(keep, a);
+    let m = f.line(gone, b);
+    let id = f.rule(K::Perpendicular, &[E(l), E(m)]);
+    assert_eq!(f.g.join(&[l, m]).unwrap(), [(gone, keep)]);
+    assert_eq!(f.at(keep), Point::default());
+    assert!(active(&f.g).contains(&id));
+}
+
+#[test]
+fn release_the_second_point_before_a_radius_change() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let fixed = f.element(Shape::Point { p: center });
+    f.g.element_mut(fixed).unwrap().locked = true;
+    let circle = f.element(Shape::Circle { center, radius: 2. });
+    let p = f.point(2., 0.);
+    let q = f.point(4., 0.);
+    f.rule(K::Coincident, &[P(p), E(circle)]);
+    f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), P(q)])
+        .unwrap();
+    assert_eq!(Radius(circle).value(&f.g), Some(2.));
+    assert_eq!(f.at(q), f.at(p));
+}

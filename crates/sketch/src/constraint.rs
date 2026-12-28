@@ -345,8 +345,7 @@ impl Geometry {
             let id = next.add_constraint(&mut next_ids, kind.clone(), parts.to_vec())?;
             let mut with = rules.clone();
             with.insert(id);
-            let result = crate::solver::settle(&mut next, &with, parts, &[], &[hold])
-                .or_else(|_| crate::solver::settle(&mut next, &with, parts, &[], &[]));
+            let result = crate::solver::add_rule(&mut next, &with, parts, hold);
             if let Err(reason) = result {
                 let names = crate::solver::conflict_names(&next, &with, parts, &[]);
                 return Err(SketchError::Refused(format!(
