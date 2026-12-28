@@ -144,3 +144,61 @@ Without this check, a paste can make a project that does not open again.
 
 A file of format 4 now counts as an older format. The app thus asks before it saves over such a file.
 The sample Flange 01 has format 3 and did not change.
+
+## Phase 3 — Interface (2026-12-28)
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
+| `cargo test --workspace` | 743 tests pass, 0 fail, 13 ignored (after phase 2: 723) |
+| `scripts/third-party-licenses.sh --check` | Pass |
+| `cargo build --release -p sketchanova` | Pass, copy in `target/sketchanova-039-test1` |
+
+`Cargo.lock` did not change. `crates/sketch` and `crates/doc` did not change in this phase.
+
+The tests in `crates/ui-egui/src/tests/dimension.rs` send pointer and key events to the app. They show these results:
+
+- Each command works by clicks and by selection, and permits only its types (FR-004 to FR-007).
+- Escape and a right-click go back one level. The next Escape stops the tool.
+- A choice with the value 0 and a bad value give the reason.
+- The field accepts a comma, uses the display unit and keeps an unchanged value.
+- A click outside confirms or discards. It chooses no geometry.
+- Keys do not change the drawing while the field is open. A change below the field closes it.
+- A refused value shows the warning. The cause shows and blinks without a selection.
+- A dimension replaces the symbol and the automatic label.
+- A double-click and a drag of the text operate. A locked sketch or element gives the lock reaction.
+- The number field of the constraint list makes one step for one drag or one text.
+- The SVG export does not change if the sketch has a dimension.
+
+### Pictures
+
+A temporary CPU rasterizer drew the egui meshes and textures offscreen at 1280 × 800 points (1.5 pixels per point).
+The app did not open a window. The temporary code is not in the repository. The sketches are small test sketches.
+
+- [Length, diameter, arc radius, angle and point-to-line distance](evidence/types.png)
+- [Preview of the supplement of an angle](evidence/supplement-preview.png)
+- [Open field](evidence/field.png)
+- [Bad text with the reason](evidence/field-reason.png)
+- [Refusal with the visible cause](evidence/refusal.png)
+- [Constraint list with value fields](evidence/list.png)
+
+The pictures do not show native GPU output. They do not show the build number of the release build.
+They do not show the size 960 × 600 (T017).
+
+### Present tests with a new expected value
+
+| Test | Change | Reason |
+|---|---|---|
+| `glossary::tests::the_window_and_the_file_have_the_same_terms` | 29 terms, not 27. | Terms Dimension and Automatic label |
+| `glossary::tests::all_terms_are_in_a_small_window_and_esc_closes_it` | The large window has a height of 1300 points, not 1200. | The two new terms. A smaller window scrolls (specification 023). |
+
+Two present tests changed only their setup, because a control point drag now has the field `grab`.
+
+### Deviations and limits
+
+1. The value field is a transparent modal card. It takes each click outside, also a click on the ribbon or the layer tree.
+2. In the constraint list, a drag of a number applies each movement. The history makes one step at the release.
+3. The tooltip of a dimension symbol in the constraint list does not contain the value. The field beside it shows the value.
+4. A dimension text can overlap a constraint symbol or a different dimension text. The user can drag the text.
+5. The text uses 5 points at the sides and 2 points at the top and bottom, as the automatic label does.

@@ -6,6 +6,8 @@
 
 **Status**: Implemented
 
+**Changed by [specification 039](../039-dimension-constraints/spec.md)**. The format version changes, and a constraint can have a position.
+
 **Changed by [specification 033](../033-constraint-solver/spec.md)**. The constraints in FR-001 now control the geometry. A command refuses a conflict.
 
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-002 to FR-007: in the layers panel, the command key adds one item and Shift selects a range. This changes the selection rules of FR-064 for the panel. FR-012 to FR-017 add the deletion of groups, layers and elements.

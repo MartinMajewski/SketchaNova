@@ -24,13 +24,13 @@ Do the tasks in sequence. Only the tasks with `[P]` can run in parallel. Each fi
 
 ## Phase 3 — Interface
 
-- [ ] T010 [US1] Add `crates/ui-egui/src/dimension_marks.rs`: drawing, hit rectangle, colours, blinking and tooltip (FR-013 to FR-017). Remove the symbols of dimensions from `constraint_marks.rs`.
-- [ ] T011 [US1] Add `crates/ui-egui/src/dimension_tool.rs` with the tool and the field, for Distance and Radius / Diameter (FR-004 to FR-012). Connect `draw_tool.rs`, `canvas.rs` and `lib.rs`.
-- [ ] T012 [US2] Add Angle to the tool, with the preview of the angle and its supplement.
-- [ ] T013 [US3] Add the command Dimension to the tool.
-- [ ] T014 [US4] Add the double-click, the drag of the text with its lock reaction, and the number field in `constraint_list.rs` (FR-018, FR-019).
-- [ ] T015 [P] Update `catalogue.rs` and the command catalogue of specification 002 (FR-022), `glossary.rs` and `docs/glossary.md`, `docs/architecture.md`, `README.md`, and the references in specifications 004, 033, 036 and 037.
-- [ ] T016 Test the interface items of the plan, and that the SVG export contains no dimensions (FR-020).
+- [x] T010 [US1] Add `crates/ui-egui/src/dimension_marks.rs`: drawing, hit rectangle, colours, blinking and tooltip (FR-013 to FR-017). Remove the symbols of dimensions from `constraint_marks.rs`.
+- [x] T011 [US1] Add `crates/ui-egui/src/dimension_tool.rs` with the tool and the field, for Distance and Radius / Diameter (FR-004 to FR-012). Connect `draw_tool.rs`, `canvas.rs` and `lib.rs`.
+- [x] T012 [US2] Add Angle to the tool, with the preview of the angle and its supplement.
+- [x] T013 [US3] Add the command Dimension to the tool.
+- [x] T014 [US4] Add the double-click, the drag of the text with its lock reaction, and the number field in `constraint_list.rs` (FR-018, FR-019).
+- [x] T015 [P] Update `catalogue.rs` and the command catalogue of specification 002 (FR-022), `glossary.rs` and `docs/glossary.md`, `docs/architecture.md`, `README.md`, and the references in specifications 004, 033, 036 and 037.
+- [x] T016 Test the interface items of the plan, and that the SVG export contains no dimensions (FR-020).
 
 ## Phase 4 — Verification
 

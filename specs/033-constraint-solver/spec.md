@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved the merge on 2026-12-28.
 
+**Changed by [specification 039](../039-dimension-constraints/spec.md)**. Distance, Radius and Angle now control the geometry.
+
 **Input**: User description (2026-12-28):
 
 > stop rectangle and implement a constraint solver first. Start with horizontal, vertical, coincident and a 90 degrees solver
