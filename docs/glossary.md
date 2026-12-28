@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular and Constraint symbol are from 2026-12-28.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list and Constraint symbol are from 2026-12-28.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -25,6 +25,7 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Constraint** | A rule that the geometry must obey, for example Horizontal. | — |
 | **Coincident** | The constraint that keeps a point on a different point, a line, a circle or an arc. | — |
 | **Perpendicular** | The constraint that keeps two lines at an angle of 90 degrees. | — |
+| **Constraint list** | The list in the properties panel that shows the constraints of the selected element. | — |
 | **Constraint symbol** | The small symbol on the canvas that shows a constraint. | — |
 
 ### The layer tree
@@ -70,8 +71,8 @@ Layer tree
 └─ Flange             group
    ├─ Profile         sketch
    └─ Holes           sketch
-      ├─ Hole 01      sketch element
-      └─ Hole 02      sketch element
+      ├─ Hole 1      sketch element
+      └─ Hole 2      sketch element
 ```
 
 In the tree, a group has a folder symbol. A sketch has the symbol of a sheet of paper. A sketch element has the symbol of its shape. The symbol of a natural profile and of a composed profile has the profile colour.

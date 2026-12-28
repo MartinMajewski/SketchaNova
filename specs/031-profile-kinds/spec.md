@@ -165,3 +165,7 @@ The user opens a project from before this feature. The drawing has the same look
 - The layer tree keeps the drawing order. It does not sort the rows by type.
 - A new circle has no fill, as before.
 - The setting "Create a profile when an outline closes" applies only to lines and arcs, as before.
+
+## Change from specification 037
+
+[Specification 037](../037-constraint-list/spec.md) gives new composed profiles numbered names in each sketch.

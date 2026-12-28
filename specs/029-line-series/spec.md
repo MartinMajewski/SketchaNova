@@ -114,3 +114,7 @@ The user sees an incorrect line and removes it without an end of the series.
 - The lines of a series are independent elements. The app does not store the series in the project file.
 - The command Polyline stays "coming later". It is for one element with many segments.
 - With the setting for automatic profiles on, a closed outline gets a profile as before (specification 019, FR-041).
+
+## Change from specification 037
+
+[Specification 037](../037-constraint-list/spec.md) gives new lines numbered names in each sketch.

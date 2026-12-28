@@ -67,6 +67,10 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "The constraint that keeps two lines at an angle of 90 degrees.",
             ),
             term(
+                "Constraint list",
+                "The list in the properties panel that shows the constraints of the selected element.",
+            ),
+            term(
                 "Constraint symbol",
                 "The small symbol on the canvas that shows a constraint.",
             ),
@@ -236,7 +240,6 @@ fn entry(ui: &mut egui::Ui, term: &Term) {
             }
         });
     });
-    ui.add_space(1.0);
 }
 
 #[cfg(test)]
@@ -258,7 +261,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 26);
+        assert_eq!(count, 27);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

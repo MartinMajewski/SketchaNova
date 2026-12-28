@@ -187,3 +187,7 @@ The user finds out why a line does not move as expected and deletes the constrai
   - the display of the remaining degrees of freedom
   - Remove Constraints and Constraint Status in the ribbon
 - The Rectangle tool is the next feature. It will use Horizontal and Vertical.
+
+## Change from specification 037
+
+[Specification 037](../037-constraint-list/spec.md) replaces FR-023. The constraint list has symbols and buttons for related elements. A warning asks for confirmation before deletion.
