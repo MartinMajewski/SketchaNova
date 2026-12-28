@@ -222,9 +222,7 @@ impl Tab {
             && let Err(why) = self.project.validate()
         {
             self.restore(self.history.current().clone(), before);
-            // The number of the rule has no meaning for the user.
-            let why = why.split_once(": ").map_or(why.as_str(), |(_, text)| text);
-            return Some(format!("{REFUSED}: {why}"));
+            return Some(validation_notice(&why));
         }
         self.history.record(&self.project, name, before, now);
         None
@@ -441,6 +439,7 @@ fn page_after_delete(current: usize, deleted: usize, len: usize) -> usize {
 /// The one modal window that is open (contracts/ui-changes.md, Modal windows). Esc and a click
 /// outside do the same as Cancel.
 pub(crate) enum Modal {
+    Dissolve(Box<Dissolve>),
     ShowSketch(DrawTarget, DrawKind),
     /// Close the project of tab `tab`, which has changes that are not saved.
     ConfirmClose {
@@ -572,6 +571,12 @@ fn pointer_busy(ctx: &egui::Context) -> bool {
 /// The start of the notice for a change that breaks a rule of the project file.
 const REFUSED: &str = "The change is not possible";
 
+/// The number of the validation rule has no meaning for the user.
+fn validation_notice(why: &str) -> String {
+    let text = why.split_once(": ").map_or(why, |(_, text)| text);
+    format!("{REFUSED}: {text}")
+}
+
 /// The notice after a deletion that took the source of other projections (spec 022, FR-020).
 fn lost_notice(before: &Page, after: &Page) -> Option<String> {
     let old = before.lost_projections();
@@ -580,6 +585,113 @@ fn lost_notice(before: &Page, after: &Page) -> Option<String> {
         1 => Some("1 projection lost its source.".to_owned()),
         n => Some(format!("{n} projections lost their source.")),
     }
+}
+
+enum RowChange {
+    Move(sketchanova_doc::MoveRequest),
+    Remove {
+        sketch: Id,
+        profile: Id,
+        elements: Vec<Id>,
+    },
+}
+
+pub(crate) struct Dissolve {
+    tab: u64,
+    page: usize,
+    before: Project,
+    request: RowChange,
+    names: Vec<String>,
+}
+
+impl Dissolve {
+    fn current(&self, tab: &Tab) -> bool {
+        self.tab == tab.uid && self.page == tab.page && self.before == tab.project
+    }
+}
+
+/// Both the panel and the command calculate the change again after confirmation.
+fn change_rows(
+    tab: &mut Tab,
+    request: RowChange,
+    confirmed: bool,
+    modal: &mut Option<Modal>,
+    notice: &mut Option<String>,
+) {
+    let Some(page) = tab.project.pages.get(tab.page) else {
+        return;
+    };
+    let result = match &request {
+        RowChange::Move(drag) => page.moved(&tab.project.ids, drag),
+        RowChange::Remove {
+            sketch,
+            profile,
+            elements,
+        } => {
+            let mut page = page.clone();
+            page.remove_from_profile(*sketch, *profile, elements)
+                .map(|dissolved| {
+                    let mut selection = tab.selection.clone();
+                    selection.retain(|&r| page.element(r).is_some());
+                    sketchanova_doc::Moved {
+                        page,
+                        ids: tab.project.ids.clone(),
+                        selection,
+                        dissolved,
+                        removed: 0,
+                    }
+                })
+        }
+    };
+    let change = match result {
+        Ok(change) => change,
+        Err(why) => {
+            *notice = Some(why.to_string());
+            return;
+        }
+    };
+    if !confirmed && !change.dissolved.is_empty() {
+        *modal = Some(Modal::Dissolve(Box::new(Dissolve {
+            tab: tab.uid,
+            page: tab.page,
+            before: tab.project.clone(),
+            request,
+            names: change.dissolved,
+        })));
+        return;
+    }
+    if change.page == *page {
+        return;
+    }
+    let lost = lost_notice(page, &change.page);
+    let old_page = std::mem::replace(&mut tab.project.pages[tab.page], change.page);
+    let old_ids = std::mem::replace(&mut tab.project.ids, change.ids);
+    if let Err(why) = tab.project.validate() {
+        tab.project.pages[tab.page] = old_page;
+        tab.project.ids = old_ids;
+        *notice = Some(validation_notice(&why));
+        return;
+    }
+    let removed = match change.removed {
+        0 => None,
+        1 => Some("The move removed 1 constraint.".to_owned()),
+        n => Some(format!("The move removed {n} constraints.")),
+    };
+    *notice = match (removed, lost) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    };
+    tab.selection = change.selection;
+    tab.selected_nodes.clear();
+    tab.anchor = None;
+    tab.step_name = Some(match request {
+        RowChange::Move(drag) => {
+            tab.active_sketches.insert(old_page.id, drag.target.sketch);
+            tab.expanded_sketches.insert(drag.target.sketch);
+            "Move"
+        }
+        RowChange::Remove { .. } => catalogue::REMOVE_FROM_PROFILE,
+    });
 }
 
 /// The selected elements in the sequence of the selection, with their sketch.
@@ -664,7 +776,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
             target.is_some(),
             count > 0 && in_a_profile && selected.profiles.len() < 2,
             if shared {
-                "These elements are in more than one profile. Select the profile also."
+                sketchanova_doc::SHARED_PROFILE
             } else {
                 "Select elements of a profile."
             },
@@ -1690,7 +1802,15 @@ impl eframe::App for SketchApp {
             keys && !editing,
             page_question,
             |ui, tab| {
-                delete_items |= layers::show(ui, tab, tool, blocked);
+                delete_items |= layers::show(
+                    ui,
+                    tab,
+                    tool,
+                    blocked,
+                    self.ribbon.tool.is_some(),
+                    &mut self.modal,
+                    &mut self.ribbon.notice,
+                );
             },
         );
         if let Some(width) = cards::layers_edge(&ctx, layers) {
@@ -2033,6 +2153,24 @@ impl SketchApp {
         let profile = selected.profiles.first().map(|p| p.id);
         let target = selected.profile_of_all();
         let missing = || SketchError::BadValue("Select one profile.");
+        if action == catalogue::REMOVE_FROM_PROFILE {
+            if let Some(profile) = target {
+                change_rows(
+                    tab,
+                    RowChange::Remove {
+                        sketch,
+                        profile,
+                        elements,
+                    },
+                    false,
+                    &mut self.modal,
+                    &mut self.ribbon.notice,
+                );
+            } else {
+                self.ribbon.notice = Some(missing().to_string());
+            }
+            return;
+        }
         let mut open = false;
         let auto = self.settings.auto_profile;
         let result = match action {
@@ -2058,9 +2196,6 @@ impl SketchApp {
             catalogue::ADD_TO_PROFILE => profile
                 .ok_or_else(missing)
                 .and_then(|p| page.add_to_profile(sketch, p, &elements)),
-            catalogue::REMOVE_FROM_PROFILE => target
-                .ok_or_else(missing)
-                .and_then(|p| page.remove_from_profile(sketch, p, &elements)),
             catalogue::DISSOLVE_PROFILE => profile
                 .ok_or_else(missing)
                 .and_then(|p| page.dissolve_profile(sketch, p)),
@@ -2241,11 +2376,33 @@ impl SketchApp {
         {
             self.modal = None;
         }
+        if let Some(Modal::Dissolve(question)) = &self.modal
+            && !self
+                .tabs
+                .get(self.active)
+                .is_some_and(|tab| question.current(tab))
+        {
+            self.modal = None;
+        }
         let Some(modal) = &self.modal else {
             return;
         };
         let name = |i: usize| self.tabs.get(i).map_or("", |t| t.project.name.as_str());
         let (text, buttons): (String, &[&str]) = match modal {
+            Modal::Dissolve(question) => {
+                let names = question.names.join("\n• ");
+                let effect = if question.names.len() == 1 {
+                    "This profile and its fill will go away."
+                } else {
+                    "These profiles and their fills will go away."
+                };
+                let text = format!("{effect} The other elements stay in the sketch.\n• {names}");
+                let buttons: &[&str] = match question.request {
+                    RowChange::Move(_) => &["Dissolve and Move", "Cancel"],
+                    RowChange::Remove { .. } => &["Dissolve and Remove", "Cancel"],
+                };
+                (text, buttons)
+            }
             Modal::ShowSketch(target, _) => {
                 let mut text = "Show the active sketch and its hidden parent groups?".to_owned();
                 if let Some(groups) = self
@@ -2340,6 +2497,21 @@ impl SketchApp {
             return;
         };
         match (modal, choice) {
+            (Modal::Dissolve(question), "Dissolve and Move" | "Dissolve and Remove") => {
+                if let Some(tab) = self
+                    .tabs
+                    .get_mut(self.active)
+                    .filter(|tab| question.current(tab))
+                {
+                    change_rows(
+                        tab,
+                        question.request,
+                        true,
+                        &mut self.modal,
+                        &mut self.ribbon.notice,
+                    );
+                }
+            }
             (Modal::ShowSketch(target, kind), "Show") => self.show_draw_target(target, kind),
             (Modal::ConfirmClose { tab }, "Save") => {
                 if self.save_or_report(tab, false) {
@@ -2831,6 +3003,125 @@ mod tests {
         app_frame(app, ctx, None);
     }
 
+    fn choose_dissolve(app: &mut SketchApp, ctx: &egui::Context, button: &str) {
+        frame_events(app, ctx, vec![]);
+        let out = frame_events(app, ctx, vec![]);
+        let pos = text_pos(&out, button).unwrap();
+        click_at(app, ctx, pos);
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn both_questions_wait_for_confirmation_and_make_one_step() {
+        for command in [true, false] {
+            let ctx = egui::Context::default();
+            let (mut app, sketch, edges) = outline_app(&ctx);
+            app.tabs[0].selection = vec![edges[0]];
+            act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+            let profile = app.tabs[0].selection[0].element;
+            let tab = &mut app.tabs[0];
+            tab.project.pages[0]
+                .sketch_mut(sketch)
+                .unwrap()
+                .geometry
+                .element_mut(profile)
+                .unwrap()
+                .fill = Some([9; 4]);
+            tab.selection = vec![edges[0]];
+            let before = tab.project.clone();
+            let target = sketch_id(tab, 0, "Holes");
+            let ask = |app: &mut SketchApp| {
+                app_frame(app, &ctx, None);
+                if command {
+                    act(app, &ctx, catalogue::REMOVE_FROM_PROFILE);
+                } else {
+                    let tab = &mut app.tabs[0];
+                    let to = sketchanova_doc::MoveTarget {
+                        sketch: target,
+                        profile: None,
+                        index: 0,
+                    };
+                    let drag = tab.project.pages[0]
+                        .move_request(edges[0], Some(profile), &tab.selection, to)
+                        .unwrap();
+                    change_rows(
+                        tab,
+                        RowChange::Move(drag),
+                        false,
+                        &mut app.modal,
+                        &mut app.ribbon.notice,
+                    );
+                }
+                assert!(matches!(&app.modal,Some(Modal::Dissolve(q)) if q.names.len()==1));
+                assert_eq!(app.tabs[0].project, before);
+            };
+            ask(&mut app);
+            choose_dissolve(&mut app, &ctx, "Cancel");
+            ask(&mut app);
+            frame_events(&mut app, &ctx, vec![]);
+            tap_key(&mut app, &ctx, egui::Key::Escape);
+            assert!(app.modal.is_none());
+            assert_eq!(app.tabs[0].selection, [edges[0]]);
+            assert_eq!(app.tabs[0].project, before);
+            ask(&mut app);
+            let button = if command {
+                "Dissolve and Remove"
+            } else {
+                "Dissolve and Move"
+            };
+            choose_dissolve(&mut app, &ctx, button);
+            assert_eq!(
+                name_of_step(&app),
+                Some(if command {
+                    catalogue::REMOVE_FROM_PROFILE
+                } else {
+                    "Move"
+                })
+            );
+            let tab = &app.tabs[0];
+            assert!(
+                tab.project.pages[0]
+                    .sketch(sketch)
+                    .unwrap()
+                    .geometry
+                    .element(profile)
+                    .is_none()
+            );
+            assert_eq!(
+                tab.selection[0].sketch,
+                if command { sketch } else { target }
+            );
+            let after = tab.project.clone();
+            undo_key(&mut app, &ctx);
+            assert!(same_content(&app.tabs[0].project, &before));
+            assert_eq!(app.tabs[0].selection, [edges[0]]);
+            redo_key(&mut app, &ctx);
+            assert_eq!(app.tabs[0].project, after);
+        }
+    }
+
+    #[test]
+    fn a_change_of_project_page_or_tab_cancels_the_question() {
+        for case in 0..3 {
+            let ctx = egui::Context::default();
+            let (mut app, _, edges) = outline_app(&ctx);
+            app.tabs[0].selection = vec![edges[0]];
+            act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+            app.tabs[0].selection = vec![edges[0]];
+            act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
+            assert!(matches!(app.modal, Some(Modal::Dissolve(_))));
+            match case {
+                0 => app.tabs[0].project.name.push('x'),
+                1 => app.tabs[0].show_page(1),
+                _ => app.active = 1,
+            }
+            let before = app.tabs[0].project.clone();
+            app_frame(&mut app, &ctx, None);
+            assert!(app.modal.is_none());
+            assert_eq!(app.tabs[0].project, before);
+        }
+    }
+
     #[test]
     fn a_profile_from_one_edge_opens_closes_and_goes_away() {
         let ctx = egui::Context::default();
@@ -2853,18 +3144,23 @@ mod tests {
 
         app.tabs[0].selection = vec![edges[1]];
         act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
-        assert_eq!(members(&app), Some(4));
-        assert_eq!(geometry(&app).rows().len(), 2);
-
+        assert_eq!(members(&app), Some(5));
+        choose_dissolve(&mut app, &ctx, "Dissolve and Remove");
+        assert_eq!(members(&app), None);
+        assert_eq!(geometry(&app).rows().len(), 5);
+        // Add to Profile can still close an open chain.
+        app.tabs[0].selection = edges.iter().copied().filter(|e| *e != edges[1]).collect();
+        act(&mut app, &ctx, catalogue::CREATE_PROFILE);
+        let profile = app.tabs[0].selection[0];
         app.tabs[0].selection = vec![profile, edges[1]];
         act(&mut app, &ctx, catalogue::ADD_TO_PROFILE);
-        assert_eq!(members(&app), Some(5));
         let s = geometry(&app);
+        assert_eq!(s.element(profile.element).unwrap().members().len(), 5);
         assert!(s.rings(s.element(profile.element).unwrap(), 96).is_some());
 
         app.tabs[0].selection = vec![profile];
         act(&mut app, &ctx, catalogue::DISSOLVE_PROFILE);
-        assert_eq!(members(&app), None);
+        assert!(geometry(&app).element(profile.element).is_none());
         assert!(app.tabs[0].selection.is_empty());
         assert_eq!(geometry(&app).rows().len(), 5);
     }
@@ -3082,11 +3378,12 @@ mod tests {
         ];
         assert_eq!(reason(&app), None);
         act(&mut app, &ctx, catalogue::REMOVE_FROM_PROFILE);
+        choose_dissolve(&mut app, &ctx, "Dissolve and Remove");
         let geometry = &app.tabs[0].project.pages[0]
             .sketch(sketch)
             .unwrap()
             .geometry;
-        assert_eq!(geometry.element(first).unwrap().members().len(), 4);
+        assert!(geometry.element(first).is_none());
         assert_eq!(geometry.profiles_of(all[0]).count(), 1);
     }
 
@@ -6696,7 +6993,7 @@ mod tests {
                         page,
                         item: layers::DragItem::Sketch(holes),
                         depth: 0,
-                        start_x: 0.0,
+                        start: egui::Pos2::ZERO,
                         target: None,
                     });
                     events.insert(0, egui::Event::PointerMoved(egui::pos2(24.0, 364.0)));
@@ -6873,7 +7170,7 @@ mod tests {
             page,
             item: layers::DragItem::Sketch(holes),
             depth: 0,
-            start_x: 0.0,
+            start: egui::Pos2::ZERO,
             target: None,
         });
         frame_events(&mut app, &ctx, vec![]);
@@ -8303,7 +8600,7 @@ mod tests {
         app.tabs[0].tree_drag = Some(layers::TreeDrag {
             page: page_id,
             depth: 0,
-            start_x: 0.0,
+            start: egui::Pos2::ZERO,
             item: layers::DragItem::Sketch(outline),
             target: None,
         });
@@ -8318,7 +8615,7 @@ mod tests {
         app.tabs[0].tree_drag = Some(layers::TreeDrag {
             page: page_id,
             depth: 0,
-            start_x: 0.0,
+            start: egui::Pos2::ZERO,
             item: layers::DragItem::Sketch(outline),
             target: None,
         });

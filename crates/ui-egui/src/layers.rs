@@ -5,7 +5,7 @@ use crate::project_tool::{Parents, RowState, parents};
 use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, TreeTool, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
-use sketchanova_doc::{ElementRef, Id, Sketch, TreeNode};
+use sketchanova_doc::{ElementRef, Id, MoveTarget, Sketch, TreeNode};
 use sketchanova_sketch::Ref;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,7 +27,11 @@ const LOCKED_SKETCH_TIP: &str = "The sketch is locked. Unlock it first.";
 pub(crate) enum DragItem {
     Group(Id),
     Sketch(Id),
-    Element(ElementRef),
+    Element {
+        r: ElementRef,
+        profile: Option<Id>,
+        contains_profile: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,8 +43,8 @@ pub(crate) enum DropTarget {
         preview_y: f32,
     },
     Geometry {
-        sketch: Id,
-        index: usize,
+        target: MoveTarget,
+        highlight: Option<egui::Rect>,
         depth: usize,
         preview_y: f32,
     },
@@ -52,8 +56,8 @@ pub(crate) struct TreeDrag {
     pub(crate) item: DragItem,
     /// The depth of the row at the start of the drag.
     pub(crate) depth: usize,
-    /// The horizontal press position. egui clears its own value in the frame of the release.
-    pub(crate) start_x: f32,
+    /// The press position. egui clears its own value in the frame of the release.
+    pub(crate) start: egui::Pos2,
     pub(crate) target: Option<DropTarget>,
 }
 
@@ -74,12 +78,18 @@ enum RowKind {
         open: bool,
     },
     Sketch {
+        id: Id,
+        count: usize,
+        open: bool,
         parent: Option<Id>,
         storage_index: usize,
     },
     Element {
         sketch: Id,
         listed_index: usize,
+        header: egui::Rect,
+        profile: Option<(Id, usize)>,
+        children: Vec<egui::Rect>,
     },
 }
 
@@ -813,6 +823,7 @@ struct Rows<'a> {
     lock: Option<&'static str>,
     /// A tree tool is active: the active sketch and the selection stay as they are.
     tool_active: bool,
+    element_lock: Option<&'static str>,
     /// True while a grab-area drag is active so collapsed bottom borders do not intercept drops.
     dragging: bool,
     /// The keyboard, a Rename field and assistive technology need all controls, also outside the
@@ -842,6 +853,25 @@ struct Clicks {
 }
 
 impl Rows<'_> {
+    /// Check the drag once at the press. An unselected row moves alone.
+    fn element_drag(&self, sketch: &Sketch, element: Id, profile: Option<Id>) -> DragItem {
+        let row = |element| ElementRef {
+            sketch: sketch.id,
+            element,
+        };
+        let r = row(element);
+        let selected = self.selection.contains(&r);
+        let contains_profile = sketch.geometry.elements.iter().any(|e| {
+            e.is_composed()
+                && (e.id == element || (selected && self.selection.contains(&row(e.id))))
+        });
+        DragItem::Element {
+            r,
+            profile,
+            contains_profile,
+        }
+    }
+
     /// The state of the row in the Project tool, if the tool is active.
     fn state(&self, id: Id) -> Option<RowState> {
         self.states.as_ref()?.get(&id).copied()
@@ -1082,6 +1112,9 @@ fn sketch_ui(
         rect: sketch_rect,
         depth,
         kind: RowKind::Sketch {
+            id: sketch.id,
+            count,
+            open: show_children,
             parent,
             storage_index,
         },
@@ -1095,21 +1128,29 @@ fn sketch_ui(
         // One pass for all rows. A search for each row is slow in a large sketch.
         let elements = sketch.geometry.elements.iter().enumerate();
         let at: BTreeMap<Id, usize> = elements.map(|(i, e)| (e.id, i)).collect();
+        let protected: BTreeSet<_> = sketch
+            .geometry
+            .elements
+            .iter()
+            .filter(|e| e.locked)
+            .flat_map(|e| e.members().iter().copied())
+            .collect();
         // List geometry in reverse storage order so the top row draws in front.
         for (listed_index, &id) in order.iter().enumerate().rev() {
-            // The elements of a profile, in the sequence of its outline (spec 019, FR-030).
+            // The storage order gives the drawing order, also in a profile (spec 032).
             let index = at.get(&id).copied().unwrap_or(usize::MAX);
             let e = sketch.geometry.elements.get(index);
             let loops = e
                 .filter(|e| e.is_composed())
                 .map(|e| sketch.geometry.loops(e.members()));
-            let children: Vec<Id> = loops.iter().flat_map(|l| l.sequence()).collect();
+            let mut children = e.map(|e| e.members().to_vec()).unwrap_or_default();
+            children.sort_by_key(|id| at.get(id));
             let open = loops.is_some_and(|l| !l.is_closed());
             let Some(e) = sketch.geometry.elements.get_mut(index) else {
                 continue;
             };
             let grab_lock = rows
-                .lock
+                .element_lock
                 .or_else(|| path_locked.then_some(LOCKED_SKETCH_TIP))
                 .or_else(|| e.locked.then_some("This row is locked. Unlock it first."));
             let profile = (!children.is_empty()).then_some(ProfileRow {
@@ -1136,19 +1177,14 @@ fn sketch_ui(
                 profile,
             };
             let elem_box = geometry_row(ui, e, row, rows, clicks, expanded_sketches);
+            let shown = shown && e.visible;
             if elem_box.drag_started {
-                clicks.drag_start = Some((
-                    DragItem::Element(ElementRef {
-                        sketch: sketch.id,
-                        element: id,
-                    }),
-                    depth + 1,
-                ));
+                clicks.drag_start = Some((rows.element_drag(sketch, id, None), depth + 1));
             }
             let mut rect = elem_box.rect;
-            let shown = shown && e.visible;
+            let mut child_rects = Vec::new();
             if expanded_sketches.contains(&id) {
-                for child in children {
+                for child in children.into_iter().rev() {
                     let e = at.get(&child);
                     let Some(e) = e.and_then(|&i| sketch.geometry.elements.get_mut(i)) else {
                         continue;
@@ -1158,11 +1194,19 @@ fn sketch_ui(
                         parent: Some(id),
                         depth: depth + 2,
                         shown,
-                        grab_lock: Some("The profile gives the drawing order."),
+                        grab_lock: grab_lock.or_else(|| {
+                            (e.locked || protected.contains(&child))
+                                .then_some("This row is locked. Unlock it first.")
+                        }),
                         profile: None,
                     };
                     let child_box = geometry_row(ui, e, row, rows, clicks, expanded_sketches);
-                    // A drop goes beside the full profile, not between its elements.
+                    if child_box.drag_started {
+                        clicks.drag_start =
+                            Some((rows.element_drag(sketch, child, Some(id)), depth + 2));
+                    }
+                    // A group or sketch still sees one rectangle for the complete profile.
+                    child_rects.push(child_box.rect);
                     rect = rect.union(child_box.rect);
                 }
                 guide_line(ui, elem_box.rect, depth + 1, rect.bottom(), T.modify_icon);
@@ -1173,6 +1217,9 @@ fn sketch_ui(
                 kind: RowKind::Element {
                     sketch: sketch.id,
                     listed_index,
+                    header: elem_box.rect,
+                    profile: profile.map(|p| (id, p.count)),
+                    children: child_rects,
                 },
                 bottom_exits: if listed_index == 0 {
                     bottom_exits.clone()
@@ -1650,6 +1697,7 @@ fn resolve_tree_drop(
                 RowKind::Sketch {
                     parent,
                     storage_index,
+                    ..
                 } => {
                     if rel_y < 0.5 {
                         tree_target(
@@ -1729,6 +1777,7 @@ fn resolve_tree_drop(
                 | RowKind::Sketch {
                     parent,
                     storage_index,
+                    ..
                 } => tree_target(
                     page,
                     drag_id,
@@ -1746,68 +1795,108 @@ fn resolve_tree_drop(
 
 fn resolve_sketch_drop(
     hits: &[RowHit],
-    drag_sketch: Id,
     pointer: egui::Pos2,
+    desired: usize,
+    dragged: Id,
+    contains_profile: bool,
 ) -> Option<DropTarget> {
-    let elem_hits: Vec<(&RowHit, usize)> = hits
-        .iter()
-        .filter_map(|hit| match hit.kind {
-            RowKind::Element {
-                sketch,
-                listed_index,
-            } if sketch == drag_sketch => Some((hit, listed_index)),
-            _ => None,
-        })
-        .collect();
-    let &(first_hit, first_idx) = elem_hits.first()?;
-    let &(last_hit, last_idx) = elem_hits.last()?;
-    if pointer.y < first_hit.rect.top() - 8.0 || pointer.y > last_hit.rect.bottom() + 8.0 {
+    let y = pointer.y;
+    let last = hits.last()?;
+    if y < hits.first()?.rect.top() - 8. || y > last.rect.bottom() + 8. {
         return None;
     }
-    if pointer.y <= first_hit.rect.top() {
-        return Some(DropTarget::Geometry {
-            sketch: drag_sketch,
-            index: first_idx + 1,
-            depth: first_hit.depth,
-            preview_y: first_hit.rect.top(),
-        });
-    }
-    if pointer.y >= last_hit.rect.bottom() {
-        return Some(DropTarget::Geometry {
-            sketch: drag_sketch,
-            index: last_idx,
-            depth: last_hit.depth,
-            preview_y: last_hit.rect.bottom(),
-        });
-    }
-    for (pos, &(hit, listed_index)) in elem_hits.iter().enumerate() {
-        if pointer.y >= hit.rect.top() && pointer.y <= hit.rect.bottom() {
-            let rel_y = (pointer.y - hit.rect.top()) / hit.rect.height().max(1.0);
-            let (index, preview_y) = if rel_y < 0.5 {
-                (listed_index + 1, hit.rect.top())
-            } else {
-                (listed_index, hit.rect.bottom())
-            };
-            return Some(DropTarget::Geometry {
-                sketch: drag_sketch,
+    // Each row includes half of the gap to the next row.
+    let midpoint = |above: egui::Rect, below: egui::Rect| (above.bottom() + below.top()) * 0.5;
+    let hit = hits
+        .windows(2)
+        .find(|pair| y <= midpoint(pair[0].rect, pair[1].rect))
+        .map_or(last, |pair| &pair[0]);
+    let drop = |sketch, profile, index, depth, preview_y, highlight| {
+        Some(DropTarget::Geometry {
+            target: MoveTarget {
+                sketch,
+                profile,
                 index,
-                depth: hit.depth,
-                preview_y,
-            });
-        }
-        if let Some(&(next_hit, _)) = elem_hits.get(pos + 1)
-            && pointer.y > hit.rect.bottom()
-            && pointer.y < next_hit.rect.top()
-        {
-            return Some(DropTarget::Geometry {
-                sketch: drag_sketch,
-                index: listed_index,
-                depth: hit.depth,
-                preview_y: hit.rect.bottom(),
-            });
+            },
+            depth,
+            preview_y,
+            highlight,
+        })
+    };
+    match &hit.kind {
+        RowKind::Group { .. } => None,
+        RowKind::Sketch {
+            id, count, open, ..
+        } => drop(
+            *id,
+            None,
+            *count,
+            hit.depth + 1,
+            hit.rect.bottom(),
+            (!open).then_some(hit.rect),
+        ),
+        RowKind::Element {
+            sketch,
+            listed_index,
+            header,
+            profile,
+            children,
+        } => {
+            let beside = |above: bool| {
+                drop(
+                    *sketch,
+                    None,
+                    *listed_index + usize::from(above),
+                    hit.depth,
+                    if above {
+                        hit.rect.top()
+                    } else {
+                        hit.rect.bottom()
+                    },
+                    None,
+                )
+            };
+            // A drop on the same profile changes nothing, even with a locked member.
+            if profile.is_some_and(|(id, _)| id == dragged) {
+                return None;
+            }
+            // A composed profile can only go beside the complete target (spec 032, FR-010).
+            let Some(&(id, count)) = profile.as_ref().filter(|_| !contains_profile) else {
+                return beside(y < hit.rect.center().y);
+            };
+            let inside =
+                |index, at, highlight| drop(*sketch, Some(id), index, hit.depth + 1, at, highlight);
+            if children
+                .first()
+                .is_none_or(|first| y <= midpoint(*header, *first))
+            {
+                let fraction = (y - header.top()) / header.height().max(1.);
+                if fraction < 0.25 || (fraction > 0.75 && children.is_empty()) {
+                    return beside(fraction < 0.25);
+                }
+                return inside(
+                    count,
+                    header.bottom(),
+                    children.is_empty().then_some(*header),
+                );
+            }
+            for (i, row) in children.iter().enumerate() {
+                if y < row.center().y {
+                    return inside(count - i, row.top(), None);
+                }
+                if let Some(next) = children.get(i + 1)
+                    && y <= midpoint(*row, *next)
+                {
+                    return inside(count - i - 1, row.bottom(), None);
+                }
+            }
+            if desired <= hit.depth {
+                beside(false)
+            } else {
+                inside(0, hit.rect.bottom(), None)
+            }
         }
     }
-    None
 }
 
 fn resolve_drop_target(
@@ -1821,7 +1910,11 @@ fn resolve_drop_target(
         DragItem::Group(id) | DragItem::Sketch(id) => {
             resolve_tree_drop(page, hits, id, pointer, desired)
         }
-        DragItem::Element(r) => resolve_sketch_drop(hits, r.sketch, pointer),
+        DragItem::Element {
+            r,
+            contains_profile,
+            ..
+        } => resolve_sketch_drop(hits, pointer, desired, r.element, contains_profile),
     }
 }
 
@@ -1831,6 +1924,22 @@ fn paint_preview_bar(
     panel_right: f32,
     target: DropTarget,
 ) {
+    if let DropTarget::Geometry {
+        highlight: Some(rect),
+        depth,
+        ..
+    } = target
+    {
+        let row = rect.with_min_x(panel_left + left_inset(depth.saturating_sub(1)));
+        painter.rect_filled(row, ROW_RADIUS, T.accent_soft.gamma_multiply(0.24));
+        painter.rect_stroke(
+            row,
+            ROW_RADIUS,
+            egui::Stroke::new(1.5, T.accent),
+            egui::StrokeKind::Inside,
+        );
+        return;
+    }
     let (depth, preview_y) = match target {
         DropTarget::Tree {
             depth, preview_y, ..
@@ -1854,6 +1963,9 @@ pub fn show(
     tab: &mut Tab,
     tool: Option<&mut TreeTool>,
     blocked: Option<ToolKind>,
+    tool_active: bool,
+    modal: &mut Option<crate::Modal>,
+    notice: &mut Option<String>,
 ) -> bool {
     let active = tab.active_sketch();
     let Tab {
@@ -2011,6 +2123,7 @@ pub fn show(
         source: chosen,
         lock,
         tool_active: blocked.is_some(),
+        element_lock: lock.or(tool_active.then_some("Stop the active tool first.")),
         dragging: tree_drag.is_some(),
         draw_all: name_edit.is_some()
             // Only a focus in this card. The keyboard goes from there to all controls.
@@ -2092,9 +2205,9 @@ pub fn show(
             page: page.id,
             item,
             depth,
-            start_x: ui
+            start: ui
                 .input(|input| input.pointer.press_origin())
-                .map_or(0.0, |pos| pos.x),
+                .unwrap_or_default(),
             target: None,
         });
     }
@@ -2108,14 +2221,34 @@ pub fn show(
                 .zip(input.pointer.latest_pos())
                 .is_some_and(|(from, to)| from.distance(to) > DRAG_START_DISTANCE)
         });
-        if moved {
+        if moved && !matches!(drag.item, DragItem::Element { .. }) {
             selected_nodes.clear();
         }
         let pointer = ui.input(|input| input.pointer.latest_pos().or(input.pointer.interact_pos()));
         drag.target = pointer.and_then(|pos| {
-            let desired = drop_depth(drag.depth, pos.x - drag.start_x);
+            if matches!(drag.item, DragItem::Element { .. })
+                && (tool_active
+                    || !view.contains(pos)
+                    || pos.distance(drag.start) <= DRAG_START_DISTANCE)
+            {
+                return None;
+            }
+            let desired = drop_depth(drag.depth, pos.x - drag.start.x);
             resolve_drop_target(page, &hits, drag.item, pos, desired)
         });
+        if let Some(DropTarget::Geometry { target, .. }) = drag.target {
+            let sketch = target.sketch;
+            let check = match target.profile {
+                Some(element) => page.check_element(ElementRef { sketch, element }),
+                None => page.check_node(sketch),
+            };
+            if let Err(why) = check {
+                drag.target = None;
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    *notice = Some(why.to_string());
+                }
+            }
+        }
         if let Some(target) = drag.target
             && let Some(first) = hits.first()
         {
@@ -2143,27 +2276,19 @@ pub fn show(
                             ui.ctx().request_repaint();
                         }
                     }
-                    (DragItem::Element(elem_ref), DropTarget::Geometry { sketch, index, .. })
-                        if elem_ref.sketch == sketch =>
-                    {
-                        let path_locked = page
-                            .sketches()
-                            .into_iter()
-                            .find(|v| v.sketch.id == sketch)
-                            .is_none_or(|v| v.locked);
-                        let elem_locked = page
-                            .element(elem_ref)
-                            .is_none_or(|(l, e)| l.geometry.is_locked(e));
-                        if !path_locked
-                            && !elem_locked
-                            && let Some(target_sketch) = page.sketch_mut(sketch)
-                            && target_sketch
-                                .geometry
-                                .reorder_element(elem_ref.element, index)
-                                == Ok(true)
-                        {
-                            ui.ctx().request_repaint();
+                    (DragItem::Element { r, profile, .. }, DropTarget::Geometry { target, .. }) => {
+                        match page.move_request(r, profile, selection, target) {
+                            Ok(request) => crate::change_rows(
+                                tab,
+                                crate::RowChange::Move(request),
+                                false,
+                                modal,
+                                notice,
+                            ),
+                            Err(why) => *notice = Some(why.to_string()),
                         }
+                        ui.ctx().request_repaint();
+                        return false;
                     }
                     _ => {}
                 }
@@ -2335,6 +2460,8 @@ mod tests {
         output: egui::FullOutput,
         /// The user selected Delete in the context menu.
         delete: bool,
+        modal: Option<crate::Modal>,
+        notice: Option<String>,
         /// The width of the screen in points.
         width: f32,
     }
@@ -2348,6 +2475,8 @@ mod tests {
                 blocked: None,
                 output: egui::FullOutput::default(),
                 delete: false,
+                modal: None,
+                notice: None,
                 width: 400.0,
             };
             panel.ctx.set_fonts(crate::theme::fonts(&[]));
@@ -2366,7 +2495,15 @@ mod tests {
                 ..Default::default()
             };
             self.output = self.ctx.run_ui(input, |ui| {
-                self.delete |= show(ui, &mut self.tab, self.tool.as_mut(), self.blocked);
+                self.delete |= show(
+                    ui,
+                    &mut self.tab,
+                    self.tool.as_mut(),
+                    self.blocked,
+                    self.blocked.is_some(),
+                    &mut self.modal,
+                    &mut self.notice,
+                );
             });
             self.output.textures_delta.clear();
         }
@@ -4050,6 +4187,502 @@ mod tests {
     }
 
     #[test]
+    fn flange_selection_moves_to_a_closed_sketch_in_a_group() {
+        fn circles(page: &sketchanova_doc::Page) -> Vec<String> {
+            let svg = sketchanova_io::svg::to_svg(page, &Default::default(), |_| {});
+            let mut rows: Vec<_> = svg
+                .lines()
+                .filter(|row| row.starts_with("<circle "))
+                .map(str::to_owned)
+                .collect();
+            rows.sort();
+            rows
+        }
+
+        for selected in [true, false] {
+            let project = sketchanova_io::from_json(crate::FLANGE_SAMPLE)
+                .unwrap()
+                .project;
+            let mut panel = Panel::new(project);
+            panel.toggle(panel.pos("Profile"));
+            panel.press(panel.pos("Shaft"));
+            panel.click(panel.pos("Bore"), egui::Modifiers::COMMAND);
+            panel.tab.record();
+            let before = panel.tab.project.clone();
+            let shapes = circles(&before.pages[0]);
+            assert_eq!(shapes.len(), 9);
+            let name = if selected { "Bore" } else { "Outer edge" };
+            panel.drag_start(panel.grab_pos(name));
+            panel.drag_move(panel.pos("Guide"));
+            assert!(panel.tab.tree_drag.as_ref().unwrap().target.is_none());
+            panel.drag_move(panel.pos("Holes"));
+            assert!(!panel.is_open("Holes"));
+            assert!(matches!(
+                panel.tab.tree_drag.as_ref().unwrap().target,
+                Some(DropTarget::Geometry {
+                    highlight: Some(_),
+                    ..
+                })
+            ));
+            // The highlight must leave the name and the controls visible.
+            let name = panel.pos("Holes");
+            assert!(
+                panel
+                    .output
+                    .shapes
+                    .iter()
+                    .any(|entry| matches!(&entry.shape,
+                egui::Shape::Rect(r) if r.rect.contains(name) && r.rect.width() > 200.0
+                    && r.fill.a() > 0 && r.fill.a() < 128))
+            );
+            panel.drag_end(panel.pos("Holes"));
+            assert!(panel.is_open("Holes"));
+            let active = panel.tab.active_sketch().unwrap();
+            assert_eq!(
+                panel.tab.project.pages[0].sketch(active).unwrap().name,
+                "Holes"
+            );
+            assert!(panel.tab.selection.iter().all(|r| r.sketch == active));
+            if selected {
+                assert_eq!(panel.elements(), ["Shaft", "Bore"]);
+            } else {
+                assert_eq!(panel.elements(), ["Outer edge"]);
+            }
+            assert_eq!(panel.tab.step_name, Some("Move"));
+            panel.tab.project.validate().unwrap();
+            assert_eq!(circles(&panel.tab.project.pages[0]), shapes);
+            let text = sketchanova_io::to_json(&panel.tab.project).unwrap();
+            assert_eq!(
+                sketchanova_io::from_json(&text).unwrap().project,
+                panel.tab.project
+            );
+            panel.tab.record();
+            panel.tab.step(false).unwrap();
+            assert!(sketchanova_engine::same_content(
+                &panel.tab.project,
+                &before
+            ));
+        }
+    }
+
+    #[test]
+    fn a_drag_to_an_empty_hidden_sketch_and_a_refused_selection() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let mut target = Sketch::new(&mut p.ids, "Empty");
+        let id = target.id;
+        target.visible = false;
+        p.pages[0].layers.push(TreeNode::Sketch(target));
+        let source = p.pages[0].sketches()[0].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(source).unwrap().geometry;
+        g.elements[1].locked = true;
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        panel.press(panel.pos("Bottom edge"));
+        panel.click(panel.pos("Right edge"), egui::Modifiers::COMMAND);
+        let before = panel.tab.project.clone();
+        let selection = panel.tab.selection.clone();
+        let active = panel.tab.active_sketch();
+        panel.drag_start(panel.grab_pos("Bottom edge"));
+        panel.drag_end(panel.pos("Empty"));
+        assert_eq!(panel.tab.project, before);
+        assert_eq!(panel.tab.selection, selection);
+        assert_eq!(panel.tab.active_sketch(), active);
+        assert!(panel.notice.as_deref().unwrap().contains("locked"));
+        panel.drag_start(panel.grab_pos("Top edge"));
+        panel.drag_end(panel.pos("Empty"));
+        assert_eq!(panel.elements(), ["Top edge"]);
+        assert_eq!(panel.tab.active_sketch(), Some(id));
+        assert!(panel.is_open("Empty"));
+        assert!(!panel.tab.project.pages[0].sketch(id).unwrap().visible);
+    }
+
+    #[test]
+    fn a_closed_profile_accepts_the_front_element_only_when_unlocked() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let s = p.pages[0].sketches()[1].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(s).unwrap().geometry;
+        let rows = g.rows();
+        let (id, _) = g.create_profile(&mut p.ids, &rows[..2]).unwrap();
+        let ring = g.element_mut(id).unwrap();
+        ring.name = "Ring".into();
+        ring.locked = true;
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Holes"));
+        panel.drag_start(panel.grab_pos("Hole C"));
+        panel.drag_move(panel.pos("Ring"));
+        assert!(panel.tab.tree_drag.as_ref().unwrap().target.is_none());
+        panel.drag_end(panel.pos("Ring"));
+        assert!(panel.notice.as_deref().unwrap().contains("locked"));
+        panel.tab.project.pages[0]
+            .sketch_mut(s)
+            .unwrap()
+            .geometry
+            .element_mut(id)
+            .unwrap()
+            .locked = false;
+        panel.refresh();
+        panel.drag_start(panel.grab_pos("Hole C"));
+        panel.drag_move(panel.pos("Ring"));
+        assert!(matches!(
+            panel.tab.tree_drag.as_ref().unwrap().target,
+            Some(DropTarget::Geometry {
+                highlight: Some(_),
+                ..
+            })
+        ));
+        panel.drag_end(panel.pos("Ring"));
+        assert_eq!(
+            panel.tab.project.pages[0]
+                .sketch(s)
+                .unwrap()
+                .geometry
+                .profile_rows(id)
+                .unwrap(),
+            rows[..3]
+        );
+    }
+
+    fn profile_panel() -> Panel {
+        use sketchanova_geom::Point;
+        let mut p = sketchanova_doc::Project::new("Rows");
+        let s = p.pages[0].sketches()[0].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(s).unwrap().geometry;
+        for (x, name) in [(0., "Back"), (20., "Middle"), (40., "Front")] {
+            let members = [1., 2., 3.].map(|r| {
+                let id = g.add_circle(&mut p.ids, Point::new(x, 0.), r).unwrap();
+                g.element_mut(id).unwrap().name = format!("{name} {r}");
+                id
+            });
+            let (id, _) = g.create_profile(&mut p.ids, &members).unwrap();
+            g.element_mut(id).unwrap().name = name.into();
+        }
+        let line = g
+            .add_line(&mut p.ids, Point::default(), Point::new(1., 1.))
+            .unwrap();
+        g.element_mut(line).unwrap().name = "Edge".into();
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Sketch 1"));
+        panel
+    }
+
+    fn drop_beside_middle(panel: &mut Panel, from: &str, to: egui::Pos2, above: bool) {
+        let header = panel.row_box_rect("Middle");
+        let bottom = if panel.is_open("Middle") {
+            panel.row_box_rect("Middle 1").bottom()
+        } else {
+            header.bottom()
+        };
+        panel.drag_start(panel.grab_pos(from));
+        panel.drag_move(to);
+        let bar = panel.preview_bar().unwrap();
+        let y = if above { header.top() } else { bottom };
+        assert!((bar.center().y - y).abs() < 0.01);
+        assert!((bar.left() - header.left()).abs() < 0.01);
+        panel.drag_end(to);
+        assert!(panel.notice.is_none() && panel.modal.is_none());
+        assert_eq!(panel.pos(from).y < panel.pos("Middle").y, above);
+    }
+
+    #[test]
+    fn composed_profile_moves_beside_both_halves_of_a_closed_profile() {
+        for (from, above) in [("Back", true), ("Front", false)] {
+            let mut panel = profile_panel();
+            let header = panel.row_box_rect("Middle");
+            let offset = header.height() * if above { -0.1 } else { 0.1 };
+            let to = header.center() + egui::vec2(0., offset);
+            drop_beside_middle(&mut panel, from, to, above);
+        }
+    }
+
+    #[test]
+    fn composed_profile_uses_the_full_height_of_an_open_profile() {
+        for (from, child, above) in [("Back", "Middle 3", true), ("Front", "Middle 1", false)] {
+            let mut panel = profile_panel();
+            panel.toggle(panel.pos("Middle"));
+            let to = panel.pos(child);
+            drop_beside_middle(&mut panel, from, to, above);
+        }
+    }
+
+    #[test]
+    fn composed_profile_on_itself_has_no_effect_or_notice() {
+        for locked_member in [false, true] {
+            let mut panel = profile_panel();
+            if locked_member {
+                panel.toggle(panel.pos("Middle"));
+                let y = panel.pos("Middle 1").y;
+                panel.press(panel.role_pos(Role::Unlock, Some(y)).unwrap());
+                assert!(panel.role_pos(Role::Lock, Some(y)).is_some());
+            }
+            let before = panel.tab.project.clone();
+            let selection = panel.tab.selection.clone();
+            let nodes = panel.tab.selected_nodes.clone();
+            panel.drag_start(panel.grab_pos("Middle"));
+            panel.drag_end(panel.row_box_rect("Middle").center());
+            assert_eq!(panel.tab.project, before);
+            assert_eq!(panel.tab.selection, selection);
+            assert_eq!(panel.tab.selected_nodes, nodes);
+            assert!(panel.notice.is_none() && panel.modal.is_none());
+            assert!(panel.tab.step_name.is_none());
+        }
+    }
+
+    #[test]
+    fn an_unselected_line_can_still_enter_a_profile() {
+        let mut panel = profile_panel();
+        panel.press(panel.pos("Back"));
+        panel.drag_start(panel.grab_pos("Edge"));
+        let to = panel.row_box_rect("Middle").center();
+        panel.drag_move(to);
+        assert!(matches!(
+            panel.tab.tree_drag.as_ref().unwrap().target,
+            Some(DropTarget::Geometry {
+                highlight: Some(_),
+                ..
+            })
+        ));
+        panel.drag_end(to);
+        assert_eq!(panel.elements(), ["Edge"]);
+        panel.toggle(panel.pos("Middle"));
+        assert!(panel.pos("Edge").y > panel.pos("Middle").y);
+        assert!(panel.pos("Edge").y < panel.pos("Middle 3").y);
+    }
+
+    #[test]
+    fn composed_profile_in_the_selection_limits_the_drop_of_a_line() {
+        let mut panel = profile_panel();
+        panel.press(panel.pos("Back"));
+        panel.click(panel.pos("Edge"), egui::Modifiers::COMMAND);
+        let to = panel.row_box_rect("Middle").center();
+        drop_beside_middle(&mut panel, "Edge", to, false);
+        assert_eq!(panel.elements(), ["Back", "Edge"]);
+        assert!(panel.pos("Back").y > panel.pos("Edge").y);
+    }
+
+    #[test]
+    fn a_move_that_exceeds_the_id_limit_hides_the_rule_number() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        p.ids.next = u64::MAX - (1 << 32);
+        p.validate().unwrap();
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        let before = panel.tab.project.clone();
+        panel.drag_start(panel.grab_pos("Bottom edge"));
+        panel.drag_end(panel.pos("Holes"));
+        assert_eq!(panel.tab.project, before);
+        assert_eq!(
+            panel.notice.as_deref(),
+            Some("The change is not possible: the next id is too large.")
+        );
+    }
+
+    #[test]
+    fn a_late_refusal_keeps_the_selection_and_active_sketch() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let s = p.pages[0].sketches()[0].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(s).unwrap().geometry;
+        let point = g
+            .add_point(&mut p.ids, sketchanova_geom::Point::default())
+            .unwrap();
+        g.add_element(
+            &mut p.ids,
+            "Dot",
+            sketchanova_doc::Shape::Point { p: point },
+        )
+        .unwrap();
+        let t = p.pages[0].sketches()[1].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(t).unwrap().geometry;
+        let (ring, _) = g.create_profile(&mut p.ids, &g.rows()[..2]).unwrap();
+        g.element_mut(ring).unwrap().name = "Ring".into();
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        panel.toggle(panel.pos("Holes"));
+        panel.press(panel.pos("Hole C"));
+        let before = panel.tab.project.clone();
+        let active = panel.tab.active_sketch();
+        panel.drag_start(panel.grab_pos("Dot"));
+        panel.drag_end(panel.pos("Ring"));
+        assert!(panel.notice.as_deref().unwrap().contains("only lines"));
+        assert_eq!(panel.tab.project, before);
+        assert_eq!(panel.elements(), ["Hole C"]);
+        assert_eq!(panel.tab.active_sketch(), active);
+        assert!(panel.modal.is_none());
+    }
+
+    #[test]
+    fn the_lower_quarter_of_the_profile_header_depends_on_the_open_state() {
+        for open in [false, true] {
+            let mut panel = profile_panel();
+            if open {
+                panel.toggle(panel.pos("Middle"));
+            }
+            let header = panel.row_box_rect("Middle");
+            let to = egui::pos2(header.center().x, header.bottom() - 1.);
+            panel.drag_start(panel.grab_pos("Edge"));
+            panel.drag_move(to);
+            let bar = panel.preview_bar().unwrap();
+            assert!((bar.center().y - header.bottom()).abs() < 0.01);
+            assert_eq!(bar.left() > header.left(), open);
+            panel.drag_end(to);
+            assert!(panel.notice.is_none());
+            assert_eq!(panel.row_inset("Edge") > panel.row_inset("Middle"), open);
+            assert!(panel.pos("Edge").y > panel.pos("Middle").y);
+            if open {
+                assert!(panel.pos("Edge").y < panel.pos("Middle 3").y);
+            }
+        }
+    }
+
+    #[test]
+    fn the_bar_changes_sides_at_the_middle_of_each_gap_in_a_profile() {
+        let mut panel = profile_panel();
+        panel.toggle(panel.pos("Middle"));
+        let from = panel.grab_pos("Edge");
+        panel.drag_start(from);
+        for (above, below) in [("Middle", "Middle 3"), ("Middle 3", "Middle 2")] {
+            let bottom = panel.row_box_rect(above).bottom();
+            let top = panel.row_box_rect(below).top();
+            assert!(top > bottom);
+            for (fraction, expected) in [(0.25, bottom), (0.5, bottom), (0.75, top)] {
+                panel.drag_move(egui::pos2(from.x, bottom + (top - bottom) * fraction));
+                assert!((panel.preview_bar().unwrap().center().y - expected).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn the_gap_before_a_group_keeps_the_element_target_to_the_midpoint() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let group = group(&mut p.ids, "Next", Vec::new());
+        p.pages[0].layers.insert(0, group);
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        let bottom = panel.row_box_rect("Bottom edge").bottom();
+        let top = panel.row_box_rect("Next").top();
+        assert!(top > bottom);
+        let from = panel.grab_pos("Left edge");
+        panel.drag_start(from);
+        for fraction in [0.25, 0.5, 0.75] {
+            panel.drag_move(egui::pos2(from.x, bottom + (top - bottom) * fraction));
+            assert_eq!(panel.preview_bar().is_some(), fraction <= 0.5);
+        }
+        panel.drag_end(egui::pos2(from.x, (top + bottom) * 0.5));
+        assert!(panel.pos("Left edge").y > panel.pos("Bottom edge").y);
+    }
+
+    #[test]
+    fn an_element_drag_outside_the_scroll_area_has_no_target() {
+        let mut p = sketchanova_doc::Project::new("Rows");
+        let s = p.pages[0].sketches()[0].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(s).unwrap().geometry;
+        for i in 0..40 {
+            let id = g
+                .add_circle(
+                    &mut p.ids,
+                    sketchanova_geom::Point::default(),
+                    f64::from(i + 1),
+                )
+                .unwrap();
+            g.element_mut(id).unwrap().name = format!("Row {i}");
+        }
+        let middle = g.elements[16].id;
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Sketch 1"));
+        let top = panel.row_box_rect("Sketch 1").top();
+        panel.tab.scroll_row = Some(middle);
+        panel.refresh();
+        panel.refresh();
+        let from = panel.grab_pos("Row 20");
+        panel.drag_start(from);
+        for (y, inside) in [
+            (top + 1., true),
+            (top - 1., false),
+            (599., true),
+            (601., false),
+        ] {
+            panel.drag_move(egui::pos2(from.x, y));
+            assert_eq!(
+                panel.tab.tree_drag.as_ref().unwrap().target.is_some(),
+                inside,
+                "{y}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_profile_grips_and_depth_select_the_exact_gap() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let sketch = p.pages[0].sketches()[0].sketch.id;
+        let g = &mut p.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let edges = g.rows();
+        let (id, _) = g.create_profile(&mut p.ids, &edges).unwrap();
+        g.element_mut(id).unwrap().name = "Border".into();
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        panel.toggle(panel.pos("Border"));
+        assert!(panel.pos("Left edge").y < panel.pos("Bottom edge").y);
+        let from = panel.grab_pos("Bottom edge");
+        panel.drag_start(from);
+        let to = egui::pos2(from.x, panel.row_box_rect("Left edge").top() + 1.);
+        panel.drag_end(to);
+        assert!(panel.pos("Left edge").y > panel.pos("Bottom edge").y);
+        let before = panel.tab.project.clone();
+        let from = panel.grab_pos("Bottom edge");
+        let last = panel.row_box_rect("Right edge").bottom() - 1.;
+        panel.drag_start(from);
+        let gap = |panel: &Panel| match panel.tab.tree_drag.as_ref().unwrap().target.unwrap() {
+            DropTarget::Geometry { target, .. } => (target.profile, target.index),
+            _ => unreachable!(),
+        };
+        let header = panel.row_box_rect("Border");
+        for (y, expected) in [
+            (header.top() + 1., (None, 1)),
+            (header.center().y, (Some(id), 5)),
+            (header.bottom() - 1., (Some(id), 5)),
+            (last, (Some(id), 0)),
+        ] {
+            panel.drag_move(egui::pos2(from.x, y));
+            assert_eq!(gap(&panel), expected);
+        }
+        let outside = egui::pos2(from.x - DEPTH_STEP - 1., last);
+        panel.drag_move(outside);
+        assert_eq!(gap(&panel), (None, 0));
+        panel.drag_end(outside);
+        assert!(matches!(panel.modal, Some(crate::Modal::Dissolve(_))));
+        assert_eq!(panel.tab.project, before);
+    }
+
+    #[test]
+    fn the_notice_includes_removed_constraints_and_lost_projections() {
+        let mut p = sketchanova_doc::Project::sample("Plate");
+        let (a, b) = (
+            p.pages[0].sketches()[0].sketch.id,
+            p.pages[0].sketches()[1].sketch.id,
+        );
+        let g = &mut p.pages[0].sketch_mut(a).unwrap().geometry;
+        let edge = g.elements[0].id;
+        p.pages[0]
+            .project(&mut p.ids, b, a, Ref::Element(edge))
+            .unwrap();
+        let mut panel = Panel::new(p);
+        panel.toggle(panel.pos("Outline"));
+        panel.tab.record();
+        let before = panel.tab.project.clone();
+        panel.drag_start(panel.grab_pos("Bottom edge"));
+        panel.drag_end(panel.pos("Holes"));
+        assert_eq!(
+            panel.notice.as_deref(),
+            Some("The move removed 2 constraints. 1 projection lost its source.")
+        );
+        panel.tab.record();
+        panel.tab.step(false).unwrap();
+        assert!(sketchanova_engine::same_content(
+            &panel.tab.project,
+            &before
+        ));
+    }
+
+    #[test]
     fn geometry_drag_reorders_within_sketch_refuses_outside_obeys_locks_and_escape() {
         use sketchanova_sketch::{ConstraintKind, Ref};
 
@@ -4119,10 +4752,17 @@ mod tests {
         };
         assert_eq!(panel.tab.selection, vec![selected_ref]);
 
-        // Drag Back over Other Layer and Holder group: zero preview bar and zero change.
+        // An empty sketch has a highlight. A group has no target.
         let before_outside = panel.tab.project.clone();
         panel.drag_start(panel.grab_pos("Back"));
         panel.drag_move(panel.row_box_rect("Other Sketch").center());
+        assert!(matches!(
+            panel.tab.tree_drag.as_ref().and_then(|d| d.target),
+            Some(DropTarget::Geometry {
+                highlight: Some(_),
+                ..
+            })
+        ));
         assert_eq!(panel.preview_bar(), None);
         panel.drag_move(panel.row_box_rect("Holder").center());
         assert_eq!(panel.preview_bar(), None);

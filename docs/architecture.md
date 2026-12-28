@@ -29,6 +29,17 @@ Geometry ─┬─ points:      [SketchPoint]   shared by elements and constrain
 
 The project file is `{format, app, project}`. A file of an older format goes through the migration steps of `crates/io/src/migrate.rs`. Then `Project::validate` checks it. See `specs/031-profile-kinds/plan.md` ("File conversion") for format 4 and `specs/023-sketch-terms/contracts/project-file.md` for format 3 and its links to the older formats.
 
+## Move elements between sketches and profiles (spec 032)
+
+- In `sketch`, `Geometry::transfer` separates common points and copies shared elements. Each sketch keeps the constraints that refer only to its parts.
+- `Geometry::take_from_profiles` applies the last shape rule of specification 031. It releases the elements of an open profile at its position.
+- In `doc`, `Page::move_request` resolves the parent profile of each selected row. `Page::moved` calculates the new page, ids, selection and effects on a copy.
+- The target gap uses the drawing order before the move. The page updates the sources of projections and checks for loops.
+- In `ui-egui`, `layers.rs` uses the drawing order for the rows in a profile. Its child rows share one drop area for a group or sketch.
+- `change_rows` applies a drag or Remove from Profile. If profiles must dissolve, one question lists their names.
+  After confirmation, the app checks the tab, page and project. Then it calculates the change again.
+  The history records one step.
+
 ## UI layout (`crates/ui-egui/src`)
 
 Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window below the project tab bar. All other parts are floating cards on the canvas (spec 002, FR-019 to FR-025).
@@ -77,5 +88,5 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `tree_tool` is the active tool that depends on the layer tree: Project (`project_tool.rs`) or Insert from Sketch (`insert_tool.rs`). While it is active, the lock rules of `lock_reason` disable the changes of the layer tree and the pages.
 - `ProjectTool` keeps the geometry that the user selected for the projection. It is separate from the normal selection, which stays as it is. The layer tree, the canvas and the properties panel all read it. `reveal` and `in_tree` hold the item under the pointer, so that the tree and the canvas highlight the same geometry. The tree opens to `reveal` only for one frame at a time (spec 024).
 - `history` in each `Tab` keeps the steps for Undo and Redo. One place at the end of `SketchApp::ui` makes them: it compares the project with the last copy after all panels. It waits while a pointer button is down or a text field has the focus. It checks the project with `Project::validate` first and refuses an invalid change. New code that changes the project thus needs no call. A command can set `step_name` to give its own name to the step (spec 022).
-- `modal` is the one open modal window: show a hidden sketch, close or quit with changes, save over an older format, delete a page, or a message. Esc does the same as Cancel. All other deletions open no window, because Undo exists.
+- `modal` is the one open modal window: show a hidden sketch, close or quit with changes, save over an older format, delete a page, confirm the release of profile elements, or a message. Esc does the same as Cancel. All other deletions open no window, because Undo exists.
 - Canvas camera: model mm, y up. `zoom` = screen points per mm. Scroll pans. Pinch or Cmd+scroll zooms around the cursor. Middle or right drag pans. With no active tool, a click selects and a right-click opens the context menu. If a menu or the About window was open at the frame start, the click only closes it. The canvas gets the pointer input in the gaps between the cards. With no tool that accepts canvas input, the canvas shows the control points of the selected elements of the active sketch (spec 012, `crates/ui-egui/src/control.rs`). A drag of a control point moves or changes the element. The draw tools Line and Circle are one `DrawTool` with a kind (`draw_tool.rs`, spec 030). The setting "Connect to existing points" shows in the properties panel while a draw tool is active. The Line tool uses an end point again if the click is within 6 screen points and Snap points is on (spec 019, `Page::snap_end`). It starts each line at the end of the line before it, until Escape, a right-click or a closed outline ends the line series (spec 029). A circle centre gets a Coincident constraint. `Esc` cancels the drag. Over a control point that cannot change, the pointer stays the standard pointer and a lock badge shows beside it.

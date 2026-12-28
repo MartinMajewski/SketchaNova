@@ -1,6 +1,8 @@
 //! L2: the document. A project holds pages. A page holds a layer tree. Each sketch holds one
 //! sketch (`specs/004-datamodel-and-file-operations/data-model.md`, L2).
 mod delete;
+mod move_elements;
+pub use move_elements::{MoveRequest, MoveTarget, Moved, SHARED_PROFILE};
 mod projection;
 mod sample;
 mod showcase;
@@ -553,7 +555,7 @@ impl Page {
         sketch: Id,
         profile: Id,
         elements: &[Id],
-    ) -> Result<(), SketchError> {
+    ) -> Result<Vec<String>, SketchError> {
         self.open_sketch(sketch)?
             .remove_from_profile(profile, elements)
     }

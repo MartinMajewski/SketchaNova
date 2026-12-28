@@ -10,6 +10,12 @@
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.
 
+**Changed by [specification 032](../032-move-between-sketches/spec.md)**
+
+A move of elements between sketches or profiles makes one step.
+The question before a profile dissolves applies to Move and Remove from Profile.
+It does not change the rules for Delete in FR-019.
+
 **Input**: User description (2026-12-23): "Start with undo and redo as the next feature."
 
 ## Clarifications
