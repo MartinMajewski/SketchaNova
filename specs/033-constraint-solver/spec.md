@@ -80,7 +80,7 @@ The user adds a constraint that contradicts the others or adds nothing.
 
 **Why this priority**: A sketch with a contradiction has no correct geometry.
 
-**Independent Test**: Add Horizontal to a line. Then add Vertical to the same line through two points. The app refuses it.
+**Independent Test**: Add Horizontal to two lines. Then add Perpendicular between them. The app refuses it and names the two Horizontal constraints.
 
 **Acceptance Scenarios**:
 
