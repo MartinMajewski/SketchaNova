@@ -132,6 +132,34 @@ fn draw_grid(painter: &egui::Painter, cam: &Camera, view: &View, sheet: Rect, cl
     }
 }
 
+/// A closed parent with a highlighted child is not a selected node.
+fn selected_sketches(page: &Page, nodes: &BTreeSet<Id>, elements: &[ElementRef]) -> BTreeSet<Id> {
+    fn visit(
+        tree: &[sketchanova_doc::TreeNode],
+        nodes: &BTreeSet<Id>,
+        parent: bool,
+        out: &mut BTreeSet<Id>,
+    ) {
+        use sketchanova_doc::TreeNode;
+        for node in tree {
+            match node {
+                TreeNode::Group(g) => {
+                    visit(&g.children, nodes, parent || nodes.contains(&g.id), out)
+                }
+                TreeNode::Sketch(s) if parent || nodes.contains(&s.id) => {
+                    out.insert(s.id);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    if elements.is_empty() && !nodes.is_empty() {
+        visit(&page.layers, nodes, false, &mut out);
+    }
+    out
+}
+
 /// The elements of `refs` in one sketch, with the elements of each profile.
 pub(crate) fn with_members(geometry: &Geometry, sketch: Id, refs: &[ElementRef]) -> BTreeSet<Id> {
     let in_sketch = refs.iter().filter(|r| r.sketch == sketch);
@@ -743,20 +771,7 @@ pub fn show(
     }
     let controls_before = shown;
     let shown = project.as_deref().map(|t| t.shown(page));
-    // Keep the symbols while the pointer moves from an element to its tooltip.
-    let mark_owner = hovered
-        .or_else(|| {
-            let (p, tol, sketch) = at?;
-            page.pick_any(p, tol).filter(|r| r.sketch == sketch)
-        })
-        .or_else(|| {
-            let at = hover?;
-            let (owner, boxes) = tab.mark_hover.as_ref()?;
-            boxes
-                .iter()
-                .any(|b| b.expand(17.).contains(at))
-                .then_some(*owner)
-        });
+    let whole = selected_sketches(page, &tab.selected_nodes, &tab.selection);
     let mut marks = crate::constraint_marks::Marks::default();
     if let Some(w) = &mut ribbon.warning {
         let start = *w.start.get_or_insert_with(|| {
@@ -783,7 +798,6 @@ pub fn show(
             now
         });
         if !w.constraints.is_empty() {
-            marks.causes.clone_from(&w.constraints);
             marks.hide_causes = crate::layers::flash(ui.ctx(), start) == Some(false);
         }
     }
@@ -806,17 +820,18 @@ pub fn show(
             .filter(|t| t.target.sketch_id == v.sketch.id)
             .map(|t| [t.first, pick])
             .unwrap_or_default();
-        if !geometry.constraints.is_empty()
-            && (!selected.is_empty()
-                || mark_owner.is_some_and(|r| r.sketch == v.sketch.id)
-                || !marks.causes.is_empty() && Some(v.sketch.id) == active)
-        {
-            let mut marked = with_members(geometry, v.sketch.id, mark_owner.as_slice());
-            marked.extend(&selected);
+        let causes = ribbon
+            .warning
+            .as_ref()
+            .filter(|w| w.target.sketch_id == v.sketch.id && !w.constraints.is_empty())
+            .map(|w| &w.constraints);
+        let all = whole.contains(&v.sketch.id);
+        if !geometry.constraints.is_empty() && (all || !selected.is_empty() || causes.is_some()) {
             marks.add(
                 geometry,
                 index.as_ref().filter(|_| active == Some(v.sketch.id)),
-                &marked,
+                (!all).then_some(&selected),
+                causes,
                 |p| cam.to_screen(p),
             );
         }
@@ -927,10 +942,8 @@ pub fn show(
     // Control points of the selection, only when no tool accepts canvas input (FR-004, FR-006).
     let warning = ribbon.warning.as_ref().map(|w| w.layout(&painter, clear));
     marks.warning_box = warning.as_ref().map(|(rect, _)| rect.expand(4.));
-    let boxes = marks.paint(&painter, &response);
-    tab.mark_hover = mark_owner.map(|r| (r, boxes));
-    if let Some(a) = active.filter(|_| !tool_input) {
-        let shown = if before == tab.selection {
+    let displayed = if let Some(a) = active.filter(|_| !tool_input) {
+        if before == tab.selection {
             controls_before
         } else if index.is_some() {
             controls(&tab.selection)
@@ -938,9 +951,18 @@ pub fn show(
             page.sketch(a)
                 .map(|s| control::collect_with_index(page, &tab.selection, a, &s.geometry.index()))
                 .unwrap_or_default()
-        };
-        control::draw(&painter, |p| cam.to_screen(p), &shown, hot);
+        }
+    } else {
+        Vec::new()
+    };
+    if !marks.is_empty() {
+        marks.paint(
+            &painter,
+            &response,
+            displayed.iter().map(|s| cam.to_screen(s.cp.pos)),
+        );
     }
+    control::draw(&painter, |p| cam.to_screen(p), &displayed, hot);
     // The hand cursor: open over an editable control point, closed during a press (FR-012, FR-013).
     let primary_down = ui.input(|i| i.pointer.primary_down());
     if tab.control_drag.is_some() && primary_down {
@@ -2344,7 +2366,66 @@ pub(crate) mod tests {
         assert!(fixture.tab.selection.is_empty());
     }
 
+    #[test]
+    fn only_the_selection_supplies_rectangle_symbols() {
+        let mut f = CanvasTest::new(false);
+        f.ribbon.tool = None;
+        f.tab.view.center = pos2(50., 50.);
+        f.tab.view.fit_pending = false;
+        f.tab.view.zoom = 4.;
+        let first = f.tab.active_sketch().unwrap();
+        let project = &mut f.tab.project;
+        let page = &mut project.pages[0];
+        let mut other = sketchanova_doc::Sketch::new(&mut project.ids, "Other");
+        let second = other.id;
+        other.locked = true;
+        other
+            .geometry
+            .add_rectangle(&mut project.ids, Point::new(60., 40.), Point::new(90., 60.))
+            .unwrap();
+        page.layers.push(sketchanova_doc::TreeNode::Sketch(other));
+        let group = page
+            .group_sketches(&[first, second], &mut project.ids)
+            .unwrap();
+        let g = &mut page.sketch_mut(first).unwrap().geometry;
+        let profile = g
+            .add_rectangle(&mut project.ids, Point::new(10., 40.), Point::new(40., 60.))
+            .unwrap();
+        let side = g.element(profile).unwrap().members()[0];
+        let before = project.clone();
+        let check = |f: &mut CanvasTest, n| {
+            f.frame(vec![], false);
+            assert_eq!(f.symbols, n);
+        };
+        f.tab.selected_nodes.insert(second);
+        check(&mut f, 4);
+        f.tab.selected_nodes.insert(group);
+        f.tab.closed_groups.insert(group);
+        check(&mut f, 8);
+        assert!(f.dots.is_empty());
+        f.tab.project.pages[0].sketch_mut(second).unwrap().visible = false;
+        check(&mut f, 4);
+        f.tab.project.pages[0].sketch_mut(second).unwrap().visible = true;
+        f.tab.selection = vec![ElementRef {
+            sketch: first,
+            element: profile,
+        }];
+        check(&mut f, 4);
+        f.tab.selected_nodes.clear();
+        f.tab.selection[0].element = side;
+        check(&mut f, 1);
+        let at = f.screen(75., 40.);
+        f.frame(vec![Event::PointerMoved(at)], false);
+        assert_eq!(f.symbols, 1);
+        f.tab.selection.clear();
+        check(&mut f, 0);
+        f.frame(vec![Event::PointerMoved(f.screen(25., 40.))], false);
+        assert_eq!(f.symbols, 0);
+        assert_eq!(f.tab.project, before);
+    }
+
     struct CanvasTest {
+        symbols: usize,
         ctx: Context,
         tab: Tab,
         ribbon: RibbonState,
@@ -2377,6 +2458,7 @@ pub(crate) mod tests {
             let mut ribbon = RibbonState::default();
             ribbon.start_command(LINE);
             let mut fixture = Self {
+                symbols: 0,
                 ctx: Context::default(),
                 tab,
                 ribbon,
@@ -2441,6 +2523,7 @@ pub(crate) mod tests {
                     });
             });
             self.cursor = output.platform_output.cursor_icon;
+            self.symbols=output.shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==vec2(20.,20.) && r.fill==T.panel)).count();
             self.crosses = cross_count(&output);
             self.preview = output.shapes.iter().find_map(|shape| match &shape.shape {
                 Shape::LineSegment { points, stroke } if *stroke == Stroke::new(1.5, T.accent) => {

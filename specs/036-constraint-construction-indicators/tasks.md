@@ -20,9 +20,9 @@ Check all four combinations in Flange 01 and a temporary sketch.
 
 Verify the rectangle sequence of 4, 8, 4, 1 and 0 symbols.
 
-- [ ] T006 [P] [US2] Resolve Tab.selected_nodes and Tab.selection in crates/ui-egui/src/canvas.rs and lib.rs per [Transitions](data-model.md#transitions).
-- [ ] T007 [P] [US2] Update scoped warnings, anchor collection, placement and tooltips in crates/ui-egui/src/constraint_marks.rs.
-- [ ] T008 [US2] Test selection, shared constraints, hover, visibility, placement and warnings in crates/ui-egui/src.
+- [x] T006 [P] [US2] Resolve Tab.selected_nodes and Tab.selection in crates/ui-egui/src/canvas.rs and lib.rs per [Transitions](data-model.md#transitions).
+- [x] T007 [P] [US2] Update scoped warnings, anchor collection, placement and tooltips in crates/ui-egui/src/constraint_marks.rs.
+- [x] T008 [US2] Test selection, shared constraints, hover, visibility, placement and warnings in crates/ui-egui/src.
 
 ## Phase 5 · Verification
 
