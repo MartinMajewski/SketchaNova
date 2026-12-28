@@ -916,7 +916,21 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
         .sketch_mut(sketch)
         .ok_or(SketchError::NotFound(sketch))?
         .geometry;
+    let mut used: std::collections::BTreeSet<_> =
+        geometry.elements.iter().map(|e| e.name.clone()).collect();
     let made = geometry.insert(ids, copy)?;
+    // Reserve all original names before we give a number to a duplicate.
+    for (&id, source) in made.iter().zip(&copy.elements) {
+        if !used.insert(source.name.clone()) {
+            let base = sketchanova_sketch::Geometry::numbered_name(&source.name)
+                .map_or(source.name.as_str(), |(base, _)| base);
+            let name = geometry.next_name(base);
+            geometry
+                .element_mut(id)
+                .ok_or(SketchError::NotFound(id))?
+                .name = name;
+        }
+    }
     tab.selection = made
         .into_iter()
         .map(|element| ElementRef { sketch, element })
@@ -6536,6 +6550,51 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.name, "Mounting plate");
         assert!(app.tabs[0].history.undo_name().is_none());
+    }
+
+    #[test]
+    fn paste_and_draw_keep_unique_names_after_delete_and_undo() {
+        use sketchanova_sketch::{Geometry, Ids};
+        let mut tab = Tab::new(Project::new("Test"));
+        let sketch = tab.active_sketch().unwrap();
+        let mut copy = Geometry::default();
+        let mut ids = Ids::default();
+        copy.add_circle(&mut ids, Point::default(), 1.).unwrap();
+        paste_into(&mut tab, &copy).unwrap();
+        copy.add_circle(&mut ids, Point::default(), 2.).unwrap();
+        paste_into(&mut tab, &copy).unwrap();
+        let geometry = |t: &Tab| t.project.pages[0].sketch(sketch).unwrap().geometry.clone();
+        assert_eq!(
+            geometry(&tab)
+                .elements
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Circle 1", "Circle 3", "Circle 2"]
+        );
+        let mut seed = 37u32;
+        let mut previous = tab.project.clone();
+        for _ in 0..1000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let before = tab.project.clone();
+            let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            match seed >> 30 {
+                0 => {
+                    g.add_circle(&mut tab.project.ids, Point::default(), 1.)
+                        .unwrap();
+                }
+                1 if !g.elements.is_empty() => {
+                    g.delete_element(g.elements[seed as usize % g.elements.len()].id)
+                        .unwrap();
+                }
+                2 => tab.project = previous,
+                _ => paste_into(&mut tab, &copy).unwrap(),
+            }
+            previous = before;
+            let g = geometry(&tab);
+            let names: std::collections::BTreeSet<_> = g.elements.iter().map(|e| &e.name).collect();
+            assert_eq!(names.len(), g.elements.len());
+        }
     }
 
     #[test]
