@@ -94,3 +94,8 @@ The pictures use small test sketches for the required cases. They do not check n
 On 2026-12-28, the branch took `main` at `ca4d028`, which contains specification 036.
 The only conflict was the paint code in `constraint_marks.rs`. The structure of 036 stays, and it uses the common functions for the symbol and the tooltip.
 The combined state passed the workspace checks: 672 passed, 0 failed, 11 ignored. The pictures show the state before the combination.
+
+## Acceptance
+
+The user tested the combined version and approved the merge on 2026-12-28.
+No separate independent review took place, as the approved plan specifies.
