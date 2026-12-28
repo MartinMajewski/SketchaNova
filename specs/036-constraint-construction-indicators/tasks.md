@@ -13,8 +13,8 @@
 Check all four combinations in Flange 01 and a temporary sketch.
 
 - [x] T003 [P] [US1] Build and test per-element counts in crates/sketch/src/index.rs per [Attachment](data-model.md#attachment).
-- [ ] T004 [P] [US1] Add and test the dashed texture variant in crates/ui-egui/src/scene_tree_icons.rs for Element.style.construction.
-- [ ] T005 [US1] Integrate the bar, icon, Rename and tooltips in crates/ui-egui/src/layers.rs. Test the row layout and tints.
+- [x] T004 [P] [US1] Add and test the dashed texture variant in crates/ui-egui/src/scene_tree_icons.rs for Element.style.construction.
+- [x] T005 [US1] Integrate the bar, icon, Rename and tooltips in crates/ui-egui/src/layers.rs. Test the row layout and tints.
 
 ## Phase 4 · US2 · Inspect the canvas (P1)
 

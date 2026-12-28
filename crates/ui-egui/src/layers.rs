@@ -6,7 +6,7 @@ use crate::scene_tree_icons::{Role, icon_button};
 use crate::{Guarded, Tab, ToolKind, TreeTool, cards::side_header, lock_reason, theme::DARK as T};
 use egui::RichText;
 use sketchanova_doc::{ElementRef, Id, MoveTarget, Sketch, TreeNode};
-use sketchanova_sketch::Ref;
+use sketchanova_sketch::{ConstraintCounts, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THIN_BORDER: f32 = 1.0;
@@ -575,10 +575,86 @@ fn holds_any(nodes: &[TreeNode], ids: &BTreeSet<Id>) -> bool {
         })
 }
 
+#[derive(Clone, Copy)]
+struct RowIcon {
+    role: Role,
+    tint: egui::Color32,
+    construction: bool,
+    counts: Option<ConstraintCounts>,
+}
+
+impl From<(Role, egui::Color32)> for RowIcon {
+    fn from((role, tint): (Role, egui::Color32)) -> Self {
+        Self {
+            role,
+            tint,
+            construction: false,
+            counts: None,
+        }
+    }
+}
+
+impl RowIcon {
+    fn atom(self, ui: &egui::Ui, tint: Option<egui::Color32>) -> egui::Atom<'static> {
+        use crate::scene_tree_icons::{SIZE, paint};
+        use egui::{Rect, vec2};
+        let color = tint.unwrap_or(self.tint);
+        let Some(n) = self.counts else {
+            return self.role.atom(ui, Some(color));
+        };
+        let handle = self.role.tree_texture(ui.ctx(), self.construction);
+        let bar = if n.not_satisfied > 0 {
+            Some(T.danger)
+        } else if n.satisfied + n.no_effect > 0 {
+            Some(T.constraint)
+        } else {
+            None
+        };
+        egui::Atom::paint(vec2(SIZE + 9., SIZE), move |ui, args| {
+            let rect = Rect::from_min_size(args.rect.min, vec2(SIZE, SIZE));
+            if let Some(h) = &handle {
+                paint(ui.painter(), rect, h, color);
+            }
+            if let Some(fill) = bar {
+                let center = rect.right_center() + vec2(5., 0.);
+                ui.painter().rect_filled(
+                    Rect::from_center_size(center, vec2(5., 16.)),
+                    1.,
+                    T.panel,
+                );
+                ui.painter()
+                    .rect_filled(Rect::from_center_size(center, vec2(3., 14.)), 1., fill);
+            }
+        })
+    }
+}
+
+fn constraint_tip(n: ConstraintCounts, composed: bool) -> Option<String> {
+    let total = n.satisfied + n.not_satisfied + n.no_effect;
+    if total == 0 {
+        return (!composed).then(|| "No constraints".to_owned());
+    }
+    use sketchanova_sketch::ConstraintState::*;
+    let mut text = format!("Constraints {total}");
+    for (state, count) in [
+        (NotSatisfied, n.not_satisfied),
+        (Satisfied, n.satisfied),
+        (NoEffect, n.no_effect),
+    ] {
+        if count > 0 {
+            text.push_str(&format!(
+                " · {} {count}",
+                crate::constraint_marks::state_text(state)
+            ));
+        }
+    }
+    Some(text)
+}
+
 /// The icon and the name of a row. The row body owns the input and the selection paint.
 fn row_label(
     ui: &mut egui::Ui,
-    (role, class): (Role, egui::Color32),
+    icon: impl Into<RowIcon>,
     name: RichText,
     tint: Option<egui::Color32>,
 ) -> egui::Response {
@@ -586,7 +662,7 @@ fn row_label(
         Some(color) => name.color(color),
         None => name,
     });
-    atoms.push_left(role.atom(ui, tint.or(Some(class))));
+    atoms.push_left(icon.into().atom(ui, tint));
     egui::WidgetAtom::new(atoms)
         .sense(egui::Sense::empty())
         .wrap_mode(egui::TextWrapMode::Truncate)
@@ -614,7 +690,7 @@ fn name_and_trailing(
 /// edit.
 fn rename_field(
     ui: &mut egui::Ui,
-    icon: (Role, egui::Color32),
+    icon: impl Into<RowIcon>,
     item: Item,
     name: &mut String,
     edit: &mut Option<NameEdit>,
@@ -1136,6 +1212,11 @@ fn sketch_ui(
     });
     if show_children {
         // One pass for all rows. A search for each row is slow in a large sketch.
+        let counts = if sketch.geometry.constraints.is_empty() {
+            BTreeMap::new()
+        } else {
+            sketch.geometry.index().constraint_counts()
+        };
         let elements = sketch.geometry.elements.iter().enumerate();
         let at: BTreeMap<Id, usize> = elements.map(|(i, e)| (e.id, i)).collect();
         let protected: BTreeSet<_> = sketch
@@ -1179,6 +1260,7 @@ fn sketch_ui(
                     }),
             });
             let row = GeometryRow {
+                counts: counts.get(&id).copied().unwrap_or_default(),
                 sketch: sketch.id,
                 parent: None,
                 depth: depth + 1,
@@ -1200,6 +1282,7 @@ fn sketch_ui(
                         continue;
                     };
                     let row = GeometryRow {
+                        counts: counts.get(&child).copied().unwrap_or_default(),
                         sketch: sketch.id,
                         parent: Some(id),
                         depth: depth + 2,
@@ -1253,6 +1336,7 @@ struct ProfileRow {
 }
 
 struct GeometryRow {
+    counts: ConstraintCounts,
     sketch: Id,
     /// The profile above the row. An element can have a row in two profiles.
     parent: Option<Id>,
@@ -1324,7 +1408,12 @@ fn geometry_row(
             }
             let hidden = (!(row.shown && e.visible)).then_some(T.text_dim);
             let tint = rows.refused_tint(e.id).or(hidden);
-            let icon = (Role::for_kind(kind), class);
+            let icon = RowIcon {
+                role: Role::for_kind(kind),
+                tint: tint.unwrap_or(class),
+                construction: e.style.construction,
+                counts: Some(row.counts),
+            };
             let label = |ui: &mut egui::Ui, reserved: &mut Vec<egui::Rect>| {
                 if !rename_field(ui, icon, item, &mut e.name, &mut clicks.edit, reserved) {
                     row_label(ui, icon, RichText::new(&e.name), tint);
@@ -1363,7 +1452,12 @@ fn geometry_row(
         None => ("Project this element", normal),
     };
     let tip = rows.tip(e.id, project, normal);
-    elem_box.body.clone().on_hover_text(tip);
+    elem_box.body.clone().on_hover_ui(|ui| {
+        ui.label(tip);
+        if let Some(text) = constraint_tip(row.counts, e.is_composed()) {
+            ui.label(text);
+        }
+    });
     clicks.place(rows, e.id, &elem_box);
     clicks.order.push(item);
     clicks.menu(rows, item, &elem_box);
@@ -2730,7 +2824,7 @@ mod tests {
                     let bounds = mesh.calc_bounds();
                     (mesh.texture_id != egui::TextureId::default()
                         && (bounds.center().y - center.y).abs() < 3.0
-                        && (0.0..12.0).contains(&(text.pos.x - bounds.right())))
+                        && (0.0..21.0).contains(&(text.pos.x - bounds.right())))
                     .then_some(mesh.as_ref())
                 })
                 .unwrap_or_else(|| panic!("Missing image for {label}"))
@@ -6097,6 +6191,71 @@ mod tests {
         assert_eq!(panel.boxes_with(T.accent_soft), 1);
     }
 
+    #[test]
+    fn tree_counts_keep_the_warning_and_the_construction_icon_independent() {
+        let n = ConstraintCounts {
+            satisfied: 1,
+            not_satisfied: 1,
+            no_effect: 1,
+        };
+        assert_eq!(
+            constraint_tip(n, false).as_deref(),
+            Some("Constraints 3 · Not satisfied 1 · Satisfied 1 · No effect yet 1")
+        );
+        assert_eq!(constraint_tip(ConstraintCounts::default(), true), None);
+        let mut project = sketchanova_doc::Project::new("Rows");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        for (i, name) in ["Plain", "Guide", "Axis", "Edge"].into_iter().enumerate() {
+            let at = |x| sketchanova_geom::Point::new(x, i as f64);
+            let id = g.add_line(&mut project.ids, at(0.), at(10.)).unwrap();
+            let e = g.element_mut(id).unwrap();
+            e.name = name.into();
+            e.style.construction = i == 1 || i == 2;
+            if i >= 2 {
+                let kind = if i == 2 {
+                    sketchanova_sketch::ConstraintKind::Horizontal
+                } else {
+                    sketchanova_sketch::ConstraintKind::Vertical
+                };
+                g.add_constraint(&mut project.ids, kind, vec![Ref::Element(id)])
+                    .unwrap();
+            }
+        }
+        let mut panel = Panel::new(project);
+        if !panel.is_open("Sketch 1") {
+            panel.toggle(panel.pos("Sketch 1"));
+        }
+        panel.press(panel.pos("Axis"));
+        panel.refresh();
+        for (name, expected) in [
+            ("Plain", None),
+            ("Guide", None),
+            ("Axis", Some(T.constraint)),
+            ("Edge", Some(T.danger)),
+        ] {
+            let icon = panel.image(name).calc_bounds();
+            let bar = panel.output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.size() == egui::vec2(3., 14.)
+                        && (r.rect.center().y - icon.center().y).abs() < 1. =>
+                {
+                    Some(r.fill)
+                }
+                _ => None,
+            });
+            assert_eq!(bar, expected, "{name}");
+        }
+        assert_eq!(
+            panel.image("Guide").texture_id,
+            panel.image("Axis").texture_id
+        );
+        assert_ne!(
+            panel.image("Plain").texture_id,
+            panel.image("Axis").texture_id
+        );
+    }
+
     /// Spec 031, FR-012: the symbol of the shape, in the colour of its type.
     #[test]
     fn the_icon_colour_shows_a_profile() {
@@ -6125,7 +6284,10 @@ mod tests {
             ("Ring", Role::Profile, T.modify_icon),
         ] {
             assert_eq!(panel.icon_tint(name), colour, "{name}");
-            let texture = role.texture(&panel.ctx).unwrap().id();
+            let texture = role
+                .tree_texture(&panel.ctx, name == "Helper")
+                .unwrap()
+                .id();
             assert_eq!(panel.image(name).texture_id, texture, "{name}");
             // Each profile has a lock (FR-018).
             let y = Some(panel.pos(name).y);
