@@ -31,13 +31,13 @@ All principles pass.
 7. **Write back**: a class with a movement of less than 1e-9 mm keeps its exact old value. Geometry that does not take part thus stays bit-equal.
 8. **Two entry points**:
    - `settle` for exact changes (typed values, Join, a new constraint, projections). The given values are constants. It tries these steps and uses the first solution: sweep angles and radii stay, then sweep angles can change, then radii can change.
-   - `drag` for the pointer. It uses the method of `cursor.rs`: it moves only in directions that the constraints permit. The target is a list of unknowns with values, so it also operates for a radius. In a drag, all other radii and sweep angles stay.
+   - `drag` for the pointer. It uses the method of `cursor.rs`: it moves only in directions that the constraints permit. The target is a list of unknowns with values, so it also operates for a radius. In a drag, all other radii and sweep angles stay. The exception is the arc whose free end the user drags (decision 11).
 9. **Checks after each solution**: the errors are in the limits of FR-003, each line has a length, each radius is more than zero, and `check_geometry` accepts each changed element.
 
 ### Use in the model
 
 10. **`move_in`** (`connect.rs`) stays the one place for exact moves. If the moved part has an active constraint, it calls `settle`. If not, the present code runs without a change (FR-009). `Net` keeps the constraints of each point, so Join stays fast.
-11. **`drag_control`** (`control.rs`) calls `drag` in the same case. If the user drags the free end of an arc, the centre stays, as specification 012, FR-019 requires.
+11. **`drag_control`** (`control.rs`) calls `drag` in the same case. If the user drags the free end of an arc, its centre and its other end stay on their present rules (specification 012, FR-019), and its sweep angle changes.
 12. **`set_shape`** calls `settle` with the new radius as a constant if a point is on the circle.
 13. **`can_drag`**: a control point with active constraints is editable if one of its coordinates is not a constant. `Index` calculates the classes one time.
 14. **Projections** (`follow_projected`): the solver tries all constraints of the connected part together, also those that are not satisfied. If this fails, it adds them one after the other, first the satisfied ones, and leaves out each one that gives no solution.
@@ -90,7 +90,7 @@ A data model, contracts and a quickstart are not necessary. Research R1 contains
 | Risk | Answer |
 |---|---|
 | The dense equations are too slow for SC-002. | Measure in phase 1, before the interface. If one picture needs more than 8 ms, take `sparse.rs` of SolidCraft too. |
-| A large movement in one picture finds a mirrored solution. | Limit each step, as `cursor.rs` does, and refuse a line that goes through zero length. |
+| A large movement in one picture finds a mirrored solution. | Limit each step, as `cursor.rs` does. A line can change its direction, because a corner of a rectangle can go past the opposite side. Only the final length must be more than zero. |
 | Join with thousands of elements becomes slow again (`docs/defects/slow-join.md`). | The present time tests must stay in their limits. |
 
 ## Limits
