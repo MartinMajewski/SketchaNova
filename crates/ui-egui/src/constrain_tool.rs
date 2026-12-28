@@ -33,7 +33,10 @@ impl DrawTool {
                 "Click the second point. Press Escape to remove the first point."
             }
             (Command::Coincident, None) => "Click the point to move. Press Escape to stop.",
-            (Command::Coincident, Some(_)) => {
+            (Command::Coincident, Some(Ref::Element(_))) => {
+                "Click the point to move onto the first element. Press Escape to remove the first element."
+            }
+            (Command::Coincident, Some(Ref::Point(_))) => {
                 "Click another point, a line, a circle or an arc. Press Escape to remove the first point."
             }
             (Command::Perpendicular, None) => "Click the first line. Press Escape to stop.",
@@ -45,6 +48,12 @@ impl DrawTool {
 
     pub fn pick(&self, g: &Geometry, at: Point, tolerance: f64) -> Option<Ref> {
         let command = self.command()?;
+        // An element cannot have a Coincident constraint with its own point.
+        let own = match self.first {
+            Some(Ref::Element(id)) => g.element(id).map(|e| e.shape.points()),
+            _ => None,
+        }
+        .unwrap_or_default();
         let mut point = None;
         let mut curve = None;
         let mut dp = tolerance;
@@ -54,6 +63,7 @@ impl DrawTool {
             if command != Command::Perpendicular {
                 for id in e.shape.points() {
                     if self.first != Some(Ref::Point(id))
+                        && !own.contains(&id)
                         && let Some(p) = g.point(id)
                     {
                         let d = p.pos.distance(at);
@@ -97,7 +107,11 @@ impl DrawTool {
             return None;
         }
         if let Some(first) = self.first.take() {
-            return Some(vec![first, part]);
+            // The point that moves is the first part of Coincident (spec 033, FR-015).
+            return Some(match (first, part) {
+                (Ref::Element(_), Ref::Point(_)) => vec![part, first],
+                _ => vec![first, part],
+            });
         }
         if command == Command::HorizontalVertical && matches!(part, Ref::Element(_)) {
             return Some(vec![part]);
@@ -141,8 +155,9 @@ pub fn completed_selection(
     selected
 }
 
-/// Only Point elements supply points from the selection. A pick can also supply an end or a centre.
-pub fn selection(
+/// The parts that the command can use, if it accepts each selected element. Only Point elements
+/// supply points. A pick can also supply an end or a centre.
+fn selected_parts(
     command: Command,
     tab: &crate::Tab,
     sketch: sketchanova_doc::Id,
@@ -155,14 +170,45 @@ pub fn selection(
         }
         let e = g.element(r.element)?;
         parts.push(match (&e.shape, command) {
-            (Shape::Point { p }, Command::Coincident) => Ref::Point(*p),
+            (Shape::Point { p }, Command::Coincident | Command::HorizontalVertical) => {
+                Ref::Point(*p)
+            }
             (Shape::Line { .. }, _)
             | (Shape::Circle { .. } | Shape::Arc { .. }, Command::Coincident) => Ref::Element(e.id),
             _ => return None,
         });
     }
+    Some(parts)
+}
+
+/// The selected element that becomes the first choice of the tool (spec 033, FR-013). A hidden
+/// element would stop the tool.
+pub fn first_choice(
+    command: Command,
+    tab: &crate::Tab,
+    sketch: sketchanova_doc::Id,
+) -> Option<Ref> {
+    let &[part] = selected_parts(command, tab, sketch)?.as_slice() else {
+        return None;
+    };
+    let id = tab.selection.first()?.element;
+    let g = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
+    let drawing = g.drawing();
+    let shown = drawing.iter().any(|i| i.visible && i.element.id == id);
+    shown.then_some(part)
+}
+
+/// The parts of a complete selection. The command then needs no tool.
+pub fn selection(
+    command: Command,
+    tab: &crate::Tab,
+    sketch: sketchanova_doc::Id,
+) -> Option<Vec<Ref>> {
+    let mut parts = selected_parts(command, tab, sketch)?;
+    let lines = parts.iter().all(|p| matches!(p, Ref::Element(_)));
     match (command, parts.as_slice()) {
-        (Command::HorizontalVertical, [_, ..])
+        (Command::HorizontalVertical, [_, ..]) if lines => Some(parts),
+        (Command::HorizontalVertical, [Ref::Point(_), Ref::Point(_)])
         | (Command::Perpendicular, [_, _])
         | (Command::Coincident, [Ref::Point(_), _]) => Some(parts),
         (Command::Coincident, [Ref::Element(_), Ref::Point(_)]) => {
@@ -306,7 +352,13 @@ mod tests {
             }
             app.sync_draw_tool();
             assert!(app.draw_tool.is_none());
-            assert!(app.ribbon.notice.as_ref().unwrap().contains("first line"));
+            assert!(
+                app.ribbon
+                    .notice
+                    .as_ref()
+                    .unwrap()
+                    .contains("first element")
+            );
         }
     }
 }

@@ -2461,7 +2461,7 @@ impl SketchApp {
             if first.is_none() {
                 let why = match line.first {
                     Some(sketchanova_sketch::Ref::Element(_)) => {
-                        "The first line is hidden or deleted."
+                        "The first element is hidden or deleted."
                     }
                     Some(sketchanova_sketch::Ref::Point(_)) => {
                         "The first point is hidden or deleted."
@@ -2488,7 +2488,13 @@ impl SketchApp {
                         self.stop_draw(None);
                         self.apply_constraint(target, kind, &parts);
                     } else {
-                        self.draw_tool = Some(DrawTool::new(kind, target));
+                        let mut tool = DrawTool::new(kind, target);
+                        // One selected element is the first choice (spec 033, FR-013).
+                        tool.first = tool.command().and_then(|command| {
+                            let tab = &self.tabs[target.tab];
+                            constrain_tool::first_choice(command, tab, target.sketch_id)
+                        });
+                        self.draw_tool = Some(tool);
                     }
                 }
                 _ => self.stop_draw(access.reason()),
@@ -7412,6 +7418,120 @@ mod tests {
             assert_eq!(tab.selection, expected);
             assert!(tab.selected_nodes.is_empty());
         }
+    }
+
+    /// docs/defects/constraint-first-element.md
+    #[test]
+    fn one_selected_element_is_the_first_choice_of_a_constraint_tool() {
+        use crate::constrain_tool::{AXIS, RIGHT, SAME};
+        use sketchanova_sketch::{ConstraintKind, Ref, Shape};
+        let ctx = egui::Context::default();
+        let mut project = Project::new("Test");
+        let ids = &mut project.ids;
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let line = g
+            .add_line(ids, Point::default(), Point::new(50., 0.))
+            .unwrap();
+        let other = g
+            .add_line(ids, Point::new(10., 20.), Point::new(40., 30.))
+            .unwrap();
+        let circle = g.add_circle(ids, Point::new(0., 60.), 9.).unwrap();
+        let p = g.add_point(ids, Point::new(80., 80.)).unwrap();
+        let dot = g.add_element(ids, "Dot", Shape::Point { p }).unwrap();
+        let end = g.element(other).unwrap().shape.ends().unwrap()[0];
+        let start = |label: &str, element: Id, visible: bool| {
+            let mut app = SketchApp::new(&ctx, None);
+            let mut project = project.clone();
+            let layer = project.pages[0].sketch_mut(sketch).unwrap();
+            layer.geometry.element_mut(element).unwrap().visible = visible;
+            app.tabs = vec![Tab::new(project)];
+            app.tabs[0].selection = vec![ElementRef { sketch, element }];
+            app.ribbon.start_command(label);
+            app_frame(&mut app, &ctx, None);
+            app
+        };
+        for (label, element, first) in [
+            (RIGHT, line, Some(Ref::Element(line))),
+            (SAME, circle, Some(Ref::Element(circle))),
+            (SAME, line, Some(Ref::Element(line))),
+            (SAME, dot, Some(Ref::Point(p))),
+            (AXIS, dot, Some(Ref::Point(p))),
+            (RIGHT, circle, None),
+        ] {
+            let app = start(label, element, true);
+            assert_eq!(app.draw_tool.as_ref().unwrap().first, first, "{label}");
+            assert_eq!(app.ribbon.tool, Some(label));
+            let hidden = start(label, element, false);
+            assert_eq!(hidden.draw_tool.as_ref().unwrap().first, None);
+        }
+
+        // Two selected points are a complete selection.
+        let mut app = start(AXIS, dot, true);
+        let tab = &mut app.tabs[0];
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let q = g
+            .add_point(&mut tab.project.ids, Point::new(90., 81.))
+            .unwrap();
+        let second = g
+            .add_element(&mut tab.project.ids, "Dot 2", Shape::Point { p: q })
+            .unwrap();
+        tab.selection.push(ElementRef {
+            sketch,
+            element: second,
+        });
+        app.ribbon.stop_tool();
+        app_frame(&mut app, &ctx, None);
+        app.ribbon.start_command(AXIS);
+        app_frame(&mut app, &ctx, None);
+        let g = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        assert_eq!(g.constraints[0].kind, ConstraintKind::Horizontal);
+        assert!(app.draw_tool.is_none());
+
+        // The first line stays, and the second click gives the line that turns.
+        let mut app = start(RIGHT, line, true);
+        let tool = app.draw_tool.as_mut().unwrap();
+        let parts = tool.choose(Ref::Element(other)).unwrap();
+        assert_eq!(parts, [Ref::Element(line), Ref::Element(other)]);
+        assert_eq!(tool.first, None);
+
+        // The point moves onto the selected circle. The own points of a curve are no picks.
+        let mut app = start(SAME, circle, true);
+        let geometry = app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry
+            .clone();
+        let tool = app.draw_tool.as_mut().unwrap();
+        assert!(tool.prompt().contains("point to move"));
+        assert_eq!(tool.pick(&geometry, Point::new(0., 60.), 1.), None);
+        assert_eq!(tool.pick(&geometry, Point::new(25., 0.), 1.), None);
+        let part = tool.pick(&geometry, Point::new(10., 20.), 1.).unwrap();
+        assert_eq!(part, Ref::Point(end));
+        let (target, kind) = (tool.target, tool.kind);
+        let parts = tool.choose(part).unwrap();
+        app.apply_constraint(target, kind, &parts);
+        let g = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        assert_eq!(g.constraints[0].kind, ConstraintKind::Coincident);
+        assert_eq!(
+            g.constraints[0].refs,
+            [Ref::Point(end), Ref::Element(circle)]
+        );
+        assert_eq!(g.element(circle), geometry.element(circle));
+
+        // The first Escape removes the choice, and the second one stops the tool.
+        let mut app = start(RIGHT, line, true);
+        tap_key(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!(app.draw_tool.as_ref().unwrap().first, None);
+        tap_key(&mut app, &ctx, egui::Key::Escape);
+        assert!(app.draw_tool.is_none());
     }
 
     #[test]
