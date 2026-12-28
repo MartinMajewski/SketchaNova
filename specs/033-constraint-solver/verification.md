@@ -221,3 +221,76 @@ The vertical symbol goes to the right. Each direction uses its part of the exist
 The pointer can move from an element to its symbol to read the tooltip. The symbol takes no clicks.
 The delete step has the name "Delete Constraint". The row shows "Satisfied" for an active rule.
 The independent review in T019 remains open.
+
+## Correction after review of 8affd99 — 2026-12-28
+
+Commit `4a683c8` adds the regression tests. Before the corrections, nine sketch tests and five UI tests failed.
+The additional release test failed after 7.006 seconds for 150 lines. It also named unrelated constraints.
+
+| Finding | Commit | Test | Result |
+|---|---|---|---|
+| H1 | `ed3951f` | `review_own_points_and_collapsed_curves_are_refused`, `review_pick_skips_the_first_choice` | Passed. The command refuses the change and keeps the geometry. |
+| H2 | `a4baacd` | `review_local_classes` | Passed for both point orders, a near-tolerance chain and an old full-turn arc with a gap. |
+| H3 | `d67c49d`, `9e8c91a` | `review_long_sweep`, `review_release_arc_hold`, `ten_thousand_arc_targets` | Passed. The end reaches 290 degrees. Both holds can release. |
+| H4 | `02c261c`, `a0877d2` | `review_limit_has_no_names`, `review_refusal_near_limit`, `refusal_time` | Passed. The size limit has no names. Both long chains give only the three necessary rules. |
+| H5 | `ed3951f`, `a0877d2` | `review_radius_keeps_center`, `review_typed_radius_shows_the_refusal` | Passed. A refusal keeps the 5 mm radius and shows the reason. |
+| M1 | `ed3951f` | `review_pick_skips_the_first_choice` | Passed for two points at one position and a point on a line. |
+| M2 | `557ace7`, `a0877d2` | `review_tangent_adds_a_rule`, `refuse_the_fourth_perpendicular_command` | Passed. The tangent adds a rule. The fourth right angle adds none. |
+| M3 | `557ace7` | `review_rank_accepts_free_radii` | Passed for 195 lines and ten circles. |
+| M5 | `d67c49d` | `review_release_both_curves` | Passed. The point reaches the previous centre of the circle. |
+| L1 | `fe4fb19` | `review_hidden_line_has_no_symbol` | Passed. The hidden line has no symbol. |
+| L2 | `fe4fb19` | `review_hidden_or_deleted_choice_stops_the_tool` | Passed. The notice identifies the first line. |
+| First choice | `fe4fb19`, `5e2a389` | `each_constraint_tool_adds_one_step_and_stays_active` | Passed. The first point or line has the selection colour. |
+
+The tests use the cases from the independent report. No previous test lost an assertion.
+The changes from `8affd99` add 853 Rust lines and remove 86, including tests and comments.
+The corrections use zero additional lines from SolidCraft. The licences, attribution and dependencies did not change.
+
+### Decisions and limits
+
+- A radius that the solver changes must exceed 0.000001 mm. An old, unchanged radius keeps its previous value.
+- A coordinate class uses its minimum and maximum fixed values. If the complete index has a conflict, the control check uses only the connected part.
+- An arc turn of 150 degrees or more uses intermediate targets at intervals of 75 degrees or less.
+  The solver checks each accepted step against the previous position.
+- A direction conflict uses the shortest path between the two directions.
+  For other conflicts, the solver removes groups of rules and then checks each remaining rule separately.
+  The solver omits names if it cannot complete these checks in 450 ms or if the first solution took more than 350 ms.
+  The solution and the second rank check have an 850 ms time limit. These checks occur between numerical steps.
+- The second rank check uses a step of 0.01 in each free direction and its opposite. It restores the old rules before the comparison.
+- M4 remains a known limit. At line lengths of 1e-8 mm or 1e160 mm, the solver can refuse a valid change.
+  The geometry stays unchanged.
+- The [new Perpendicular picture](evidence/perpendicular.png) uses the same offscreen method as the other pictures.
+  A synthetic click chose the bottom line. The pointer then moved to the right line.
+  I checked the first choice, the hover colour and the prompt in the PNG file.
+
+### Final checks
+
+The checks used the same machine and commands as phase 3.
+Formatting, Clippy with warnings as errors and the release build passed.
+The workspace had 633 passed tests, no failures and ten ignored tests.
+The executable is `target/rel/release/sketchanova`. The workspace tests, Clippy and the release build used separate target directories.
+
+The release test `ten_thousand_commands_and_drags` passed for 10,000 rectangle drags and 10,000 random sketches.
+The six ignored sketch tests passed in the release build with one test thread.
+They include 10,000 reachable arc targets with seed 337. Each alternate drag moves the start or the end.
+The test compares the constrained end and its Coincident point with the target and the result without constraints.
+
+| Release measurement in ms | Before the final rank time check | Final build | Repeat of final build |
+|---|---:|---:|---:|
+| Drag, mean | 3.268 | 4.648 | 4.590 |
+| Drag, median | 3.235 | 3.795 | 3.763 |
+| Drag, 95th percentile | 3.474 | 5.599 | 8.805 |
+| Drag, maximum | 3.770 | 58.447 | 20.202 |
+| Refusal, 100 lines | 14.018 | 19.711 | 22.850 |
+| Refusal, 150 lines | 0.241 | 0.296 | 0.280 |
+| Refusal, 199 lines | 0.289 | 0.356 | 0.358 |
+| Join with 5,000 active constraints | 35.916 | 43.123 | 52.081 |
+| Move of 5,000 points without a lock | 37.562 | 34.843 | 28.736 |
+| Move of 5,000 points with a lock | 9.976 | 10.245 | 10.322 |
+
+The mean drag time passed the 8 ms test in each run. Some individual pictures exceeded 8 ms.
+The last two runs had higher times than the first run. The rank time check does not run during a drag.
+The release test `large_selection_time` also passed. A picture with 10,000 selected lines took 7.1 ms with the sketch closed and 18.8 ms with it open.
+The selected profile with 10,000 edges took 16.1 ms.
+
+T019 stays open for acceptance of the corrections.

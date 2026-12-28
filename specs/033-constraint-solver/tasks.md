@@ -33,3 +33,19 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] T017 [P] Update the glossary (two files), `docs/architecture.md`, `README.md` and the references in specifications 004, 012, 019 and 030.
 - [x] T018 Run the workspace checks and the release build. Take screenshots of a rectangle with its symbols and of a refusal. Record the results and limits in `verification.md`.
 - [ ] T019 Independent review by a model of a different provider. Correct the accepted findings.
+
+## Correction after review
+
+- [x] H1 Refuse a collapsed circle or arc. Exclude a Coincident constraint with a curve's own point.
+- [x] H2 Keep a coordinate conflict in its connected part. Check both extremes of the fixed values.
+- [x] H3 Check each step of an arc turn. Release a hold that prevents movement.
+- [x] H4 Limit the time for a refusal. Give only the necessary names. Give the size limit without names.
+- [x] H5 Keep the centre for a typed radius if possible. Show the reason for a refusal.
+- [x] M1 Exclude the first choice before the search for the next part.
+- [x] M2 Test the remaining freedoms before the refusal of a rule at a tangent.
+- [x] M3 Permit the rank check after a solution with fixed radii.
+- [x] M5 Release both curves if the point cannot move with the holds.
+- [x] L1 Hide the symbols of hidden elements.
+- [x] L2 Stop the tool if the first choice disappears. Give the correct notice and Undo name.
+- [x] Show the first choice in the selection colour. Replace the Perpendicular picture.
+- [x] Repeat the release measurements and random tests. Compare 10,000 reachable arc targets.
