@@ -46,15 +46,26 @@ impl ConstraintKind {
         }
     }
 
-    /// True if the solver obeys the constraint.
-    pub const fn has_effect(&self) -> bool {
+    /// A constraint with a value.
+    pub const fn is_dimension(&self) -> bool {
         matches!(
             self,
-            ConstraintKind::Horizontal
-                | ConstraintKind::Vertical
-                | ConstraintKind::Coincident
-                | ConstraintKind::Perpendicular
+            ConstraintKind::Distance(_) | ConstraintKind::Radius(_) | ConstraintKind::Angle(_)
         )
+    }
+
+    /// True if the solver obeys the constraint. A dimension needs a value in the limits of
+    /// specification 039, FR-005. A file can contain other values.
+    pub const fn has_effect(&self) -> bool {
+        match *self {
+            ConstraintKind::Distance(v) | ConstraintKind::Radius(v) => v > 0.0 && v.is_finite(),
+            ConstraintKind::Angle(v) => v > 0.0 && v < 180.0,
+            ConstraintKind::Horizontal
+            | ConstraintKind::Vertical
+            | ConstraintKind::Coincident
+            | ConstraintKind::Perpendicular => true,
+            _ => false,
+        }
     }
 
     /// The value rules (data-model.md, `Constraint.kind`).
@@ -129,7 +140,7 @@ pub fn check_refs(
             | (K::Tangent, [L, R] | [R, R])
             | (K::Equal, [L, L] | [R, R])
             | (K::Symmetric, [P, P, L])
-            | (K::Distance(_), [P, P] | [P, L])
+            | (K::Distance(_), [P, P] | [P, L] | [L, P])
             | (K::Radius(_), [R])
     );
     if ok {
@@ -215,8 +226,9 @@ mod tests {
             (K::Equal, vec![f.line, f.line2], vec![f.line, f.circle]),
             (K::Equal, vec![f.circle, f.arc], vec![f.point, f.circle]),
             (K::Symmetric, vec![p0, p2, f.line2], vec![p0, p2, f.circle]),
-            (K::Distance(5.0), vec![p0, p2], vec![f.line, p0]),
+            (K::Distance(5.0), vec![p0, p2], vec![f.line, f.line2]),
             (K::Distance(5.0), vec![p2, f.line], vec![p2, f.circle]),
+            (K::Distance(5.0), vec![f.line, p2], vec![f.circle, p2]),
             (K::Radius(2.0), vec![f.arc], vec![f.polygon]),
         ];
         for (kind, ok, bad) in rows {

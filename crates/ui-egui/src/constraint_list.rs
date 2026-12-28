@@ -268,7 +268,7 @@ mod tests {
             .unwrap();
         let c = items(&g, g.element(circle).unwrap())[0];
         let tip = marks::tooltip(&g, c, g.constraint_state(c));
-        assert!(tip.contains("Radius 3.00 mm") && tip.contains("No effect yet"));
+        assert!(tip.contains("Radius 3.00 mm") && tip.contains("Satisfied"));
     }
 
     #[test]

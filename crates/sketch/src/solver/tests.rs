@@ -1497,3 +1497,97 @@ fn a_projected_line_explains_why_it_cannot_turn() {
         assert_eq!(text.contains("adds no new rule"), rise == 0.);
     }
 }
+
+/// A base line from (0, 0) to (10, 0), a point at (4, `y`) and a second line from that point.
+fn dimension_fixture(y: f64) -> (Fixture, [Id; 4], [Id; 2]) {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let p = f.point(4., y);
+    let q = f.point(10., 2. * y);
+    let base = f.line(a, b);
+    let other = f.line(p, q);
+    (f, [a, b, p, q], [base, other])
+}
+
+fn solve_one(f: &mut Fixture, kind: K, refs: &[Ref]) -> Result<Id, SketchError> {
+    let id = f.rule(kind, refs);
+    let mut rules = active(&f.g);
+    rules.insert(id);
+    settle(&mut f.g, &rules, refs, &[], &[])?;
+    Ok(id)
+}
+
+#[test]
+fn each_dimension_reaches_its_value_and_keeps_its_side() {
+    for y in [3., -3.] {
+        let (f, [a, _, p, _], [base, other]) = dimension_fixture(y);
+        for (kind, refs) in [
+            (K::Distance(8.), vec![P(a), P(p)]),
+            (K::Distance(5.), vec![P(p), E(base)]),
+            (K::Distance(5.), vec![E(base), P(p)]),
+            (K::Angle(75.), vec![E(base), E(other)]),
+        ] {
+            let mut g = Fixture {
+                g: f.g.clone(),
+                ids: f.ids.clone(),
+            };
+            let id = solve_one(&mut g, kind.clone(), &refs).unwrap();
+            assert!(satisfied(&g.g, g.g.constraint(id).unwrap()), "{kind:?} {y}");
+            assert_eq!(g.at(p).y.signum(), y.signum(), "{kind:?} {y}");
+        }
+    }
+}
+
+#[test]
+fn radius_of_a_circle_an_arc_and_a_full_arc() {
+    for full in [false, true] {
+        let mut f = Fixture::default();
+        let center = f.point(1., 2.);
+        let start = f.point(4., 2.);
+        let end = if full {
+            f.point(4., 2.)
+        } else {
+            f.point(1., 5.)
+        };
+        let arc = f.element(Shape::Arc { center, start, end });
+        let circle = f.element(Shape::Circle { center, radius: 2. });
+        let a = solve_one(&mut f, K::Radius(7.), &[E(arc)]).unwrap();
+        let c = solve_one(&mut f, K::Radius(5.), &[E(circle)]).unwrap();
+        assert_eq!(active(&f.g), Set::from([a, c]));
+        assert!((f.at(center).distance(f.at(start)) - 7.).abs() <= ACCEPT);
+        assert!(f.g.end_error(&f.g.element(arc).unwrap().shape) <= ACCEPT);
+        assert_eq!(full_turn(&f.g, f.g.element(arc).unwrap()), full);
+    }
+}
+
+#[test]
+fn a_dimension_moves_no_locked_or_projected_part() {
+    let (mut f, [a, _, p, _], [base, _]) = dimension_fixture(3.);
+    f.g.element_mut(base).unwrap().locked = true;
+    let before = f.at(a);
+    solve_one(&mut f, K::Distance(5.), &[E(base), P(p)]).unwrap();
+    assert_eq!(f.at(a), before);
+    assert!((f.at(p).y - 5.).abs() <= ACCEPT);
+
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 0.);
+    for p in [a, b] {
+        f.g.point_mut(p).unwrap().link = Some(Id(90));
+    }
+    let before = f.g.clone();
+    assert!(solve_one(&mut f, K::Distance(5.), &[P(a), P(b)]).is_err());
+    assert_eq!(f.g.points, before.points);
+}
+
+#[test]
+fn a_value_outside_the_limits_has_no_effect() {
+    let (mut f, [a, _, p, _], [base, other]) = dimension_fixture(3.);
+    f.rule(K::Distance(0.), &[P(a), P(p)]);
+    f.rule(K::Angle(180.), &[E(base), E(other)]);
+    assert!(active(&f.g).is_empty());
+    for c in &f.g.constraints {
+        assert_eq!(f.g.constraint_state(c), crate::ConstraintState::NoEffect);
+    }
+}

@@ -339,7 +339,7 @@ mod tests {
                 g.constraints_of(e.id).len()
             );
         }
-        assert_eq!(counts[&line].no_effect, 7);
+        assert_eq!(counts[&line].no_effect, 5);
         assert!(counts[&line].not_satisfied > 0);
         assert!(counts[&line].satisfied > 0);
         assert_eq!(counts[&g.elements[3].id].no_effect, 1);

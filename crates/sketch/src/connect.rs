@@ -25,6 +25,13 @@ const TWO_CENTRES: SketchError =
 pub(crate) const TWO_PLACES: SketchError =
     SketchError::BadValue("A coincident point cannot follow this movement.");
 
+fn refused_connection(kind: &ConstraintKind) -> SketchError {
+    SketchError::Refused(format!(
+        "The constraint \"{}\" does not permit this connection.",
+        kind.label()
+    ))
+}
+
 /// An end of a new line, or the centre of a new circle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineEnd {
@@ -586,7 +593,11 @@ impl Geometry {
             });
             if changes_rule {
                 self.solve_moves(net, &[(gone, at)], &[Ref::Point(keep)])
-                    .map_err(|e| if e == solver::LIMIT { e } else { TWO_PLACES })?
+                    .map_err(|e| match self.dimension_at(&[gone, keep]) {
+                        _ if e == solver::LIMIT => e,
+                        Some(c) => refused_connection(&c.kind),
+                        None => TWO_PLACES,
+                    })?
             } else {
                 self.move_plain(net, &[(gone, at)], None)?
             }
@@ -618,6 +629,19 @@ impl Geometry {
             net.rules.entry(keep).or_default().extend(rules);
         }
         Ok(())
+    }
+
+    /// A dimension of one of the points, or of an element that uses one of them.
+    fn dimension_at(&self, points: &[Id]) -> Option<&crate::Constraint> {
+        self.constraints.iter().find(|c| {
+            c.kind.is_dimension()
+                && c.refs.iter().any(|r| match *r {
+                    Ref::Point(p) => points.contains(&p),
+                    Ref::Element(e) => self
+                        .element(e)
+                        .is_some_and(|e| points.iter().any(|&p| e.shape.uses(p))),
+                })
+        })
     }
 
     /// Removes the points that are gone and uses the kept points in the constraints. A Coincident
@@ -695,10 +719,7 @@ impl Geometry {
                     .constraint(c.id)
                     .is_some_and(|old| own_end(before, &old.refs));
             if new || check_refs(&c.kind, &c.refs, self).is_err() {
-                return Err(SketchError::Refused(format!(
-                    "The constraint \"{}\" does not permit this connection.",
-                    c.kind.label()
-                )));
+                return Err(refused_connection(&c.kind));
             }
         }
         Ok(())

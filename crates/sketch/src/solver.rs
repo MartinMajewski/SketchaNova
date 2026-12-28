@@ -3,6 +3,7 @@ use crate::linalg::{Mat, rref, solve};
 use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ref, Shape, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap as Map, BTreeSet as Set, VecDeque};
+use std::f64::consts::TAU;
 
 const ACCEPT: f64 = 1e-6;
 const CONFLICT: SketchError =
@@ -90,6 +91,13 @@ enum Rule {
     Direction(f64, f64),
     CentreX(f64),
     CentreY(f64),
+    /// The distance between two points.
+    Distance(f64),
+    /// The distance from a line to a point. The sign gives the side.
+    Offset(f64),
+    Radius(f64),
+    /// The turn from the first line to the second line, in radians. The sign gives the side.
+    Angle(f64),
 }
 
 impl Rule {
@@ -110,6 +118,15 @@ impl Rule {
             Self::Direction(dx, dy) => dx * y - dy * x,
             Self::CentreX(k) => x * 0.5 - (c.y - b.y) * k + (c.x - a.x) * 0.5,
             Self::CentreY(k) => (b.y - a.y) * 0.5 + (c.y - a.y) * 0.5 + (c.x - b.x) * k,
+            Self::Distance(value) => a.distance(b) - value,
+            Self::Offset(value) => (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b) - value,
+            Self::Radius(value) => v[0] - value,
+            Self::Angle(value) => {
+                let d = p(6);
+                let (u, w) = (d.x - c.x, d.y - c.y);
+                let error = (x * w - y * u).atan2(x * u + y * w) - value;
+                error - TAU * (error / TAU).round()
+            }
         }
     }
 }
@@ -117,7 +134,40 @@ impl Rule {
 fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     use Ref::{Element, Point};
     let pair = |p| [X(p), Y(p)];
+    // The sign of a side comes from the present geometry. Thus `satisfied` tests the value
+    // without a sign, and a solution cannot change the side.
+    let side = |rule: fn(f64) -> Rule, value: f64, vars: &[Var]| {
+        let mut now = [0.; 8];
+        for (slot, v) in now.iter_mut().zip(vars) {
+            *slot = v.value(g)?;
+        }
+        let sign = if rule(0.).error(&now) < 0. { -1. } else { 1. };
+        Some(rule(sign * value))
+    };
     match (&c.kind, c.refs.as_slice()) {
+        (kind, _) if !kind.has_effect() => None,
+        (K::Distance(value), [Point(a), Point(b)]) => Some((
+            Rule::Distance(*value),
+            [*a, *b].into_iter().flat_map(pair).collect(),
+        )),
+        (K::Distance(value), [Point(p), Element(l)] | [Element(l), Point(p)]) => {
+            let [a, b] = line(g, *l)?;
+            let vars: Vec<_> = [a, b, *p].into_iter().flat_map(pair).collect();
+            Some((side(Rule::Offset, *value, &vars)?, vars))
+        }
+        (K::Radius(value), [Element(e)]) => match g.element(*e)?.shape {
+            Shape::Circle { .. } => Some((Rule::Radius(*value), vec![Radius(*e)])),
+            Shape::Arc { center, start, .. } => Some((
+                Rule::Distance(*value),
+                [center, start].into_iter().flat_map(pair).collect(),
+            )),
+            _ => None,
+        },
+        (K::Angle(value), [Element(l), Element(m)]) => {
+            let ends = line(g, *l)?.into_iter().chain(line(g, *m)?);
+            let vars: Vec<_> = ends.flat_map(pair).collect();
+            Some((side(Rule::Angle, value.to_radians(), &vars)?, vars))
+        }
         (K::Perpendicular, [Element(l), Element(m)]) => Some((
             Rule::Perpendicular,
             line(g, *l)?
@@ -460,6 +510,13 @@ impl System {
             }
             classes.fixed.insert(root, value);
         }
+        // A circle with a Radius dimension has a free radius with one equation.
+        let sized: Set<_> = g
+            .constraints
+            .iter()
+            .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
+            .flat_map(|c| c.refs.iter().copied())
+            .collect();
         let mut vars = Set::new();
         let mut equations = Vec::new();
         let mut slide = Set::new();
@@ -475,6 +532,7 @@ impl System {
                             let v = Radius(id);
                             vars.insert(v);
                             if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
+                                && !sized.contains(&r)
                                 && !targets.contains(&v)
                                 && !exact.iter().any(|&(target, _)| target == v)
                             {
@@ -519,7 +577,9 @@ impl System {
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
             if let Some((rule, v)) = equation(g, c) {
-                if let Some(Ref::Point(p)) = c.refs.first() {
+                if c.kind == K::Coincident
+                    && let Some(Ref::Point(p)) = c.refs.first()
+                {
                     slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
                 }
                 equations.push((rule, v));
@@ -649,7 +709,9 @@ impl System {
                         }
                     }
                 }
-                Rule::Circle | Rule::Arc if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] => {
+                Rule::Circle | Rule::Arc | Rule::Distance(_)
+                    if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] =>
+                {
                     for i in [2, 3, 0, 1] {
                         if s[i] < self.weight.len() && s[i] != s[(i + 2) % 4] {
                             x[s[i]] += row.error(&x).abs();
@@ -1223,7 +1285,7 @@ fn drag_in(
     vars: &[Var],
     freedom: Freedom,
 ) -> Result<(), SketchError> {
-    let sys = System::new(g, part, &[], fixed, freedom, vars)?;
+    let mut sys = System::new(g, part, &[], fixed, freedom, vars)?;
     let mut axes = vec![];
     for &(v, value) in goal {
         let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
@@ -1255,6 +1317,7 @@ fn drag_in(
             for &(slot, value) in &axes {
                 x[slot] = value;
             }
+            // The target can move each row by 1e-7. A dimension needs a second correction.
             if let Ok(candidate) = sys.result(&best, part, &x) {
                 best = candidate
             }
@@ -1324,6 +1387,21 @@ fn drag_in(
         }
         if !accepted {
             break;
+        }
+    }
+    let dimensioned = sys.rows.iter().any(|row| {
+        use Rule::*;
+        matches!(row.rule, Distance(_) | Offset(_) | Radius(_) | Angle(_))
+    });
+    if dimensioned {
+        // Hold the pointer axes and close the small errors of the other coordinates.
+        for &(slot, _) in &axes {
+            sys.weight[slot] = 1e150;
+        }
+        if sys.correct(&mut x, 16)
+            && let Ok(candidate) = sys.result(&best, part, &x)
+        {
+            best = candidate;
         }
     }
     *g = best;
@@ -1613,7 +1691,8 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
     let all: Set<_> = g
         .constraints
         .iter()
-        .filter(|c| c.kind.has_effect())
+        // A dimension that did not apply before keeps no effect (specification 039).
+        .filter(|c| c.kind.has_effect() && (!c.kind.is_dimension() || before.contains(&c.id)))
         .map(|c| c.id)
         .collect();
     if all.is_empty() {
