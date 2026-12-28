@@ -233,3 +233,33 @@ fn drag_across_a_fixed_circle() {
     );
     assert_eq!(Radius(circle).value(&f.g), Some(2.));
 }
+
+#[test]
+fn the_fourth_right_angle_adds_no_rule() {
+    let mut f = Fixture::default();
+    let (_, [a, b, c, d]) = f.rectangle();
+    for pair in [[a, b], [b, c], [c, d]] {
+        f.rule(K::Perpendicular, &pair.map(E));
+    }
+    let seeds = [E(d), E(a)];
+    assert_eq!(degrees_of_freedom(&f.g, &active(&f.g), &seeds), Ok(5));
+    f.rule(K::Perpendicular, &seeds);
+    assert_eq!(degrees_of_freedom(&f.g, &active(&f.g), &seeds), Ok(5));
+}
+
+#[test]
+fn the_conflict_names_only_the_two_rules_that_collapse_a_line() {
+    let mut f = Fixture::default();
+    let (_, [a, b, _, _]) = f.rectangle();
+    let h = f.rule(K::Horizontal, &[E(a)]);
+    let v = f.rule(K::Vertical, &[E(a)]);
+    let other = f.rule(K::Vertical, &[E(b)]);
+    let rules = Set::from([h, v, other]);
+    let before = f.g.clone();
+    assert!(settle(&mut f.g, &rules, &[E(a)], &[], &[]).is_err());
+    assert_eq!(
+        conflict_names(&f.g, &rules, &[E(a)], &[]),
+        [format!("Horizontal {}", h.0), format!("Vertical {}", v.0)]
+    );
+    assert_eq!(f.g, before);
+}

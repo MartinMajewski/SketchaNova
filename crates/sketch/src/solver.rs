@@ -763,5 +763,71 @@ pub(crate) fn drag(
     Ok(())
 }
 
+/// Use the same seeds and the same solution for both rank checks.
+/// Count all possible changes, which include changes of a radius or a sweep.
+pub(crate) fn degrees_of_freedom(
+    g: &Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+) -> Result<usize, SketchError> {
+    let part = Part::new(g, rules, seeds);
+    let sys = System::new(g, &part, &[], &[], Freedom::FreeRadii, &[])?;
+    let mut j = sys.jacobian(&mut sys.initial.clone());
+    for row in j.data.chunks_exact_mut(j.cols.max(1)) {
+        let length = norm2(row).sqrt();
+        if length > 0. {
+            for value in row {
+                *value /= length;
+            }
+        }
+    }
+    Ok(j.cols - rref(&mut j, 1e-7).len())
+}
+
+/// Remove each rule that the refusal does not need. Keep the order of the sketch.
+pub(crate) fn conflict_names(
+    g: &Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+) -> Vec<String> {
+    let mut refs = seeds.to_vec();
+    refs.extend(exact.iter().map(|(v, _)| v.reference()));
+    let part = Part::new(g, rules, &refs);
+    // If both axes must be equal, test that cause directly. A trial with
+    // only one rule can still collapse a line at its initial position.
+    let collapse = |ids: &Set<Id>| {
+        Classes::new(g, ids).is_ok_and(|classes| {
+            part.refs.iter().any(|r| {
+                let Ref::Element(e) = *r else { return false };
+                line(g, e).is_some_and(|[a, b]| {
+                    classes.root(X(a)) == classes.root(X(b))
+                        && classes.root(Y(a)) == classes.root(Y(b))
+                })
+            })
+        })
+    };
+    let forced = collapse(&part.rules);
+    let mut remaining = part.rules;
+    for c in &g.constraints {
+        if !remaining.remove(&c.id) {
+            continue;
+        }
+        let fails = if forced {
+            collapse(&remaining)
+        } else {
+            settle(&mut g.clone(), &remaining, seeds, exact, &[]).is_err()
+        };
+        if !fails {
+            remaining.insert(c.id);
+        }
+    }
+    g.constraints
+        .iter()
+        .filter(|c| remaining.contains(&c.id))
+        .map(|c| format!("{} {}", c.kind.name(), c.id.0))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;

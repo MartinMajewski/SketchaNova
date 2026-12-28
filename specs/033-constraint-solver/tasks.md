@@ -9,7 +9,7 @@ Complete each phase before the next phase. Each phase ends with its tests and a 
 - [x] T002 [US1] Make the coordinate classes, the constants, the connected part and the active constraints in `crates/sketch/src/solver.rs`. Test common points, chains and two different constants.
 - [x] T003 [US1] Add the error values, the arc rules, the iteration and `settle` with its steps. Test each constraint, the exact old values and the checks after a solution.
 - [x] T004 [US1] Add `drag` with the method of `cursor.rs`. Test a rectangle, a point on each curve and a target that is not possible.
-- [ ] T005 [US3] Add the degrees of freedom and the names of the conflict.
+- [x] T005 [US3] Add the degrees of freedom and the names of the conflict.
 - [ ] T006 Measure one drag picture with 100 lines and 100 Perpendicular constraints in a release build. If it needs more than 8 ms, take `sparse.rs` too. Record the result in `verification.md`.
 
 ## Phase 2 - model and pages
