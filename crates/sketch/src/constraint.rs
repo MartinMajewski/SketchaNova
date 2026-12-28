@@ -371,7 +371,7 @@ impl Geometry {
             }
             let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
             let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
-            if after >= before {
+            if after >= before && !crate::solver::separates(&next, &rules, id)? {
                 return Err(SketchError::Refused(format!(
                     "{} adds no new rule for {}.",
                     kind.name(),

@@ -355,6 +355,8 @@ enum Freedom {
     FreeEnd(Id),
     FreeSweep,
     FreeRadii,
+    // A rank check includes the radii that the solution kept constant.
+    Rank,
 }
 
 impl Freedom {
@@ -432,7 +434,7 @@ impl System {
                         Shape::Circle { radius, .. } => {
                             let v = Radius(id);
                             vars.insert(v);
-                            if !matches!(freedom, Freedom::FreeRadii)
+                            if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
                                 && !targets.contains(&v)
                                 && !exact.iter().any(|&(target, _)| target == v)
                             {
@@ -507,7 +509,7 @@ impl System {
                 );
             }
         }
-        if weight.len() > 400 {
+        if weight.len() > 400 && !matches!(freedom, Freedom::Rank) {
             return Err(LIMIT);
         }
         for v in vars {
@@ -1246,7 +1248,12 @@ pub(crate) fn degrees_of_freedom(
     seeds: &[Ref],
 ) -> Result<usize, SketchError> {
     let part = Part::new(g, rules, seeds);
-    let sys = System::new(g, &part, &[], &[], Freedom::FreeRadii, &[])?;
+    let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
+    let (j, pivots) = reduced(&sys);
+    Ok(j.cols - pivots.len())
+}
+
+fn reduced(sys: &System) -> (Mat, Vec<usize>) {
     let mut j = sys.jacobian(&mut sys.initial.clone());
     for row in j.data.chunks_exact_mut(j.cols.max(1)) {
         let length = norm2(row).sqrt();
@@ -1256,7 +1263,52 @@ pub(crate) fn degrees_of_freedom(
             }
         }
     }
-    Ok(j.cols - rref(&mut j, 1e-7).len())
+    let pivots = rref(&mut j, 1e-7);
+    (j, pivots)
+}
+
+// At a tangent the gradients can agree at only one point. Move along
+// each free direction and restore the old rules before the second check.
+pub(crate) fn separates(g: &Geometry, rules: &Set<Id>, id: Id) -> Result<bool, SketchError> {
+    let new = g.constraint(id).ok_or(SketchError::NotFound(id))?;
+    let part = Part::new(g, rules, &new.refs);
+    let sys = System::new(g, &part, &[], &[], Freedom::Rank, &[])?;
+    let (j, pivots) = reduced(&sys);
+    let mut columns = Set::new();
+    for &r in &new.refs {
+        for v in variables(g, r)? {
+            if let Some(&slot) = sys.slots.get(&v) {
+                columns.insert(slot);
+            }
+        }
+    }
+    for col in (0..j.cols).filter(|i| pivots.binary_search(i).is_err()) {
+        let mut delta = vec![0.; j.cols];
+        delta[col] = 1.;
+        for (row, &p) in pivots.iter().enumerate() {
+            delta[p] = -j.get(row, col);
+        }
+        if !columns
+            .iter()
+            .any(|&i| delta.get(i).is_some_and(|x| x.abs() > 1e-9))
+        {
+            continue;
+        }
+        let step = 0.01 / norm2(&delta).sqrt();
+        for sign in [1., -1.] {
+            let mut x = sys.initial.clone();
+            for (v, d) in x.iter_mut().zip(&delta) {
+                *v += sign * step * d;
+            }
+            if sys.correct(&mut x, 12)
+                && let Ok(trial) = sys.result(g, &part, &x)
+                && !satisfied(&trial, new)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 // A quarter turn changes the direction class. The horizontal axis is the
