@@ -7741,6 +7741,40 @@ mod tests {
     /// Defect large-selection. One frame took more than 5 s in a release build. The limit is wide,
     /// so that a debug build on a busy computer passes.
     #[test]
+    fn a_large_sketch_with_axis_constraints_has_a_bounded_symbol_count() {
+        use sketchanova_sketch::{Constraint, ConstraintKind, Ref};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Dense");
+        let Project { pages, ids, .. } = &mut project;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        for i in 0..10_000 {
+            let (x, y) = (f64::from(i % 100) * 2., f64::from(i / 100) * 2.);
+            let id = g
+                .add_line(ids, Point::new(x, y), Point::new(x + 1., y))
+                .unwrap();
+            g.constraints.push(Constraint {
+                id: ids.fresh(),
+                kind: ConstraintKind::Horizontal,
+                refs: vec![Ref::Element(id)],
+            });
+        }
+        assert_eq!(g.index().constraint_counts().len(), 10000);
+        app.tabs = vec![Tab::new(project)];
+        app.tabs[0].selected_nodes.insert(sketch);
+        app.tabs[0].expanded_sketches.insert(sketch);
+        app_frame(&mut app, &ctx, None);
+        let start = std::time::Instant::now();
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let elapsed = start.elapsed();
+        let n=out.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(20.,20.) && r.fill==T.panel)).count();
+        assert!((1..=59 * 37).contains(&n));
+        assert!(elapsed.as_secs_f64() < 3.0, "one frame: {elapsed:?}");
+        println!("10 000 constraints, {n} symbols, {elapsed:?}");
+    }
+
+    #[test]
     fn a_large_selection_does_not_stop_the_window() {
         let ctx = egui::Context::default();
         let mut app = SketchApp::new(&ctx, None);

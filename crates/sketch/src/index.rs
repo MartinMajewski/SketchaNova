@@ -303,27 +303,28 @@ mod tests {
         let edge = Ref::Element(line);
         let start = Ref::Point(g.points[6].id);
         let end = Ref::Point(g.points[1].id);
-        for (i, (kind, refs)) in [
+        let other = Ref::Element(g.elements[2].id);
+        let arc = Ref::Element(g.elements[0].id);
+        let p = Ref::Point(g.points[2].id);
+        for (kind, refs) in [
             (Horizontal, vec![edge]),
             (Vertical, vec![edge]),
             (Coincident, vec![start, edge]),
             (Coincident, vec![start, end]),
-            (Perpendicular, vec![edge, Ref::Element(g.elements[2].id)]),
-            (Coincident, vec![end, Ref::Element(g.elements[0].id)]),
+            (Perpendicular, vec![edge, other]),
+            (Coincident, vec![end, arc]),
             (Fixed, vec![start]),
-            (Parallel, vec![edge]),
-            (Tangent, vec![edge]),
-            (Equal, vec![edge]),
-            (Symmetric, vec![edge]),
-            (Distance(1.), vec![edge]),
-            (Radius(1.), vec![edge]),
-            (Angle(1.), vec![edge]),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            (Parallel, vec![edge, other]),
+            (Tangent, vec![edge, arc]),
+            (Equal, vec![edge, other]),
+            (Symmetric, vec![p, end, edge]),
+            (Distance(1.), vec![p, edge]),
+            (Radius(1.), vec![arc]),
+            (Angle(1.), vec![edge, other]),
+        ] {
+            crate::check_refs(&kind, &refs, &g).unwrap();
             g.constraints.push(Constraint {
-                id: Id(100 + i as u64),
+                id: Id(100 + g.constraints.len() as u64),
                 kind,
                 refs,
             });
@@ -341,7 +342,7 @@ mod tests {
                 g.constraints_of(e.id).len()
             );
         }
-        assert_eq!(counts[&line].no_effect, 8);
+        assert_eq!(counts[&line].no_effect, 7);
         assert!(counts[&line].not_satisfied > 0);
         assert!(counts[&line].satisfied > 0);
         assert_eq!(counts[&g.elements[3].id].no_effect, 1);

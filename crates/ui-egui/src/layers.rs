@@ -6254,6 +6254,40 @@ mod tests {
             panel.image("Plain").texture_id,
             panel.image("Axis").texture_id
         );
+        panel.ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        panel.hover(panel.icon_pos("Axis"));
+        assert_eq!(panel.labels("Constraints 1 · Satisfied 1").count(), 1);
+        let normal_bars = |p: &Panel| {
+            p.output.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.rect.size()==egui::vec2(3.,14.) && r.fill==T.constraint)).count()
+        };
+        let geometry = &mut panel.tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry;
+        geometry.elements[2].visible = false;
+        geometry.elements[2].locked = true;
+        panel.width = 260.;
+        panel.refresh();
+        assert_eq!(normal_bars(&panel), 1);
+        assert!(panel.tab.record().is_none());
+        panel.tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .constraints
+            .remove(0);
+        assert!(panel.tab.record().is_none());
+        panel.refresh();
+        assert_eq!(normal_bars(&panel), 0);
+        panel.tab.step(false).unwrap();
+        panel.refresh();
+        assert_eq!(normal_bars(&panel), 1);
+        panel.tab.step(true).unwrap();
+        panel.refresh();
+        assert_eq!(normal_bars(&panel), 0);
     }
 
     /// Spec 031, FR-012: the symbol of the shape, in the colour of its type.

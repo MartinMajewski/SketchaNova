@@ -26,8 +26,8 @@ Verify the rectangle sequence of 4, 8, 4, 1 and 0 symbols.
 
 ## Phase 5 · Verification
 
-- [ ] T009 Update docs/architecture.md and specs/033-constraint-solver/spec.md.
-- [ ] T010 Run [validation](quickstart.md). Record the results and screenshots in verification.md.
+- [x] T009 Update docs/architecture.md and specs/033-constraint-solver/spec.md.
+- [x] T010 Run [validation](quickstart.md). Record the results and screenshots in verification.md.
 
 ## Dependencies and implementation strategy
 

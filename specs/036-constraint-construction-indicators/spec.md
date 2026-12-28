@@ -4,7 +4,7 @@
 
 **Created** 2026-12-28
 
-**Status** Approved on 2026-12-28
+**Status** Implemented on the feature branch. The user approved the specification on 2026-12-28.
 
 **Input** Show constraint attachment and construction geometry in the layer tree. Use the selection to control the constraint symbols on the canvas.
 
