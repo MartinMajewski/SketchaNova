@@ -15,3 +15,5 @@ The user found this defect. The code is from specification 033, FR-013.
 - **Horizontal / Vertical**: a selected line gets the constraint immediately, as before. A selected Point element is the first point. Two selected Point elements get the constraint immediately.
 - A hidden element, an element that the command does not accept, and an incomplete selection of more than one element give no first choice.
 - The first Escape removes the choice, and the second Escape stops the tool. After a completed constraint, the tool starts again without a choice.
+
+The user tested the correction and approved the merge on 2026-12-28.
