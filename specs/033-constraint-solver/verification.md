@@ -368,7 +368,7 @@ The measured refusals stayed below one second. A work allowance cannot guarantee
 Gemini `gemini-4-neon` examined `8affd99` and reported 12 findings. The coordinator (Claude `claude-opus-5-6`) accepted 11 and declined M4.
 The coordinator examined each correction and found two more defects, which are the clock limits and the fixed step.
 No second independent review examined the corrections. The coordinator ran the workspace tests again on `b0e61ca`: 636 passed, 0 failed, 11 ignored.
-The user test is open.
+The user tested the app two times. The first test gave the rules for a refused constraint (T020 to T022). After the second test, the user approved the merge on 2026-12-28.
 
 ## Corrections after the user test — 2026-12-28
 
