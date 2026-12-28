@@ -2,7 +2,7 @@
 
 Use [the specification](spec.md) and [the plan](plan.md).
 
-- [ ] T001 [US1] [US3] Add `Geometry::add_rectangle` in `crates/sketch/src/model.rs`. Test the directions, shared points, errors and a drag.
+- [x] T001 [US1] [US3] Add `Geometry::add_rectangle` in `crates/sketch/src/model.rs`. Test the directions, shared points, errors and a drag.
 - [ ] T002 [US1] [US4] Add the kind Rectangle in `crates/ui-egui/src/draw_tool.rs`. Test the second corner and the prompts.
 - [ ] T003 [US1] [US3] Place the rectangle in `crates/ui-egui/src/lib.rs`. Test the step, Undo, the setting and the target rules.
 - [ ] T004 [US1] Show the preview with both labels in `crates/ui-egui/src/canvas.rs`.

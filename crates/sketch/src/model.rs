@@ -325,6 +325,15 @@ impl Geometry {
         Ok(id)
     }
 
+    fn line_position(&self, end: LineEnd) -> Result<Point, SketchError> {
+        let p = match end {
+            LineEnd::New(p) => p,
+            LineEnd::Shared(id) => self.point(id).ok_or(SketchError::NotFound(id))?.pos,
+        };
+        finite(p)?;
+        Ok(p)
+    }
+
     /// Adds a line as one change. An end is a new point or a point of the sketch.
     pub fn add_line(
         &mut self,
@@ -333,15 +342,7 @@ impl Geometry {
         b: impl Into<LineEnd>,
     ) -> Result<Id, SketchError> {
         let ends = [a.into(), b.into()];
-        let mut at = [Point::default(); 2];
-        for (end, at) in ends.iter().zip(&mut at) {
-            *at = match *end {
-                LineEnd::New(p) => p,
-                LineEnd::Shared(id) => self.point(id).ok_or(SketchError::NotFound(id))?.pos,
-            };
-            finite(*at)?;
-        }
-        if at[0] == at[1] {
+        if self.line_position(ends[0])? == self.line_position(ends[1])? {
             return Err(SketchError::BadValue(
                 "The line needs two different points.",
             ));
@@ -368,6 +369,48 @@ impl Geometry {
             Err(_) => self.points.truncate(old_points),
         }
         line
+    }
+
+    /// Adds four lines, their axis constraints and one composed profile as one change.
+    pub fn add_rectangle(
+        &mut self,
+        ids: &mut Ids,
+        a: impl Into<LineEnd>,
+        c: impl Into<LineEnd>,
+    ) -> Result<Id, SketchError> {
+        use ConstraintKind::{Horizontal, Vertical};
+        use LineEnd::{New, Shared};
+        let (a, c) = (a.into(), c.into());
+        let (p, q) = (self.line_position(a)?, self.line_position(c)?);
+        if (p.x - q.x).abs() <= crate::SAME_MM || (p.y - q.y).abs() <= crate::SAME_MM {
+            return Err(SketchError::BadValue(
+                "The width and height must each exceed 0.001 mm.",
+            ));
+        }
+        // Four points, four lines, four constraints and one profile.
+        ids.next.checked_add(13).ok_or(SketchError::BadValue(
+            "The project has no space for a rectangle.",
+        ))?;
+        let (mut new_ids, mut next) = (ids.clone(), self.clone());
+        let mut side = |start, end, kind| {
+            let id = next.add_line(&mut new_ids, start, end)?;
+            next.add_constraint(&mut new_ids, kind, vec![Ref::Element(id)])?;
+            let ends = next
+                .element(id)
+                .and_then(|e| e.shape.ends())
+                .ok_or(SketchError::NotFound(id))?;
+            Ok::<_, SketchError>((id, ends.map(Shared)))
+        };
+        let (ab, [first, b]) = side(a, New(Point::new(q.x, p.y)), Horizontal)?;
+        let (bc, [_, third]) = side(b, c, Vertical)?;
+        let (cd, [_, d]) = side(third, New(Point::new(p.x, q.y)), Horizontal)?;
+        let (da, _) = side(d, first, Vertical)?;
+        let (profile, _) = next.create_profile(&mut new_ids, &[ab, bc, cd, da])?;
+        next.element_mut(profile)
+            .ok_or(SketchError::NotFound(profile))?
+            .name = "Rectangle".into();
+        (*ids, *self) = (new_ids, next);
+        Ok(profile)
     }
 
     /// Adds a circle with its own centre point. A shared `center` gives the position, and a
@@ -973,6 +1016,101 @@ mod tests {
                 assert_eq!(geometry.point(Id(id)), Some(&point(id)));
             }
             assert_eq!(geometry.point(Id(5)), None);
+        }
+    }
+
+    #[test]
+    fn rectangles_start_along_x_in_each_direction() {
+        for (x, y) in [(40., 20.), (-40., 20.), (40., -20.), (-40., -20.)] {
+            let (mut g, mut ids) = (Geometry::default(), Ids::default());
+            let a = Point::default();
+            let c = Point::new(x, y);
+            let id = g.add_rectangle(&mut ids, a, c).unwrap();
+            let profile = g.element(id).unwrap();
+            assert_eq!(profile.name, "Rectangle");
+            assert_eq!(profile.fill, None);
+            assert_eq!(
+                (
+                    g.points.len(),
+                    g.elements.len(),
+                    g.constraints.len(),
+                    profile.members().len()
+                ),
+                (4, 5, 4, 4)
+            );
+            let points = [a, Point::new(x, 0.), c, Point::new(0., y)];
+            for (i, &line) in profile.members().iter().enumerate() {
+                let ends = g.element(line).unwrap().shape.ends().unwrap();
+                assert_eq!(
+                    ends.map(|id| g.point(id).unwrap().pos),
+                    [points[i], points[(i + 1) % 4]]
+                );
+                let rule = &g.constraints[i];
+                assert_eq!(rule.refs, [Ref::Element(line)]);
+                assert_eq!(
+                    rule.kind,
+                    if i % 2 == 0 {
+                        ConstraintKind::Horizontal
+                    } else {
+                        ConstraintKind::Vertical
+                    }
+                );
+                assert!(crate::solver::satisfied(&g, rule));
+            }
+        }
+    }
+
+    #[test]
+    fn shared_corners_follow_a_line_and_another_rectangle() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        g.add_line(&mut ids, Point::new(-5., 0.), Point::default())
+            .unwrap();
+        let start = g.points[1].id;
+        g.add_rectangle(&mut ids, LineEnd::Shared(start), Point::new(40., 20.))
+            .unwrap();
+        let joint = g.points[3].id;
+        g.add_rectangle(&mut ids, LineEnd::Shared(joint), Point::new(80., 60.))
+            .unwrap();
+        assert_eq!(g.points.len(), 8);
+        g.move_point(start, Point::new(5., 10.)).unwrap();
+        assert_eq!(g.point(joint).unwrap().pos, Point::new(40., 20.));
+        g.move_point(joint, Point::new(50., 30.)).unwrap();
+        let expected = [
+            (-5., 0.),
+            (5., 10.),
+            (50., 10.),
+            (50., 30.),
+            (5., 30.),
+            (80., 30.),
+            (80., 60.),
+            (50., 60.),
+        ];
+        assert_eq!(
+            g.points.iter().map(|p| p.pos).collect::<Vec<_>>(),
+            expected.map(|(x, y)| Point::new(x, y))
+        );
+        assert!(
+            g.constraints
+                .iter()
+                .all(|c| crate::solver::satisfied(&g, c))
+        );
+    }
+
+    #[test]
+    fn refused_rectangles_keep_the_geometry_and_ids() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        for end in [
+            LineEnd::Shared(Id(999)),
+            Point::new(0., 5.).into(),
+            Point::new(5., crate::SAME_MM).into(),
+            Point::new(5., 6.).into(),
+        ] {
+            if end == LineEnd::New(Point::new(5., 6.)) {
+                ids.next = u64::MAX - 12;
+            }
+            let before = (g.clone(), ids.clone());
+            assert!(g.add_rectangle(&mut ids, Point::default(), end).is_err());
+            assert_eq!((&g, &ids), (&before.0, &before.1));
         }
     }
 
