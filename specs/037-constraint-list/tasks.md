@@ -11,3 +11,7 @@ Use [the specification](spec.md) and [the plan](plan.md).
 - [x] T007 [US3] Add the dialog at the pointer. Test the position, each answer and Undo.
 - [x] T008 Update the glossary (two files), `docs/architecture.md` and the references in the earlier specifications.
 - [x] T009 Run the workspace checks and the release build. Take pictures of the list for a line and for a rectangle, and of the dialog. Record the results in `verification.md`.
+
+## Correction after the user feedback
+
+- [ ] T010 [US1] Show the state as a glow around a larger symbol in the class colour. Remove the state text. Replace the pictures.

@@ -19,6 +19,12 @@
 - Q: All new lines have the name "Line", so the buttons are not clear. How do we solve this? → A: Number new elements, and adjust the sample projects to match this pattern.
 - Q: What does the list show for a composed profile? → A: The constraints of its elements.
 
+### User feedback, 2026-12-28
+
+- The user described the row: "ICON [OTHERELEMENT1] [OTHERELEMENT 2]     [x]". This agrees with FR-002.
+- "The satisfaction information should be replaced with a color coding like a green glow and a tooltip message." FR-005 contains the new rule.
+- Q: Which colour do the icons in the list have? → A: The rose class colour of Constrain, as in the ribbon.
+
 ## Terms
 
 This feature adds this term to the [glossary](../../docs/glossary.md). It needs the approval of the user together with this specification.
@@ -117,7 +123,7 @@ Each new element has a name that is different from the others in its sketch.
 - **FR-002**: Each item MUST show, in this sequence: the constraint symbol, one button for each related element, and an X button at the far trailing side. The symbol MUST show the direction for Horizontal and Vertical, as on the canvas.
 - **FR-003**: The related elements are all elements to which the constraint refers directly or through one of their points, without the selected element. For a composed profile, all elements of the constraint MUST have a button. A constraint MUST appear one time.
 - **FR-004**: A click on a button MUST select only this element and MUST open the layer tree to its row. The pointer over a button MUST highlight the element on the canvas and in the layer tree.
-- **FR-005**: The tooltip of the symbol MUST give the name, the value if there is one, and the state. A constraint that is not satisfied MUST have the warning colour. "Not satisfied" and "No effect yet" MUST also show as text below the item. A satisfied constraint shows no state text.
+- **FR-005** (changed after the user feedback): The symbol in the list MUST have the class colour of Constrain. A glow around the symbol MUST show the state: green (the success colour of the design catalogue) for "Satisfied", red (the warning colour) for "Not satisfied", and no glow for "No effect yet". The list MUST NOT show the state as text. The tooltip of the symbol MUST give the name, the value if there is one, the state and, if applicable, the reason. The symbols on the canvas do not change.
 - **FR-006**: The X button MUST open a warning dialog at the pointer. The dialog MUST name the constraint and the elements that lose it, and it MUST have the buttons Delete and Cancel. It MUST be fully in the window.
 - **FR-007**: Delete MUST remove the constraint in one step with the name "Delete Constraint". Cancel, Escape and a click outside MUST change nothing.
 - **FR-008**: The X button MUST be disabled with the reason if the sketch or a related element is locked.
