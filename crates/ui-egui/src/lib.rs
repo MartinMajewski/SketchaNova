@@ -908,6 +908,8 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
 }
 
 pub struct SketchApp {
+    /// The build label `VERSION-BUILD` (spec 034).
+    build: &'static str,
     tabs: Vec<Tab>,
     active: usize,
     ribbon: ribbon::RibbonState,
@@ -949,9 +951,14 @@ impl SketchApp {
     /// the ribbon uses the defaults.
     /// The app for the program start: it also reads the system Arial font and the system
     /// pointer colours. `new` does not, so tests do not depend on the host.
-    pub fn with_system(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> Self {
+    pub fn with_system(
+        ctx: &egui::Context,
+        storage: Option<&dyn eframe::Storage>,
+        build: &'static str,
+    ) -> Self {
         let mut app = Self::with_fonts(ctx, storage, &theme::ARIAL_PATHS);
         app.pointer_colours = hand_cursor::PointerColours::read();
+        app.build = build;
         app
     }
 
@@ -984,6 +991,8 @@ impl SketchApp {
             .and_then(|s| eframe::get_value(s, PREFS_KEY))
             .unwrap_or_default();
         Self {
+            // `with_system` sets the label of the real build.
+            build: "0.0.0-0",
             tabs: start_tabs([FLANGE_SAMPLE, MARK_SAMPLE]),
             active: 0,
             ribbon: ribbon::RibbonState::from_prefs(prefs),
@@ -1648,7 +1657,7 @@ impl eframe::App for SketchApp {
                         .next_interface_size(a, window_at_standard(&ctx))
                         .and_then(Result::err),
                 };
-                action = menu_bar::show(ui, &disabled, self.step_names());
+                action = menu_bar::show(ui, &disabled, self.step_names(), self.build);
             });
         if let Some(action) = action {
             self.apply(action, &ctx);
@@ -1663,7 +1672,7 @@ impl eframe::App for SketchApp {
             .exact_size(TABS_HEIGHT)
             .show(ui, |ui| self.project_tabs(ui));
 
-        menu_bar::about(&ctx, &mut self.about_open);
+        menu_bar::about(&ctx, &mut self.about_open, self.build);
         settings::window(&ctx, &mut self.settings_open, &mut self.settings);
         glossary::window(&ctx, &mut self.glossary_open);
         // Only the question of a page keeps the selection of the page (spec 027, FR-016).
