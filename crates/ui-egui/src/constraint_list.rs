@@ -53,14 +53,18 @@ pub(super) fn show(
         let state = g.constraint_state(c);
         let mut pointed = None;
         let row = ui.horizontal_top(|ui| {
+            ui.spacing_mut().interact_size.y = icons::TARGET;
             let (rect, response) =
-                ui.allocate_exact_size(vec2(20., icons::TARGET), egui::Sense::hover());
-            marks::symbol(
-                ui.painter(),
-                egui::Rect::from_center_size(rect.center(), vec2(20., 20.)),
-                &c.kind,
-                state,
-            );
+                ui.allocate_exact_size(egui::Vec2::splat(icons::TARGET), egui::Sense::hover());
+            let (colour, glow) = match state {
+                ConstraintState::Satisfied => (T.constraint_icon, Some(T.candidate)),
+                ConstraintState::NotSatisfied => (T.constraint_icon, Some(T.danger)),
+                ConstraintState::NoEffect => (T.text_dim, None),
+            };
+            marks::symbol(ui.painter(), rect, &c.kind, 20., colour);
+            if let Some(colour) = glow {
+                ui.painter().extend(theme::state_glow(rect, colour));
+            }
             response.on_hover_text(marks::tooltip(g, c, state));
             let width =
                 (ui.available_width() - icons::TARGET - ui.spacing().item_spacing.x).max(1.);
@@ -111,20 +115,9 @@ pub(super) fn show(
                 );
             }
         });
-        let mut over_item = row.response.contains_pointer();
-        if state != ConstraintState::Satisfied {
-            let color = if state == ConstraintState::NotSatisfied {
-                T.danger
-            } else {
-                T.text_dim
-            };
-            over_item |= ui
-                .label(RichText::new(marks::state_text(state)).small().color(color))
-                .contains_pointer();
-        }
         if let Some(id) = pointed {
             hover.push(Ref::Element(id));
-        } else if over_item {
+        } else if row.response.contains_pointer() {
             hover.extend(related.iter().map(|e| Ref::Element(e.id)));
         }
     }
@@ -158,6 +151,87 @@ mod tests {
     use super::*;
     use sketchanova_geom::Point;
     use sketchanova_sketch::{ConstraintKind as K, Ids, LineEnd};
+
+    #[test]
+    fn the_glow_shows_the_state_and_all_single_rows_have_equal_height() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let a = g
+            .add_line(&mut ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        let b = g
+            .add_line(&mut ids, Point::default(), Point::new(0., 3.))
+            .unwrap();
+        for kind in [K::Horizontal, K::Vertical] {
+            g.add_constraint(&mut ids, kind, vec![Ref::Element(a)])
+                .unwrap();
+        }
+        g.add_constraint(&mut ids, K::Equal, vec![Ref::Element(a), Ref::Element(b)])
+            .unwrap();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &T);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(260.);
+            let r = ElementRef {
+                sketch: ids.fresh(),
+                element: a,
+            };
+            show(ui, &g, r, g.element(a).unwrap(), false, &mut Vec::new());
+        });
+        out.textures_delta.clear();
+        let mut edges = Vec::new();
+        let mut icons = Vec::new();
+        for entry in &out.shapes {
+            match &entry.shape {
+                egui::Shape::Rect(rect)
+                    if rect.stroke.color == T.candidate || rect.stroke.color == T.danger =>
+                {
+                    assert!(entry.clip_rect.contains_rect(rect.rect));
+                    edges.push((rect.rect, rect.stroke.color));
+                }
+                egui::Shape::Mesh(mesh)
+                    if mesh.calc_bounds().width() <= 20.
+                        && mesh.vertices.first().is_some_and(|v| {
+                            v.color == T.constraint_icon || v.color == T.text_dim
+                        }) =>
+                {
+                    icons.push((mesh.calc_bounds(), mesh.vertices[0].color));
+                }
+                egui::Shape::Text(t) => assert!(!matches!(
+                    t.galley.text(),
+                    "Satisfied" | "Not satisfied" | "No effect yet"
+                )),
+                _ => {}
+            }
+        }
+        assert_eq!(edges.len(), 2);
+        assert_eq!([edges[0].1, edges[1].1], [T.candidate, T.danger]);
+        for (rect, _) in &edges {
+            assert_eq!(rect.size(), vec2(28., 28.));
+        }
+        let symbols: Vec<_> = icons
+            .iter()
+            .filter(|(rect, _)| rect.center().x == edges[0].0.center().x)
+            .collect();
+        assert_eq!(symbols.len(), 3);
+        for (i, (size, colour)) in [
+            (vec2(20., 10.), T.constraint_icon),
+            (vec2(10., 20.), T.constraint_icon),
+            (vec2(20., 20.), T.text_dim),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(symbols[i].0.size(), size);
+            assert_eq!(symbols[i].1, colour);
+            let center = symbols[i].0.center();
+            assert_eq!(center.y, edges[0].0.center().y + 34. * i as f32);
+            assert!(
+                icons
+                    .iter()
+                    .any(|(rect, _)| rect.center().x > 200. && rect.center().y == center.y)
+            );
+        }
+    }
 
     #[test]
     fn a_profile_lists_each_rule_once_in_sketch_order() {

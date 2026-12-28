@@ -102,22 +102,17 @@ fn reason(k: &K) -> &'static str {
     }
 }
 
-pub(super) fn symbol(p: &Painter, rect: Rect, k: &K, state: State) {
+pub(super) fn symbol(p: &Painter, rect: Rect, k: &K, side: f32, color: egui::Color32) {
     let (size, uv) = match k {
-        K::Horizontal => (vec2(16., 8.), [88., 172., 240., 244.]),
-        K::Vertical => (vec2(8., 16.), [20., 16., 92., 168.]),
-        _ => (vec2(16., 16.), [0., 0., 256., 256.]),
+        K::Horizontal => (vec2(side, side / 2.), [88., 172., 240., 244.]),
+        K::Vertical => (vec2(side / 2., side), [20., 16., 92., 168.]),
+        _ => (vec2(side, side), [0., 0., 256., 256.]),
     };
     let Some(icon) = CATALOGUE[0]
         .find(command(k))
         .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
     else {
         return;
-    };
-    let color = if state == State::NotSatisfied {
-        T.danger
-    } else {
-        T.constraint
     };
     p.rect_filled(rect, 3., T.panel);
     let [x, y, a, b] = uv.map(|n| n / 256.);
@@ -272,7 +267,12 @@ impl Marks {
             if rect == Rect::NOTHING {
                 continue;
             }
-            symbol(p, rect, k, *state);
+            let color = if *state == State::NotSatisfied {
+                T.danger
+            } else {
+                T.constraint
+            };
+            symbol(p, rect, k, 16., color);
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 response.clone().on_hover_text_at_pointer(tip);
             }
