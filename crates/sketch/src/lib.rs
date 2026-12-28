@@ -6,6 +6,7 @@ mod control;
 mod entity;
 mod error;
 mod index;
+mod linalg;
 mod model;
 mod profile;
 mod transfer;

@@ -2,6 +2,7 @@
 
 | What | From | Licence | Where |
 |---|---|---|---|
+| Dense matrix, elimination, rank and tests | [SolidCraft `crates/sketch/src/linalg.rs` at `80b6a368753a2e63836b88cb6806eae6cc8507fd`](https://github.com/tangency-labs/solidcraft/blob/80b6a368753a2e63836b88cb6806eae6cc8507fd/crates/sketch/src/linalg.rs) | MIT OR Apache-2.0 | `crates/sketch/src/linalg.rs` |
 | Workspace layout idea (layered `crates/*`, `apps/*`), "never crash" and "colours from tokens" rules, and constraint (193,99,88) colour | [SolidCraft](https://github.com/tangency-labs/solidcraft) | MIT OR Apache-2.0 | `Cargo.toml`, `AGENTS.md`, `crates/ui-egui/src/theme.rs` |
 | Structure and wording of the licence files: `NOTICE`, `DISCLAIMER.md`, `LICENSE-BRAND` outline, `THIRD-PARTY-LICENSES.txt` header | [SolidCraft](https://github.com/tangency-labs/solidcraft) | MIT OR Apache-2.0 | adapted for SketchaNova |
 | Design ideas for the data model: shared points with ids, linked projected geometry, arc by centre and end points, format number with a chain of migration steps | [SolidCraft](https://github.com/tangency-labs/solidcraft) | MIT OR Apache-2.0 | `crates/sketch`, `crates/doc`, `crates/io` |
