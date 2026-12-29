@@ -21,5 +21,7 @@ pub use dimension::{Dimension, DimensionCurve, DimensionLayout};
 pub use entity::Entity;
 pub use error::SketchError;
 pub use index::{ConstraintCounts, Index};
-pub use model::{Element, Geometry, Id, Ids, Projection, Ref, Rgba, Shape, SketchPoint, Style};
+pub use model::{
+    Element, Geometry, Id, Ids, Projection, Ref, Rgba, Shape, SketchPoint, Style, arc_through,
+};
 pub use profile::{Drawn, Edge, Loops, ProfileChanges, contains};

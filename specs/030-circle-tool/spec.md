@@ -115,6 +115,8 @@ While a draw tool is active, the properties panel shows the checkbox **Connect t
 - **FR-002**: After the first click, the canvas MUST show a preview of the circle and its diameter in the unit of the project. A preview MUST NOT change the project.
 - **FR-003**: Snap grid and Snap points MUST apply to both clicks. Snap points has priority.
 - **FR-004**: For Circle, Snap points MUST also use the centres of the visible circles, arcs and polygons of the active sketch.
+  [Specification 040](../040-arc-tool/spec.md), FR-011 and FR-012, extends this rule to the centre click of Arc.
+  With connections on, the centre of either shape gets a Coincident constraint on a projected point.
 - **FR-005**: A new circle MUST have its own centre point. It MUST NOT share a point with a different element. FR-012 specifies the connection.
 - **FR-006**: Escape or a right-click MUST first remove the centre and then stop the tool. A right-click MUST NOT open the context menu.
 - **FR-007**: Each circle MUST be one step with the name "Circle". The tool MUST stay active after each circle.

@@ -3,7 +3,7 @@
 use crate::catalogue::{Command, Kind, Status, commands_for};
 use crate::control;
 use crate::dimension_marks;
-use crate::draw_tool::{DrawKind, DrawTool, Spot};
+use crate::draw_tool::{ArcPreview, DrawKind, DrawTool, Spot};
 use crate::project_tool::{Hit, Part, ProjectTool, Shown, parents};
 use crate::ribbon::RibbonState;
 use crate::scene_tree_icons as icons;
@@ -278,6 +278,66 @@ fn paint_dimension(painter: &egui::Painter, pos: Pos2, align: Align2, text: Stri
     painter.galley(bg.min + vec2(5.0, 2.0), galley, Color32::WHITE);
 }
 
+fn paint_arc_label(
+    painter: &egui::Painter,
+    clear: Rect,
+    pointer: Pos2,
+    anchor: Pos2,
+    curve: &[Pos2],
+    text: String,
+) {
+    let size = painter
+        .layout_no_wrap(text.clone(), FontId::proportional(12.0), T.text)
+        .size()
+        + vec2(10.0, 4.0);
+    let pos = arc_label_position(clear, pointer, anchor, size, curve);
+    paint_dimension(painter, pos, Align2::CENTER_CENTER, text);
+}
+
+fn arc_label_position(
+    clear: Rect,
+    pointer: Pos2,
+    anchor: Pos2,
+    size: egui::Vec2,
+    curve: &[Pos2],
+) -> Pos2 {
+    // Keep the first 24 points clear for the tool prompt.
+    let clear = Rect::from_min_max(clear.min + vec2(0., 24.), clear.max);
+    let pointer_zone = Rect::from_center_size(pointer, vec2(68.0, 64.0));
+    let half = size / 2.0;
+    let low = clear.min + half;
+    let high = (clear.max - half).max(low);
+    let at = anchor.clamp(low, high);
+    let above = pos2(at.x, pointer_zone.top() - half.y - 6.0);
+    let below = pos2(at.x, pointer_zone.bottom() + half.y + 6.0);
+    let top = pos2(at.x, low.y);
+    let bottom = pos2(at.x, high.y);
+    let candidates = [
+        at,
+        at - vec2(0., 2. * size.y),
+        at + vec2(0., 2. * size.y),
+        at + vec2(0., 4. * size.y),
+        at + vec2(0., 6. * size.y),
+        above,
+        below,
+        top,
+        bottom,
+    ];
+    let mut available = candidates.into_iter().filter(|&p| {
+        clear.contains_rect(Rect::from_center_size(p, size))
+            && !Rect::from_center_size(p, size).intersects(pointer_zone)
+    });
+    let fallback = available.clone().next().unwrap_or(above);
+    available
+        .find(|&p| {
+            let label = Rect::from_center_size(p, size).expand(3.);
+            !curve
+                .windows(2)
+                .any(|line| label.intersects(Rect::from_two_pos(line[0], line[1])))
+        })
+        .unwrap_or(fallback)
+}
+
 /// The candidates of the Project tool in place of their sketches (spec 024, FR-014). `hover` is
 /// the candidate under the pointer.
 fn draw_candidates(
@@ -392,8 +452,8 @@ impl CursorDisplay {
         }
     }
 
-    pub fn paint(&self, command: &Command, cards: &[Rect]) {
-        let centre = if DrawKind::of(Some(command.label)).is_some() {
+    pub fn paint(&self, command: &Command, ribbon: &RibbonState, cards: &[Rect]) {
+        let centre = if ribbon.draw_kind().is_some() {
             self.line
         } else {
             Some(self.hover)
@@ -419,12 +479,17 @@ impl CursorDisplay {
         }
         let size = egui::Vec2::splat(icons::SIZE);
         let padding = vec2(3.0, 2.0);
-        if let Some(texture) = icons::texture(self.painter.ctx(), command.icon, icons::SIZE)
+        if let Some(texture) = icons::texture(self.painter.ctx(), ribbon.icon(command), icons::SIZE)
             && let Some(badge) = icon_rect(self.bounds, centre, size + 2.0 * padding, cards)
         {
             self.painter.rect_filled(badge, 3, T.panel);
             let image = Rect::from_min_size(badge.min + padding, size);
-            icons::paint(&self.painter, image, &texture, T.text);
+            let tint = if command.modes.is_empty() {
+                T.text
+            } else {
+                ribbon.tints(command).0.unwrap_or(T.text)
+            };
+            icons::paint(&self.painter, image, &texture, tint);
         }
         self.painter.ctx().set_cursor_icon(egui::CursorIcon::None);
     }
@@ -580,7 +645,8 @@ pub fn show(
     clear: Rect,
     menu_open: bool,
     mut project: Option<&mut ProjectTool>,
-    line: Option<&DrawTool>,
+    mut line: Option<&mut DrawTool>,
+    connect_points: bool,
     field: Option<(Id, &Constraint)>,
 ) -> (Out, Option<CursorDisplay>) {
     let tool = ribbon.tool;
@@ -766,8 +832,8 @@ pub fn show(
         )
     });
     let own = at.and_then(|(p, tol, a)| page.pick(p, tol, a));
-    let constraint = line.filter(|t| t.command().is_some());
-    let dimension = line.filter(|t| t.dimension_command().is_some());
+    let constraint = line.as_deref().filter(|t| t.command().is_some());
+    let dimension = line.as_deref().filter(|t| t.dimension_command().is_some());
     // A tool that chooses geometry, not a position on the grid.
     let picking = constraint.or(dimension);
     let pick = picking.filter(|_| !menu_open).and_then(|t| {
@@ -1149,6 +1215,9 @@ pub fn show(
             displayed.iter().map(|s| cam.to_screen(s.cp.pos)),
         );
     }
+    let is_constraint = constraint.is_some();
+    let is_dimension = dimension.is_some();
+    let is_picking = picking.is_some();
     // The preview of a new dimension, or the new dimension below its field (FR-006).
     let preview = field
         .map(|(sketch, c)| (sketch, c.clone()))
@@ -1197,13 +1266,14 @@ pub fn show(
         response.hover_pos()
     };
     // An end point has priority over the grid (spec 019, FR-002).
-    let snap = line
-        .filter(|_| picking.is_none() && view.snap_points)
+    let raw_snap = line
+        .as_deref()
+        .filter(|_| !is_picking && view.snap_points)
         .zip(screen)
         .and_then(|(line, screen)| {
             let sketch = line.target.sketch_id;
-            // A circle also uses centres (spec 030, FR-004).
-            let all = line.kind == DrawKind::Circle;
+            // Only Circle and the click for the centre of an arc also use centres (spec 040, FR-011).
+            let all = line.snaps_to_centres();
             let tolerance = f64::from(6.0 / cam.zoom);
             page.snap_end(cam.model_point(screen), tolerance, sketch, all)
                 // The grid can put the marker on an end that is farther from the pointer.
@@ -1211,55 +1281,131 @@ pub fn show(
                     page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch, all)
                 })
         });
-    let spot = if picking.is_some() {
+    let snapped_pos = raw_snap.map(|(at, _)| at);
+    let snap = raw_snap.filter(|(at, _)| line.as_deref().is_none_or(|l| l.keeps_snap(*at)));
+    let spot = if is_picking {
         screen.map(|s| Spot::from(cam.model_point(s)))
     } else {
-        snap.map_or_else(
-            || screen.map(|screen| cursor_position(&cam, view, screen).into()),
-            |(at, end)| Some(Spot { at, end }),
-        )
+        snapped_pos
+            .or_else(|| screen.map(|screen| cursor_position(&cam, view, screen)))
+            .map(|at| Spot {
+                at,
+                end: snap.and_then(|(_, end)| end),
+            })
     };
     view.cursor_mm = drag_pos.or(spot.map(|s| s.at));
+    if !menu_open && let (Some(tool), Some(s)) = (line.as_deref_mut(), spot) {
+        tool.steer(s.at);
+    }
     if let Some((at, _)) = snap {
         painter.circle_stroke(cam.to_screen(at), 7.0, Stroke::new(2.0, T.accent));
     }
-    if let Some((kind, [a, b])) = line.and_then(|l| Some((l.kind, l.preview(view.cursor_mm?)?))) {
+    if let (Some(tool), Some(s)) = (line.as_deref(), spot) {
         let stroke = Stroke::new(1.5, T.accent);
-        let ends = [a, b].map(|p| cam.to_screen(p));
-        match kind {
-            DrawKind::Line => {
-                painter.line_segment(ends, stroke);
-            }
-            DrawKind::Rectangle => {
-                let rect = Rect::from_two_pos(ends[0], ends[1]);
-                painter.rect_stroke(rect, 0, stroke, StrokeKind::Middle);
-                // Keep both labels clear of the tool badge at the second corner.
-                let gap = icons::SIZE / 2.0 + 5.0;
-                let unit = tab.project.unit;
-                paint_dimension(
-                    &painter,
-                    rect.center_top() - vec2(0., gap),
-                    Align2::CENTER_BOTTOM,
-                    length_text(unit, (a.x - b.x).abs()),
-                );
-                let (at, align) = if rect.height() < 4.0 * gap {
-                    (rect.right_bottom() + vec2(5.0, gap), Align2::LEFT_TOP)
-                } else {
-                    (rect.right_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER)
+        match tool.kind {
+            DrawKind::Arc(_) => {
+                let preview_spot = Spot {
+                    at: s.at,
+                    end: s.end.filter(|_| connect_points),
                 };
-                paint_dimension(&painter, at, align, length_text(unit, (a.y - b.y).abs()));
+                match tool.arc_preview(preview_spot) {
+                    Some(ArcPreview::Line { a, b, radius }) => {
+                        let ends = [a, b].map(|p| cam.to_screen(p));
+                        painter.line_segment(ends, stroke);
+                        if let Some(r) = radius {
+                            let anchor = ends[0].lerp(ends[1], 0.5) + vec2(0.0, -14.0);
+                            let text = format!("R {}", length_text(tab.project.unit, r));
+                            paint_arc_label(&painter, clear, ends[1], anchor, &[], text);
+                        }
+                    }
+                    Some(ArcPreview::Arc(planned)) => {
+                        let pts: Vec<Pos2> = planned
+                            .entity
+                            .polyline(96)
+                            .into_iter()
+                            .map(|p| cam.to_screen(p))
+                            .collect();
+                        let path = painter.add(Shape::Noop);
+                        if let Entity::Arc {
+                            center,
+                            radius,
+                            start_deg,
+                            sweep_deg,
+                        } = planned.entity
+                        {
+                            let mid = (start_deg + sweep_deg / 2.0).to_radians();
+                            let mid_pos = Point::new(
+                                center.x + radius * mid.cos(),
+                                center.y + radius * mid.sin(),
+                            );
+                            let outward = vec2(mid.cos() as f32, -mid.sin() as f32);
+                            let anchor = cam.to_screen(mid_pos) + outward * 18.0;
+                            let text = format!(
+                                "R {} · {sweep_deg:.1}°",
+                                length_text(tab.project.unit, radius)
+                            );
+                            paint_arc_label(
+                                &painter,
+                                clear,
+                                cam.to_screen(s.at),
+                                anchor,
+                                &pts,
+                                text,
+                            );
+                        }
+                        painter.set(path, Shape::line(pts, stroke));
+                    }
+                    None => {}
+                }
             }
-            DrawKind::Circle if a != b => {
-                painter.circle_stroke(ends[0], ends[0].distance(ends[1]), stroke);
-                let (center, radius) = (a, a.distance(b));
-                let circle = Entity::Circle { center, radius };
-                dimension_label(&painter, &cam, &circle, tab.project.unit);
+            kind => {
+                if let Some([a, b]) = tool.preview(s.at) {
+                    let ends = [a, b].map(|p| cam.to_screen(p));
+                    match kind {
+                        DrawKind::Line => {
+                            painter.line_segment(ends, stroke);
+                        }
+                        DrawKind::Rectangle => {
+                            let rect = Rect::from_two_pos(ends[0], ends[1]);
+                            painter.rect_stroke(rect, 0, stroke, StrokeKind::Middle);
+                            // Keep both labels clear of the tool badge at the second corner.
+                            let gap = icons::SIZE / 2.0 + 5.0;
+                            let unit = tab.project.unit;
+                            paint_dimension(
+                                &painter,
+                                rect.center_top() - vec2(0., gap),
+                                Align2::CENTER_BOTTOM,
+                                length_text(unit, (a.x - b.x).abs()),
+                            );
+                            let (at, align) = if rect.height() < 4.0 * gap {
+                                (rect.right_bottom() + vec2(5.0, gap), Align2::LEFT_TOP)
+                            } else {
+                                (rect.right_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER)
+                            };
+                            paint_dimension(
+                                &painter,
+                                at,
+                                align,
+                                length_text(unit, (a.y - b.y).abs()),
+                            );
+                        }
+                        DrawKind::Circle if a != b => {
+                            painter.circle_stroke(ends[0], ends[0].distance(ends[1]), stroke);
+                            let (center, radius) = (a, a.distance(b));
+                            let circle = Entity::Circle { center, radius };
+                            dimension_label(&painter, &cam, &circle, tab.project.unit);
+                        }
+                        DrawKind::Circle
+                        | DrawKind::Arc(_)
+                        | DrawKind::Constrain(_)
+                        | DrawKind::Dimension(_) => {}
+                    }
+                }
             }
-            DrawKind::Circle | DrawKind::Constrain(_) | DrawKind::Dimension(_) => {}
         }
     }
 
-    let hint = match (tool, project.as_deref(), line) {
+    let hint = match (tool, project.as_deref(), line.as_deref()) {
         (_, _, Some(line)) => line.prompt().to_owned(),
         (_, Some(_), None) => {
             "Project: click geometry in the layer tree or on the canvas, then press Enter. Esc \
@@ -1287,9 +1433,10 @@ pub fn show(
     if let Some(layout) = warning {
         crate::constraint_marks::Warning::paint(&painter, layout);
     }
-    let draw_point = spot.filter(|_| place_line && picking.is_none());
-    let dimension_click = dimension
-        .filter(|_| place_line)
+    let draw_point = spot.filter(|_| place_line && !is_picking);
+    let dimension_click = is_dimension
+        .then_some(())
+        .filter(|()| place_line)
         .and(spot)
         .map(|s| (pick, s.at));
     let display = hover.map(|hover| CursorDisplay {
@@ -1325,7 +1472,7 @@ pub fn show(
             finish,
             clip,
             draw_point,
-            constraint_part: pick.filter(|_| place_line && constraint.is_some()),
+            constraint_part: pick.filter(|_| place_line && is_constraint),
             dimension_click,
             edit_dimension,
             cancel_draw,
@@ -1418,7 +1565,7 @@ pub(crate) mod tests {
         f.tab.view.zoom = 10.;
         f.tab.view.fitted = None;
         f.ribbon.start_command(crate::constrain_tool::RIGHT);
-        f.line.kind = DrawKind::of(f.ribbon.tool).unwrap();
+        f.line.kind = f.ribbon.draw_kind().unwrap();
         let p = pos2(300., 200.);
         f.press(p, PointerButton::Primary, false);
         let out = f.frame(vec![button(p, PointerButton::Primary, false)], false);
@@ -1708,7 +1855,9 @@ pub(crate) mod tests {
                         locked: false,
                         placing: false,
                     };
-                    display.paint(command, cards);
+                    let mut ribbon = RibbonState::default();
+                    ribbon.start_command(LINE);
+                    display.paint(command, &ribbon, cards);
                     let texture = icons::Role::Line.texture(&ctx).unwrap();
                     assert_eq!(texture.size(), [(icons::SIZE * density) as usize; 2]);
                     texture_id = Some(texture.id());
@@ -2657,6 +2806,7 @@ pub(crate) mod tests {
         ribbon: RibbonState,
         line: DrawTool,
         cursor: egui::CursorIcon,
+        rings: usize,
         crosses: usize,
         line_anchor: Option<Pos2>,
         hover: Option<Pos2>,
@@ -2690,6 +2840,7 @@ pub(crate) mod tests {
                 ribbon,
                 line,
                 cursor: egui::CursorIcon::Default,
+                rings: 0,
                 crosses: 0,
                 line_anchor: None,
                 hover: None,
@@ -2721,7 +2872,8 @@ pub(crate) mod tests {
                 events,
                 ..RawInput::default()
             };
-            let line = (self.ribbon.tool == Some(self.line.kind.label())).then_some(&self.line);
+            let mut line =
+                (self.ribbon.tool == Some(self.line.kind.label())).then_some(&mut self.line);
             let mut output = self.ctx.run_ui(input, |ui| {
                 egui::CentralPanel::no_frame().show(ui, |ui| {
                     let (actions, display) = show(
@@ -2731,7 +2883,8 @@ pub(crate) mod tests {
                         rect,
                         menu_open,
                         self.project.as_mut(),
-                        line,
+                        line.as_deref_mut(),
+                        true,
                         None,
                     );
                     out = actions;
@@ -2758,6 +2911,14 @@ pub(crate) mod tests {
                         return false;
                     };
                     r.rect.size() == egui::vec2(20., 20.) && r.fill == T.panel
+                })
+                .count();
+            self.rings = output
+                .shapes
+                .iter()
+                .filter(|s| {
+                    matches!(&s.shape, Shape::Circle(c)
+                    if c.stroke == Stroke::new(2.0, T.accent) && (c.radius - 7.0).abs() < 0.01)
                 })
                 .count();
             self.crosses = cross_count(&output);
@@ -2919,5 +3080,169 @@ pub(crate) mod tests {
         assert!(!refit_needed(&view, vec2(600.0, 400.0)));
         view.fitted = None;
         assert!(!refit_needed(&view, vec2(600.0, 400.0)));
+    }
+
+    #[test]
+    fn arc_snaps_to_centres_only_for_its_centre_and_hides_off_circle_end_marks() {
+        use crate::draw_tool::{ARC, ArcMode};
+        let mut f = CanvasTest::new(false);
+        let sketch = f.line.target.sketch_id;
+        let (c1, on_id) = {
+            let Project { pages, ids, .. } = &mut f.tab.project;
+            let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+            g.add_projection(
+                ids,
+                sketch,
+                sketchanova_sketch::Ref::Element(sketch),
+                &[Point::new(30.0, 40.0)],
+                Some(&sketchanova_sketch::Shape::Circle {
+                    center: sketch,
+                    radius: 3.0,
+                }),
+                "Projection",
+            )
+            .unwrap();
+            let circle_a = g.add_circle(ids, Point::new(40.0, 40.0), 5.0).unwrap();
+            let _circle_b = g.add_circle(ids, Point::new(60.0, 40.0), 5.0).unwrap();
+            let l_on = g
+                .add_line(ids, Point::new(40.0, 50.0), Point::new(40.0, 55.0))
+                .unwrap();
+            let _l_off = g
+                .add_line(ids, Point::new(40.0, 65.0), Point::new(45.0, 65.0))
+                .unwrap();
+            (
+                g.element(circle_a).unwrap().shape.points()[0],
+                g.element(l_on).unwrap().shape.ends().unwrap()[0],
+            )
+        };
+        f.tab.view.snap_grid = false;
+        f.tab.view.snap_points = true;
+        f.tab.view.fit_pending = false;
+        f.tab.view.zoom = 4.0;
+        f.tab.view.center = pos2(50.0, 50.0);
+        f.ribbon.start_command(ARC);
+
+        // Three Points never snaps to centres.
+        f.line = DrawTool::new(DrawKind::Arc(ArcMode::ThreePoints), f.line.target);
+        let near_c1 = f.screen(40.0, 40.0) + vec2(3.0, 0.0);
+        f.press(near_c1, PointerButton::Primary, false);
+        let out = f.frame(vec![button(near_c1, PointerButton::Primary, false)], false);
+        assert_eq!(out.draw_point.unwrap().end, None);
+
+        // From Centre snaps to centres only on the first click.
+        f.line = DrawTool::new(DrawKind::Arc(ArcMode::FromCentre), f.line.target);
+        let projected = f.screen(30.0, 40.0) + vec2(3.0, 0.0);
+        f.press(projected, PointerButton::Primary, false);
+        let out = f.frame(
+            vec![button(projected, PointerButton::Primary, false)],
+            false,
+        );
+        let snapped = out.draw_point.unwrap();
+        assert_eq!(snapped.at, Point::new(30., 40.));
+        assert!(
+            f.tab.project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry
+                .point(snapped.end.unwrap())
+                .unwrap()
+                .link
+                .is_some()
+        );
+        f.press(near_c1, PointerButton::Primary, false);
+        let out = f.frame(vec![button(near_c1, PointerButton::Primary, false)], false);
+        let first = out.draw_point.unwrap();
+        assert_eq!(
+            first,
+            Spot {
+                at: Point::new(40.0, 40.0),
+                end: Some(c1)
+            }
+        );
+        f.line.place_arc(first);
+
+        let near_c2 = f.screen(60.0, 40.0) + vec2(3.0, 0.0);
+        f.press(near_c2, PointerButton::Primary, false);
+        let out = f.frame(vec![button(near_c2, PointerButton::Primary, false)], false);
+        assert_eq!(out.draw_point.unwrap().end, None);
+        f.line.place_arc(Point::new(50.0, 40.0));
+
+        // Third click: off-circle end gives only the ray without a connection mark.
+        let near_off = f.screen(40.0, 65.0) + vec2(2.0, 0.0);
+        f.frame(vec![Event::PointerMoved(near_off)], false);
+        assert_eq!(f.rings, 0);
+        f.press(near_off, PointerButton::Primary, false);
+        let out = f.frame(vec![button(near_off, PointerButton::Primary, false)], false);
+        assert_eq!(
+            out.draw_point.unwrap(),
+            Spot {
+                at: Point::new(40.0, 65.0),
+                end: None
+            }
+        );
+
+        let near_on = f.screen(40.0, 50.0) + vec2(2.0, 0.0);
+        f.frame(vec![Event::PointerMoved(near_on)], false);
+        assert_eq!(f.rings, 1);
+        f.press(near_on, PointerButton::Primary, false);
+        let out = f.frame(vec![button(near_on, PointerButton::Primary, false)], false);
+        assert_eq!(
+            out.draw_point.unwrap(),
+            Spot {
+                at: Point::new(40.0, 50.0),
+                end: Some(on_id)
+            }
+        );
+    }
+
+    #[test]
+    fn arc_preview_shows_radius_and_angle_and_clears_the_pointer_zone() {
+        use crate::draw_tool::{ARC, ArcMode};
+        let mut f = CanvasTest::new(false);
+        f.tab.view.snap_grid = false;
+        f.tab.view.fit_pending = false;
+        f.tab.view.zoom = 5.0;
+        f.tab.view.center = pos2(10.0, 10.0);
+        f.ribbon.start_command(ARC);
+
+        // Three Points: straight line after click 1, arc with radius and angle after click 2.
+        f.line = DrawTool::new(DrawKind::Arc(ArcMode::ThreePoints), f.line.target);
+        f.line.place_arc(Point::new(0.0, 0.0));
+        f.frame(vec![Event::PointerMoved(f.screen(20.0, 0.0))], false);
+        assert!(f.preview.is_some());
+        assert!(!f.texts.iter().any(|t| t.starts_with("R ")));
+
+        f.line.place_arc(Point::new(20.0, 0.0));
+        f.frame(vec![Event::PointerMoved(f.screen(10.0, 10.0))], false);
+        assert!(f.texts.iter().any(|t| t == "R 10.00 mm · 180.0°"));
+
+        // From Centre: radius line and value after click 1, steered major arc after click 2.
+        f.line = DrawTool::new(DrawKind::Arc(ArcMode::FromCentre), f.line.target);
+        f.line.place_arc(Point::new(0.0, 0.0));
+        f.frame(vec![Event::PointerMoved(f.screen(10.0, 0.0))], false);
+        assert!(f.preview.is_some());
+        assert!(f.texts.iter().any(|t| t == "R 10.00 mm"));
+
+        f.line.place_arc(Point::new(10.0, 0.0));
+        for (x, y) in [(0.0, 10.0), (-10.0, 0.0), (0.0, -10.0)] {
+            f.frame(vec![Event::PointerMoved(f.screen(x, y))], false);
+        }
+        assert!(f.texts.iter().any(|t| t == "R 10.00 mm · 270.0°"));
+        assert!(!f.tab.changed());
+    }
+
+    #[test]
+    fn the_arc_label_clears_the_curve_and_the_badge() {
+        let clear = Rect::from_min_size(Pos2::ZERO, vec2(320., 260.));
+        let size = vec2(120., 20.);
+        let pointer = pos2(160., 200.);
+        let curve = [pos2(90., 100.), pos2(110., 80.), pos2(130., 70.)];
+        let at = arc_label_position(clear, pointer, pos2(96., 74.), size, &curve);
+        let label = Rect::from_center_size(at, size);
+        assert!(clear.contains_rect(label));
+        let near_top = arc_label_position(clear, pointer, clear.min, size, &curve);
+        assert!(near_top.y - size.y / 2. >= 24.);
+        assert!(!label.intersects(Rect::from_center_size(pointer, vec2(68., 64.))));
+        assert!(curve.iter().all(|&p| !label.contains(p)));
     }
 }

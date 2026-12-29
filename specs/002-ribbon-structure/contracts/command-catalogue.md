@@ -4,6 +4,8 @@
 
 **Status values**: `I` = Implemented (the command works). The context menu shows an implemented action as the command table of specification 019 gives it. If the selection does not permit the action, it is disabled with the reason. `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
 
+**Tool modes** (specification 040). Arc has two modes in this sequence. Three Points uses the start, the end and a point on the arc. From Centre uses the centre, the start and the direction of the end. The ribbon saves the mode name for each command. A missing or unknown name selects the first mode. All other commands have no modes.
+
 ## Sketching › Sketch
 
 | Category | Heading | Command | Kind | Status | Synonyms | Context menu input |
@@ -11,7 +13,7 @@
 | Draw | — | **Line** | Tool | I | segment | — |
 | Draw | — | **Rectangle** | Tool | I | box, square | — |
 | Draw | — | **Circle** | Tool | I | round | — |
-| Draw | — | **Arc** | Tool | P | curve | — |
+| Draw | — | **Arc** | Tool | I | curve | — |
 | Draw | — | Polyline | Tool | L | path | — |
 | Draw | — | Polygon | Tool | P | hexagon | — |
 | Draw | — | Ellipse | Tool | L | oval | — |

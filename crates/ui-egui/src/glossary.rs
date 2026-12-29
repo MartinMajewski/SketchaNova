@@ -179,10 +179,20 @@ const GLOSSARY: &[(&str, &[Term])] = &[
     ),
     (
         "The application",
-        &[term(
-            "Build number",
-            "The start time of the build in UTC: year, month, day, hour, minute and second. It follows the version.",
-        )],
+        &[
+            term(
+                "Build number",
+                "The start time of the build in UTC: year, month, day, hour, minute and second. It follows the version.",
+            ),
+            term(
+                "Tool mode",
+                "One of the ways in which a tool draws its element.",
+            ),
+            term(
+                "Mode menu",
+                "The menu of a ribbon button that shows the tool modes of this tool.",
+            ),
+        ],
     ),
 ];
 
@@ -269,7 +279,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 29);
+        assert_eq!(count, 31);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }

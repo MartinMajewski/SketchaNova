@@ -195,7 +195,7 @@ pub fn show(
     tab: &mut Tab,
     analyse_tool: Option<&Command>,
     tool: Option<&mut TreeTool>,
-    draw: Option<(&str, &mut bool)>,
+    draw: Option<(&str, Option<&str>, &mut bool)>,
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
     match tool {
@@ -214,8 +214,11 @@ pub fn show(
     let unit = tab.project.unit;
     let mut ask = Ask::Nothing;
     scroll(ui, |ui| {
-        if let Some((name, connect)) = draw {
+        if let Some((name, mode, connect)) = draw {
             heading(ui, name);
+            if let Some(mode) = mode {
+                ui.label(format!("Mode: {mode}"));
+            }
             crate::controls::checkbox(ui, connect, CONNECT);
             let text = "On: a click on an existing point connects the new element to this point. \
                         Off: the new element uses only its position.";

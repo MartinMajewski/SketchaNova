@@ -654,17 +654,27 @@ impl CloseProfile {
             return None;
         }
         let name = &index.element(*profile)?.name;
-        let effect = match (self.join, missing.len()) {
-            (false, 1) => {
+        let is_arc = matches!(
+            missing.as_slice(),
+            [one] if matches!(
+                index.element(*one).map(|e| &e.shape),
+                Some(sketchanova_sketch::Shape::Arc { .. })
+            )
+        );
+        let effect = match (self.join, missing.len(), is_arc) {
+            (false, 1, true) => {
+                "The new arc closes its outline. If you keep it separate, the arc stays outside the profile."
+            }
+            (false, 1, false) => {
                 "The new line closes its outline. If you keep it separate, the line stays outside the profile."
             }
-            (false, _) => {
+            (false, _, _) => {
                 "The elements close its outline. If you keep them separate, they stay outside the profile."
             }
-            (true, 1) => {
+            (true, 1, _) => {
                 "Join closes its outline. If you keep the element separate, it stays outside the profile."
             }
-            (true, _) => {
+            (true, _, _) => {
                 "Join closes its outline. If you keep the elements separate, they stay outside the profile."
             }
         };
@@ -1807,7 +1817,7 @@ impl eframe::App for SketchApp {
         if !drag_cancelled
             && !menu_open
             && !search_open
-            && DrawKind::of(self.ribbon.tool).is_none()
+            && self.ribbon.draw_kind().is_none()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.ribbon.stop_tool();
@@ -1973,7 +1983,8 @@ impl eframe::App for SketchApp {
                     c.clear,
                     canvas_blocked || self.dimension_field.is_some(),
                     tool,
-                    self.draw_tool.as_ref(),
+                    self.draw_tool.as_mut(),
+                    self.settings.connect_points,
                     field,
                 )
             })
@@ -2041,7 +2052,18 @@ impl eframe::App for SketchApp {
                     .as_ref()
                     .filter(|t| t.command().is_none() && t.dimension_command().is_none())
                     .map(|t| t.kind.label());
-                let draw = kind.map(|name| (name, &mut self.settings.connect_points));
+                let draw = kind.map(|name| {
+                    let mode = self
+                        .ribbon
+                        .ws()
+                        .find(name)
+                        .and_then(|cmd| self.ribbon.mode(cmd));
+                    (
+                        name,
+                        mode.map(|m| m.name),
+                        &mut self.settings.connect_points,
+                    )
+                });
                 properties::show(ui, tab, analyse, tool, draw)
             };
         });
@@ -2228,7 +2250,7 @@ impl eframe::App for SketchApp {
                 .cursor_command()
                 .and_then(|command| self.ribbon.ws().find(command))
             {
-                cursor.paint(command, &cards);
+                cursor.paint(command, &self.ribbon, &cards);
             } else if self.cursor_command().is_none() {
                 // The lock badge of a non-editable control point (FR-014).
                 cursor.paint_lock(&cards);
@@ -2273,7 +2295,7 @@ impl eframe::App for SketchApp {
 impl SketchApp {
     fn cursor_command(&self) -> Option<&str> {
         match self.ribbon.tool {
-            tool if DrawKind::of(tool).is_some() => tool.filter(|_| self.draw_tool.is_some()),
+            tool if self.ribbon.draw_kind().is_some() => tool.filter(|_| self.draw_tool.is_some()),
             Some("Project") => {
                 let Some((index, TreeTool::Project(tool))) = &self.tree_tool else {
                     return None;
@@ -2534,7 +2556,7 @@ impl SketchApp {
 
     fn stop_draw(&mut self, reason: Option<&str>) {
         self.draw_tool = None;
-        if DrawKind::of(self.ribbon.tool).is_some() {
+        if self.ribbon.draw_kind().is_some() {
             self.ribbon.stop_tool();
         }
         if let Some(reason) = reason {
@@ -2543,11 +2565,13 @@ impl SketchApp {
     }
 
     fn sync_draw_tool(&mut self) {
-        let Some(kind) = DrawKind::of(self.ribbon.tool) else {
+        let Some(kind) = self.ribbon.draw_kind() else {
             self.draw_tool = None;
             return;
         };
-        if self.draw_tool.as_ref().is_some_and(|t| t.kind != kind) {
+        if std::mem::take(&mut self.ribbon.restart_draw)
+            || self.draw_tool.as_ref().is_some_and(|t| t.kind != kind)
+        {
             self.draw_tool = None;
         }
         self.drop_tree_tool();
@@ -2562,7 +2586,7 @@ impl SketchApp {
                 self.stop_draw(access.reason());
                 return;
             }
-            // An edit can move or remove the first point (spec 019, FR-002).
+            // An edit can move or remove a kept point (spec 019, FR-002; spec 040).
             let pages = self.tabs.get(line.target.tab).map(|t| &t.project.pages);
             let page = pages.and_then(|p| p.iter().find(|p| p.id == line.target.page_id));
             let first = page.and_then(|page| line.refresh(page));
@@ -2574,6 +2598,10 @@ impl SketchApp {
                     Some(sketchanova_sketch::Ref::Point(_)) => {
                         "The first point is hidden or deleted."
                     }
+                    None if line.kept_points_overlap() => {
+                        "The two points are at the same position."
+                    }
+                    None if line.first_kept_exists() => "The second point does not exist any more.",
                     None => "The first point does not exist any more.",
                 };
                 self.stop_draw(Some(why));
@@ -2686,9 +2714,6 @@ impl SketchApp {
         let Some(tool) = &mut self.draw_tool else {
             return;
         };
-        let Some([a, b]) = tool.place(point) else {
-            return;
-        };
         let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
         let Project { pages, ids, .. } = &mut tab.project;
@@ -2701,19 +2726,30 @@ impl SketchApp {
                 let target = page
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
-                let new = match tool.kind {
-                    DrawKind::Constrain(_) | DrawKind::Dimension(_) => return Ok(()),
-                    DrawKind::Line => target.geometry.add_line(ids, a, b)?,
-                    DrawKind::Rectangle => target.geometry.add_rectangle(ids, a, b)?,
-                    DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,
+                let g = &mut target.geometry;
+                let placement = match tool.kind {
+                    DrawKind::Arc(_) => tool
+                        .place_arc(point)
+                        .map(|arc| g.add_arc(ids, arc.center, arc.start, arc.end)),
+                    DrawKind::Line => tool.place(point).map(|[a, b]| g.add_line(ids, a, b)),
+                    DrawKind::Rectangle => {
+                        tool.place(point).map(|[a, b]| g.add_rectangle(ids, a, b))
+                    }
+                    DrawKind::Circle => tool
+                        .place(point)
+                        .map(|[a, b]| g.add_circle(ids, a, a.at.distance(b.at))),
+                    DrawKind::Constrain(_) | DrawKind::Dimension(_) => None,
+                };
+                let Some(new) = placement.transpose()? else {
+                    return Ok(false);
                 };
                 tool.add(new, &target.geometry);
-                if tool.kind == DrawKind::Line {
+                if matches!(tool.kind, DrawKind::Line | DrawKind::Arc(_)) {
                     questions = page.auto_profiles(ids, sketch, &Geometry::default(), &[new], auto);
                 }
-                Ok(())
+                Ok(true)
             });
-        if result.is_ok() {
+        if matches!(result, Ok(true)) {
             tab.step_name = Some(tool.kind.label());
             if !questions.is_empty() {
                 tool.end_series();
@@ -2738,6 +2774,9 @@ impl SketchApp {
         match result {
             Ok(()) => {
                 self.ribbon.sketch_locked = false;
+                if let DrawKind::Arc(mode) = kind {
+                    self.ribbon.set_arc_mode(mode);
+                }
                 self.ribbon.start_command(kind.label());
                 self.sync_draw_tool();
             }
@@ -3102,9 +3141,10 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    mod arc;
     mod dimension;
 
-    use crate::draw_tool::{CIRCLE, LINE, RECTANGLE};
+    use crate::draw_tool::{ARC, ArcMode, CIRCLE, LINE, RECTANGLE};
 
     /// An app with Mounting plate in the first two tabs, for the tests that need that content.
     fn plate_app(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) -> SketchApp {
@@ -8084,7 +8124,7 @@ mod tests {
             &frame_events(&mut app, &ctx, vec![]),
             properties::CONNECT
         ));
-        for tool in [LINE, RECTANGLE, CIRCLE] {
+        for tool in [LINE, RECTANGLE, CIRCLE, ARC] {
             app.ribbon.start_command(tool);
             frame_events(&mut app, &ctx, vec![]);
             assert!(has(
@@ -8092,6 +8132,8 @@ mod tests {
                 properties::CONNECT
             ));
         }
+        app.ribbon.start_command(CIRCLE);
+        frame_events(&mut app, &ctx, vec![]);
         let before = app.tabs[0].project.clone();
         // The pointer is 3 points beside the old centre.
         let near = at + egui::vec2(3.0, 0.0);
@@ -9467,6 +9509,7 @@ mod tests {
                 }
                 let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
                 let mut position = None;
+                let mut chevrons = Vec::new();
                 // The coordinates show numbers with the pointer on the canvas.
                 let canvas = egui::pos2(size[0] / 2.0, size[1] * 0.7);
                 for _ in 0..4 {
@@ -9478,6 +9521,20 @@ mod tests {
                     let mut frame = eframe::Frame::_new_kittest();
                     let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
                     out.textures_delta.clear();
+                    let caret = scene_tree_icons::Role::Caret
+                        .texture_at(&ctx, scene_tree_icons::CARET_SIZE)
+                        .unwrap()
+                        .id();
+                    chevrons = out
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Mesh(mesh) if mesh.texture_id == caret => {
+                                Some(mesh.calc_bounds().center())
+                            }
+                            _ => None,
+                        })
+                        .collect();
                     position = out.shapes.iter().find_map(|s| match &s.shape {
                         egui::Shape::Text(t) if t.galley.text().starts_with("X ") => {
                             Some(t.visual_bounding_rect())
@@ -9517,8 +9574,11 @@ mod tests {
                         if edge || side == ctx.global_style().spacing.scroll.bar_width {
                             continue;
                         }
+                        // The mode chevron has a width of 24 points (spec 040, decision 13).
+                        let chevron = full.size() == egui::vec2(24., 60.)
+                            && chevrons.iter().any(|p| p.distance(full.center()) < 1.);
                         assert!(
-                            side >= 27.9 || (side - 22.0).abs() < 0.1,
+                            side >= 27.9 || (side - 22.0).abs() < 0.1 || chevron,
                             "{full} is small at {size:?}, {workspace} {tab}"
                         );
                         assert!(
@@ -9753,7 +9813,9 @@ mod tests {
         assert!(app.tree_tool.is_none());
         app.ribbon.start_command(RECTANGLE);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(RECTANGLE), &ctx);
-        for label in [INSERT, "Arc"] {
+        app.ribbon.start_command(ARC);
+        assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(ARC), &ctx);
+        for label in [INSERT, "Polygon"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));
             assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
@@ -9951,7 +10013,7 @@ mod tests {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         let first = Point::default();
         let second = Point::new(1.0, 2.0);
-        for label in [LINE, RECTANGLE] {
+        for label in [LINE, RECTANGLE, ARC] {
             for change in [
                 "sketch", "page", "project", "tool", "hide", "lock", "delete",
             ] {
@@ -9969,7 +10031,7 @@ mod tests {
                         app.tabs[0].active_sketches.insert(target.page_id, other);
                     }
                     "project" => app.activate_project(1),
-                    "tool" => app.ribbon.start_command("Arc"),
+                    "tool" => app.ribbon.start_command("Polygon"),
                     "hide" => page.sketch_mut(target.sketch_id).unwrap().visible = false,
                     "lock" => page.sketch_mut(target.sketch_id).unwrap().locked = true,
                     "delete" => page.delete_sketch(target.sketch_id).unwrap(),
@@ -9979,7 +10041,7 @@ mod tests {
                 app.place_draw_point(second);
                 assert!(app.draw_tool.is_none());
                 assert_eq!(app.tabs[app.active].project, before);
-                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Arc"));
+                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Polygon"));
                 if matches!(change, "hide" | "lock" | "delete") {
                     assert!(app.ribbon.notice.is_some());
                 }
@@ -10698,5 +10760,58 @@ mod tests {
             let shown = actions.menu.contains(&catalogue::CREATE_PROFILE);
             assert_eq!(shown, permitted);
         }
+    }
+
+    #[test]
+    fn arc_placement_records_one_step_makes_automatic_profiles_and_asks_for_open_profiles() {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs[0] = Tab::new(Project::new("Slot"));
+        app.settings.auto_profile = true;
+        app.settings.connect_points = true;
+        let sketch = app.tabs[0].active_sketch().unwrap();
+        app.ribbon.start_command(LINE);
+        app_frame(&mut app, &ctx, None);
+        draw_to(&mut app, &ctx, sketch, Point::new(0.0, 0.0));
+        draw_to(&mut app, &ctx, sketch, Point::new(40.0, 0.0));
+        app.draw_tool.as_mut().unwrap().end_series();
+        draw_to(&mut app, &ctx, sketch, Point::new(0.0, 20.0));
+        draw_to(&mut app, &ctx, sketch, Point::new(40.0, 20.0));
+
+        app.ribbon.start_command(ARC);
+        app_frame(&mut app, &ctx, None);
+        draw_to(&mut app, &ctx, sketch, Point::new(40.0, 0.0));
+        draw_to(&mut app, &ctx, sketch, Point::new(40.0, 20.0));
+        draw_to(&mut app, &ctx, sketch, Point::new(50.0, 10.0));
+        assert_eq!(app.step_names()[0], Some(ARC));
+        assert_eq!(app.ribbon.tool, Some(ARC));
+
+        app.ribbon.set_arc_mode(ArcMode::FromCentre);
+        app_frame(&mut app, &ctx, None);
+        draw_to(&mut app, &ctx, sketch, Point::new(0.0, 10.0));
+        draw_to(&mut app, &ctx, sketch, Point::new(0.0, 20.0));
+        draw_to(&mut app, &ctx, sketch, Point::new(0.0, 0.0));
+        assert!(app.modal.is_none());
+        let g = &app.tabs[0].project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry;
+        let profiles: Vec<_> = g.elements.iter().filter(|e| e.is_composed()).collect();
+        assert_eq!(profiles.len(), 1);
+        assert!(g.loops(profiles[0].members()).is_closed());
+
+        // An open profile asks before an arc closes it, and the tool stays active.
+        let (mut app, profile, [a, _, c]) = open_angle(&ctx, false);
+        app.ribbon.start_command(ARC);
+        app_frame(&mut app, &ctx, None);
+        draw_to(&mut app, &ctx, profile.sketch, c);
+        draw_to(&mut app, &ctx, profile.sketch, a);
+        draw_to(&mut app, &ctx, profile.sketch, Point::new(120.0, 130.0));
+        assert!(matches!(app.modal, Some(Modal::CloseProfile(_))));
+        choose_dialog(&mut app, &ctx, "Close Profile");
+        assert_eq!(app.ribbon.tool, Some(ARC));
+        assert!(app.draw_tool.is_some());
+        let (s, p) = app.tabs[0].project.pages[0].element(profile).unwrap();
+        assert!(s.geometry.loops(p.members()).is_closed());
     }
 }

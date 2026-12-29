@@ -18,6 +18,7 @@ const MAX_HITS: usize = 8;
 #[serde(default)]
 pub struct RibbonPrefs {
     pub workspace: String,
+    pub modes: BTreeMap<String, String>,
     /// Workspace name → name of the last open fixed tab.
     pub last_tab: BTreeMap<String, String>,
     /// "Workspace/Tab/Category" → promoted labels, oldest pin first.
@@ -35,6 +36,7 @@ pub struct RibbonState {
     pub tool: Option<&'static str>,
     /// The active sketch is locked: the Sketch tab commands are disabled (spec 004, FR-069).
     pub sketch_locked: bool,
+    pub restart_draw: bool,
     pub prefs: RibbonPrefs,
     /// A message for the user, for example after a fifth pin.
     pub notice: Option<String>,
@@ -99,6 +101,7 @@ impl RibbonState {
             on_context: false,
             tool: None,
             sketch_locked: false,
+            restart_draw: false,
             prefs,
             notice: None,
             warning: None,
@@ -219,6 +222,35 @@ impl RibbonState {
         }
     }
 
+    pub fn mode(&self, cmd: &Command) -> Option<&'static crate::catalogue::ToolMode> {
+        let saved = self.prefs.modes.get(cmd.label);
+        cmd.modes
+            .iter()
+            .find(|m| saved.is_some_and(|s| s == m.name))
+            .or_else(|| cmd.modes.first())
+    }
+
+    pub fn icon(&self, cmd: &Command) -> &'static str {
+        self.mode(cmd).map_or(cmd.icon, |m| m.icon)
+    }
+
+    pub fn set_arc_mode(&mut self, mode: crate::draw_tool::ArcMode) {
+        self.prefs
+            .modes
+            .insert(crate::draw_tool::ARC.into(), mode.name().into());
+    }
+
+    /// The draw tool kind of the active command, with the active mode of Arc.
+    pub fn draw_kind(&self) -> Option<crate::draw_tool::DrawKind> {
+        use crate::draw_tool::{ARC, ArcMode, DrawKind};
+        let mode = self.ws().find(ARC).and_then(|cmd| self.mode(cmd));
+        let arc = match mode.map(|m| m.name) {
+            Some(name) if name == ArcMode::FromCentre.name() => ArcMode::FromCentre,
+            _ => ArcMode::ThreePoints,
+        };
+        DrawKind::in_mode(self.tool, arc)
+    }
+
     /// The active tool, if it is in the Analyse tab (FR-016).
     pub fn analyse_tool(&self) -> Option<&'static Command> {
         let label = self.tool?;
@@ -245,15 +277,18 @@ impl RibbonState {
             })
     }
 
+    fn class_colour(&self, cmd: &Command) -> Option<egui::Color32> {
+        self.ws()
+            .commands()
+            .find(|(_, _, c)| std::ptr::eq(*c, cmd))
+            .and_then(|(_, cat, _)| category_mark(cat.name))
+    }
+
     /// The colours of the icon and of the label (spec 017, FR-021 to FR-023). A command that
     /// comes later keeps its class colour with less strength, and its label is grey. The button
     /// fades all colours of a disabled command.
-    fn tints(&self, cmd: &Command) -> Tints {
-        let class = self
-            .ws()
-            .commands()
-            .find(|(_, _, c)| std::ptr::eq(*c, cmd))
-            .and_then(|(_, cat, _)| category_mark(cat.name));
+    pub(crate) fn tints(&self, cmd: &Command) -> Tints {
+        let class = self.class_colour(cmd);
         if cmd.status == Status::ComingLater {
             let icon = class.map_or(T.border_control, crate::theme::later);
             (Some(icon), Some(T.border_control))
@@ -271,7 +306,7 @@ impl RibbonState {
         if let Some(color) = text {
             label = label.color(color);
         }
-        egui::Button::new((icons::atom(ui, cmd.icon, icons::SIZE, icon), label))
+        egui::Button::new((icons::atom(ui, self.icon(cmd), icons::SIZE, icon), label))
     }
 
     pub fn stop_tool(&mut self) {
@@ -393,6 +428,14 @@ const BUTTON_FULL: Vec2 = Vec2::new(60.0, 60.0);
 const BUTTON_ICON: Vec2 = Vec2::new(icons::RIBBON_SIZE + 20.0, 60.0);
 /// The horizontal item spacing of the theme.
 const BUTTON_GAP: f32 = 8.0;
+const CHEVRON: f32 = 24.;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModeAction {
+    None,
+    Toggle,
+    Open,
+    Click,
+}
 const MARK: Vec2 = Vec2::new(19., 4.);
 const GAP: f32 = 7.;
 
@@ -418,12 +461,20 @@ fn category_button(ui: &egui::Ui, name: &str) -> egui::containers::menu::MenuBut
             ui.painter().rect_filled(args.rect, 2, color);
         }));
     }
-    egui::containers::menu::MenuButton::from_button(
+    let button = egui::containers::menu::MenuButton::from_button(
         egui::Button::new(atoms)
             .gap(GAP)
             .frame_when_inactive(false)
             .wrap_mode(egui::TextWrapMode::Extend),
-    )
+    );
+    if name == "Draw" {
+        button.config(
+            egui::containers::menu::MenuConfig::default()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+    } else {
+        button
+    }
 }
 
 impl RibbonState {
@@ -646,7 +697,9 @@ impl RibbonState {
                         vec![0.0; cmds.len()]
                     };
                     let min = if labels { BUTTON_FULL.x } else { BUTTON_ICON.x };
-                    category_width(&texts, min).max(title)
+                    let extra =
+                        cmds.iter().filter(|c| !c.modes.is_empty()).count() as f32 * CHEVRON;
+                    (category_width(&texts, min) + extra).max(title)
                 })
                 .collect()
         };
@@ -698,9 +751,9 @@ impl RibbonState {
         let size = if labels { BUTTON_FULL } else { BUTTON_ICON };
         let tints = self.tints(cmd);
         let atom = if labels {
-            stacked(ui, cmd.icon, icons::RIBBON_SIZE, cmd.label, tints)
+            stacked(ui, self.icon(cmd), icons::RIBBON_SIZE, cmd.label, tints)
         } else {
-            icons::atom(ui, cmd.icon, icons::RIBBON_SIZE, tints.0)
+            icons::atom(ui, self.icon(cmd), icons::RIBBON_SIZE, tints.0)
         };
         let button = egui::Button::selectable(selected, atom);
         let button = if selected {
@@ -708,6 +761,10 @@ impl RibbonState {
         } else {
             button
         };
+        let gap = ui.spacing().item_spacing.x;
+        if !cmd.modes.is_empty() {
+            ui.spacing_mut().item_spacing.x = 0.;
+        }
         let response = ui
             .add_enabled(locked.is_none(), button.min_size(size))
             .on_hover_text(tooltip(cmd))
@@ -716,11 +773,138 @@ impl RibbonState {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, cmd.label)
         });
-        if response.clicked() {
-            self.press(cmd);
+        ui.spacing_mut().item_spacing.x = gap;
+        if cmd.modes.is_empty() {
+            if response.clicked() {
+                self.press(cmd);
+            }
+        } else {
+            let action = self.mode_trigger(ui, cmd, &response);
+            let mut popup = egui::Popup::from_response(&response).open_memory(None);
+            let was_open = popup.is_open();
+            let id = popup.get_id();
+            match action {
+                ModeAction::Toggle => egui::Popup::toggle_id(ui.ctx(), id),
+                ModeAction::Open => egui::Popup::open_id(ui.ctx(), id),
+                ModeAction::Click if was_open => egui::Popup::close_id(ui.ctx(), id),
+                ModeAction::Click => self.press(cmd),
+                ModeAction::None => {}
+            }
+            let open = !was_open && popup.is_open();
+            // The release after a long press can still count as an outside click.
+            popup = popup.close_behavior(if response.contains_pointer() {
+                egui::PopupCloseBehavior::IgnoreClicks
+            } else {
+                egui::PopupCloseBehavior::CloseOnClickOutside
+            });
+            popup.show(|ui| {
+                if self.mode_buttons(ui, cmd, open) {
+                    ui.close();
+                }
+            });
         }
         crate::theme::decorate(ui, &response, selected);
         response
+    }
+
+    /// The press and the release can arrive in different frames of the input queue.
+    fn mode_trigger(
+        &mut self,
+        ui: &mut egui::Ui,
+        cmd: &'static Command,
+        main: &egui::Response,
+    ) -> ModeAction {
+        let locked = self.locked(cmd);
+        let name = format!("{} modes", cmd.label);
+        let arrow = ui
+            .add_enabled_ui(locked.is_none(), |ui| {
+                let (rect, r) = ui.allocate_exact_size(
+                    egui::vec2(CHEVRON, main.rect.height()),
+                    egui::Sense::click(),
+                );
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), &name));
+                if r.hovered() {
+                    ui.painter().rect_filled(rect, 3, T.row_hover_fill);
+                }
+                if let Some(texture) = icons::Role::Caret.texture_at(ui.ctx(), icons::CARET_SIZE) {
+                    icons::paint(
+                        ui.painter(),
+                        egui::Rect::from_center_size(rect.center(), Vec2::splat(icons::CARET_SIZE)),
+                        &texture,
+                        T.text_dim,
+                    );
+                }
+                crate::theme::decorate(ui, &r, false);
+                r.on_hover_text(&name)
+                    .on_disabled_hover_text(locked.unwrap_or_default())
+            })
+            .inner;
+        let id = main.id.with("mode press");
+        let (now, pressed, down, released) = ui.input(|i| {
+            (
+                i.time,
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+            )
+        });
+        let mut start = ui.data(|d| d.get_temp::<f64>(id));
+        if pressed && main.is_pointer_button_down_on() && locked.is_none() {
+            start = Some(now);
+            ui.data_mut(|d| d.insert_temp(id, now));
+        }
+        if (pressed && arrow.is_pointer_button_down_on()) || (arrow.clicked() && !released) {
+            return ModeAction::Toggle;
+        }
+        if let Some(time) = start {
+            let inside = main.contains_pointer() && locked.is_none();
+            let left = 0.5 - (now - time);
+            if !inside || left <= 0. || !down {
+                ui.data_mut(|d| d.remove::<f64>(id));
+                if inside && left <= 0. {
+                    return ModeAction::Open;
+                } else if inside && main.clicked() {
+                    return ModeAction::Click;
+                }
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(left));
+            }
+        } else if main.clicked() && !released {
+            return ModeAction::Click;
+        }
+        ModeAction::None
+    }
+
+    fn mode_buttons(&mut self, ui: &mut egui::Ui, cmd: &'static Command, focus: bool) -> bool {
+        let locked = self.locked(cmd);
+        let current = self.mode(cmd);
+        let mut selected = false;
+        ui.horizontal(|ui| {
+            for mode in cmd.modes {
+                let active = current.is_some_and(|m| m.name == mode.name);
+                let icon = icons::atom(ui, mode.icon, icons::RIBBON_SIZE, self.class_colour(cmd));
+                let button = egui::Button::selectable(active, icon).min_size(Vec2::splat(44.));
+                let r = ui
+                    .add_enabled(locked.is_none(), button)
+                    .on_hover_text(format!("{}\n{}", mode.name, mode.description))
+                    .on_disabled_hover_text(locked.unwrap_or_default());
+                r.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, r.enabled(), active, mode.name)
+                });
+                if active && (focus || ui.input(|i| i.pointer.primary_released())) {
+                    r.request_focus();
+                }
+                crate::theme::decorate(ui, &r, active);
+                if r.clicked() {
+                    self.prefs.modes.insert(cmd.label.into(), mode.name.into());
+                    self.start_command(cmd.label);
+                    self.restart_draw = true;
+                    selected = true;
+                }
+            }
+        });
+        selected
     }
 
     /// A long menu scrolls, so that it opens under the ribbon in a small window.
@@ -748,6 +932,7 @@ impl RibbonState {
                     );
                 }
             }
+            let mut action = ModeAction::None;
             ui.horizontal(|ui| {
                 let is_pinned = pinned.contains(&cmd.label);
                 let (role, color) = if is_pinned {
@@ -762,6 +947,7 @@ impl RibbonState {
                 };
                 let pin_btn = icons::icon_button(ui, role, color, tip).on_hover_text(tip);
                 if pin_btn.clicked() {
+                    ui.close();
                     if is_pinned {
                         self.unpin(key, cat, cmd.label);
                     } else {
@@ -772,25 +958,65 @@ impl RibbonState {
                 let active = self.tool == Some(cmd.label)
                     && locked.is_none()
                     && cmd.status != Status::ComingLater;
+                let gap = ui.spacing().item_spacing.x;
+                if !cmd.modes.is_empty() {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                }
                 let row = ui
                     .add_enabled(locked.is_none(), self.command_row(ui, cmd))
                     .on_hover_text(tooltip(cmd))
                     .on_disabled_hover_text(locked.unwrap_or_default());
                 crate::theme::decorate(ui, &row, active);
-                if row.clicked() {
-                    self.press(cmd);
-                    ui.close();
+                ui.spacing_mut().item_spacing.x = gap;
+                if cmd.modes.is_empty() {
+                    if row.clicked() {
+                        self.press(cmd);
+                        ui.close();
+                    }
+                } else {
+                    action = self.mode_trigger(ui, cmd, &row);
                 }
                 if let Some(s) = cmd.shortcut {
                     ui.label(RichText::new(s).small().color(T.text_dim));
                 }
             });
+            if !cmd.modes.is_empty() {
+                // Keep the choices inside the category so the two menus share one popup.
+                let id = ui.make_persistent_id(("modes", cmd.label));
+                let pass = ui.ctx().cumulative_pass_nr();
+                let was_open = ui
+                    .data(|d| d.get_temp::<u64>(id))
+                    .is_some_and(|last| last + 1 >= pass);
+                let escape = was_open
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                let open = match action {
+                    ModeAction::Toggle => !was_open,
+                    ModeAction::Open => true,
+                    ModeAction::Click => {
+                        if !was_open {
+                            self.press(cmd);
+                            ui.close();
+                        }
+                        false
+                    }
+                    ModeAction::None => was_open,
+                };
+                if open && !escape {
+                    ui.data_mut(|d| d.insert_temp(id, pass));
+                    if self.mode_buttons(ui, cmd, !was_open) {
+                        ui.close();
+                    }
+                } else {
+                    ui.data_mut(|d| d.remove::<u64>(id));
+                }
+            }
         }
         ui.separator();
         let reset = ui.button("Reset category");
         crate::theme::decorate(ui, &reset, false);
         if reset.clicked() {
             self.reset(key);
+            ui.close();
         }
     }
 }
@@ -860,6 +1086,7 @@ mod tests {
         assert_eq!(ribbon.search_disabled(hits[0].command), ribbon.locked(line));
         let mut hits = hits;
         static UNLOCKED: Command = Command {
+            modes: &[],
             label: "Measure",
             icon: "",
             description: "",
@@ -1238,7 +1465,7 @@ mod tests {
     }
 
     #[test]
-    fn draw_menu_and_search_use_all_five_tree_textures() {
+    fn draw_menu_and_search_use_the_mode_and_four_tree_textures() {
         let (draw, key) = draw();
         for density in [1.0, 2.0] {
             let ctx = egui::Context::default();
@@ -1254,7 +1481,17 @@ mod tests {
                 ("Arc", icons::Role::Arc),
                 ("Polygon", icons::Role::Polygon),
             ] {
-                let id = role.texture_at(&ctx, icons::SIZE).unwrap().id();
+                let id = if label == "Arc" {
+                    let arc = ribbon.ws().find(label).unwrap();
+                    let texture = icons::texture(&ctx, arc.modes[0].icon, icons::SIZE).unwrap();
+                    assert_ne!(
+                        texture.id(),
+                        role.texture_at(&ctx, icons::SIZE).unwrap().id()
+                    );
+                    texture.id()
+                } else {
+                    role.texture_at(&ctx, icons::SIZE).unwrap().id()
+                };
                 let icon = texture_rect(&menu, id);
                 if label == "Point" {
                     point_icon = Some(icon);
@@ -1326,8 +1563,8 @@ mod tests {
     #[test]
     fn placeholder_starts_and_escape_stops() {
         let mut s = RibbonState::default();
-        s.start_command("Arc");
-        assert_eq!(s.tool, Some("Arc"));
+        s.start_command("Polygon");
+        assert_eq!(s.tool, Some("Polygon"));
         s.start_command("Trim");
         assert_eq!(s.tool, Some("Trim"));
         s.stop_tool();
@@ -1413,6 +1650,105 @@ mod tests {
             .pins
             .insert(k.clone(), vec!["Line".into(), "Old Name".into()]);
         assert_eq!(s.promoted(&k, cat).len(), 1);
+    }
+
+    #[test]
+    fn arc_images_use_the_draw_colour_and_the_active_and_disabled_colours() {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.01);
+        let mut state = RibbonState::default();
+        let cmd = state.ws().find("Arc").unwrap();
+        let (cat, key) = draw();
+        for mode in [
+            crate::draw_tool::ArcMode::ThreePoints,
+            crate::draw_tool::ArcMode::FromCentre,
+        ] {
+            state.set_arc_mode(mode);
+            for (active, locked) in [(false, false), (true, false), (false, true)] {
+                state.tool = active.then_some("Arc");
+                state.sketch_locked = locked;
+                let expected = if locked {
+                    T.geometry_icon
+                        .gamma_multiply(ctx.global_style().visuals.disabled_alpha())
+                } else if active {
+                    T.reference_edge
+                } else {
+                    T.geometry_icon
+                };
+                let check = |output: &egui::FullOutput, svg, size, expected: egui::Color32| {
+                    let id = icons::texture(&ctx, svg, size).unwrap().id();
+                    let colors: Vec<_> = output
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Mesh(m) if m.texture_id == id => Some(m.vertices[0].color),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        colors,
+                        [expected],
+                        "{mode:?} active {active} locked {locked}"
+                    );
+                };
+                for labels in [false, true] {
+                    let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                        state.command_button(ui, cmd, labels);
+                    });
+                    check(&out, state.icon(cmd), icons::RIBBON_SIZE, expected);
+                }
+                let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                    state.mode_buttons(ui, cmd, false);
+                });
+                for m in cmd.modes {
+                    check(
+                        &out,
+                        m.icon,
+                        icons::RIBBON_SIZE,
+                        if locked { expected } else { T.geometry_icon },
+                    );
+                }
+                let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                    state.category_menu_rows(ui, &key, cat)
+                });
+                check(&out, state.icon(cmd), icons::SIZE, expected);
+                state.query = "Arc".into();
+                for _ in 0..3 {
+                    ribbon_frame(&ctx, 1., vec![], |ui| state.search_field(ui));
+                }
+                let out = ribbon_frame(&ctx, 1., vec![], |ui| state.search_field(ui));
+                check(&out, state.icon(cmd), icons::SIZE, expected);
+                state.query.clear();
+            }
+        }
+    }
+
+    #[test]
+    fn arc_mode_survives_a_restart_and_defaults_to_three_points() {
+        use crate::draw_tool::{ARC, ArcMode, DrawKind};
+        for name in [None, Some("Old mode"), Some("From Centre")] {
+            let mut prefs = RibbonPrefs::default();
+            if let Some(name) = name {
+                prefs.modes.insert(ARC.into(), name.into());
+            }
+            let mut ribbon = RibbonState::from_prefs(prefs);
+            ribbon.start_command(ARC);
+            let mode = if name == Some("From Centre") {
+                ArcMode::FromCentre
+            } else {
+                ArcMode::ThreePoints
+            };
+            assert_eq!(ribbon.draw_kind(), Some(DrawKind::Arc(mode)));
+            ribbon.set_arc_mode(ArcMode::FromCentre);
+            let mut next = RibbonState::from_prefs(ribbon.to_prefs());
+            next.start_command(ARC);
+            assert_eq!(next.draw_kind(), Some(DrawKind::Arc(ArcMode::FromCentre)));
+            let cmd = next.ws().find(ARC).unwrap();
+            assert_eq!(cmd.modes.len(), 2);
+            assert_ne!(cmd.modes[0].icon, cmd.modes[1].icon);
+            assert!(cmd.modes.iter().all(|m| m.description.starts_with("Click")));
+            assert!(next.ws().find("Line").unwrap().modes.is_empty());
+        }
     }
 
     #[test]
@@ -1662,6 +1998,79 @@ mod tests {
                     if draw.commands.iter().filter_map(|c| c.heading).any(|h| h == t.galley.text())
                         && t.galley.job.sections[0].format.font_id.family == display_family
             )));
+        }
+    }
+    #[test]
+    fn the_mode_mark_follows_the_saved_choice_without_focus() {
+        let ctx = egui::Context::default();
+        let mut state = RibbonState::default();
+        let cmd = state.ws().find("Arc").unwrap();
+        for mode in [
+            crate::draw_tool::ArcMode::ThreePoints,
+            crate::draw_tool::ArcMode::FromCentre,
+        ] {
+            state.set_arc_mode(mode);
+            let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                state.mode_buttons(ui, cmd, false);
+            });
+            let current = texture_rect(
+                &out,
+                icons::texture(&ctx, state.icon(cmd), icons::RIBBON_SIZE)
+                    .unwrap()
+                    .id(),
+            );
+            let marks: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.stroke.color == T.selection_edge => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(marks.len(), 1);
+            assert!(marks[0].contains_rect(current));
+        }
+    }
+
+    #[test]
+    fn the_chevron_width_changes_the_label_and_icon_limits() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        let mut state = RibbonState::default();
+        let (_, key) = draw();
+        let line = state.ws().find("Line").unwrap();
+        let mut limit = |last: &str, labels: bool| {
+            state.prefs.pins.insert(
+                key.clone(),
+                ["Line", "Rectangle", "Circle", last]
+                    .map(str::to_owned)
+                    .to_vec(),
+            );
+            let (mut low, mut high) = (400, 1800);
+            while high - low > 1 {
+                let width = (high + low) / 2;
+                let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                    ui.set_width(width as f32);
+                    state.show(ui);
+                });
+                let id = icons::texture(&ctx, line.icon, icons::RIBBON_SIZE)
+                    .unwrap()
+                    .id();
+                let shown = out.shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Mesh(m) => !labels && m.texture_id == id,
+                    egui::Shape::Text(t) => labels && t.galley.text() == "Line",
+                    _ => false,
+                });
+                if shown {
+                    high = width;
+                } else {
+                    low = width;
+                }
+            }
+            high
+        };
+        for labels in [false, true] {
+            assert_eq!(limit("Arc", labels) - limit("Text", labels), 24);
         }
     }
 }

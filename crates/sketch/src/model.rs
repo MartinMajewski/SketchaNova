@@ -218,6 +218,52 @@ fn finite(p: Point) -> Result<(), SketchError> {
     }
 }
 
+/// Calculates the centre and the direction of the arc from `start` through `third` to `end`.
+/// Returns `true` for a counter-clockwise arc and `None` if `third` is within [`crate::SAME_MM`]
+/// of the line through `start` and `end`.
+pub fn arc_through(start: Point, end: Point, third: Point) -> Option<(Point, bool)> {
+    finite(start).ok()?;
+    finite(end).ok()?;
+    finite(third).ok()?;
+    let chord = start.distance(end);
+    if chord <= crate::SAME_MM
+        || start.distance(third) <= crate::SAME_MM
+        || end.distance(third) <= crate::SAME_MM
+    {
+        return None;
+    }
+    let (ux, uy) = (end.x - start.x, end.y - start.y);
+    let (vx, vy) = (third.x - start.x, third.y - start.y);
+    let cross = ux * vy - uy * vx;
+    if cross.abs() / chord <= crate::SAME_MM {
+        return None;
+    }
+    let (zx, zy) = (third.x - end.x, third.y - end.y);
+    let k = (vx * zx + vy * zy) / (2.0 * cross);
+    let center = Point::new(
+        (start.x + end.x) / 2.0 - uy * k,
+        (start.y + end.y) / 2.0 + ux * k,
+    );
+    finite(center).ok()?;
+    let radius = center.distance(start);
+    if (radius - center.distance(end)).abs() > crate::SAME_MM
+        || (radius - center.distance(third)).abs() > crate::SAME_MM
+    {
+        return None;
+    }
+    let counter_clockwise = cross < 0.0;
+    let (s, e) = if counter_clockwise {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let angle = |q: Point| (q.y - center.y).atan2(q.x - center.x).to_degrees();
+    let sweep = (angle(e) - angle(s)).rem_euclid(360.0);
+    (1e-9..360.0)
+        .contains(&sweep)
+        .then_some((center, counter_clockwise))
+}
+
 impl Geometry {
     /// Points are added with increasing ids, so the binary search finds them. The linear search
     /// is for a file with a different sequence.
@@ -446,6 +492,72 @@ impl Geometry {
         }
         (*ids, *self) = (new_ids, next);
         Ok(circle)
+    }
+
+    /// Adds a counter-clockwise arc with its own centre point. A shared `center` gives the
+    /// position and a Coincident constraint. A shared `start` or `end` uses the point again.
+    pub fn add_arc(
+        &mut self,
+        ids: &mut Ids,
+        center: impl Into<LineEnd>,
+        start: impl Into<LineEnd>,
+        end: impl Into<LineEnd>,
+    ) -> Result<Id, SketchError> {
+        let (center, start, end) = (center.into(), start.into(), end.into());
+        let (c_pos, on) = match center {
+            LineEnd::New(p) => {
+                finite(p)?;
+                (p, None)
+            }
+            LineEnd::Shared(id) => {
+                let point = self.point(id).ok_or(SketchError::NotFound(id))?;
+                finite(point.pos)?;
+                (point.pos, Some(id))
+            }
+        };
+        let s_pos = self.line_position(start)?;
+        let e_pos = self.line_position(end)?;
+        if c_pos.distance(s_pos) <= crate::SAME_MM
+            || c_pos.distance(e_pos) <= crate::SAME_MM
+            || s_pos.distance(e_pos) <= crate::SAME_MM
+        {
+            return Err(SketchError::BadValue(
+                "An arc needs a centre and two different end points.",
+            ));
+        }
+        // Up to three new points, one arc and one constraint.
+        ids.next.checked_add(5).ok_or(SketchError::BadValue(
+            "The project has no space for an arc.",
+        ))?;
+        let (mut new_ids, mut next) = (ids.clone(), self.clone());
+        let center_id = next.add_point(&mut new_ids, c_pos)?;
+        let mut end_point = |end| match end {
+            LineEnd::New(p) => next.add_point(&mut new_ids, p),
+            LineEnd::Shared(id) => Ok(id),
+        };
+        let start_id = end_point(start)?;
+        let end_id = end_point(end)?;
+        let shape = Shape::Arc {
+            center: center_id,
+            start: start_id,
+            end: end_id,
+        };
+        next.check_arc(&shape)?;
+        let arc = next.add_element(&mut new_ids, next.next_name("Arc"), shape)?;
+        if !matches!(
+            next.element(arc).and_then(|e| next.resolve(e)),
+            Some(Entity::Arc { sweep_deg, .. }) if sweep_deg < 360.0
+        ) {
+            return Err(SketchError::BadValue(
+                "The angle of an arc must be less than 360 degrees.",
+            ));
+        }
+        if let Some(on) = on {
+            let refs = vec![Ref::Point(center_id), Ref::Point(on)];
+            next.add_constraint(&mut new_ids, ConstraintKind::Coincident, refs)?;
+        }
+        (*ids, *self) = (new_ids, next);
+        Ok(arc)
     }
 
     pub fn numbered_name(name: &str) -> Option<(&str, u64)> {
@@ -1714,5 +1826,323 @@ mod tests {
             ))
         );
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn arc_through_finds_both_sides_and_refuses_points_on_the_line() {
+        let s = Point::new(0.0, 0.0);
+        let e = Point::new(20.0, 0.0);
+        assert_eq!(
+            arc_through(s, e, Point::new(10.0, 10.0)),
+            Some((Point::new(10.0, 0.0), false))
+        );
+        assert_eq!(
+            arc_through(s, e, Point::new(10.0, -10.0)),
+            Some((Point::new(10.0, 0.0), true))
+        );
+        // More than 180 degrees on both sides.
+        let (c, ccw) = arc_through(
+            Point::new(6.0, 8.0),
+            Point::new(-6.0, 8.0),
+            Point::new(0.0, -10.0),
+        )
+        .unwrap();
+        assert!(c.distance(Point::default()) < 1e-9 && !ccw);
+        let (c, ccw) = arc_through(
+            Point::new(-6.0, 8.0),
+            Point::new(6.0, 8.0),
+            Point::new(0.0, -10.0),
+        )
+        .unwrap();
+        assert!(c.distance(Point::default()) < 1e-9 && ccw);
+        // Within 0.001 mm of a point or of the infinite line through start and end.
+        for (a, b, t) in [
+            (s, Point::new(crate::SAME_MM, 0.0), Point::new(0.0, 5.0)),
+            (s, e, Point::new(0.0, crate::SAME_MM)),
+            (s, e, Point::new(20.0, crate::SAME_MM)),
+            (s, e, Point::new(10.0, crate::SAME_MM)),
+            (s, e, Point::new(35.0, crate::SAME_MM)),
+            (s, e, Point::new(-15.0, -crate::SAME_MM)),
+            (s, e, Point::new(10.0, f64::NAN)),
+            (s, e, Point::new(f64::INFINITY, 10.0)),
+        ] {
+            assert_eq!(arc_through(a, b, t), None, "{a:?} {b:?} {t:?}");
+        }
+        assert!(arc_through(s, e, Point::new(10.0, 0.0011)).is_some());
+    }
+
+    #[test]
+    fn add_arc_connects_ends_binds_centre_and_refusals_keep_the_sketch() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let l1 = g
+            .add_line(&mut ids, Point::new(-10.0, 0.0), Point::new(10.0, 0.0))
+            .unwrap();
+        let l2 = g
+            .add_line(&mut ids, Point::new(0.0, -10.0), Point::new(0.0, 10.0))
+            .unwrap();
+        let origin = g.add_point(&mut ids, Point::default()).unwrap();
+        let proj = g
+            .add_projection(
+                &mut ids,
+                Id(900),
+                Ref::Point(Id(901)),
+                &[Point::new(0.0, 0.0)],
+                None,
+                "P",
+            )
+            .unwrap();
+        let proj_pt = g.projection_points(proj)[0];
+        let a = g.element(l1).unwrap().shape.ends().unwrap()[1];
+        let b = g.element(l2).unwrap().shape.ends().unwrap()[1];
+        let points_before = g.points.clone();
+
+        let first = g
+            .add_arc(
+                &mut ids,
+                LineEnd::Shared(origin),
+                LineEnd::Shared(a),
+                LineEnd::Shared(b),
+            )
+            .unwrap();
+        let elem = g.element(first).unwrap();
+        assert_eq!(elem.name, "Arc 1");
+        assert_eq!(elem.style, Style::default());
+        assert_eq!(elem.fill, None);
+        let Shape::Arc { center, start, end } = elem.shape else {
+            panic!("an arc");
+        };
+        assert_ne!(center, origin);
+        assert_eq!((start, end), (a, b));
+        assert_eq!(g.point(center).unwrap().pos, Point::default());
+        assert_eq!(&g.points[..points_before.len()], points_before.as_slice());
+        assert_eq!(g.constraints.len(), 1);
+        assert_eq!(g.constraints[0].kind, ConstraintKind::Coincident);
+        assert_eq!(
+            g.constraints[0].refs,
+            [Ref::Point(center), Ref::Point(origin)]
+        );
+        assert!(crate::solver::satisfied(&g, &g.constraints[0]));
+
+        // A projected centre point also gets a Coincident constraint; two arcs can share ends.
+        let second = g
+            .add_arc(
+                &mut ids,
+                LineEnd::Shared(proj_pt),
+                LineEnd::Shared(b),
+                LineEnd::Shared(a),
+            )
+            .unwrap();
+        assert_eq!(g.element(second).unwrap().name, "Arc 2");
+        assert_eq!(g.constraints.len(), 2);
+
+        // Refusals keep both geometry and ids unchanged.
+        for (next, c, s, e) in [
+            (
+                ids.next,
+                Point::default().into(),
+                Point::new(crate::SAME_MM, 0.0).into(),
+                Point::new(0.0, 10.0).into(),
+            ),
+            (
+                ids.next,
+                Point::default().into(),
+                Point::new(10.0, 0.0).into(),
+                Point::new(10.0, crate::SAME_MM).into(),
+            ),
+            (
+                ids.next,
+                Point::default().into(),
+                LineEnd::Shared(a),
+                LineEnd::Shared(a),
+            ),
+            (
+                ids.next,
+                Point::default().into(),
+                Point::new(10.0, 0.0).into(),
+                Point::new(0.0, 10.002).into(),
+            ),
+            (
+                ids.next,
+                LineEnd::Shared(Id(999)),
+                Point::new(10.0, 0.0).into(),
+                Point::new(0.0, 10.0).into(),
+            ),
+            (
+                ids.next,
+                Point::default().into(),
+                LineEnd::Shared(Id(999)),
+                Point::new(0.0, 10.0).into(),
+            ),
+            (
+                ids.next,
+                Point::default().into(),
+                LineEnd::Shared(proj_pt),
+                Point::new(0.0, 10.0).into(),
+            ),
+            (
+                ids.next,
+                Point::default().into(),
+                Point::new(10.0, f64::NAN).into(),
+                Point::new(0.0, 10.0).into(),
+            ),
+            (
+                u64::MAX - 4,
+                Point::default().into(),
+                Point::new(10.0, 0.0).into(),
+                Point::new(0.0, 10.0).into(),
+            ),
+        ] {
+            let mut trial_ids = Ids { next };
+            let before = (g.clone(), trial_ids.clone());
+            assert!(g.add_arc(&mut trial_ids, c, s, e).is_err());
+            assert_eq!((&g, &trial_ids), (&before.0, &before.1));
+        }
+    }
+
+    fn on_arc(entity: &Entity, p: Point) -> bool {
+        let Entity::Arc {
+            center,
+            radius,
+            start_deg,
+            sweep_deg,
+        } = *entity
+        else {
+            return false;
+        };
+        if (p.distance(center) - radius).abs() > crate::SAME_MM {
+            return false;
+        }
+        let turn =
+            ((p.y - center.y).atan2(p.x - center.x).to_degrees() - start_deg).rem_euclid(360.0);
+        if turn <= sweep_deg {
+            return true;
+        }
+        let start_rad = start_deg.to_radians();
+        let end_rad = (start_deg + sweep_deg).to_radians();
+        let s = Point::new(
+            center.x + radius * start_rad.cos(),
+            center.y + radius * start_rad.sin(),
+        );
+        let e = Point::new(
+            center.x + radius * end_rad.cos(),
+            center.y + radius * end_rad.sin(),
+        );
+        p.distance(s) <= crate::SAME_MM || p.distance(e) <= crate::SAME_MM
+    }
+
+    fn random_arcs(target: usize) {
+        let mut seed = 0x243F_6A88_85A3_08D3_u64;
+        let mut range = |lo: f64, hi: f64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            lo + (hi - lo) * ((seed >> 11) as f64 / ((1_u64 << 53) as f64))
+        };
+
+        let (mut made_three, mut refused_three) = (0_usize, 0_usize);
+        while made_three < target {
+            let (mut g, mut ids) = (Geometry::default(), Ids::default());
+            let (s, e, t) = if made_three % 20 == 0 && range(0.0, 1.0) < 0.5 {
+                // Inject near-collinear and near-equal cases to check refusal atomicity too.
+                let a = Point::new(range(-200.0, 200.0), range(-200.0, 200.0));
+                let b = Point::new(a.x + range(-50.0, 50.0), a.y + range(-50.0, 50.0));
+                let f = range(-0.5, 1.5);
+                let mid = Point::new(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+                (
+                    a,
+                    b,
+                    Point::new(
+                        mid.x + range(-0.0005, 0.0005),
+                        mid.y + range(-0.0005, 0.0005),
+                    ),
+                )
+            } else {
+                let c = Point::new(range(-250.0, 250.0), range(-250.0, 250.0));
+                let r = 10.0_f64.powf(range(-1.5, 2.7));
+                let a0 = range(-180.0, 180.0);
+                let sweep = range(0.2, 359.8) * if range(0.0, 1.0) < 0.5 { 1.0 } else { -1.0 };
+                let mid = a0 + sweep * range(0.02, 0.98);
+                let at = |deg: f64| {
+                    let rad = deg.to_radians();
+                    Point::new(c.x + r * rad.cos(), c.y + r * rad.sin())
+                };
+                (at(a0), at(a0 + sweep), at(mid))
+            };
+            let before = (g.clone(), ids.clone());
+            match arc_through(s, e, t) {
+                Some((center, ccw)) => {
+                    let (start, end) = if ccw { (s, e) } else { (e, s) };
+                    let id = g.add_arc(&mut ids, center, start, end).unwrap();
+                    let elem = g.element(id).unwrap();
+                    assert!(g.end_error(&elem.shape) <= crate::SAME_MM);
+                    let entity = g.resolve(elem).unwrap();
+                    assert!(matches!(entity, Entity::Arc { sweep_deg, .. } if sweep_deg < 360.0));
+                    assert!(on_arc(&entity, s), "start off arc: {entity:?} {s:?}");
+                    assert!(on_arc(&entity, e), "end off arc: {entity:?} {e:?}");
+                    assert!(on_arc(&entity, t), "third off arc: {entity:?} {t:?}");
+                    made_three += 1;
+                }
+                None => {
+                    refused_three += 1;
+                    assert_eq!((&g, &ids), (&before.0, &before.1));
+                }
+            }
+        }
+
+        let (mut made_centre, mut refused_centre) = (0_usize, 0_usize);
+        while made_centre < target {
+            let (mut g, mut ids) = (Geometry::default(), Ids::default());
+            let c = Point::new(range(-250.0, 250.0), range(-250.0, 250.0));
+            let r = 10.0_f64.powf(range(-1.5, 2.7));
+            let a0 = range(-180.0, 180.0).to_radians();
+            let s = Point::new(c.x + r * a0.cos(), c.y + r * a0.sin());
+            let ccw = range(0.0, 1.0) < 0.5;
+            let e = if made_centre % 25 == 0 && range(0.0, 1.0) < 0.5 {
+                // Inject off-circle or equal-point cases to test refusals.
+                Point::new(s.x + range(-0.0005, 0.0005), s.y + range(-0.0005, 0.0005))
+            } else {
+                let ray_r = r * range(0.1, 3.0);
+                let a1 = a0 + range(0.2_f64.to_radians(), 359.8_f64.to_radians());
+                let click = Point::new(c.x + ray_r * a1.cos(), c.y + ray_r * a1.sin());
+                let d = c.distance(click);
+                Point::new(c.x + r * (click.x - c.x) / d, c.y + r * (click.y - c.y) / d)
+            };
+            let (start, end) = if ccw { (s, e) } else { (e, s) };
+            let before = (g.clone(), ids.clone());
+            match g.add_arc(&mut ids, c, start, end) {
+                Ok(id) => {
+                    let elem = g.element(id).unwrap();
+                    assert!(g.end_error(&elem.shape) <= crate::SAME_MM);
+                    let entity = g.resolve(elem).unwrap();
+                    assert!(matches!(entity, Entity::Arc { sweep_deg, .. } if sweep_deg < 360.0));
+                    assert!(on_arc(&entity, s), "start off arc: {entity:?} {s:?}");
+                    assert!(on_arc(&entity, e), "end off arc: {entity:?} {e:?}");
+                    made_centre += 1;
+                }
+                Err(_) => {
+                    refused_centre += 1;
+                    assert_eq!((&g, &ids), (&before.0, &before.1));
+                }
+            }
+        }
+        assert!(refused_three > 0 && refused_centre > 0);
+        if target >= 10_000 {
+            println!(
+                "Three Points: {made_three} accepted, {refused_three} refused; From Centre: {made_centre} accepted, {refused_centre} refused"
+            );
+        }
+    }
+
+    /// SC-002: normal test run.
+    #[test]
+    fn random_arcs_in_both_modes_hit_their_points() {
+        random_arcs(250);
+    }
+
+    /// SC-002: `cargo test --release -p sketchanova-sketch ten_thousand_random_arcs -- --ignored`
+    #[test]
+    #[ignore = "Run the 10,000 random arcs of SC-002 in each mode in a release build."]
+    fn ten_thousand_random_arcs_in_each_mode() {
+        random_arcs(10_000);
     }
 }
