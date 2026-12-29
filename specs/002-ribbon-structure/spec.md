@@ -6,6 +6,10 @@
 
 **Status**: Implemented (revision 8)
 
+**Changed by [specification 040](../040-arc-tool/spec.md)**, FR-016 to FR-024. Arc is one implemented command in Sketching › Sketch › Draw.
+Its tool modes are Three Points and From Centre. The mode menu also applies to the command row in the category menu.
+A chevron adds 24 points to the command width. The mode buttons do not count as promoted commands.
+
 **Changed by [specification 021](../021-layer-tree-editing/spec.md)**, FR-025: the side cards have no grip mark. This changes FR-023.
 
 **Changed by [specification 023](../023-sketch-terms/spec.md)**, FR-001: a "layer" of this specification has the name "sketch" now.

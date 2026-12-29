@@ -2,7 +2,12 @@
 
 Precise, constraint-driven 2D vector sketching in Rust. Technical drawings and precise artwork with real measurements and constraints, exported as SVG/DXF/DWG for laser cutters and other tools.
 
-Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line, Rectangle and Circle tools, connected ends, profiles with a fill, control points, project files and the SVG export. The solver applies Horizontal, Vertical, Coincident and Perpendicular constraints, and the dimensions Distance, Radius / Diameter and Angle. The other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
+Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line, Rectangle, Circle and Arc tools, connected ends, profiles with a fill, control points, project files and the SVG export. The solver applies Horizontal, Vertical, Coincident and Perpendicular constraints, and the dimensions Distance, Radius / Diameter and Angle. The other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
+
+To select an [Arc tool mode](specs/040-arc-tool/spec.md), click the chevron or hold the Arc button for half a second.
+For Three Points, click the start, the end and a point on the arc.
+For From Centre, click the centre and the start. Move the pointer around the centre and click to set the end.
+The ribbon keeps the mode after a restart.
 
 ```sh
 cargo run -p sketchanova
