@@ -2052,7 +2052,18 @@ impl eframe::App for SketchApp {
                     .as_ref()
                     .filter(|t| t.command().is_none() && t.dimension_command().is_none())
                     .map(|t| t.kind.label());
-                let draw = kind.map(|name| (name, &mut self.settings.connect_points));
+                let draw = kind.map(|name| {
+                    let mode = self
+                        .ribbon
+                        .ws()
+                        .find(name)
+                        .and_then(|cmd| self.ribbon.mode(cmd));
+                    (
+                        name,
+                        mode.map(|m| m.name),
+                        &mut self.settings.connect_points,
+                    )
+                });
                 properties::show(ui, tab, analyse, tool, draw)
             };
         });

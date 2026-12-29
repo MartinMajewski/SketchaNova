@@ -636,3 +636,22 @@ fn the_current_mode_starts_a_new_arc_even_if_it_is_active() {
             .contains("start point")
     );
 }
+
+#[test]
+fn the_properties_show_only_the_active_mode() {
+    let mut f = RibbonTest::new();
+    for (tool, mode, expected) in [
+        (ARC, ArcMode::ThreePoints, [1, 0]),
+        (ARC, ArcMode::FromCentre, [0, 1]),
+        (CIRCLE, ArcMode::FromCentre, [0, 0]),
+    ] {
+        f.app.ribbon.set_arc_mode(mode);
+        f.app.ribbon.start_command(tool);
+        let output = f.frame(0.1, vec![]);
+        assert_eq!(
+            ["Mode: Three Points", "Mode: From Centre"].map(|s| text_count(&output, s)),
+            expected
+        );
+        assert_eq!(text_count(&output, properties::CONNECT), 1);
+    }
+}
