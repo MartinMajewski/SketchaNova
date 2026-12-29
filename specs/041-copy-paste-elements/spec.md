@@ -25,6 +25,8 @@
 
 - Q: Where does Paste put the copy if the selected row is a part of a composed profile? → A: Directly above the profile, as a normal row of the sketch. The profile does not change.
 - Q: What does Copy do with a complete composed profile? → A: It handles the profile as one sketch element. Paste makes a copy of the profile with all its children.
+- Q: Which names do the copies get? → A: The name of the source element with the suffix "-copy" and a number that starts at 1. Unique names are only for the user. The identity of an element does not use its name.
+- Q: What does Paste do with constraints? → A: It makes new constraints that refer to the new elements.
 
 ## Present state
 
@@ -35,7 +37,7 @@ Specification 004 added copy and paste. `Cmd/Ctrl+C` and `Cmd/Ctrl+V` operate fo
 - The context menu of the layer tree has no Copy and no Paste.
 - The canvas menu has Copy Sketch Geometry only on an element, and Paste Sketch Geometry Here only on an empty position.
 - The Edit menu has only Undo and Redo.
-- A pasted composed profile gets a wrong name. The copy of "Rectangle 1" gets the name "Line 5", and its children keep names that exist already. This is a defect against specification 037, FR-012.
+- A pasted composed profile gets a wrong name. The copy of "Rectangle 1" gets the name "Line 5", and its children keep names that exist already. The new name rule replaces the rule that causes this defect.
 
 ## User Scenarios & Testing
 
@@ -57,7 +59,9 @@ The user copies an element and selects the position for the copy in the layer tr
 4. **Given** an element selected on the canvas, **When** the user presses `Cmd/Ctrl+C` and then `Cmd/Ctrl+V`, **Then** the result is the same as in scenario 1.
 5. **Given** a copied element and a selected part of a composed profile, **When** the user presses `Cmd/Ctrl+V`, **Then** the copy is a row of the sketch directly above the profile. The profile and its fill do not change.
 6. **Given** a completed paste, **When** the user changes or deletes the original or the copy, **Then** the other one does not change.
-7. **Given** a completed paste, **When** the user starts Undo one time, **Then** the project is equal to the project before the paste.
+7. **Given** the element "Hole 1", **When** the user copies it and pastes it two times, **Then** the copies have the names "Hole 1-copy1" and "Hole 1-copy2".
+8. **Given** two copied elements with a constraint between them, **When** the user pastes them, **Then** a new constraint of the same type and value refers to the two copies. The original constraint still refers to the originals.
+9. **Given** a completed paste, **When** the user starts Undo one time, **Then** the project is equal to the project before the paste.
 
 ---
 
@@ -73,7 +77,7 @@ The user copies a composed profile as one sketch element. The copy is a new prof
 
 1. **Given** a selected composed profile, open or closed in the layer tree, **When** the user copies and pastes it, **Then** a new profile with copies of all its children is directly above the original.
 2. **Given** the pasted profile, **When** the user compares it with the original, **Then** the sequence of the children, the fill, the holes, the common end points and the constraints between the children are the same.
-3. **Given** the profile "Rectangle 1" with the children "Line 1" to "Line 4", **When** the user pastes it into the same sketch, **Then** the copy has the name "Rectangle 2" and its children have the names "Line 5" to "Line 8".
+3. **Given** the profile "Rectangle 1" with the children "Line 1" to "Line 4", **When** the user pastes it into the same sketch, **Then** the copy has the name "Rectangle 1-copy1" and its children have the names "Line 1-copy1" to "Line 4-copy1".
 4. **Given** the pasted profile, **When** the user changes or deletes one of its children, **Then** the original profile does not change.
 5. **Given** a copied profile, **When** the user selects an element, a sketch or a group and starts Paste, **Then** the rules for one sketch element apply to the profile.
 6. **Given** a selected profile and some of its children in the same selection, **When** the user copies and pastes, **Then** the copy contains the profile one time and each child one time.
@@ -119,6 +123,8 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **Paste two times**: The first copy becomes the selection. Thus the second copy goes above the first copy.
 - **Two copied profiles with a common child**: The two new profiles have one common new child, as the originals.
 - **Copy of one part of a composed profile**: The copy contains only this part, not the profile.
+- **Copy of a copy**: The name does not get a second suffix. The copy of "Line 1-copy1" gets the next free number, for example "Line 1-copy2".
+- **Paste into a different sketch, page or project**: The copy also gets the suffix. The number starts at 1 in each sketch.
 - **Constraint to a part that is not in the copy**: The constraint does not come along, as before. Thus the copy does not follow the original.
 - **Projected element**: Copy does not take projected geometry (specification 004, FR-028). If the selection has only projected elements, Copy is disabled and gives the reason. The clipboard keeps its content.
 - **Selected group or sketch at Copy**: Copy is disabled, and the clipboard keeps its content.
@@ -140,7 +146,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **FR-003**: If one sketch is selected, Paste MUST put the copy into the first row of this sketch.
 - **FR-004**: If nothing is selected, Paste MUST put the copy into the first row of the active sketch.
 - **FR-005**: The copy MUST have the same position on the canvas as the original.
-- **FR-006**: The copy MUST be independent of the original. The rules for the contents and the names of a copy stay (specification 004, FR-028 to FR-031, and specification 037, FR-012).
+- **FR-006**: The copy MUST be independent of the original. The rules for the contents of a copy stay (specification 004, FR-028 to FR-031).
 - **FR-007**: After the paste, the copy MUST be the selection. The target sketch MUST be the active sketch and be open in the layer tree.
 - **FR-008**: A paste MUST be one step with the name "Paste".
 
@@ -148,8 +154,16 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 
 - **FR-021**: Copy and Paste MUST handle a composed profile as one sketch element. The copy MUST contain the profile and all its children, with new identities.
 - **FR-022**: The new profile MUST keep the sequence of its children, its fill, its holes, its common end points and the constraints between its children.
-- **FR-023**: The name rule of specification 037, FR-012 MUST apply to the new profile and to each of its children. Each number MUST follow the name of the related original.
+- **FR-023**: The name rule of FR-025 MUST apply to the new profile and to each of its children.
 - **FR-024**: After the paste, only the new profile MUST be the selection, not its children.
+
+**Names, identities and constraints**
+
+- **FR-025**: Each pasted element MUST get the name of its source element with the suffix "-copy" and a number. The number MUST be the lowest number from 1 that gives a name that is free in the target sketch.
+- **FR-026**: If the name of the source element already ends with "-copy" and a number, the new number MUST replace the old one.
+- **FR-027**: Each pasted element, point and constraint MUST be a new object with a new identity. No other object in the project has this identity.
+- **FR-028**: References between objects MUST use only identities, not names. Equal names or changed names MUST NOT change a reference.
+- **FR-029**: Paste MUST make a new constraint for each constraint that refers only to copied parts. The new constraint MUST have the same type, value and position of its dimension, and MUST refer only to the new parts.
 
 **Refusal**
 
@@ -173,7 +187,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 
 - Specification 003: the Edit menu gets Copy and Paste. The contract `menu-bar.md` changes in the same commit.
 - Specification 004, FR-026 and FR-027: the labels, the menu locations and the target of a paste change.
-- Specification 037, FR-012: no change. This feature corrects the defect for composed profiles and adds a regression test.
+- Specification 037, FR-012 and story 3, scenario 3: FR-025 and FR-026 replace the next number of the name for a pasted element. Insert from Sketch and moved elements keep their names.
 - Specification 022: Copy and Paste in the Edit menu are not out of scope any more.
 
 ## Success Criteria
@@ -183,7 +197,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **SC-003**: The shortcuts, the two context menus and the Edit menu give equal projects for the same selection and clipboard.
 - **SC-004**: After Undo, the project is equal to the project before the paste.
 - **SC-005**: After each refused paste, the project is unchanged, and the next paste at a permitted position operates without a new copy command.
-- **SC-006**: After the paste of a composed profile into its own sketch, each element name in the sketch is unique.
+- **SC-006**: If the element names in a sketch are unique before a paste, they are unique after it. This also applies to a composed profile.
 
 ## Out of scope
 
@@ -195,6 +209,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 
 ## Assumptions
 
+- The present identities satisfy FR-027 and FR-028: each object has a number that is unique in its project, and the project check refuses a duplicate. A change to UUIDs is not a part of this feature, because it needs a new file format and has no effect that the user can see.
 - The clipboard text and the project file do not change their formats.
 - Copy and paste between pages and between open projects continue to operate.
 - The feature needs no new term in the glossary.
