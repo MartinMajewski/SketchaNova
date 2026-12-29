@@ -10,7 +10,7 @@ The tests of a task are in the same commit as its code. Run the checks of `AGENT
 - [x] T002 Add `DrawKind::Arc(ArcMode)`, the third click, the direction and the prompts in `crates/ui-egui/src/draw_tool.rs` (decisions 4 to 8).
 - [x] T003 Connect the tool in `crates/ui-egui/src/lib.rs`: placement, connections, one step, automatic profiles and the question for an open profile (decision 10). Change the placeholder tests from Arc to Polygon. Set the status in `catalogue.rs` and in the command catalogue of specification 002 in the same commit.
 - [x] T004 Add the snap to centres, the connection mark and the preview with radius and angle in `crates/ui-egui/src/canvas.rs` (decisions 8, 9 and 11).
-- [ ] T005 Add `crates/ui-egui/src/tests/arc.rs` with the tests of FR-001 to FR-015. Record the results of phase 1 in `verification.md`.
+- [x] T005 Add `crates/ui-egui/src/tests/arc.rs` with the tests of FR-001 to FR-015. Record the results of phase 1 in `verification.md`.
 
 ## Phase 2 — Tool modes in the ribbon (story 3)
 

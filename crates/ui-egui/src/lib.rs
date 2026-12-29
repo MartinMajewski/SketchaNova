@@ -3142,6 +3142,7 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    mod arc;
     mod dimension;
 
     use crate::draw_tool::{ARC, ArcMode, CIRCLE, LINE, RECTANGLE};

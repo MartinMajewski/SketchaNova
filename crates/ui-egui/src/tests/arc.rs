@@ -1,0 +1,352 @@
+//! Arc input through the app and the canvas (specification 040).
+use super::*;
+use crate::draw_tool::ArcPreview;
+use sketchanova_sketch::{Entity, Geometry, Shape};
+
+struct Fixture {
+    app: SketchApp,
+    ctx: egui::Context,
+    origin: egui::Pos2,
+    sketch: Id,
+}
+
+impl Fixture {
+    fn new(mode: ArcMode, project: Project) -> Self {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        app.tabs = vec![Tab::new(project)];
+        app.settings.auto_profile = false;
+        app.settings.connect_points = true;
+        let view = &mut app.tabs[0].view;
+        view.fit_pending = false;
+        view.zoom = 5.;
+        view.center = egui::pos2(50., 30.);
+        view.snap_points = true;
+        view.snap_grid = false;
+        app.ribbon.arc_mode = mode;
+        app.ribbon.start_command(ARC);
+        frame_events(&mut app, &ctx, vec![]);
+        let output = frame_events(&mut app, &ctx, vec![]);
+        let origin = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == theme::DARK.sheet => Some(r.rect.left_bottom()),
+                _ => None,
+            })
+            .unwrap();
+        Self {
+            app,
+            ctx,
+            origin,
+            sketch,
+        }
+    }
+
+    fn screen(&self, x: f32, y: f32) -> egui::Pos2 {
+        self.origin + egui::vec2(x, -y) * 5.
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let pos = self.screen(x, y);
+        click_at(&mut self.app, &self.ctx, pos);
+    }
+
+    fn hover(&mut self, x: f32, y: f32) -> egui::FullOutput {
+        let pos = self.screen(x, y);
+        frame_events(
+            &mut self.app,
+            &self.ctx,
+            vec![egui::Event::PointerMoved(pos)],
+        )
+    }
+
+    fn geometry(&self) -> &Geometry {
+        &self.app.tabs[0].project.pages[0]
+            .sketch(self.sketch)
+            .unwrap()
+            .geometry
+    }
+
+    fn prompt(&self) -> &'static str {
+        self.app.draw_tool.as_ref().unwrap().prompt()
+    }
+
+    fn check_preview(&mut self, x: f32, y: f32, text: &str) {
+        let before = self.app.tabs[0].project.clone();
+        let output = self.hover(x, y);
+        assert!(text_count(&output, text) > 0, "{text}");
+        assert_eq!(self.app.tabs[0].project, before);
+        let tool = self.app.draw_tool.as_ref().unwrap();
+        let ArcPreview::Arc(plan) = tool
+            .arc_preview(self.app.tabs[0].view.cursor_mm.unwrap())
+            .unwrap()
+        else {
+            panic!()
+        };
+        self.click(x, y);
+        let g = self.geometry();
+        assert_eq!(g.resolve(g.elements.last().unwrap()), Some(plan.entity));
+        assert_eq!(self.app.step_names()[0], Some(ARC));
+        assert_eq!(self.app.ribbon.tool, Some(ARC));
+    }
+}
+
+#[test]
+fn three_clicks_keep_both_ends_and_one_undo_removes_one_arc() {
+    let mut f = Fixture::new(ArcMode::ThreePoints, Project::new("Test"));
+    for (i, y) in [40., 20.].into_iter().enumerate() {
+        let before = f.app.tabs[0].project.clone();
+        assert!(f.prompt().contains("start point"));
+        f.click(40., 30.);
+        assert!(f.prompt().contains("end point"));
+        f.click(60., 30.);
+        assert!(f.prompt().contains("point on the arc"));
+        f.click(50., 30.);
+        assert!(f.prompt().contains("beside the line"));
+        assert_eq!(f.app.tabs[0].project, before);
+        f.check_preview(50., y, "R 10.00 mm · 180.0°");
+        let g = f.geometry();
+        assert_eq!(g.elements.len(), i + 1);
+        let e = &g.elements[i];
+        assert_eq!(e.name, format!("Arc {}", i + 1));
+        assert_eq!(e.style, Default::default());
+        let ends = e.shape.ends().unwrap();
+        assert_eq!(g.point(ends[i]).unwrap().pos, Point::new(60., 30.));
+        assert_eq!(g.point(ends[1 - i]).unwrap().pos, Point::new(40., 30.));
+        if i == 1 {
+            assert_eq!(g.elements[0].shape.ends().unwrap(), [ends[1], ends[0]]);
+            undo_key(&mut f.app, &f.ctx);
+            assert_eq!(f.geometry().elements.len(), 1);
+            assert_eq!(
+                f.geometry(),
+                &before.pages[0].sketch(f.sketch).unwrap().geometry
+            );
+        }
+    }
+}
+
+#[test]
+fn pointer_turns_control_the_sweep_and_the_click_uses_the_preview() {
+    for (sign, angle) in [(1., 270.), (-1., 90.)] {
+        let mut f = Fixture::new(ArcMode::FromCentre, Project::new("Test"));
+        f.click(50., 30.);
+        f.click(60., 30.);
+        f.hover(50., 40.);
+        if sign > 0. {
+            f.hover(40., 30.);
+        } else {
+            f.hover(60., 29.);
+        }
+        f.check_preview(50., 5., &format!("R 10.00 mm · {angle:.1}°"));
+        let g = f.geometry();
+        assert!(
+            matches!(g.resolve(&g.elements[0]),Some(Entity::Arc{radius:10.,sweep_deg,..}) if sweep_deg==angle)
+        );
+        assert!(g.points.iter().any(|p| p.pos == Point::new(50., 20.)));
+    }
+}
+
+#[test]
+fn cancel_removes_all_kept_points_before_the_tool_stops() {
+    for mode in [ArcMode::ThreePoints, ArcMode::FromCentre] {
+        for count in 1..=2 {
+            for action in 0..3 {
+                let mut f = Fixture::new(mode, Project::new("Cancel"));
+                let before = f.app.tabs[0].project.clone();
+                let prompt = f.prompt();
+                f.click(40., 30.);
+                if count == 2 {
+                    f.click(60., 30.);
+                }
+                assert_eq!(f.app.step_names()[0], Some("Point"));
+                let pos = f.screen(50., 40.);
+                match action {
+                    0 => undo_key(&mut f.app, &f.ctx),
+                    1 => {
+                        for pressed in [true, false] {
+                            let event = egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Secondary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            };
+                            frame_events(
+                                &mut f.app,
+                                &f.ctx,
+                                vec![egui::Event::PointerMoved(pos), event],
+                            );
+                        }
+                    }
+                    _ => {
+                        for pressed in [true, false] {
+                            frame_events(
+                                &mut f.app,
+                                &f.ctx,
+                                vec![key_event(egui::Key::Escape, pressed)],
+                            );
+                        }
+                    }
+                }
+                assert_eq!(f.prompt(), prompt);
+                assert_eq!(f.app.step_names()[0], None);
+                frame_events(&mut f.app, &f.ctx, vec![key_event(egui::Key::Escape, true)]);
+                assert_eq!(f.app.ribbon.tool, None);
+                assert_eq!(f.app.tabs[0].project, before);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mode_change_drops_both_points_and_a_refusal_keeps_the_ids() {
+    let mut f = Fixture::new(ArcMode::ThreePoints, Project::new("Refusal"));
+    f.click(40., 30.);
+    f.click(60., 30.);
+    f.app.ribbon.arc_mode = ArcMode::FromCentre;
+    f.hover(50., 40.);
+    assert!(f.prompt().contains("Click the centre"));
+    f.click(50., 30.);
+    f.click(60., 30.);
+    f.app.tabs[0].project.ids.next = u64::MAX;
+    let before = f.app.tabs[0].project.clone();
+    f.click(50., 40.);
+    assert_eq!(f.app.tabs[0].project, before);
+    assert!(
+        f.app
+            .ribbon
+            .notice
+            .as_ref()
+            .is_some_and(|s| s.contains("space for an arc"))
+    );
+}
+
+#[test]
+fn snap_points_override_the_grid_and_only_permitted_connections_survive_save() {
+    for connect in [false, true] {
+        for end_y in [20., 10.] {
+            let mut project = Project::new("Snap");
+            let sketch = project.pages[0].sketches()[0].sketch.id;
+            let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            let p = Point::new;
+            let circle = g.add_circle(&mut project.ids, p(51., 30.), 3.).unwrap();
+            let line = g
+                .add_line(&mut project.ids, p(61., 30.), p(51., end_y))
+                .unwrap();
+            let [a, b] = g.element(line).unwrap().shape.ends().unwrap();
+            let c = g.element(circle).unwrap().shape.points()[0];
+            let old = g.clone();
+            let mut f = Fixture::new(ArcMode::FromCentre, project);
+            f.app.tabs[0].view.snap_grid = true;
+            f.app.settings.connect_points = connect;
+            f.click(50.6, 30.);
+            f.click(60.6, 30.);
+            f.click(50.6, end_y as f32);
+            let g = f.geometry();
+            assert!(g.points.starts_with(&old.points));
+            assert!(g.elements.starts_with(&old.elements));
+            let Shape::Arc { center, start, end } = g.elements[2].shape else {
+                panic!()
+            };
+            assert_ne!(center, c);
+            assert_eq!(g.point(center).unwrap().pos, p(51., 30.));
+            assert_eq!(g.constraints.len(), usize::from(connect));
+            assert_eq!(end == a, connect);
+            assert_eq!(start == b, connect && end_y == 20.);
+            assert_eq!(g.point(start).unwrap().pos, p(51., 20.));
+            let project = &f.app.tabs[0].project;
+            let text = sketchanova_io::to_json(project).unwrap();
+            assert_eq!(&sketchanova_io::from_json(&text).unwrap().project, project);
+        }
+    }
+}
+
+#[test]
+fn a_line_and_an_arc_can_close_a_profile_on_the_grid() {
+    let mut project = Project::new("Profile");
+    let sketch = project.pages[0].sketches()[0].sketch.id;
+    let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+    g.add_line(&mut project.ids, Point::new(40., 30.), Point::new(60., 30.))
+        .unwrap();
+    let mut f = Fixture::new(ArcMode::ThreePoints, project);
+    f.app.settings.auto_profile = true;
+    f.app.tabs[0].view.snap_grid = true;
+    for (x, y) in [(42., 32.), (62., 32.), (52., 42.)] {
+        f.click(x, y);
+    }
+    let g = f.geometry();
+    assert_eq!(g.elements.len(), 3);
+    let [a, b] = g.elements[0].shape.ends().unwrap();
+    assert_eq!(g.elements[1].shape.ends(), Some([b, a]));
+    assert!(g.elements[2].is_composed());
+    assert!(g.loops(g.elements[2].members()).is_closed());
+}
+
+#[test]
+fn projected_ends_give_only_their_positions_in_both_modes() {
+    let mut project = Project::new("Projection");
+    let page = &mut project.pages[0];
+    let target = page.sketches()[0].sketch.id;
+    let mut source = sketchanova_doc::Sketch::new(&mut project.ids, "Source");
+    let id = source.id;
+    let a = Point::new(40., 30.);
+    let b = Point::new(60., 30.);
+    let line = source.geometry.add_line(&mut project.ids, a, b).unwrap();
+    page.layers.push(sketchanova_doc::TreeNode::Sketch(source));
+    page.project(
+        &mut project.ids,
+        target,
+        id,
+        sketchanova_sketch::Ref::Element(line),
+    )
+    .unwrap();
+    for mode in [ArcMode::ThreePoints, ArcMode::FromCentre] {
+        let mut f = Fixture::new(mode, project.clone());
+        assert_eq!(f.app.tabs[0].active_sketch(), Some(target));
+        f.click(40.6, 30.);
+        f.click(60.6, 30.);
+        f.click(50., 40.);
+        let g = f.geometry();
+        let arc = &g.elements[1];
+        assert!(
+            arc.shape
+                .points()
+                .iter()
+                .all(|&id| g.point(id).unwrap().link.is_none())
+        );
+        assert!(g.constraints.is_empty());
+        assert!(g.points.iter().any(|p| p.pos == a && p.link.is_none()));
+        assert!(g.points.iter().any(|p| p.pos == b && p.link.is_none()));
+        f.app.tabs[0].project.validate().unwrap();
+    }
+}
+
+#[test]
+fn two_arcs_close_a_slot_that_can_have_a_fill() {
+    let mut project = Project::new("Slot");
+    let sketch = project.pages[0].sketches()[0].sketch.id;
+    let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+    for y in [20., 40.] {
+        g.add_line(&mut project.ids, Point::new(30., y), Point::new(70., y))
+            .unwrap();
+    }
+    let mut f = Fixture::new(ArcMode::ThreePoints, project);
+    f.app.settings.auto_profile = true;
+    for (x, y) in [
+        (70., 20.),
+        (70., 40.),
+        (80., 30.),
+        (30., 40.),
+        (30., 20.),
+        (20., 30.),
+    ] {
+        f.click(x, y);
+    }
+    let g = f.geometry();
+    assert_eq!(g.elements.len(), 5);
+    let slot = &g.elements[4];
+    assert!(slot.is_composed() && slot.can_fill());
+    assert_eq!(slot.members().len(), 4);
+    assert!(g.loops(slot.members()).is_closed());
+}
