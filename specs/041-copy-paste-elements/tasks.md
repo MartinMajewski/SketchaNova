@@ -23,4 +23,4 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 ## Phase 3 — Verification
 
-- [ ] T009 Run all checks and the checks in the app from the plan. Write the results, the screenshots and the limits in `specs/041-copy-paste-elements/verification.md`.
+- [x] T009 Run all checks and the checks in the app from the plan. Write the results, the screenshots and the limits in `specs/041-copy-paste-elements/verification.md`.

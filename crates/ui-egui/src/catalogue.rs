@@ -1137,6 +1137,7 @@ mod tests {
             ["Draw", "Modify", "Constrain", "Arrange", "Insert"]
         );
         assert_eq!(names(&ws.tabs[1]), ["Measure", "Check"]);
+        assert!(ws.commands().any(|(_, category, command)| category.name == "Arrange" && command.label == "Copy"));
     }
 
     /// The icons agree with contracts/icons.md of spec 017, and no icon occurs two times.

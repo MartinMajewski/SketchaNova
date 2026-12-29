@@ -8391,6 +8391,64 @@ mod tests {
     }
 
     #[test]
+    fn plain_text_on_a_group_gives_no_message() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&out, "Flange").unwrap());
+        let nodes = app.tabs[0].selected_nodes.clone();
+        assert_eq!(nodes.len(), 1);
+        let before = app.tabs[0].project.clone();
+        frame_events(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Paste("plain text".into())],
+        );
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].selected_nodes, nodes);
+        assert_eq!(app.tabs[0].project, before);
+    }
+
+    #[test]
+    fn tree_and_canvas_shortcuts_put_the_copy_above_the_hole() {
+        for tree in [true, false] {
+            let ctx = egui::Context::default();
+            let mut app = flange(&ctx);
+            let tab = &mut app.tabs[0];
+            let sketch = sketch_id(tab, 0, "Holes");
+            tab.active_sketches.insert(tab.project.pages[0].id, sketch);
+            tab.expanded_sketches.insert(sketch);
+            let out = frame_events(&mut app, &ctx, vec![]);
+            let pos = if tree {
+                text_pos(&out, "Hole 6").unwrap()
+            } else {
+                let origin = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.fill == T.sheet => Some(r.rect.left_bottom()),
+                        _ => None,
+                    })
+                    .unwrap();
+                origin + egui::vec2(115.0, -34.493) * app.tabs[0].view.zoom
+            };
+            click_at(&mut app, &ctx, pos);
+            let out = frame_events(&mut app, &ctx, vec![egui::Event::Copy]);
+            let text = copied_text(&out).unwrap().to_owned();
+            frame_events(&mut app, &ctx, vec![egui::Event::Paste(text)]);
+            let tab = &app.tabs[0];
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            assert_eq!(g.elements[0].name, "Hole 6");
+            assert_eq!(g.elements[1].name, "Hole 6-copy1");
+            assert_eq!(tab.selection[0].element, g.elements[1].id);
+            let source = g.extract(&[g.elements[0].id]);
+            let copy = g.extract(&[g.elements[1].id]);
+            assert_ne!(source.points[0].id, copy.points[0].id);
+            assert_eq!(source.points[0].pos, copy.points[0].pos);
+        }
+    }
+
+    #[test]
     fn clipboard_commands_give_equal_pages() {
         let mut expected = None;
         for location in ["Shortcut", "Edit", "Tree", "Canvas"] {
@@ -9837,6 +9895,7 @@ mod tests {
         let pasted = tab.selection[0].element;
         assert!(tab.record().is_none());
         assert_eq!(tab.history.undo_name(), Some("Paste"));
+        tab.project.validate().unwrap();
         let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
         let new = g.extract(&[pasted]);
         let mut ids = BTreeMap::new();
@@ -9885,6 +9944,8 @@ mod tests {
             );
         }
         let mut edited = g.clone();
+        edited.element_mut(element).unwrap().name = profile.name.clone();
+        assert_eq!(edited.extract(&[pasted]), new);
         edited.element_mut(element).unwrap().fill = None;
         edited.delete_element(element).unwrap();
         assert_eq!(edited.extract(&[pasted]), new);
