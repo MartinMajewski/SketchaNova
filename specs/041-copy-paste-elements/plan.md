@@ -2,7 +2,7 @@
 
 **Branch**: `041-copy-paste-elements` | **Date**: 2026-12-29 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. The user must approve this plan before the tasks.
+**Status**: Approved. The user approved this plan and the change of FR-018 on 2026-12-29. Codex Astra 6.3 with low effort writes the code (user decision).
 
 ## Summary
 
