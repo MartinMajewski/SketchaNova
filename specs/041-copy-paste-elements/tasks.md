@@ -21,6 +21,10 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [x] T007 [US4] In `crates/ui-egui/src/lib.rs`, `canvas.rs` and `layers.rs`, add the common helper and the entries of the two context menus. Leave out the planned ribbon command Copy in the canvas menu (decisions 14 and 15). Test that all locations give equal projects.
 - [x] T008 Update `docs/architecture.md` and the references in specifications 004, 022 and 037.
 
+## Correction after test build 2
+
+- [x] T010 [US1] In `paste_into`, look for the free number in all sketches of the page (FR-025). Test two sketches, a sketch in a group, a profile and a different page.
+
 ## Phase 3 — Verification
 
 - [x] T009 Run all checks and the checks in the app from the plan. Write the results, the screenshots and the limits in `specs/041-copy-paste-elements/verification.md`.

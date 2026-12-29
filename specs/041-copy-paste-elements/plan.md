@@ -31,7 +31,7 @@ Reason: with "Main menu: System", macOS handles `Cmd+V` for the menu entry. If t
 ### Names (`crates/ui-egui/src/lib.rs`)
 
 6. **All new elements**: the new names go to the complete new block, not only to the rows that `insert` returns. This removes the present defect with composed profiles (FR-023).
-7. **Rule**: remove one suffix "-copy" with decimal digits, if there is one. Then take the lowest free number from 1 (FR-025, FR-026). A map keeps the next number of each name, so that a paste of many elements with one name stays fast.
+7. **Rule**: remove one suffix "-copy" with decimal digits, if there is one. Then take the lowest number from 1 that is free on the page (FR-025, FR-026). A map keeps the next number of each name, so that a paste of many elements with one name stays fast.
 8. **Drawing tools**: "Line 1-copy1" is not a name of the form "Line N". Thus copies do not change the numbers of new lines.
 
 ### Identities and constraints

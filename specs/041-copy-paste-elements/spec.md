@@ -27,6 +27,7 @@
 - Q: What does Copy do with a complete composed profile? → A: It handles the profile as one sketch element. Paste makes a copy of the profile with all its children.
 - Q: Which names do the copies get? → A: The name of the source element with the suffix "-copy" and a number that starts at 1. Unique names are only for the user. The identity of an element does not use its name.
 - Q: What does Paste do with constraints? → A: It makes new constraints that refer to the new elements.
+- Q: Where must the number of a copy be unique? → A: On the complete page, also in different sketches (user decision after test build 2).
 - Q: Do elements need UUIDs? → A: No. The present ids stay, because they are unique in the project.
 
 ## Present state
@@ -125,7 +126,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **Two copied profiles with a common child**: The two new profiles have one common new child, as the originals.
 - **Copy of one part of a composed profile**: The copy contains only this part, not the profile.
 - **Copy of a copy**: The name does not get a second suffix. The copy of "Line 1-copy1" gets the next free number, for example "Line 1-copy2".
-- **Paste into a different sketch, page or project**: The copy also gets the suffix. The number starts at 1 in each sketch.
+- **Paste into a different sketch, page or project**: The copy also gets the suffix. The numbers continue across all sketches of a page. They start at 1 on each page.
 - **Constraint to a part that is not in the copy**: The constraint does not come along, as before. Thus the copy does not follow the original.
 - **Projected element**: Copy does not take projected geometry (specification 004, FR-028). If the selection has only projected elements, Copy is disabled and gives the reason. The clipboard keeps its content.
 - **Selected group or sketch at Copy**: Copy is disabled, and the clipboard keeps its content.
@@ -160,7 +161,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 
 **Names, identities and constraints**
 
-- **FR-025**: Each pasted element MUST get the name of its source element with the suffix "-copy" and a number. The number MUST be the lowest number from 1 that gives a name that is free in the target sketch.
+- **FR-025**: Each pasted element MUST get the name of its source element with the suffix "-copy" and a number. The number MUST be the lowest number from 1 that gives a name that is free in all sketches of the target page.
 - **FR-026**: If the name of the source element already ends with "-copy" and a number, the new number MUST replace the old one.
 - **FR-027**: Each pasted element, point and constraint MUST be a new object with a new identity. No other object in the project has this identity.
 - **FR-028**: References between objects MUST use only identities, not names. Equal names or changed names MUST NOT change a reference.
@@ -198,7 +199,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **SC-003**: The shortcuts, the two context menus and the Edit menu give equal projects for the same selection and clipboard.
 - **SC-004**: After Undo, the project is equal to the project before the paste.
 - **SC-005**: After each refused paste, the project is unchanged, and the next paste at a permitted position operates without a new copy command.
-- **SC-006**: If the element names in a sketch are unique before a paste, they are unique after it. This also applies to a composed profile.
+- **SC-006**: The name of a new copy is different from all other element names on its page. This also applies to a composed profile and its children.
 
 ## Out of scope
 

@@ -1083,6 +1083,12 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
     let page = pages
         .get_mut(tab.page)
         .ok_or(SketchError::NotFound(sketch))?;
+    let used: BTreeSet<_> = page
+        .sketches()
+        .iter()
+        .flat_map(|v| &v.sketch.geometry.elements)
+        .map(|e| e.name.clone())
+        .collect();
     let geometry = &mut page
         .sketch_mut(sketch)
         .ok_or(SketchError::NotFound(sketch))?
@@ -1090,8 +1096,7 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
     let old_len = geometry.elements.len();
     let made = geometry.insert(ids, copy)?;
     // The returned rows exclude the children of profiles.
-    let (old, new) = geometry.elements.split_at_mut(old_len);
-    let used: BTreeSet<_> = old.iter().map(|e| e.name.as_str()).collect();
+    let new = &mut geometry.elements[old_len..];
     let mut next = BTreeMap::new();
     for (element, source) in new.iter_mut().zip(&copy.elements) {
         let base = source
@@ -1103,7 +1108,7 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
         loop {
             let name = format!("{base}-copy{number}");
             *number += 1;
-            if !used.contains(name.as_str()) {
+            if !used.contains(&name) {
                 element.name = name;
                 break;
             }
@@ -9867,6 +9872,48 @@ mod tests {
                 "A-copy2", "A-copy4", "A-copy1", "A-copy3", "A-copy5", "A-copy6"
             ]
         );
+    }
+
+    #[test]
+    fn paste_numbers_the_copies_across_the_page() {
+        let mut tab = Tab::new(Project::new("Paste"));
+        let Project { pages, ids, .. } = &mut tab.project;
+        let first = pages[0].sketches()[0].sketch.id;
+        let [second, third] = ["B", "C"].map(|name| {
+            let sketch = sketchanova_doc::Sketch::new(ids, name);
+            let id = sketch.id;
+            pages[0]
+                .layers
+                .push(sketchanova_doc::TreeNode::Sketch(sketch));
+            id
+        });
+        pages[0].group_sketches(&[second, third], ids).unwrap();
+        let g = &mut pages[0].sketch_mut(first).unwrap().geometry;
+        let profile = g
+            .add_rectangle(ids, Point::default(), Point::new(40., 20.))
+            .unwrap();
+        let copy = g.extract(&[profile]);
+        let page = tab.project.add_page();
+        let other = tab.project.pages[page].sketches()[0].sketch.id;
+        for (page, sketch, number) in [
+            (0, second, 1),
+            (0, first, 2),
+            (0, third, 3),
+            (page, other, 1),
+        ] {
+            tab.show_page(page);
+            tab.selected_nodes = [sketch].into();
+            paste_into(&mut tab, &copy).unwrap();
+            let g = &tab.project.pages[page].sketch(sketch).unwrap().geometry;
+            let names = g.elements[g.elements.len() - 5..].iter().map(|e| &e.name);
+            let expected = copy.elements.iter();
+            assert!(
+                names.eq(expected
+                    .map(|e| format!("{}-copy{number}", e.name))
+                    .collect::<Vec<_>>()
+                    .iter())
+            );
+        }
     }
 
     #[test]

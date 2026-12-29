@@ -47,7 +47,7 @@ The menu tests use egui events and the macOS menu model.
 | FR-022 | Sequence, fill, hole, common points and constraints | `paste_keeps_the_profile_hole_and_dimensions_in_one_step` |
 | FR-023 | Profile and child names | `paste_keeps_the_profile_hole_and_dimensions_in_one_step` |
 | FR-024 | Only the profile selected | `a_pasted_profile_is_the_only_selection_and_is_ready_for_commands` |
-| FR-025 | Lowest free number | `paste_replaces_one_suffix_and_fills_each_gap` |
+| FR-025 | Lowest number that is free on the page | `paste_replaces_one_suffix_and_fills_each_gap`, `paste_numbers_the_copies_across_the_page` |
 | FR-026 | Replace the suffix | `paste_replaces_one_suffix_and_fills_each_gap` |
 | FR-027 | New identities and project validation | `paste_keeps_the_profile_hole_and_dimensions_in_one_step` |
 | FR-028 | Equal names and references | `paste_keeps_the_profile_hole_and_dimensions_in_one_step` |
@@ -103,3 +103,11 @@ I did not operate the real macOS menu.
 I did not build for Windows or Linux.
 The tests compare the four command paths on the same selection.
 I did not repeat each target case with each native menu.
+
+## T010 — Numbers across the page, 2026-12-29
+
+The user tested build 2 and asked for one series of numbers on each page.
+The new test pastes one profile into three sketches of a page and into a different page. Two of the sketches are in a group.
+The numbers are 1, 2 and 3 on the first page, and 1 on the other page.
+The format check and Clippy passed. The workspace had 805 passed, 0 failed and 14 ignored tests.
+The pictures did not change.
