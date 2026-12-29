@@ -722,6 +722,14 @@ fn the_collapsed_draw_category_keeps_the_mode_menu() {
             .iter()
             .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==button))
     );
+    let out = frame(vec![key_event(egui::Key::Escape, true)]);
+    assert!(egui::Popup::is_any_open(&ctx));
+    assert!(text_pos(&out, ARC).is_some());
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==button))
+    );
 }
 
 #[test]
@@ -843,4 +851,48 @@ fn one_long_click_and_one_mode_click_survive_a_settings_restart() {
         app.ribbon.draw_kind(),
         Some(DrawKind::Arc(ArcMode::FromCentre))
     );
+}
+
+#[test]
+fn the_repaint_deadline_is_the_end_of_the_half_second_press() {
+    let mut f = RibbonTest::new();
+    // The default tooltip requests a repaint at the same time.
+    f.ctx.global_style_mut(|s| s.interaction.tooltip_delay = 2.);
+    f.frame(0.1, click_events(f.button, true));
+    f.frame(0.05, vec![]);
+    for i in 2..=8 {
+        let out = f.frame(0.05, vec![]);
+        let delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!((delay.as_secs_f64() - (0.5 - f64::from(i) * 0.05)).abs() < 0.001);
+    }
+}
+
+#[test]
+fn mode_tooltips_give_the_name_and_the_clicks() {
+    let mut f = RibbonTest::new();
+    f.click(f.arrow);
+    let cmd = f.app.ribbon.ws().find(ARC).unwrap();
+    for m in cmd.modes {
+        let out = f.frame(0.1, vec![]);
+        let id = scene_tree_icons::texture(&f.ctx, m.icon, scene_tree_icons::RIBBON_SIZE)
+            .unwrap()
+            .id();
+        let pos = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == id => {
+                    Some(mesh.calc_bounds().center())
+                }
+                _ => None,
+            })
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap();
+        f.frame(0.1, vec![egui::Event::PointerMoved(pos)]);
+        for _ in 0..6 {
+            f.frame(0.2, vec![]);
+        }
+        let out = f.frame(0.1, vec![]);
+        assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==format!("{}\n{}",m.name,m.description))));
+    }
 }

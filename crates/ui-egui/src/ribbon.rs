@@ -2000,4 +2000,77 @@ mod tests {
             )));
         }
     }
+    #[test]
+    fn the_mode_mark_follows_the_saved_choice_without_focus() {
+        let ctx = egui::Context::default();
+        let mut state = RibbonState::default();
+        let cmd = state.ws().find("Arc").unwrap();
+        for mode in [
+            crate::draw_tool::ArcMode::ThreePoints,
+            crate::draw_tool::ArcMode::FromCentre,
+        ] {
+            state.set_arc_mode(mode);
+            let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                state.mode_buttons(ui, cmd, false);
+            });
+            let current = texture_rect(
+                &out,
+                icons::texture(&ctx, state.icon(cmd), icons::RIBBON_SIZE)
+                    .unwrap()
+                    .id(),
+            );
+            let marks: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.stroke.color == T.selection_edge => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(marks.len(), 1);
+            assert!(marks[0].contains_rect(current));
+        }
+    }
+
+    #[test]
+    fn the_chevron_width_changes_the_label_and_icon_limits() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, &T);
+        let mut state = RibbonState::default();
+        let (_, key) = draw();
+        let line = state.ws().find("Line").unwrap();
+        let mut limit = |last: &str, labels: bool| {
+            state.prefs.pins.insert(
+                key.clone(),
+                ["Line", "Rectangle", "Circle", last]
+                    .map(str::to_owned)
+                    .to_vec(),
+            );
+            let (mut low, mut high) = (400, 1800);
+            while high - low > 1 {
+                let width = (high + low) / 2;
+                let out = ribbon_frame(&ctx, 1., vec![], |ui| {
+                    ui.set_width(width as f32);
+                    state.show(ui);
+                });
+                let id = icons::texture(&ctx, line.icon, icons::RIBBON_SIZE)
+                    .unwrap()
+                    .id();
+                let shown = out.shapes.iter().any(|s| match &s.shape {
+                    egui::Shape::Mesh(m) => !labels && m.texture_id == id,
+                    egui::Shape::Text(t) => labels && t.galley.text() == "Line",
+                    _ => false,
+                });
+                if shown {
+                    high = width;
+                } else {
+                    low = width;
+                }
+            }
+            high
+        };
+        for labels in [false, true] {
+            assert_eq!(limit("Arc", labels) - limit("Text", labels), 24);
+        }
+    }
 }
