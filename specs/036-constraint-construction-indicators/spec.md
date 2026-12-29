@@ -6,6 +6,8 @@
 
 **Status** Implemented on the feature branch. The user approved the specification on 2026-12-28.
 
+**Changed by [specification 039](../039-dimension-constraints/spec.md)**. A dimension replaces the symbol of its constraint (FR-007 to FR-009).
+
 **Input** Show constraint attachment and construction geometry in the layer tree. Use the selection to control the constraint symbols on the canvas.
 
 ## User Scenarios & Testing

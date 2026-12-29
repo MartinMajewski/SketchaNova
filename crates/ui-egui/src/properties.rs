@@ -50,6 +50,8 @@ pub enum Ask {
     /// Remove the selected projection (spec 004, FR-067).
     RemoveProjection,
     DeleteConstraint(Id, Id, egui::Pos2),
+    /// A new stored value for a dimension: the sketch, the constraint and the value.
+    SetDimension(Id, Id, f64),
     Select(ElementRef),
     /// Make the projections of the Project tool, then stop it (FR-068).
     Project,
@@ -493,7 +495,7 @@ fn element(
     };
     if e.is_composed() {
         profile(ui, geometry, &e, sketch_locked, name);
-        return crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover);
+        return crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover, unit);
     }
     let entity = geometry.resolve(&e);
     heading(ui, e.shape.kind());
@@ -629,7 +631,7 @@ fn element(
         ui.label(RichText::new("Construction geometry shows no fill.").color(T.text_dim));
     }
 
-    let request = crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover);
+    let request = crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover, unit);
     if request == Ask::Nothing {
         ask
     } else {

@@ -39,6 +39,8 @@ pub struct RibbonState {
     /// A message for the user, for example after a fifth pin.
     pub notice: Option<String>,
     pub(super) warning: Option<crate::constraint_marks::Warning>,
+    /// The refusal causes that were dark at the pointer press that closed their warning.
+    pub(super) dark_causes: std::collections::BTreeSet<sketchanova_sketch::Id>,
     /// The action that the application must do (spec 019, research R8).
     pub action: Option<&'static str>,
     /// The actions that the selection does not permit, with the reason. The application sets it
@@ -100,6 +102,7 @@ impl RibbonState {
             prefs,
             notice: None,
             warning: None,
+            dark_causes: Default::default(),
             action: None,
             refused: Vec::new(),
             query: String::new(),

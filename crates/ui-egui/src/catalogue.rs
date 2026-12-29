@@ -438,7 +438,7 @@ const CONSTRAIN: Category = Category {
             "Dimension",
             icon!("commands/dimension"),
             T,
-            L,
+            I,
             "Add the applicable dimension to the selected element.",
         )
         .syn(&["measure"]),
@@ -528,7 +528,7 @@ const CONSTRAIN: Category = Category {
             "Distance",
             icon!("commands/distance"),
             T,
-            P,
+            I,
             "Set the distance between two elements.",
         )
         .syn(&["length"])
@@ -537,7 +537,7 @@ const CONSTRAIN: Category = Category {
             "Radius / Diameter",
             icon!("commands/radius-diameter"),
             T,
-            P,
+            I,
             "Set the radius or the diameter of a curve.",
         )
         .head("Dimensions")
@@ -546,7 +546,7 @@ const CONSTRAIN: Category = Category {
             "Angle",
             icon!("phosphor/angle"),
             T,
-            P,
+            I,
             "Set the angle between two lines.",
         )
         .head("Dimensions"),

@@ -6,6 +6,8 @@
 
 **Status**: Implemented. The user approved the merge on 2026-12-28.
 
+**Changed by [specification 039](../039-dimension-constraints/spec.md)**. The row of a dimension also has the field for the value (FR-002).
+
 **Input**: User description (2026-12-28):
 
 > I want a constraint list in the properties panel for each element. Inside this list all assigned constraint are shown (as corresponding icons) as items with trailing buttons with names of the related other elements the constraint applies to. Clicking on such a button selects the other element directly. On the far trailing side of each list item an X button gives the option to delete this constraint from the current and all related elements (incl. a warning dialog underneath the mouse cursor).

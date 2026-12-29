@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list and Constraint symbol are from 2026-12-28.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -27,6 +27,8 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Perpendicular** | The constraint that keeps two lines at an angle of 90 degrees. | — |
 | **Constraint list** | The list in the properties panel that shows the constraints of the selected element. | — |
 | **Constraint symbol** | The small symbol on the canvas that shows a constraint. | — |
+| **Dimension** | A constraint with a value: Distance, Radius / Diameter or Angle. | — |
+| **Automatic label** | The label with the size of the one selected element. It does not control the geometry. | — |
 
 ### The layer tree
 

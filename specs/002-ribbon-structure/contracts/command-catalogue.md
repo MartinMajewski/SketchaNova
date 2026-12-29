@@ -42,7 +42,7 @@
 | Modify | Boolean | Subtract | Action | P | difference, minus | polygon, circle |
 | Modify | Boolean | Intersect | Action | P | common | polygon, circle |
 | Modify | Boolean | Exclude | Action | L | xor | polygon, circle |
-| Constrain | — | **Dimension** | Tool | L | measure | — |
+| Constrain | — | **Dimension** | Tool | I | measure | — |
 | Constrain | — | **Horizontal / Vertical** | Tool | I | level, plumb | line |
 | Constrain | — | **Coincident** | Tool | I | connect | — |
 | Constrain | — | **Perpendicular** | Tool | I | square, normal | line |
@@ -53,9 +53,9 @@
 | Constrain | — | Concentric | Tool | L | — | arc, circle |
 | Constrain | — | Midpoint | Tool | L | centre | — |
 | Constrain | — | Fix | Tool | P | lock, anchor | — |
-| Constrain | Dimensions | Distance | Tool | P | length | — |
-| Constrain | Dimensions | Radius / Diameter | Tool | P | — | arc, circle |
-| Constrain | Dimensions | Angle | Tool | P | — | — |
+| Constrain | Dimensions | Distance | Tool | I | length | — |
+| Constrain | Dimensions | Radius / Diameter | Tool | I | — | arc, circle |
+| Constrain | Dimensions | Angle | Tool | I | — | — |
 | Constrain | Dimensions | Reference Dimension | Tool | L | driven | — |
 | Constrain | Automatic | Auto Constrain | Action | L | infer | — |
 | Constrain | Automatic | Remove Constraints | Action | L | clear | all |

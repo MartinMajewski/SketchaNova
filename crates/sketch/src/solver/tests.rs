@@ -1497,3 +1497,582 @@ fn a_projected_line_explains_why_it_cannot_turn() {
         assert_eq!(text.contains("adds no new rule"), rise == 0.);
     }
 }
+
+/// A base line from (0, 0) to (10, 0), a point at (4, `y`) and a second line from that point.
+fn dimension_fixture(y: f64) -> (Fixture, [Id; 4], [Id; 2]) {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let p = f.point(4., y);
+    let q = f.point(10., 2. * y);
+    let base = f.line(a, b);
+    let other = f.line(p, q);
+    (f, [a, b, p, q], [base, other])
+}
+
+fn solve_one(f: &mut Fixture, kind: K, refs: &[Ref]) -> Result<Id, SketchError> {
+    let id = f.rule(kind, refs);
+    let mut rules = active(&f.g);
+    rules.insert(id);
+    settle(&mut f.g, &rules, refs, &[], &[])?;
+    Ok(id)
+}
+
+#[test]
+fn each_dimension_reaches_its_value_and_keeps_its_side() {
+    for y in [3., -3.] {
+        let (f, [a, _, p, _], [base, other]) = dimension_fixture(y);
+        for (kind, refs) in [
+            (K::Distance(8.), vec![P(a), P(p)]),
+            (K::Distance(5.), vec![P(p), E(base)]),
+            (K::Distance(5.), vec![E(base), P(p)]),
+            (K::Angle(75.), vec![E(base), E(other)]),
+        ] {
+            let mut g = Fixture {
+                g: f.g.clone(),
+                ids: f.ids.clone(),
+            };
+            let id = solve_one(&mut g, kind.clone(), &refs).unwrap();
+            assert!(satisfied(&g.g, g.g.constraint(id).unwrap()), "{kind:?} {y}");
+            assert_eq!(g.at(p).y.signum(), y.signum(), "{kind:?} {y}");
+        }
+    }
+}
+
+#[test]
+fn radius_of_a_circle_an_arc_and_a_full_arc() {
+    for full in [false, true] {
+        let mut f = Fixture::default();
+        let center = f.point(1., 2.);
+        let start = f.point(4., 2.);
+        let end = if full {
+            f.point(4., 2.)
+        } else {
+            f.point(1., 5.)
+        };
+        let arc = f.element(Shape::Arc { center, start, end });
+        let circle = f.element(Shape::Circle { center, radius: 2. });
+        let a = solve_one(&mut f, K::Radius(7.), &[E(arc)]).unwrap();
+        let c = solve_one(&mut f, K::Radius(5.), &[E(circle)]).unwrap();
+        assert_eq!(active(&f.g), Set::from([a, c]));
+        assert!((f.at(center).distance(f.at(start)) - 7.).abs() <= ACCEPT);
+        assert!(f.g.end_error(&f.g.element(arc).unwrap().shape) <= ACCEPT);
+        assert_eq!(full_turn(&f.g, f.g.element(arc).unwrap()), full);
+    }
+}
+
+#[test]
+fn a_dimension_moves_no_locked_or_projected_part() {
+    let (mut f, [a, _, p, _], [base, _]) = dimension_fixture(3.);
+    f.g.element_mut(base).unwrap().locked = true;
+    let before = f.at(a);
+    solve_one(&mut f, K::Distance(5.), &[E(base), P(p)]).unwrap();
+    assert_eq!(f.at(a), before);
+    assert!((f.at(p).y - 5.).abs() <= ACCEPT);
+
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 0.);
+    for p in [a, b] {
+        f.g.point_mut(p).unwrap().link = Some(Id(90));
+    }
+    let before = f.g.clone();
+    assert!(solve_one(&mut f, K::Distance(5.), &[P(a), P(b)]).is_err());
+    assert_eq!(f.g.points, before.points);
+}
+
+#[test]
+fn a_value_outside_the_limits_has_no_effect() {
+    let (mut f, [a, _, p, _], [base, other]) = dimension_fixture(3.);
+    f.rule(K::Distance(0.), &[P(a), P(p)]);
+    f.rule(K::Angle(180.), &[E(base), E(other)]);
+    assert!(active(&f.g).is_empty());
+    for c in &f.g.constraints {
+        assert_eq!(f.g.constraint_state(c), crate::ConstraintState::NoEffect);
+    }
+}
+
+/// Add the dimension as a command does.
+fn dimension(f: &mut Fixture, kind: K, refs: &[Ref]) -> Result<Id, SketchError> {
+    let mut rules = active(&f.g);
+    let id = f.rule(kind, refs);
+    rules.insert(id);
+    add_dimension(&mut f.g, &rules, id, &mut Budget::command())?;
+    Ok(id)
+}
+
+fn close(a: Point, b: Point) -> bool {
+    a.distance(b) <= ACCEPT
+}
+
+#[test]
+fn a_new_value_moves_only_the_second_part() {
+    // A length: the start point and the direction stay.
+    let mut f = Fixture::default();
+    let (a, b) = (f.point(1., 1.), f.point(4., 5.));
+    f.line(a, b);
+    dimension(&mut f, K::Distance(10.), &[P(a), P(b)]).unwrap();
+    assert_eq!(f.at(a), Point::new(1., 1.));
+    assert!(close(f.at(b), Point::new(7., 9.)), "{:?}", f.at(b));
+
+    // A point and a line: the second part moves and stays on its side.
+    for point_first in [false, true] {
+        let (mut f, [a, b, p, q], [base, _]) = dimension_fixture(-3.);
+        let refs = if point_first {
+            [P(p), E(base)]
+        } else {
+            [E(base), P(p)]
+        };
+        dimension(&mut f, K::Distance(5.), &refs).unwrap();
+        let (moved, stayed): (Point, Point) = (f.at(if point_first { a } else { p }), f.at(q));
+        assert_eq!(stayed, Point::new(10., -6.));
+        if point_first {
+            assert_eq!(f.at(p), Point::new(4., -3.));
+            assert!(close(moved, Point::new(0., 2.)), "{moved:?}");
+            assert!(close(f.at(b), Point::new(10., 2.)));
+        } else {
+            assert_eq!(f.at(a), Point::default());
+            assert!(close(moved, Point::new(4., -5.)), "{moved:?}");
+        }
+    }
+}
+
+#[test]
+fn a_radius_keeps_the_centre_and_the_sweep() {
+    let mut f = Fixture::default();
+    let center = f.point(1., 1.);
+    let start = f.point(3., 1.);
+    let end = f.point(1., 3.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    dimension(&mut f, K::Radius(5.), &[E(arc)]).unwrap();
+    assert_eq!(f.at(center), Point::new(1., 1.));
+    assert!(close(f.at(start), Point::new(6., 1.)));
+    assert!(close(f.at(end), Point::new(1., 6.)));
+}
+
+#[test]
+fn an_angle_turns_the_second_line_and_keeps_its_length() {
+    for reversed in [false, true] {
+        for (from, to) in [(5_f64, 175_f64), (175., 5.), (-40., 30.), (90., 30.)] {
+            let mut f = Fixture::default();
+            let a = f.point(0., 0.);
+            let b = f.point(10., 0.);
+            let first = f.line(a, b);
+            let (sin, cos) = from.to_radians().sin_cos();
+            let tip = f.point(4. * cos, 4. * sin);
+            // The common point is the start or the end of the second line.
+            let second = if reversed {
+                f.line(tip, a)
+            } else {
+                f.line(a, tip)
+            };
+            let flip = if reversed { -1. } else { 1. };
+            let now = (flip * sin).atan2(flip * cos);
+            let id = dimension(&mut f, K::Angle(to), &[E(first), E(second)]).unwrap();
+            assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
+            assert_eq!((f.at(a), f.at(b)), (Point::default(), Point::new(10., 0.)));
+            let want = to.to_radians() * now.signum();
+            let want = Point::new(flip * 4. * want.cos(), flip * 4. * want.sin());
+            assert!(
+                close(f.at(tip), want),
+                "{reversed} {from} {to} {:?}",
+                f.at(tip)
+            );
+        }
+    }
+    // Without a common point the second line turns about its start point.
+    let (mut f, [_, _, p, q], [base, other]) = dimension_fixture(3.);
+    let length = f.at(p).distance(f.at(q));
+    dimension(&mut f, K::Angle(30.), &[E(base), E(other)]).unwrap();
+    assert_eq!(f.at(p), Point::new(4., 3.));
+    assert!((f.at(p).distance(f.at(q)) - length).abs() <= ACCEPT);
+}
+
+#[test]
+fn a_rectangle_side_and_a_parallel_line_move_as_a_whole() {
+    let mut f = Fixture::default();
+    let ([a, b, c, d], [l, m, n, o]) = f.rectangle();
+    for (kind, e) in [
+        (K::Horizontal, l),
+        (K::Vertical, m),
+        (K::Horizontal, n),
+        (K::Vertical, o),
+    ] {
+        f.rule(kind, &[E(e)]);
+    }
+    dimension(&mut f, K::Distance(8.), &[P(a), P(b)]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(b), Point::new(8., 0.));
+    assert_eq!(f.at(c), Point::new(8., 3.));
+    assert_eq!(f.at(d), Point::new(0., 3.));
+    // The distance of the two horizontal sides.
+    dimension(&mut f, K::Distance(5.), &[E(l), P(c)]).unwrap();
+    assert_eq!(f.at(a), Point::new(0., 0.));
+    assert_eq!(f.at(c), Point::new(8., 5.));
+    assert_eq!(f.at(d), Point::new(0., 5.));
+
+    // Without a constraint, the two ends of the parallel line move.
+    let mut f = Fixture::default();
+    let (_, [base, _, top, _]) = f.rectangle();
+    let [c, d] = line(&f.g, top).unwrap();
+    dimension(&mut f, K::Distance(7.), &[E(base), P(c)]).unwrap();
+    assert!(close(f.at(c), Point::new(4., 7.)) && close(f.at(d), Point::new(0., 7.)));
+}
+
+#[test]
+fn a_new_dimension_with_the_present_value_moves_nothing() {
+    let (mut f, [a, _, p, _], [base, _]) = dimension_fixture(3.);
+    let before = f.g.points.clone();
+    let value = measure(&f.g, &K::Distance(1.), &[P(a), P(p)]).unwrap();
+    dimension(&mut f, K::Distance(value), &[P(a), P(p)]).unwrap();
+    dimension(&mut f, K::Distance(3.), &[E(base), P(p)]).unwrap();
+    assert_eq!(f.g.points, before);
+}
+
+/// Three connected lines, a circle and an arc at random positions, with random axis rules,
+/// locks and a projected point.
+fn random_sketch(seed: &mut u64, i: usize) -> (Fixture, Vec<Vec<Ref>>) {
+    let mut next = || random(seed);
+    let mut f = Fixture::default();
+    let mut at = [(0., 0.); 4].map(|_| (next(), next()));
+    if i.is_multiple_of(2) {
+        at[1].1 = at[0].1;
+    }
+    if i.is_multiple_of(3) {
+        at[2].0 = at[1].0;
+    }
+    let p = at.map(|(x, y)| f.point(x, y));
+    let l = [0, 1, 2].map(|k| f.line(p[k], p[k + 1]));
+    if i.is_multiple_of(2) {
+        f.rule(K::Horizontal, &[E(l[0])]);
+    }
+    if i.is_multiple_of(3) {
+        f.rule(K::Vertical, &[E(l[1])]);
+    }
+    let center = f.point(next(), next());
+    let radius = next().abs() + 1.;
+    let circle = f.element(Shape::Circle { center, radius });
+    let c = Point::new(next(), next());
+    let r = next().abs() + 1.;
+    let (from, sweep) = (next() * 9., (next().abs() * 15. + 10.).to_radians());
+    let center = f.point(c.x, c.y);
+    let start = f.point(c.x + r * from.cos(), c.y + r * from.sin());
+    let end = f.point(
+        c.x + r * (from + sweep).cos(),
+        c.y + r * (from + sweep).sin(),
+    );
+    let arc = f.element(Shape::Arc { center, start, end });
+    if i.is_multiple_of(5) {
+        f.g.element_mut(l[0]).unwrap().locked = true;
+    }
+    if i.is_multiple_of(7) {
+        f.g.point_mut(p[3]).unwrap().link = Some(Id(9000));
+    }
+    let parts = vec![
+        vec![E(l[0])],
+        vec![E(l[1])],
+        vec![E(l[2])],
+        vec![P(p[0]), P(p[2])],
+        vec![P(p[3]), E(l[0])],
+        vec![E(l[0]), P(p[3])],
+        vec![E(l[0]), E(l[1])],
+        vec![E(l[1]), E(l[2])],
+        vec![E(l[0]), E(l[2])],
+        vec![E(circle)],
+        vec![E(arc)],
+        vec![E(circle), E(l[1])],
+        vec![E(circle), E(arc)],
+    ];
+    (f, parts)
+}
+
+/// The side of a distance to a line or of an angle, if it is clear.
+fn side_of(g: &Geometry, c: &Constraint) -> Option<bool> {
+    let value = match equation(g, c)?.0 {
+        Rule::Offset(v) | Rule::Angle(v) => v,
+        _ => return None,
+    };
+    let clear = match c.kind {
+        K::Angle(a) => a > 0.1 && a < 179.9,
+        K::Distance(d) => d > 1e-3,
+        _ => false,
+    };
+    clear.then_some(value > 0.)
+}
+
+/// The active rules hold, each element is valid, and no side changed.
+fn check_result(before: &Geometry, after: &Geometry) {
+    for id in active(before) {
+        let (old, new) = (
+            before.constraint(id).unwrap(),
+            after.constraint(id).unwrap(),
+        );
+        assert!(satisfied(after, new), "{new:?}");
+        if old.kind == new.kind
+            && let Some(side) = side_of(before, old)
+        {
+            assert_eq!(side_of(after, new), Some(side), "{new:?}");
+        }
+    }
+    for e in &after.elements {
+        after.check_geometry(e, false).unwrap();
+        assert!(after.end_error(&e.shape) <= ACCEPT);
+    }
+}
+
+#[test]
+#[ignore = "Run the 10,000 sketches of SC-001 in a release build."]
+fn ten_thousand_sketches_with_dimensions_and_drags() {
+    random_dimensions(10_000);
+}
+
+#[test]
+fn random_sketches_with_dimensions_and_drags() {
+    random_dimensions(200);
+}
+
+/// A parallelogram with a length on each side. `deg` is the angle of sides 1 and 2.
+fn parallelogram(w: f64, h: f64, deg: f64) -> (Fixture, [Id; 4], [Id; 4]) {
+    let mut f = Fixture::default();
+    let (s, c) = deg.to_radians().sin_cos();
+    let p = [(0., 0.), (w, 0.), (w + h * c, h * s), (h * c, h * s)].map(|(x, y)| f.point(x, y));
+    let l = [0, 1, 2, 3].map(|i| f.line(p[i], p[(i + 1) % 4]));
+    for e in l {
+        let d = f.g.dimension_of(&[E(e)]).unwrap();
+        f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+    }
+    (f, p, l)
+}
+
+/// The diagonals of a parallelogram have one middle. A fold onto the other solution of the
+/// lengths breaks this.
+fn assert_parallelogram(f: &Fixture, p: [Id; 4], case: &str) {
+    let [a, b, c, d] = p.map(|p| f.at(p));
+    let off = (a.x + c.x - b.x - d.x).hypot(a.y + c.y - b.y - d.y);
+    assert!(off < 1e-3, "{case}: {:?}", [a, b, c, d]);
+}
+
+#[test]
+fn a_large_angle_change_does_not_fold_a_rhombus() {
+    for (w, h) in [(30., 30.), (30., 29.9), (30., 29.), (30., 27.)] {
+        let (mut f, p, l) = parallelogram(w, h, 60.);
+        let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+        let id = f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+        for to in [135., 60., 175., 5.] {
+            f.g.set_dimension(id, to).unwrap();
+            assert_parallelogram(&f, p, &format!("{w} x {h} to {to}"));
+        }
+    }
+    // The same change as a new dimension.
+    let (mut f, p, l) = parallelogram(30., 30., 60.);
+    let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+    f.g.add_dimension(&mut f.ids, K::Angle(135.), d.refs, None)
+        .unwrap();
+    assert_parallelogram(&f, p, "new");
+    assert!(
+        f.at(p[3])
+            .distance(Point::new(-30. / 2_f64.sqrt(), 30. / 2_f64.sqrt()))
+            < 1e-3
+    );
+}
+
+/// Random parallelograms with large angle changes (specification 039, review finding I1).
+fn random_parallelograms(n: usize) {
+    let mut seed = 139_u64;
+    for i in 0..n {
+        let mut next = || (random(&mut seed) + 20.) / 40.;
+        let (w, h) = (10. + next() * 40., 10. + next() * 40.);
+        let (from, to) = (10. + next() * 160., 5. + next() * 170.);
+        // Each fourth shape is a near-rhombus.
+        let h = if i % 4 == 0 {
+            w * (0.97 + h / 1000.)
+        } else {
+            h
+        };
+        let (mut f, p, l) = parallelogram(w, h, from);
+        let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+        if f.g
+            .add_dimension(&mut f.ids, K::Angle(to), d.refs, None)
+            .is_ok()
+        {
+            assert_parallelogram(&f, p, &format!("{i}: {w} x {h}, {from} to {to}"));
+        }
+    }
+}
+
+#[test]
+fn exactly_straight_links_bend_to_a_possible_distance() {
+    for value in [19., 15., 5.] {
+        let mut f = Fixture::default();
+        let p = [0., 10., 20.].map(|x| f.point(x, 0.));
+        for e in [f.line(p[0], p[1]), f.line(p[1], p[2])] {
+            let d = f.g.dimension_of(&[E(e)]).unwrap();
+            f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+        }
+        let refs = vec![P(p[0]), P(p[2])];
+        f.g.add_dimension(&mut f.ids, K::Distance(value), refs.clone(), None)
+            .unwrap();
+        assert!((f.at(p[0]).distance(f.at(p[2])) - value).abs() < ACCEPT);
+    }
+    // A distance that is longer than the two links stays refused.
+    let mut f = Fixture::default();
+    let p = [0., 10., 20.].map(|x| f.point(x, 0.));
+    for e in [f.line(p[0], p[1]), f.line(p[1], p[2])] {
+        let d = f.g.dimension_of(&[E(e)]).unwrap();
+        f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+    }
+    let before = f.g.clone();
+    assert!(
+        f.g.add_dimension(&mut f.ids, K::Distance(25.), vec![P(p[0]), P(p[2])], None)
+            .is_err()
+    );
+    assert_eq!(f.g, before);
+}
+
+fn random_dimensions(n: usize) {
+    random_parallelograms(n);
+    let mut seed = 39_u64;
+    let (mut added, mut changed, mut refused, mut dragged) = (0, 0, 0, 0);
+    for i in 0..n {
+        let (mut f, parts) = random_sketch(&mut seed, i);
+        let mut pick = |n: usize| ((random(&mut seed) + 20.) / 40. * n as f64) as usize % n;
+        // Add dimensions, then change two of them.
+        let mut ids = vec![];
+        for _ in 0..3 {
+            let Some(d) = f.g.dimension_of(&parts[pick(parts.len())]) else {
+                continue;
+            };
+            let now = d.kind.value().unwrap();
+            let factor = 0.3 + pick(100) as f64 * 0.03;
+            let value = match d.kind {
+                _ if pick(5) == 0 => now,
+                K::Angle(_) => 1. + pick(178) as f64,
+                _ => now * factor,
+            };
+            let before = (f.g.clone(), f.ids.clone());
+            match f
+                .g
+                .add_dimension(&mut f.ids, d.kind.with_value(value), d.refs, None)
+            {
+                Ok(id) => {
+                    added += 1;
+                    ids.push(id);
+                    check_result(&before.0, &f.g);
+                    assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
+                }
+                Err(_) => {
+                    refused += 1;
+                    assert_eq!((&f.g, &f.ids), (&before.0, &before.1));
+                }
+            }
+        }
+        for _ in 0..2 {
+            if ids.is_empty() {
+                break;
+            }
+            let id = ids[pick(ids.len())];
+            let kind = f.g.constraint(id).unwrap().kind.clone();
+            let value = match kind {
+                K::Angle(_) => 1. + pick(178) as f64,
+                _ => kind.value().unwrap() * (0.3 + pick(100) as f64 * 0.03),
+            };
+            let before = f.g.clone();
+            match f.g.set_dimension(id, value) {
+                Ok(()) => {
+                    changed += 1;
+                    check_result(&before, &f.g);
+                    assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
+                }
+                Err(_) => {
+                    refused += 1;
+                    assert_eq!(f.g, before);
+                }
+            }
+        }
+        for _ in 0..3 {
+            let element = &f.g.elements[pick(f.g.elements.len())];
+            let (element, keys) = (element.id, f.g.control_points(element.id));
+            let key = keys[pick(keys.len())].key;
+            let to = Point::new(pick(400) as f64 / 10. - 20., pick(400) as f64 / 10. - 20.);
+            let before = f.g.clone();
+            match f.g.drag_control(element, key, to) {
+                Ok(()) => {
+                    dragged += 1;
+                    check_result(&before, &f.g);
+                }
+                Err(_) => assert_eq!(f.g, before),
+            }
+        }
+    }
+    println!("{added} added, {changed} changed, {refused} refused, {dragged} drags");
+    assert!(added > n && changed > n / 2 && dragged > n);
+}
+
+/// 100 connected lines, alternately with a horizontal or a right angle rule and with a length.
+fn dimensioned_chain(perpendicular: bool) -> (Fixture, Vec<Id>, Vec<Id>) {
+    let mut f = Fixture::default();
+    let mut points = vec![f.point(0., 0.)];
+    for i in 1..=100 {
+        let x = 10. * f64::from((i + 1) / 2);
+        points.push(f.point(x, 10. * f64::from(i / 2)));
+    }
+    let lines: Vec<_> = (0..100).map(|i| f.line(points[i], points[i + 1])).collect();
+    for i in 0..100 {
+        if i % 2 == 1 {
+            f.rule(K::Distance(10.), &[P(points[i]), P(points[i + 1])]);
+        } else if perpendicular {
+            f.rule(K::Perpendicular, &[E(lines[i]), E(lines[i + 1])]);
+        } else {
+            f.rule(K::Horizontal, &[E(lines[i])]);
+        }
+    }
+    assert_eq!(active(&f.g).len(), 100);
+    (f, points, lines)
+}
+
+#[test]
+#[ignore = "Measure a drag with 50 dimensions in a release build."]
+fn drag_with_50_dimensions() {
+    for perpendicular in [false, true] {
+        for at in [0, 50, 100] {
+            let (mut f, points, lines) = dimensioned_chain(perpendicular);
+            let start = f.at(points[at]);
+            let element = lines[at.min(99)];
+            let mut times = vec![];
+            for step in 1..=60 {
+                let by = f64::from(step) * 0.5;
+                let to = Point::new(start.x - by, start.y + by);
+                let now = std::time::Instant::now();
+                f.g.drag_control(element, crate::ControlKey::Point(points[at]), to)
+                    .unwrap();
+                times.push(now.elapsed());
+            }
+            assert!(f.at(points[at]).distance(start) > 1.);
+            assert_eq!(active(&f.g).len(), 100);
+            let total: std::time::Duration = times.iter().sum();
+            let worst = times.iter().max().unwrap();
+            println!(
+                "perpendicular {perpendicular}, point {at}: mean {:?}, worst {worst:?}",
+                total / 60
+            );
+            assert!(total.as_secs_f64() / 60. < 1. / 60.);
+        }
+    }
+}
+
+#[test]
+fn a_large_change_keeps_work_for_the_direct_solution() {
+    let (mut f, _, l) = parallelogram(30., 20., 60.);
+    let d = f.g.dimension_of(&[E(l[0]), E(l[1])]).unwrap();
+    let id = f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+    let mut g = f.g.clone();
+    for c in g.constraints.iter_mut().filter(|c| c.id == id) {
+        c.kind = c.kind.with_value(135.);
+    }
+    let rules: Set<Id> = g.constraints.iter().map(|c| c.id).collect();
+    let mut direct = Budget::command();
+    reach(&mut g.clone(), &rules, id, &mut direct, false).unwrap();
+    let cost = Budget::command().0 - direct.0;
+    // The steps need more work than this. The direct solution does not.
+    add_dimension(&mut g, &rules, id, &mut Budget(3 * cost)).unwrap();
+}

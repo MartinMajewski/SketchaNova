@@ -1,13 +1,18 @@
 //! The constraints of one element or of the members of a composed profile.
 use crate::{
     constraint_marks as marks,
+    controls::number,
+    dimension_tool::{field_number, field_value, stored_number},
     properties::Ask,
     scene_tree_icons as icons,
     theme::{self, DARK as T},
 };
 use egui::{RichText, Ui, vec2};
 use sketchanova_doc::ElementRef;
-use sketchanova_sketch::{Constraint, ConstraintState, Element, Geometry, Ref};
+use sketchanova_geom::Unit;
+use sketchanova_sketch::{
+    Constraint, ConstraintKind as K, ConstraintState, Element, Geometry, Ref,
+};
 
 fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
     if !e.is_composed() {
@@ -41,6 +46,7 @@ pub(super) fn show(
     e: &Element,
     sketch_locked: bool,
     hover: &mut Vec<Ref>,
+    unit: Unit,
 ) -> Ask {
     crate::heading(ui, "Constraints");
     let mut ask = Ask::Nothing;
@@ -65,7 +71,7 @@ pub(super) fn show(
             if let Some(colour) = glow {
                 ui.painter().extend(theme::state_glow(rect, colour));
             }
-            response.on_hover_text(marks::tooltip(g, c, state));
+            response.on_hover_text(marks::tooltip(g, c, state, unit));
             let width =
                 (ui.available_width() - icons::TARGET - ui.spacing().item_spacing.x).max(1.);
             ui.allocate_ui_with_layout(
@@ -74,6 +80,12 @@ pub(super) fn show(
                 |ui| {
                     ui.set_width(width);
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
+                    let free = !sketch_locked && !g.constraint_locked(c);
+                    match value_field(ui, g, c, unit, free) {
+                        Some(Ok(stored)) => ask = Ask::SetDimension(r.sketch, c.id, stored),
+                        Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
+                        None => {}
+                    }
                     for other in related.iter().filter(|other| other.id != e.id) {
                         let name = g.ref_name(Ref::Element(other.id));
                         let button = ui
@@ -124,7 +136,58 @@ pub(super) fn show(
     ask
 }
 
-pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
+/// The value of a dimension (specification 039, FR-019). The result is a new stored value, or
+/// the reason why the typed text is not a value.
+fn value_field(
+    ui: &mut Ui,
+    g: &Geometry,
+    c: &Constraint,
+    unit: Unit,
+    free: bool,
+) -> Option<Result<f64, &'static str>> {
+    let angle = matches!(c.kind, K::Angle(_));
+    let shown = field_number(g, c, unit)?;
+    let format = |v: f64| egui::emath::format_with_decimals_in_range(v, 1..=3);
+    // The typed text goes to the parser of the canvas field, and not to the number of egui.
+    let typed = std::cell::RefCell::new(None);
+    let mut value = shown;
+    let field = egui::DragValue::new(&mut value)
+        .custom_formatter(|v, _| format(v))
+        .custom_parser(|text| {
+            typed.replace(Some(text.to_owned()));
+            None
+        })
+        .speed(if angle { 0.5 } else { 0.1 })
+        .max_decimals(3)
+        .update_while_editing(false)
+        .prefix(crate::dimension_marks::sign(g, c))
+        .suffix(if angle {
+            "°".to_owned()
+        } else {
+            format!(" {}", unit.suffix())
+        });
+    let response = ui.add_enabled_ui(free, |ui| number(ui, field)).inner;
+    if let Some(text) = typed.take() {
+        return match field_value(g, c, &text, &format(shown), unit) {
+            // Only Enter applies the same value again, if the dimension is not satisfied.
+            Ok(v)
+                if Some(v) == c.kind.value()
+                    && (g.constraint_state(c) != ConstraintState::NotSatisfied
+                        || !ui.input(|i| i.key_pressed(egui::Key::Enter))) =>
+            {
+                None
+            }
+            result => Some(result),
+        };
+    }
+    // A drag or an arrow key. A field that ends without a new value keeps the exact value.
+    if !response.changed() || format(value) == format(shown) {
+        return None;
+    }
+    Some(stored_number(g, c, value, unit))
+}
+
+pub(super) fn warning(g: &Geometry, c: &Constraint, unit: Unit) -> String {
     let related = g.elements_of_constraint(c);
     let mut names = related
         .iter()
@@ -142,7 +205,7 @@ pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
     };
     format!(
         "Delete {}? {effect} the constraint: {names}.",
-        c.kind.label()
+        crate::dimension_marks::title(g, c, unit)
     )
 }
 
@@ -150,7 +213,7 @@ pub(super) fn warning(g: &Geometry, c: &Constraint) -> String {
 mod tests {
     use super::*;
     use sketchanova_geom::Point;
-    use sketchanova_sketch::{ConstraintKind as K, Ids, LineEnd};
+    use sketchanova_sketch::{Ids, LineEnd};
 
     #[test]
     fn the_glow_shows_the_state_and_all_single_rows_have_equal_height() {
@@ -175,7 +238,15 @@ mod tests {
                 sketch: ids.fresh(),
                 element: a,
             };
-            show(ui, &g, r, g.element(a).unwrap(), false, &mut Vec::new());
+            show(
+                ui,
+                &g,
+                r,
+                g.element(a).unwrap(),
+                false,
+                &mut Vec::new(),
+                Unit::Mm,
+            );
         });
         out.textures_delta.clear();
         let mut edges = Vec::new();
@@ -250,14 +321,15 @@ mod tests {
         assert_eq!(list.len(), 5);
         assert!(list.iter().copied().eq(&g.constraints));
         assert_eq!(
-            warning(&g, list[0]),
+            warning(&g, list[0], Unit::Mm),
             "Delete Horizontal? This element loses the constraint: Line 1."
         );
         assert_eq!(
             items(&g, g.element(members[0]).unwrap()),
             [list[0], list[4]]
         );
-        assert!(marks::tooltip(&g, list[0], g.constraint_state(list[0])).ends_with("Satisfied"));
+        let state = g.constraint_state(list[0]);
+        assert!(marks::tooltip(&g, list[0], state, Unit::Mm).ends_with("Satisfied"));
     }
 
     #[test]
@@ -267,8 +339,12 @@ mod tests {
         g.add_constraint(&mut ids, K::Radius(3.), vec![Ref::Element(circle)])
             .unwrap();
         let c = items(&g, g.element(circle).unwrap())[0];
-        let tip = marks::tooltip(&g, c, g.constraint_state(c));
-        assert!(tip.contains("Radius 3.00 mm") && tip.contains("No effect yet"));
+        let tip = marks::tooltip(&g, c, g.constraint_state(c), Unit::Mm);
+        assert!(tip.contains("Diameter Ø 6.00 mm") && tip.contains("Satisfied"));
+        assert_eq!(
+            warning(&g, c, Unit::Mm),
+            "Delete Diameter Ø 6.00 mm? This element loses the constraint: Circle 1."
+        );
     }
 
     #[test]
@@ -287,9 +363,11 @@ mod tests {
             id: ids.fresh(),
             kind: K::Coincident,
             refs: vec![Ref::Point(a), Ref::Point(b)],
+            place: None,
         };
-        assert!(warning(&g, &c).ends_with("and 1 more."));
-        assert!(marks::tooltip(&g, &c, g.constraint_state(&c)).contains("Not satisfied"));
+        assert!(warning(&g, &c, Unit::Mm).ends_with("and 1 more."));
+        let state = g.constraint_state(&c);
+        assert!(marks::tooltip(&g, &c, state, Unit::Mm).contains("Not satisfied"));
         g.constraints.push(c);
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(Default::default(), |ui| {
@@ -299,7 +377,15 @@ mod tests {
                 sketch: ids.fresh(),
                 element: line,
             };
-            show(ui, &g, r, g.element(line).unwrap(), false, &mut Vec::new());
+            show(
+                ui,
+                &g,
+                r,
+                g.element(line).unwrap(),
+                false,
+                &mut Vec::new(),
+                Unit::Mm,
+            );
             assert!(ui.min_rect().right() <= left + 261.);
         });
         output.textures_delta.clear();

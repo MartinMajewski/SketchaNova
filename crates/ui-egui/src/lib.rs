@@ -9,6 +9,8 @@ mod constraint_list;
 mod constraint_marks;
 mod control;
 mod controls;
+mod dimension_marks;
+mod dimension_tool;
 mod draw_tool;
 mod export;
 mod fill;
@@ -1034,6 +1036,8 @@ pub struct SketchApp {
     /// The active tree tool and the index of its tab.
     tree_tool: Option<(usize, TreeTool)>,
     draw_tool: Option<DrawTool>,
+    /// The field for the value of a dimension (specification 039).
+    dimension_field: Option<dimension_tool::Field>,
     /// The events for the next frames.
     input: input::InputQueue,
     /// The press of a click refused a change. The release must not remove the notice.
@@ -1118,6 +1122,7 @@ impl SketchApp {
             quit_confirmed: false,
             tree_tool: None,
             draw_tool: None,
+            dimension_field: None,
             input: input::InputQueue::default(),
             new_notice: false,
             text_focus: None,
@@ -1718,6 +1723,18 @@ impl eframe::App for SketchApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // A press closes the warning. A dimension that was dark at the press takes no input.
+        self.ribbon.dark_causes = self
+            .ribbon
+            .warning
+            .as_ref()
+            .filter(|w| {
+                ctx.input(|i| i.pointer.any_pressed())
+                    && w.start
+                        .is_some_and(|s| layers::flash(&ctx, s) == Some(false))
+            })
+            .map(|w| w.constraints.clone())
+            .unwrap_or_default();
         if let Some(w) = &self.ribbon.warning
             && (self.draw_target() != Some(w.target)
                 || self
@@ -1802,7 +1819,7 @@ impl eframe::App for SketchApp {
             self.clipboard(&ctx);
         }
         // The search shortcuts (FR-012). `S` operates only when no text field has the focus.
-        let window = self.window_open();
+        let window = self.window_open() || self.dimension_field.is_some();
         if !window
             && !busy
             && ui.input_mut(|i| {
@@ -1897,6 +1914,7 @@ impl eframe::App for SketchApp {
         };
         // The field of a new name edit does not have the focus yet.
         let keys = !canvas_blocked
+            && self.dimension_field.is_none()
             && !busy
             && !ctx.text_edit_focused()
             && tab.name_edit.is_none()
@@ -1944,14 +1962,19 @@ impl eframe::App for SketchApp {
                     Some((i, TreeTool::Project(t))) if *i == index => Some(t),
                     _ => None,
                 };
+                let field = self
+                    .dimension_field
+                    .as_ref()
+                    .and_then(|f| Some((f.target.sketch_id, f.constraint(&f.before)?)));
                 canvas::show(
                     ui,
                     tab,
                     &mut self.ribbon,
                     c.clear,
-                    canvas_blocked,
+                    canvas_blocked || self.dimension_field.is_some(),
                     tool,
                     self.draw_tool.as_ref(),
+                    field,
                 )
             })
             .inner;
@@ -2016,7 +2039,7 @@ impl eframe::App for SketchApp {
                 let kind = self
                     .draw_tool
                     .as_ref()
-                    .filter(|t| t.command().is_none())
+                    .filter(|t| t.command().is_none() && t.dimension_command().is_none())
                     .map(|t| t.kind.label());
                 let draw = kind.map(|name| (name, &mut self.settings.connect_points));
                 properties::show(ui, tab, analyse, tool, draw)
@@ -2035,6 +2058,25 @@ impl eframe::App for SketchApp {
                 id,
                 at,
             });
+            ctx.request_repaint();
+        }
+        if let properties::Ask::SetDimension(sketch, id, value) = ask
+            && let Some(page) = tab.project.pages.get_mut(tab.page)
+        {
+            match page.set_dimension(sketch, id, value) {
+                Ok(()) => {
+                    tab.step_name = Some(dimension_tool::CHANGE_STEP);
+                    self.ribbon.notice = None;
+                }
+                Err(error) => {
+                    let target = DrawTarget {
+                        tab: index,
+                        page_id: page.id,
+                        sketch_id: sketch,
+                    };
+                    self.ribbon.warning = Some(constraint_marks::Warning::new(target, error));
+                }
+            }
             ctx.request_repaint();
         }
         if let properties::Ask::Select(r) = ask
@@ -2145,15 +2187,24 @@ impl eframe::App for SketchApp {
                 let (target, kind) = (tool.target, tool.kind);
                 self.apply_constraint(target, kind, &parts);
             }
+        } else if let Some((pick, at)) = out.dimension_click {
+            self.dimension_click(pick, at);
         } else if let Some(point) = out.draw_point {
             self.place_draw_point(point);
         }
+        if let Some(id) = out.edit_dimension
+            && let Some(target) = self.draw_target()
+        {
+            self.open_dimension_field(target, dimension_tool::Edit::Change(id));
+        }
+        self.show_dimension_field(&ctx, c.clear);
         if let Some(Modal::CloseProfile(q)) = &mut self.modal
             && q.at.is_none()
         {
             q.at = ctx.pointer_latest_pos();
         }
         if out.constraint_part.is_some()
+            || out.dimension_click.is_some()
             || out.draw_point.is_some()
             || out.cancel_draw
             || draw_was_active != self.draw_tool.is_some()
@@ -2546,11 +2597,21 @@ impl SketchApp {
                         self.apply_constraint(target, kind, &parts);
                     } else {
                         let mut tool = DrawTool::new(kind, target);
+                        if let DrawKind::Dimension(command) = kind {
+                            let tab = &self.tabs[target.tab];
+                            match dimension_tool::selected_parts(command, tab, target.sketch_id) {
+                                Ok(parts) => {
+                                    let mut parts = parts.into_iter();
+                                    (tool.first, tool.second) = (parts.next(), parts.next());
+                                }
+                                Err(why) => self.ribbon.notice = Some(why.to_owned()),
+                            }
+                        }
                         // One selected element is the first choice (spec 033, FR-013).
-                        tool.first = tool.command().and_then(|command| {
+                        tool.first = tool.first.or(tool.command().and_then(|command| {
                             let tab = &self.tabs[target.tab];
                             constrain_tool::first_choice(command, tab, target.sketch_id)
-                        });
+                        }));
                         self.draw_tool = Some(tool);
                     }
                 }
@@ -2641,7 +2702,7 @@ impl SketchApp {
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
                 let new = match tool.kind {
-                    DrawKind::Constrain(_) => return Ok(()),
+                    DrawKind::Constrain(_) | DrawKind::Dimension(_) => return Ok(()),
                     DrawKind::Line => target.geometry.add_line(ids, a, b)?,
                     DrawKind::Rectangle => target.geometry.add_rectangle(ids, a, b)?,
                     DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,
@@ -2735,7 +2796,8 @@ impl SketchApp {
                     self.modal = None;
                     return;
                 };
-                (constraint_list::warning(g, c), &["Delete", "Cancel"])
+                let unit = current.map_or_else(Default::default, |t| t.project.unit);
+                (constraint_list::warning(g, c, unit), &["Delete", "Cancel"])
             }
             Modal::Dissolve(question) => {
                 let names = question.names.join("\n• ");
@@ -3040,6 +3102,8 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    mod dimension;
+
     use crate::draw_tool::{CIRCLE, LINE, RECTANGLE};
 
     /// An app with Mounting plate in the first two tabs, for the tests that need that content.
@@ -8866,6 +8930,7 @@ mod tests {
                 id: ids.fresh(),
                 kind: ConstraintKind::Horizontal,
                 refs: vec![Ref::Element(id)],
+                place: None,
             });
         }
         assert_eq!(g.index().constraint_counts().len(), 10000);
@@ -10482,8 +10547,7 @@ mod tests {
         tab.control_drag = Some(control::ControlDrag {
             page: 0,
             sketch,
-            target,
-            key,
+            grab: control::Grab::Point(target, key),
             press: egui::Pos2::ZERO,
             started: true,
             before: before.clone(),
@@ -10581,7 +10645,10 @@ mod tests {
     fn paste_and_delete_are_skipped_during_a_control_drag() {
         let ctx = egui::Context::default();
         let (mut app, _) = app_with_control_drag(&ctx);
-        let target = app.tabs[0].control_drag.as_ref().unwrap().target;
+        let drag = app.tabs[0].control_drag.as_ref().unwrap();
+        let control::Grab::Point(target, _) = drag.grab else {
+            panic!("a control point drag");
+        };
         app.tabs[0].selection = vec![target];
         let text = copy_text(&app.tabs[0]).unwrap();
         // The drag itself moves a point, so compare the elements.

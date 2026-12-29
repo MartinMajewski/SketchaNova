@@ -3,6 +3,7 @@
 mod connect;
 mod constraint;
 mod control;
+mod dimension;
 mod entity;
 mod error;
 mod index;
@@ -16,6 +17,7 @@ pub use transfer::Transfer;
 pub use connect::{LineEnd, SAME_MM};
 pub use constraint::{Constraint, ConstraintCommand, ConstraintKind, ConstraintState, check_refs};
 pub use control::{ControlKey, ControlPoint};
+pub use dimension::{Dimension, DimensionCurve, DimensionLayout};
 pub use entity::Entity;
 pub use error::SketchError;
 pub use index::{ConstraintCounts, Index};

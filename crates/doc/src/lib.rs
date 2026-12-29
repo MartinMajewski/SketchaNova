@@ -13,8 +13,8 @@ pub use validate::MAX_GROUP_DEPTH;
 use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
-    ConstraintCommand, ConstraintState, ControlKey, ControlPoint, Drawn, Element, Geometry, Id,
-    Ids, Index, Rgba, SAME_MM, Shape, SketchError, Style,
+    ConstraintCommand, ConstraintKind, ConstraintState, ControlKey, ControlPoint, Drawn, Element,
+    Geometry, Id, Ids, Index, Rgba, SAME_MM, Shape, SketchError, Style,
 };
 use std::collections::BTreeSet;
 
@@ -513,16 +513,54 @@ impl Page {
         command: ConstraintCommand,
         refs: &[sketchanova_sketch::Ref],
     ) -> Result<Vec<Id>, SketchError> {
+        let added = self.shown_sketch(sketch)?.constrain(ids, command, refs)?;
+        self.refresh_projections();
+        Ok(added)
+    }
+
+    /// As [`Page::open_sketch`], for a command that also needs a visible sketch.
+    fn shown_sketch(&mut self, id: Id) -> Result<&mut Geometry, SketchError> {
         if self
             .sketches()
             .iter()
-            .any(|v| v.sketch.id == sketch && !v.visible)
+            .any(|v| v.sketch.id == id && !v.visible)
         {
             return Err(SketchError::BadValue("The sketch is hidden."));
         }
-        let added = self.open_sketch(sketch)?.constrain(ids, command, refs)?;
+        self.open_sketch(id)
+    }
+
+    /// Adds a dimension ([`Geometry::add_dimension`]) and updates the projections.
+    pub fn add_dimension(
+        &mut self,
+        ids: &mut Ids,
+        sketch: Id,
+        kind: ConstraintKind,
+        refs: Vec<sketchanova_sketch::Ref>,
+        place: Option<[f64; 2]>,
+    ) -> Result<Id, SketchError> {
+        let geometry = self.shown_sketch(sketch)?;
+        let id = geometry.add_dimension(ids, kind, refs, place)?;
         self.refresh_projections();
-        Ok(added)
+        Ok(id)
+    }
+
+    /// Changes the value of a dimension ([`Geometry::set_dimension`]) and updates the
+    /// projections.
+    pub fn set_dimension(&mut self, sketch: Id, id: Id, value: f64) -> Result<(), SketchError> {
+        self.shown_sketch(sketch)?.set_dimension(id, value)?;
+        self.refresh_projections();
+        Ok(())
+    }
+
+    /// Moves only the dimension ([`Geometry::place_dimension`]).
+    pub fn move_dimension(
+        &mut self,
+        sketch: Id,
+        id: Id,
+        place: [f64; 2],
+    ) -> Result<(), SketchError> {
+        self.shown_sketch(sketch)?.place_dimension(id, place)
     }
 
     /// Remove one rule without a change of position.
@@ -1779,6 +1817,59 @@ mod tests {
         let views = page.sketches();
         let view = views.iter().find(|v| v.sketch.id == r.sketch);
         view.is_some_and(|v| v.control_editable(&v.sketch.geometry.index(), r.element, key))
+    }
+
+    #[test]
+    fn dimension_commands_obey_the_page_states_and_update_projections() {
+        use sketchanova_sketch::Ref;
+        let mut project = Project::new("Test");
+        let target = Sketch::new(&mut project.ids, "Target");
+        let target_id = target.id;
+        let page = &mut project.pages[0];
+        let ids = &mut project.ids;
+        let sketch = page.sketches()[0].sketch.id;
+        page.layers.push(TreeNode::Sketch(target));
+        let line = page
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .add_line(ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        page.project(ids, target_id, sketch, Ref::Element(line))
+            .unwrap();
+        let geometry = &page.sketch(sketch).unwrap().geometry;
+        let refs = geometry.dimension_of(&[Ref::Element(line)]).unwrap().refs;
+        let end = |page: &Page| page.sketch(target_id).unwrap().geometry.points[1].pos;
+
+        let kind = ConstraintKind::Distance(6.);
+        let id = page
+            .add_dimension(ids, sketch, kind.clone(), refs.clone(), None)
+            .unwrap();
+        assert!(end(page).distance(Point::new(6., 0.)) < 1e-6);
+        page.set_dimension(sketch, id, 9.).unwrap();
+        assert!(end(page).distance(Point::new(9., 0.)) < 1e-6);
+        page.move_dimension(sketch, id, [1., 2.]).unwrap();
+        let geometry = &page.sketch(sketch).unwrap().geometry;
+        assert_eq!(geometry.constraint(id).unwrap().place, Some([1., 2.]));
+
+        for hidden in [false, true] {
+            let mut copy = page.clone();
+            let state = copy.sketch_mut(sketch).unwrap();
+            state.visible = !hidden;
+            state.locked = !hidden;
+            let before = copy.clone();
+            let why = if hidden {
+                SketchError::BadValue("The sketch is hidden.")
+            } else {
+                SketchError::LockedSketch
+            };
+            let add = copy.add_dimension(ids, sketch, kind.clone(), refs.clone(), None);
+            assert_eq!(add, Err(why.clone()));
+            assert_eq!(copy.set_dimension(sketch, id, 3.), Err(why.clone()));
+            assert_eq!(copy.move_dimension(sketch, id, [0., 0.]), Err(why));
+            assert_eq!(copy, before);
+        }
+        project.validate().unwrap();
     }
 
     #[test]

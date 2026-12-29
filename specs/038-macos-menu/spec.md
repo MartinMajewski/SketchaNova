@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Approved by the user on 2026-12-28
+**Status**: Implemented. The user approved the specification and the merge on 2026-12-28.
 
 **Input**: Show the SketchaNova application menu on macOS. Let the user select the location of the main menu. Keep the application mark, name and build label in the window.
 

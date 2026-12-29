@@ -351,6 +351,25 @@ mod tests {
     }
 
     #[test]
+    fn a_dimension_keeps_its_value_and_position_in_the_target_sketch() {
+        let (mut p, a, b, _) = project();
+        let x = line(&mut p, a, 0.);
+        let refs = geometry(&mut p, a)
+            .dimension_of(&[Ref::Element(x)])
+            .unwrap()
+            .refs;
+        let kind = crate::ConstraintKind::Distance(1.);
+        p.pages[0]
+            .add_dimension(&mut p.ids, a, kind.clone(), refs, Some([2., 3.]))
+            .unwrap();
+        let out = drag(&p, a, None, &[x], b, None, 0).unwrap();
+        let g = &out.page.sketch(b).unwrap().geometry;
+        assert_eq!(g.constraints.len(), 1);
+        assert_eq!(g.constraints[0].kind, kind);
+        assert_eq!(g.constraints[0].place, Some([2., 3.]));
+    }
+
+    #[test]
     fn selection_keeps_its_order_and_states_in_a_hidden_sketch() {
         let (mut p, a, b, _) = project();
         let [x, y, z] = [0., 3., 5.].map(|v| line(&mut p, a, v));

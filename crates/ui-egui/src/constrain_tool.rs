@@ -47,7 +47,9 @@ impl DrawTool {
     }
 
     pub fn pick(&self, g: &Geometry, at: Point, tolerance: f64) -> Option<Ref> {
-        let command = self.command()?;
+        let Some(command) = self.command() else {
+            return self.dimension_pick(g, at, tolerance);
+        };
         // An element cannot have a Coincident constraint with its own point.
         let own = match self.first {
             Some(Ref::Element(id)) => g.element(id).map(|e| e.shape.points()),

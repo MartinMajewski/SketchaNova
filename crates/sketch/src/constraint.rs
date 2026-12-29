@@ -46,6 +46,48 @@ impl ConstraintKind {
         }
     }
 
+    /// A constraint with a value.
+    pub const fn is_dimension(&self) -> bool {
+        matches!(
+            self,
+            ConstraintKind::Distance(_) | ConstraintKind::Radius(_) | ConstraintKind::Angle(_)
+        )
+    }
+
+    /// The value of a dimension, in millimetres or degrees.
+    pub const fn value(&self) -> Option<f64> {
+        match *self {
+            ConstraintKind::Distance(v) | ConstraintKind::Radius(v) | ConstraintKind::Angle(v) => {
+                Some(v)
+            }
+            _ => None,
+        }
+    }
+
+    /// The same kind with a different value. A kind without a value does not change.
+    pub fn with_value(&self, v: f64) -> Self {
+        match self {
+            ConstraintKind::Distance(_) => ConstraintKind::Distance(v),
+            ConstraintKind::Radius(_) => ConstraintKind::Radius(v),
+            ConstraintKind::Angle(_) => ConstraintKind::Angle(v),
+            other => other.clone(),
+        }
+    }
+
+    /// True if the solver obeys the constraint. A dimension needs a value in the limits of
+    /// specification 039, FR-005. A file can contain other values.
+    pub const fn has_effect(&self) -> bool {
+        match *self {
+            ConstraintKind::Distance(v) | ConstraintKind::Radius(v) => v > 0.0 && v.is_finite(),
+            ConstraintKind::Angle(v) => v > 0.0 && v < 180.0,
+            ConstraintKind::Horizontal
+            | ConstraintKind::Vertical
+            | ConstraintKind::Coincident
+            | ConstraintKind::Perpendicular => true,
+            _ => false,
+        }
+    }
+
     /// The value rules (data-model.md, `Constraint.kind`).
     pub fn check_value(&self) -> Result<(), SketchError> {
         match *self {
@@ -69,6 +111,9 @@ pub struct Constraint {
     pub id: Id,
     pub kind: ConstraintKind,
     pub refs: Vec<Ref>,
+    /// The position of a dimension, relative to its geometry (specification 039).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<[f64; 2]>,
 }
 
 /// The class of one reference, for the reference table.
@@ -118,7 +163,7 @@ pub fn check_refs(
             | (K::Tangent, [L, R] | [R, R])
             | (K::Equal, [L, L] | [R, R])
             | (K::Symmetric, [P, P, L])
-            | (K::Distance(_), [P, P] | [P, L])
+            | (K::Distance(_), [P, P] | [P, L] | [L, P])
             | (K::Radius(_), [R])
     );
     if ok {
@@ -204,8 +249,9 @@ mod tests {
             (K::Equal, vec![f.line, f.line2], vec![f.line, f.circle]),
             (K::Equal, vec![f.circle, f.arc], vec![f.point, f.circle]),
             (K::Symmetric, vec![p0, p2, f.line2], vec![p0, p2, f.circle]),
-            (K::Distance(5.0), vec![p0, p2], vec![f.line, p0]),
+            (K::Distance(5.0), vec![p0, p2], vec![f.line, f.line2]),
             (K::Distance(5.0), vec![p2, f.line], vec![p2, f.circle]),
+            (K::Distance(5.0), vec![f.line, p2], vec![f.circle, p2]),
             (K::Radius(2.0), vec![f.arc], vec![f.polygon]),
         ];
         for (kind, ok, bad) in rows {
@@ -270,11 +316,7 @@ pub enum ConstraintState {
 
 impl Geometry {
     pub fn constraint_state(&self, c: &Constraint) -> ConstraintState {
-        use ConstraintKind as K;
-        if !matches!(
-            c.kind,
-            K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
-        ) {
+        if !c.kind.has_effect() {
             ConstraintState::NoEffect
         } else if crate::solver::satisfied(self, c) {
             ConstraintState::Satisfied
@@ -353,6 +395,63 @@ impl Geometry {
         }
     }
 
+    /// Solve `next` with its new or changed constraint `id`. `rules` are the other active
+    /// constraints. A refusal gives the cause: a conflict, or a constraint without a new rule.
+    pub(crate) fn enforce(
+        &self,
+        next: &mut Geometry,
+        rules: &std::collections::BTreeSet<Id>,
+        id: Id,
+        hold: Ref,
+    ) -> Result<(), SketchError> {
+        let c = next.constraint(id).ok_or(SketchError::NotFound(id))?;
+        let (kind, parts) = (c.kind.clone(), c.refs.clone());
+        let parts = parts.as_slice();
+        let mut with = rules.clone();
+        with.insert(id);
+        let mut budget = crate::solver::Budget::command();
+        let result = if kind.is_dimension() {
+            crate::solver::add_dimension(next, &with, id, &mut budget)
+        } else {
+            crate::solver::add_rule(next, &with, parts, hold, &mut budget)
+        };
+        if let Err(reason) = result {
+            if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
+                return Err(reason);
+            }
+            let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
+            return Err(self.constraint_refusal(&kind, parts, id, causes));
+        }
+        let before = crate::solver::degrees_of_freedom(next, rules, parts)?;
+        let after = crate::solver::degrees_of_freedom(next, &with, parts)?;
+        if after >= before && !crate::solver::separates(next, rules, id, &mut budget)? {
+            let projected = parts.iter().all(|&part| match part {
+                Ref::Point(id) => self.point(id).is_some_and(|p| p.link.is_some()),
+                Ref::Element(id) => self.element(id).is_some_and(|e| e.link.is_some()),
+            });
+            return Err(SketchError::ConstraintRefused {
+                text: format!(
+                    "{} adds no new rule for {}.{}",
+                    kind.name(),
+                    parts
+                        .iter()
+                        .map(|&r| self.ref_name(r))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if projected {
+                        Self::PROJECTION_LIMIT
+                    } else {
+                        ""
+                    }
+                ),
+                constraints: vec![],
+                locked: vec![],
+                projected: vec![],
+            });
+        }
+        Ok(())
+    }
+
     /// Add all the constraints as one change. A refusal also preserves the next id.
     pub fn constrain(
         &mut self,
@@ -421,45 +520,10 @@ impl Geometry {
                     "The project has no space for a new ID.",
                 ));
             }
-            let id = next.add_constraint(&mut next_ids, kind.clone(), parts.to_vec())?;
+            let id = next.add_constraint(&mut next_ids, kind, parts.to_vec())?;
             let mut with = rules.clone();
             with.insert(id);
-            let mut budget = crate::solver::Budget::command();
-            let result = crate::solver::add_rule(&mut next, &with, parts, hold, &mut budget);
-            if let Err(reason) = result {
-                if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
-                    return Err(reason);
-                }
-                let causes = crate::solver::conflict_ids(&next, &with, parts, &[], &mut budget);
-                return Err(self.constraint_refusal(&kind, parts, id, causes));
-            }
-            let before = crate::solver::degrees_of_freedom(&next, &rules, parts)?;
-            let after = crate::solver::degrees_of_freedom(&next, &with, parts)?;
-            if after >= before && !crate::solver::separates(&next, &rules, id, &mut budget)? {
-                let projected = parts.iter().all(|&part| match part {
-                    Ref::Point(id) => self.point(id).is_some_and(|p| p.link.is_some()),
-                    Ref::Element(id) => self.element(id).is_some_and(|e| e.link.is_some()),
-                });
-                return Err(SketchError::ConstraintRefused {
-                    text: format!(
-                        "{} adds no new rule for {}.{}",
-                        kind.name(),
-                        parts
-                            .iter()
-                            .map(|&r| self.ref_name(r))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        if projected {
-                            Self::PROJECTION_LIMIT
-                        } else {
-                            ""
-                        }
-                    ),
-                    constraints: vec![],
-                    locked: vec![],
-                    projected: vec![],
-                });
-            }
+            self.enforce(&mut next, &rules, id, hold)?;
             added.push(id);
             rules = with;
         }

@@ -181,7 +181,7 @@ mod tests {
             .unwrap();
         let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 4);
+        assert_eq!(FORMAT_VERSION, 5);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -372,7 +372,7 @@ mod tests {
         let directory = dir("reordered-tree");
         let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 4);
+        assert_eq!(FORMAT_VERSION, 5);
         let mut reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -787,6 +787,60 @@ mod tests {
         assert!(from_json(&bad.to_string()).is_err());
     }
 
+    /// The project part of the file text. A direct value widens each f32.
+    fn written(project: &Project) -> serde_json::Value {
+        let text = serde_json::to_string(project).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// The first files of format 5 must open in all later versions (spec 039, FR-021).
+    #[test]
+    fn format_5_fixture_opens_with_its_dimensions() {
+        use sketchanova_sketch::{ConstraintKind as K, ConstraintState, Ref};
+        let text = include_str!("../tests/fixtures/format-5-sample.json");
+        let opened = from_json(text).unwrap();
+        assert_eq!(
+            opened.upgraded_from,
+            (FORMAT_VERSION > 5).then_some(5),
+            "the fixture is format 5"
+        );
+        let file: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(written(&opened.project), file["project"]);
+        let g = &opened.project.pages[0].sketches()[0].sketch.geometry;
+        let kinds: Vec<_> = g.constraints.iter().map(|c| c.kind.name()).collect();
+        assert_eq!(kinds, ["Distance", "Distance", "Radius", "Radius", "Angle"]);
+        for c in &g.constraints {
+            assert!(c.kind.is_dimension());
+            assert_eq!(g.constraint_state(c), ConstraintState::Satisfied, "{c:?}");
+        }
+        let places: Vec<_> = g.constraints.iter().map(|c| c.place.is_some()).collect();
+        assert_eq!(places, [true, false, true, false, true]);
+        assert!(matches!(
+            (&g.constraints[1].kind, g.constraints[1].refs.as_slice()),
+            (K::Distance(_), [Ref::Element(_), Ref::Point(_)])
+        ));
+    }
+
+    #[test]
+    fn save_then_open_keeps_positions() {
+        let fixture = include_str!("../tests/fixtures/format-5-sample.json");
+        let project = from_json(fixture).unwrap().project;
+        let path = dir("positions").join("p.sketchanova");
+        save(&path, &project).unwrap();
+        let opened = open(&path).unwrap();
+        assert_eq!((opened.project, opened.upgraded_from), (project, None));
+    }
+
+    /// The step to format 5 changes no data.
+    #[test]
+    fn a_format_4_file_opens_without_a_change() {
+        let text = include_str!("../tests/fixtures/format-4-sample.json");
+        let file: serde_json::Value = serde_json::from_str(text).unwrap();
+        let opened = from_json(text).unwrap();
+        assert_eq!(opened.upgraded_from, Some(4));
+        assert_eq!(written(&opened.project), file["project"]);
+    }
+
     /// The fixture of format 1 must open in all later versions (FR-055).
     #[test]
     fn format_1_fixture_opens() {
@@ -966,7 +1020,7 @@ mod tests {
         project.validate().unwrap();
         let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 4);
+        assert_eq!(FORMAT_VERSION, 5);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);

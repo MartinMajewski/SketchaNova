@@ -3,6 +3,7 @@ use crate::linalg::{Mat, rref, solve};
 use crate::{Constraint, ConstraintKind as K, Geometry, Id, Ref, Shape, SketchError};
 use sketchanova_geom::Point;
 use std::collections::{BTreeMap as Map, BTreeSet as Set, VecDeque};
+use std::f64::consts::TAU;
 
 const ACCEPT: f64 = 1e-6;
 const CONFLICT: SketchError =
@@ -90,6 +91,13 @@ enum Rule {
     Direction(f64, f64),
     CentreX(f64),
     CentreY(f64),
+    /// The distance between two points.
+    Distance(f64),
+    /// The distance from a line to a point. The sign gives the side.
+    Offset(f64),
+    Radius(f64),
+    /// The turn from the first line to the second line, in radians. The sign gives the side.
+    Angle(f64),
 }
 
 impl Rule {
@@ -110,6 +118,15 @@ impl Rule {
             Self::Direction(dx, dy) => dx * y - dy * x,
             Self::CentreX(k) => x * 0.5 - (c.y - b.y) * k + (c.x - a.x) * 0.5,
             Self::CentreY(k) => (b.y - a.y) * 0.5 + (c.y - a.y) * 0.5 + (c.x - b.x) * k,
+            Self::Distance(value) => a.distance(b) - value,
+            Self::Offset(value) => (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b) - value,
+            Self::Radius(value) => v[0] - value,
+            Self::Angle(value) => {
+                let d = p(6);
+                let (u, w) = (d.x - c.x, d.y - c.y);
+                let error = (x * w - y * u).atan2(x * u + y * w) - value;
+                error - TAU * (error / TAU).round()
+            }
         }
     }
 }
@@ -117,7 +134,40 @@ impl Rule {
 fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     use Ref::{Element, Point};
     let pair = |p| [X(p), Y(p)];
+    // The sign of a side comes from the present geometry. Thus `satisfied` tests the value
+    // without a sign, and a solution cannot change the side.
+    let side = |rule: fn(f64) -> Rule, value: f64, vars: &[Var]| {
+        let mut now = [0.; 8];
+        for (slot, v) in now.iter_mut().zip(vars) {
+            *slot = v.value(g)?;
+        }
+        let sign = if rule(0.).error(&now) < 0. { -1. } else { 1. };
+        Some(rule(sign * value))
+    };
     match (&c.kind, c.refs.as_slice()) {
+        (kind, _) if !kind.has_effect() => None,
+        (K::Distance(value), [Point(a), Point(b)]) => Some((
+            Rule::Distance(*value),
+            [*a, *b].into_iter().flat_map(pair).collect(),
+        )),
+        (K::Distance(value), [Point(p), Element(l)] | [Element(l), Point(p)]) => {
+            let [a, b] = line(g, *l)?;
+            let vars: Vec<_> = [a, b, *p].into_iter().flat_map(pair).collect();
+            Some((side(Rule::Offset, *value, &vars)?, vars))
+        }
+        (K::Radius(value), [Element(e)]) => match g.element(*e)?.shape {
+            Shape::Circle { .. } => Some((Rule::Radius(*value), vec![Radius(*e)])),
+            Shape::Arc { center, start, .. } => Some((
+                Rule::Distance(*value),
+                [center, start].into_iter().flat_map(pair).collect(),
+            )),
+            _ => None,
+        },
+        (K::Angle(value), [Element(l), Element(m)]) => {
+            let ends = line(g, *l)?.into_iter().chain(line(g, *m)?);
+            let vars: Vec<_> = ends.flat_map(pair).collect();
+            Some((side(Rule::Angle, value.to_radians(), &vars)?, vars))
+        }
         (K::Perpendicular, [Element(l), Element(m)]) => Some((
             Rule::Perpendicular,
             line(g, *l)?
@@ -460,6 +510,13 @@ impl System {
             }
             classes.fixed.insert(root, value);
         }
+        // A circle with a Radius dimension has a free radius with one equation.
+        let sized: Set<_> = g
+            .constraints
+            .iter()
+            .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
+            .flat_map(|c| c.refs.iter().copied())
+            .collect();
         let mut vars = Set::new();
         let mut equations = Vec::new();
         let mut slide = Set::new();
@@ -475,6 +532,7 @@ impl System {
                             let v = Radius(id);
                             vars.insert(v);
                             if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
+                                && !sized.contains(&r)
                                 && !targets.contains(&v)
                                 && !exact.iter().any(|&(target, _)| target == v)
                             {
@@ -519,7 +577,9 @@ impl System {
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
             if let Some((rule, v)) = equation(g, c) {
-                if let Some(Ref::Point(p)) = c.refs.first() {
+                if c.kind == K::Coincident
+                    && let Some(Ref::Point(p)) = c.refs.first()
+                {
                     slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
                 }
                 equations.push((rule, v));
@@ -649,7 +709,9 @@ impl System {
                         }
                     }
                 }
-                Rule::Circle | Rule::Arc if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] => {
+                Rule::Circle | Rule::Arc | Rule::Distance(_)
+                    if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] =>
+                {
                     for i in [2, 3, 0, 1] {
                         if s[i] < self.weight.len() && s[i] != s[(i + 2) % 4] {
                             x[s[i]] += row.error(&x).abs();
@@ -661,6 +723,33 @@ impl System {
             }
         }
         x
+    }
+
+    /// Moves one end of each distance at a right angle. Exactly straight links have no slope,
+    /// thus the solver cannot bend them. The sides alternate, so that a chain makes a zigzag.
+    fn bend(&self, x: &mut [f64]) {
+        let rows = self
+            .rows
+            .iter()
+            .filter(|r| matches!(r.rule, Rule::Distance(_)));
+        for (i, row) in rows.enumerate() {
+            let s = &row.slots;
+            let (dx, dy) = (
+                self.initial[s[2]] - self.initial[s[0]],
+                self.initial[s[3]] - self.initial[s[1]],
+            );
+            let by = if i % 2 == 0 { 0.01 } else { -0.01 };
+            let end = if s[2].max(s[3]) < self.weight.len() {
+                2
+            } else {
+                0
+            };
+            for (k, d) in [(0, -dy), (1, dx)] {
+                if s[end + k] < self.weight.len() {
+                    x[s[end + k]] += by * d;
+                }
+            }
+        }
     }
 
     fn correct(&self, x: &mut Vec<f64>, iterations: usize) -> bool {
@@ -847,12 +936,24 @@ pub(crate) fn settle(
         exact,
         &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
         &mut Budget(u64::MAX),
+        false,
     )
 }
 
-// Fix the first line and the pivot. The two possible positions of the
-// other end preserve the length. Try the nearer one first.
-fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id, [Point; 2])> {
+/// The frame for a turn of the second line about a point. The first line does not move.
+struct Turn {
+    pivot: Id,
+    tip: Id,
+    at: Point,
+    far: Point,
+    /// The direction of the first line, not normalised.
+    first: (f64, f64),
+    /// The pivot is the end of the second line, not its start.
+    reversed: bool,
+}
+
+// The pivot is the common point, or else the start point of the second line.
+fn turn(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<Turn> {
     let [Ref::Element(first), Ref::Element(second)] = *seeds else {
         return None;
     };
@@ -865,16 +966,29 @@ fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id,
             classes.root(X(p)) == classes.root(X(q)) && classes.root(Y(p)) == classes.root(Y(q))
         })
     };
-    let (pivot, tip) = if shared(t) && !shared(s) {
-        (t, s)
-    } else {
-        (s, t)
-    };
-    let a = g.point(a)?.pos;
-    let b = g.point(b)?.pos;
-    let p = g.point(pivot)?.pos;
-    let q = g.point(tip)?.pos;
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let reversed = shared(t) && !shared(s);
+    let (pivot, tip) = if reversed { (t, s) } else { (s, t) };
+    let (a, b) = (g.point(a)?.pos, g.point(b)?.pos);
+    Some(Turn {
+        pivot,
+        tip,
+        at: g.point(pivot)?.pos,
+        far: g.point(tip)?.pos,
+        first: (b.x - a.x, b.y - a.y),
+        reversed,
+    })
+}
+
+// The two possible positions of the other end preserve the length. Try the nearer one first.
+fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id, [Point; 2])> {
+    let Turn {
+        pivot,
+        tip,
+        at: p,
+        far: q,
+        first: (dx, dy),
+        ..
+    } = turn(g, rules, seeds)?;
     let cross = dx * (q.y - p.y) - dy * (q.x - p.x);
     let dot = dx * (q.x - p.x) + dy * (q.y - p.y);
     // For parallel lines turn the outgoing segment counter-clockwise.
@@ -883,12 +997,318 @@ fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id,
     } else {
         cross.signum()
     };
-    let scale = sign * p.distance(q) / a.distance(b);
+    let scale = sign * p.distance(q) / dx.hypot(dy);
     Some((
         pivot,
         tip,
         [scale, -scale].map(|d| Point::new(p.x - d * dy, p.y + d * dx)),
     ))
+}
+
+/// The present value of a dimension with the kind and the references of `c`. It is positive.
+pub(crate) fn measure(g: &Geometry, kind: &K, refs: &[Ref]) -> Option<f64> {
+    let probe = Constraint {
+        id: Id(0),
+        kind: kind.with_value(1.),
+        refs: refs.to_vec(),
+        place: None,
+    };
+    let (rule, vars) = equation(g, &probe)?;
+    let mut values = [0.; 8];
+    for (slot, v) in values.iter_mut().zip(vars) {
+        *slot = v.value(g)?;
+    }
+    let zero = match rule {
+        Rule::Distance(_) => Rule::Distance(0.),
+        Rule::Offset(_) => Rule::Offset(0.),
+        Rule::Radius(_) => Rule::Radius(0.),
+        Rule::Angle(_) => Rule::Angle(0.),
+        _ => return None,
+    };
+    let value = zero.error(&values).abs();
+    Some(if matches!(zero, Rule::Angle(_)) {
+        value.to_degrees()
+    } else {
+        value
+    })
+}
+
+/// The parts that stay, and the exact values of the part that moves.
+type Target = (Vec<Ref>, Vec<(Var, f64)>);
+
+/// The exact position of the second part for a dimension, and the first part that stays
+/// (specification 039, FR-003).
+fn dimension_target(g: &Geometry, rules: &Set<Id>, c: &Constraint) -> Option<Target> {
+    use Ref::{Element, Point as P};
+    let pos = |p| Some(g.point(p)?.pos);
+    let at = |p, to: Point| [(X(p), to.x), (Y(p), to.y)];
+    let first = vec![*c.refs.first()?];
+    // The equation has the side of a signed value.
+    let (rule, _) = equation(g, c)?;
+    Some(match (&c.kind, c.refs.as_slice()) {
+        (K::Distance(d), [P(a), P(b)]) => {
+            let (from, to) = (pos(*a)?, pos(*b)?);
+            let length = from.distance(to);
+            let (x, y) = if length > 0. {
+                ((to.x - from.x) / length, (to.y - from.y) / length)
+            } else {
+                (1., 0.)
+            };
+            let to = Point::new(from.x + d * x, from.y + d * y);
+            (first, at(*b, to).to_vec())
+        }
+        (K::Distance(_), [P(p), Element(l)] | [Element(l), P(p)]) => {
+            let Rule::Offset(value) = rule else {
+                return None;
+            };
+            let [a, b] = line(g, *l)?;
+            let (from, to) = (pos(a)?, pos(b)?);
+            let length = from.distance(to);
+            let (x, y) = ((to.x - from.x) / length, (to.y - from.y) / length);
+            let part = pos(*p)?;
+            let offset = x * (part.y - from.y) - y * (part.x - from.x);
+            // The part that moves, and the direction along the normal of the line.
+            let (moved, by) = if c.refs.first() == Some(&P(*p)) {
+                (Set::from([a, b]), offset - value)
+            } else {
+                // A line at the point that is parallel to the first line moves as a whole.
+                // shortcut: the stored parts do not show if the user chose the point or its
+                // line. Store the second line if users need the difference.
+                let parallel = g.elements.iter().filter_map(|e| {
+                    let ends = line(g, e.id)?;
+                    let (s, t) = (pos(ends[0])?, pos(ends[1])?);
+                    let cross = x * (t.y - s.y) - y * (t.x - s.x);
+                    (ends.contains(p) && cross.abs() <= ACCEPT * s.distance(t)).then_some(ends)
+                });
+                let mut moved: Set<_> = parallel.flatten().collect();
+                moved.insert(*p);
+                moved.remove(&a);
+                moved.remove(&b);
+                (moved, value - offset)
+            };
+            let mut exact = vec![];
+            for p in moved {
+                let q = pos(p)?;
+                exact.extend(at(p, Point::new(q.x - by * y, q.y + by * x)));
+            }
+            (first, exact)
+        }
+        (K::Radius(r), [Element(e)]) => {
+            let element = g.element(*e)?;
+            match element.shape {
+                Shape::Circle { center, .. } => (vec![P(center)], vec![(Radius(*e), *r)]),
+                Shape::Arc { center, start, end } => {
+                    let from = pos(center)?;
+                    let ends = if full_turn(g, element) {
+                        vec![start]
+                    } else {
+                        vec![start, end]
+                    };
+                    let mut exact = vec![];
+                    for p in ends {
+                        let q = pos(p)?;
+                        let by = r / from.distance(q);
+                        let to =
+                            Point::new(from.x + (q.x - from.x) * by, from.y + (q.y - from.y) * by);
+                        exact.extend(at(p, to));
+                    }
+                    (vec![P(center)], exact)
+                }
+                _ => return None,
+            }
+        }
+        (K::Angle(_), _) => {
+            let Rule::Angle(value) = rule else {
+                return None;
+            };
+            let t = turn(g, rules, &c.refs)?;
+            let (dx, dy) = t.first;
+            let scale = t.at.distance(t.far) / dx.hypot(dy);
+            let scale = if t.reversed { -scale } else { scale };
+            let (sin, cos) = value.sin_cos();
+            let to = Point::new(
+                t.at.x + scale * (cos * dx - sin * dy),
+                t.at.y + scale * (sin * dx + cos * dy),
+            );
+            (vec![first[0], P(t.pivot)], at(t.tip, to).to_vec())
+        }
+        _ => return None,
+    })
+}
+
+// Try the preferred movement, then the usual sequence.
+fn reach(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
+    use Freedom::*;
+    let c = g.constraint(id).ok_or(SketchError::NotFound(id))?.clone();
+    if let Some((held, exact)) = dimension_target(g, rules, &c) {
+        let held = held.as_slice();
+        match attempts(
+            g,
+            rules,
+            &c.refs,
+            &exact,
+            &[(held, FixedSweep), (held, FreeSweep)],
+            budget,
+            bend,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+            Err(_) => {}
+        }
+    }
+    let first = c.refs.first().copied();
+    let centre = match (first, &c.kind) {
+        (Some(Ref::Element(e)), K::Radius(_)) => g.element(e).and_then(|e| match e.shape {
+            Shape::Circle { center, .. } | Shape::Arc { center, .. } => Some(Ref::Point(center)),
+            _ => None,
+        }),
+        _ => first,
+    };
+    let held = centre.as_slice();
+    attempts(
+        g,
+        rules,
+        &c.refs,
+        &[],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (&[], FixedSweep),
+            (&[], FreeSweep),
+            (held, FreeRadii),
+            (&[], FreeRadii),
+        ],
+        budget,
+        bend,
+    )
+}
+
+/// The values on the way to `to`, for a large change. A small change has none.
+///
+/// The direct solution of a large change can be the other solution of the same equations, for
+/// example a folded parallelogram. The limits come from experiments with parallelograms and
+/// quadrilaterals (verification.md): angle steps of 5 degrees and length steps of 25 percent
+/// stay on their side. Near a flat angle the two solutions are close, thus an angle step is
+/// 1/16 of the distance to the flat angle. This limit gave no fold for side ratios up to 10.
+fn large_steps(kind: &K, from: f64, to: f64) -> Vec<f64> {
+    let mut values = Vec::new();
+    if matches!(kind, K::Angle(_)) {
+        let step = |v: f64| (v.min(180. - v) / 16.).clamp(0.25, 5.);
+        let mut v = from;
+        while (to - v).abs() > step(v) {
+            v += step(v).copysign(to - v);
+            values.push(v);
+        }
+    } else if from > 0. {
+        let ratio = to / from;
+        // shortcut: 64 steps at most, use smaller steps if a fold occurs above a ratio of 1e6.
+        let n = (ratio.ln().abs() / 1.25_f64.ln()).ceil().min(64.) as u32;
+        values.extend((1..n).map(|i| from * ratio.powf(f64::from(i) / f64::from(n))));
+    }
+    if !values.is_empty() {
+        values.push(to);
+    }
+    values
+}
+
+/// Goes to each value in turn. A failure changes nothing.
+fn stepped(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    values: &[f64],
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
+    let mut trial = g.clone();
+    for &value in values {
+        if let Some(c) = trial.constraints.iter_mut().find(|c| c.id == id) {
+            c.kind = c.kind.with_value(value);
+        }
+        reach(&mut trial, rules, id, budget, bend)?;
+    }
+    *g = trial;
+    Ok(())
+}
+
+/// A large change goes in `steps` first, then directly. A small change goes directly, then in
+/// 8 equal steps from `from`. The large steps get half of the work, thus a large sketch keeps
+/// work for the direct solution.
+// shortcut: a fold is possible if the steps need more than half of the work (large linked
+// sketches), make the steps cheaper if this occurs in use.
+fn drive(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    (from, steps): (Option<f64>, &[f64]),
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
+    if !steps.is_empty() {
+        let mut share = Budget(budget.0 / 2);
+        let result = stepped(g, rules, id, steps, &mut share, bend);
+        budget.0 -= budget.0 / 2 - share.0;
+        return result.or_else(|_| reach(g, rules, id, budget, bend));
+    }
+    let reason = match reach(g, rules, id, budget, bend) {
+        Err(e) if e != WORK_LIMIT => e,
+        result => return result,
+    };
+    let to = g.constraint(id).and_then(|c| c.kind.value());
+    let (Some(from), Some(to)) = (from, to) else {
+        return Err(reason);
+    };
+    let values: Vec<_> = (1..8)
+        .map(|step| from + (to - from) * f64::from(step) / 8.)
+        .chain([to])
+        .collect();
+    stepped(g, rules, id, &values, budget, bend).map_err(|e| match e {
+        WORK_LIMIT => e,
+        _ => reason,
+    })
+}
+
+/// Move the geometry to the value of the dimension `id`. All trials share `budget`.
+pub(crate) fn add_dimension(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    id: Id,
+    budget: &mut Budget,
+) -> Result<(), SketchError> {
+    let c = g.constraint(id).ok_or(SketchError::NotFound(id))?;
+    // The present value needs no movement, and thus no rounding error.
+    if satisfied(g, c) {
+        return Ok(());
+    }
+    let from = measure(g, &c.kind, &c.refs);
+    let steps = from
+        .zip(c.kind.value())
+        .map(|(from, to)| large_steps(&c.kind, from, to))
+        .unwrap_or_default();
+    let way = (from, steps.as_slice());
+    let reason = match drive(g, rules, id, way, budget, false) {
+        Err(e) if e != WORK_LIMIT => e,
+        result => return result,
+    };
+    // Exactly straight links can need a start beside their line. Only after a failure, so
+    // that a present result does not change.
+    let distance = g
+        .constraints
+        .iter()
+        .any(|c| matches!(c.kind, K::Distance(_)) && (c.id == id || rules.contains(&c.id)));
+    if !distance {
+        return Err(reason);
+    }
+    drive(g, rules, id, way, budget, true).map_err(|e| match e {
+        WORK_LIMIT => e,
+        _ => reason,
+    })
 }
 
 /// Release the preferred hold before a change of radius.
@@ -922,6 +1342,7 @@ pub(crate) fn add_rule(
                 &exact,
                 &[(fixed, FixedSweep), (fixed, FreeSweep)],
                 budget,
+                false,
             ) {
                 Ok(()) => return Ok(()),
                 Err(WORK_LIMIT) => return Err(WORK_LIMIT),
@@ -944,6 +1365,7 @@ pub(crate) fn add_rule(
             (&[], FreeRadii),
         ],
         budget,
+        false,
     )
 }
 
@@ -954,6 +1376,7 @@ fn attempts(
     exact: &[(Var, f64)],
     options: &[(&[Ref], Freedom)],
     budget: &mut Budget,
+    bend: bool,
 ) -> Result<(), SketchError> {
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
@@ -984,6 +1407,9 @@ fn attempts(
             }
         };
         let mut x = sys.start();
+        if bend {
+            sys.bend(&mut x);
+        }
         if sys.correct_with(&mut x, 64, budget)? {
             match sys.result(g, &part, &x) {
                 Ok(out) => {
@@ -1223,7 +1649,7 @@ fn drag_in(
     vars: &[Var],
     freedom: Freedom,
 ) -> Result<(), SketchError> {
-    let sys = System::new(g, part, &[], fixed, freedom, vars)?;
+    let mut sys = System::new(g, part, &[], fixed, freedom, vars)?;
     let mut axes = vec![];
     for &(v, value) in goal {
         let &slot = sys.slots.get(&v).ok_or(CONFLICT)?;
@@ -1255,6 +1681,7 @@ fn drag_in(
             for &(slot, value) in &axes {
                 x[slot] = value;
             }
+            // The target can move each row by 1e-7. A dimension needs a second correction.
             if let Ok(candidate) = sys.result(&best, part, &x) {
                 best = candidate
             }
@@ -1324,6 +1751,21 @@ fn drag_in(
         }
         if !accepted {
             break;
+        }
+    }
+    let dimensioned = sys.rows.iter().any(|row| {
+        use Rule::*;
+        matches!(row.rule, Distance(_) | Offset(_) | Radius(_) | Angle(_))
+    });
+    if dimensioned {
+        // Hold the pointer axes and close the small errors of the other coordinates.
+        for &(slot, _) in &axes {
+            sys.weight[slot] = 1e150;
+        }
+        if sys.correct(&mut x, 16)
+            && let Ok(candidate) = sys.result(&best, part, &x)
+        {
+            best = candidate;
         }
     }
     *g = best;
@@ -1569,14 +2011,24 @@ pub(crate) fn conflict_ids(
                 }
             }
         }
-        match attempts(
-            &mut trial,
-            ids,
-            seeds,
-            exact,
-            &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
-            budget,
-        ) {
+        let open = trial
+            .constraints
+            .iter()
+            .find(|c| c.kind.is_dimension() && ids.contains(&c.id) && !satisfied(&trial, c))
+            .map(|c| c.id);
+        let result = match open {
+            Some(id) if exact.is_empty() => add_dimension(&mut trial, ids, id, budget),
+            _ => attempts(
+                &mut trial,
+                ids,
+                seeds,
+                exact,
+                &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+                budget,
+                false,
+            ),
+        };
+        match result {
             Err(LIMIT) | Err(WORK_LIMIT) => None,
             result => Some(result.is_err()),
         }
@@ -1613,12 +2065,8 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
     let all: Set<_> = g
         .constraints
         .iter()
-        .filter(|c| {
-            matches!(
-                c.kind,
-                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
-            )
-        })
+        // A dimension that did not apply before keeps no effect (specification 039).
+        .filter(|c| c.kind.has_effect() && (!c.kind.is_dimension() || before.contains(&c.id)))
         .map(|c| c.id)
         .collect();
     if all.is_empty() {

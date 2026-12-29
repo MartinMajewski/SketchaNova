@@ -74,6 +74,14 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "Constraint symbol",
                 "The small symbol on the canvas that shows a constraint.",
             ),
+            term(
+                "Dimension",
+                "A constraint with a value: Distance, Radius / Diameter or Angle.",
+            ),
+            term(
+                "Automatic label",
+                "The label with the size of the one selected element. It does not control the geometry.",
+            ),
         ],
     ),
     (
@@ -261,7 +269,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 27);
+        assert_eq!(count, 29);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }
@@ -292,7 +300,7 @@ mod tests {
             (texts, open)
         };
         run(egui::Vec2::ZERO, vec![]);
-        for size in [egui::vec2(1280.0, 1200.0), egui::vec2(480.0, 300.0)] {
+        for size in [egui::vec2(1280.0, 1300.0), egui::vec2(480.0, 300.0)] {
             // The window finds its size in the first frames.
             for _ in 0..30 {
                 run(size, vec![]);

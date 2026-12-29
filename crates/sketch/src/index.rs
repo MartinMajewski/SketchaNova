@@ -79,15 +79,9 @@ impl<'a> Index<'a> {
     }
     /// Use the result of the control point check if it is available.
     pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
-        use crate::{ConstraintKind as K, ConstraintState as S};
+        use crate::ConstraintState as S;
         match self.active.get() {
-            _ if !matches!(
-                c.kind,
-                K::Horizontal | K::Vertical | K::Coincident | K::Perpendicular
-            ) =>
-            {
-                S::NoEffect
-            }
+            _ if !c.kind.has_effect() => S::NoEffect,
             active
                 if active.map_or_else(
                     || crate::solver::satisfied(self, c),
@@ -327,6 +321,7 @@ mod tests {
                 id: Id(100 + g.constraints.len() as u64),
                 kind,
                 refs,
+                place: None,
             });
         }
         let index = g.index();
@@ -345,7 +340,7 @@ mod tests {
                 g.constraints_of(e.id).len()
             );
         }
-        assert_eq!(counts[&line].no_effect, 7);
+        assert_eq!(counts[&line].no_effect, 5);
         assert!(counts[&line].not_satisfied > 0);
         assert!(counts[&line].satisfied > 0);
         assert_eq!(counts[&g.elements[3].id].no_effect, 1);
