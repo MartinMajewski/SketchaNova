@@ -111,3 +111,19 @@ The new test pastes one profile into three sketches of a page and into a differe
 The numbers are 1, 2 and 3 on the first page, and 1 on the other page.
 The format check and Clippy passed. The workspace had 805 passed, 0 failed and 14 ignored tests.
 The pictures did not change.
+
+## Delivery, 2026-12-29
+
+The delivered code is the code of commit `9838684`. The later commit changes only documents.
+The branch contains the Arc tool (specification 040).
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Pass |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Pass |
+| `cargo test --workspace --locked` | 805 passed, 0 failed, 14 ignored |
+| The 14 ignored tests in a release build | 14 passed, 0 failed |
+| `scripts/third-party-licenses.sh --check` | Pass |
+
+The user tested build 3 (0.1.0-20261229091540), reported that it operates correctly, and approved the merge.
+The user did not report a separate result for the menu mode System. Windows and Linux builds are not tested.
