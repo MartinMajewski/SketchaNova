@@ -21,7 +21,7 @@ The tests of a task are in the same commit as its code. Run the checks of `AGENT
 - [x] T010 Add the modes to the row in the category menu, and use the mode icon and the class colours at all locations of decision 17 (decisions 16 and 17).
 - [x] T011 Show the mode in the properties panel (decision 18).
 - [x] T012 Update `docs/architecture.md`, `README.md` and the references in specifications 002 and 030.
-- [ ] T013 Record the results of phase 2 and the pictures in `verification.md`.
+- [x] T013 Record the results of phase 2 and the pictures in `verification.md`.
 
 ## Phase 3 — Review and delivery
 

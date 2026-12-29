@@ -655,3 +655,71 @@ fn the_properties_show_only_the_active_mode() {
         assert_eq!(text_count(&output, properties::CONNECT), 1);
     }
 }
+
+#[test]
+fn the_collapsed_draw_category_keeps_the_mode_menu() {
+    let ctx = egui::Context::default();
+    theme::apply(&ctx, &theme::DARK);
+    let mut ribbon = crate::ribbon::RibbonState::default();
+    let cmd = ribbon.ws().find(ARC).unwrap();
+    let mut frame = |events| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(960., 600.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                // Leave 500 points for the ribbon to force all categories to collapse.
+                ui.set_width(500.);
+                ribbon.show(ui);
+            },
+        );
+        out.textures_delta.clear();
+        out
+    };
+    let out = frame(vec![]);
+    let draw = text_pos(&out, "Draw").unwrap();
+    let button = scene_tree_icons::texture(&ctx, cmd.modes[0].icon, scene_tree_icons::RIBBON_SIZE)
+        .unwrap()
+        .id();
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==button))
+    );
+    for pressed in [true, false] {
+        frame(click_events(draw, pressed));
+    }
+    frame(vec![]);
+    let out = frame(vec![]);
+    let row = text_pos(&out, ARC).unwrap();
+    let caret = scene_tree_icons::Role::Caret
+        .texture_at(&ctx, scene_tree_icons::CARET_SIZE)
+        .unwrap()
+        .id();
+    let arrow = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(m)
+                if m.texture_id == caret && (m.calc_bounds().center().y - row.y).abs() < 3. =>
+            {
+                Some(m.calc_bounds().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        frame(click_events(arrow, pressed));
+    }
+    let out = frame(vec![]);
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==button))
+    );
+}

@@ -283,12 +283,26 @@ fn paint_arc_label(
     clear: Rect,
     pointer: Pos2,
     anchor: Pos2,
+    curve: &[Pos2],
     text: String,
 ) {
     let size = painter
         .layout_no_wrap(text.clone(), FontId::proportional(12.0), T.text)
         .size()
         + vec2(10.0, 4.0);
+    let pos = arc_label_position(clear, pointer, anchor, size, curve);
+    paint_dimension(painter, pos, Align2::CENTER_CENTER, text);
+}
+
+fn arc_label_position(
+    clear: Rect,
+    pointer: Pos2,
+    anchor: Pos2,
+    size: egui::Vec2,
+    curve: &[Pos2],
+) -> Pos2 {
+    // Keep the first 24 points clear for the tool prompt.
+    let clear = Rect::from_min_max(clear.min + vec2(0., 24.), clear.max);
     let pointer_zone = Rect::from_center_size(pointer, vec2(68.0, 64.0));
     let half = size / 2.0;
     let low = clear.min + half;
@@ -296,14 +310,32 @@ fn paint_arc_label(
     let at = anchor.clamp(low, high);
     let above = pos2(at.x, pointer_zone.top() - half.y - 6.0);
     let below = pos2(at.x, pointer_zone.bottom() + half.y + 6.0);
-    let pos = [at, above, below]
-        .into_iter()
+    let top = pos2(at.x, low.y);
+    let bottom = pos2(at.x, high.y);
+    let candidates = [
+        at,
+        at - vec2(0., 2. * size.y),
+        at + vec2(0., 2. * size.y),
+        at + vec2(0., 4. * size.y),
+        at + vec2(0., 6. * size.y),
+        above,
+        below,
+        top,
+        bottom,
+    ];
+    let mut available = candidates.into_iter().filter(|&p| {
+        clear.contains_rect(Rect::from_center_size(p, size))
+            && !Rect::from_center_size(p, size).intersects(pointer_zone)
+    });
+    let fallback = available.clone().next().unwrap_or(above);
+    available
         .find(|&p| {
-            clear.contains_rect(Rect::from_center_size(p, size))
-                && !Rect::from_center_size(p, size).intersects(pointer_zone)
+            let label = Rect::from_center_size(p, size).expand(3.);
+            !curve
+                .windows(2)
+                .any(|line| label.intersects(Rect::from_two_pos(line[0], line[1])))
         })
-        .unwrap_or(above);
-    paint_dimension(painter, pos, Align2::CENTER_CENTER, text);
+        .unwrap_or(fallback)
 }
 
 /// The candidates of the Project tool in place of their sketches (spec 024, FR-014). `hover` is
@@ -1283,7 +1315,7 @@ pub fn show(
                         if let Some(r) = radius {
                             let anchor = ends[0].lerp(ends[1], 0.5) + vec2(0.0, -14.0);
                             let text = format!("R {}", length_text(tab.project.unit, r));
-                            paint_arc_label(&painter, clear, ends[1], anchor, text);
+                            paint_arc_label(&painter, clear, ends[1], anchor, &[], text);
                         }
                     }
                     Some(ArcPreview::Arc(planned)) => {
@@ -1293,7 +1325,7 @@ pub fn show(
                             .into_iter()
                             .map(|p| cam.to_screen(p))
                             .collect();
-                        painter.add(Shape::line(pts, stroke));
+                        let path = painter.add(Shape::Noop);
                         if let Entity::Arc {
                             center,
                             radius,
@@ -1312,8 +1344,16 @@ pub fn show(
                                 "R {} · {sweep_deg:.1}°",
                                 length_text(tab.project.unit, radius)
                             );
-                            paint_arc_label(&painter, clear, cam.to_screen(s.at), anchor, text);
+                            paint_arc_label(
+                                &painter,
+                                clear,
+                                cam.to_screen(s.at),
+                                anchor,
+                                &pts,
+                                text,
+                            );
                         }
+                        painter.set(path, Shape::line(pts, stroke));
                     }
                     None => {}
                 }
@@ -3189,5 +3229,20 @@ pub(crate) mod tests {
         }
         assert!(f.texts.iter().any(|t| t == "R 10.00 mm · 270.0°"));
         assert!(!f.tab.changed());
+    }
+
+    #[test]
+    fn the_arc_label_clears_the_curve_and_the_badge() {
+        let clear = Rect::from_min_size(Pos2::ZERO, vec2(320., 260.));
+        let size = vec2(120., 20.);
+        let pointer = pos2(160., 200.);
+        let curve = [pos2(90., 100.), pos2(110., 80.), pos2(130., 70.)];
+        let at = arc_label_position(clear, pointer, pos2(96., 74.), size, &curve);
+        let label = Rect::from_center_size(at, size);
+        assert!(clear.contains_rect(label));
+        let near_top = arc_label_position(clear, pointer, clear.min, size, &curve);
+        assert!(near_top.y - size.y / 2. >= 24.);
+        assert!(!label.intersects(Rect::from_center_size(pointer, vec2(68., 64.))));
+        assert!(curve.iter().all(|&p| !label.contains(p)));
     }
 }
