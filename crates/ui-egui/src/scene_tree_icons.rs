@@ -469,7 +469,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 73 + 47);
+        assert_eq!(svgs.len(), 1 + 73 + 49);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

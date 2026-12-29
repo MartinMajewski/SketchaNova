@@ -15,7 +15,7 @@ The tests of a task are in the same commit as its code. Run the checks of `AGENT
 ## Phase 2 — Tool modes in the ribbon (story 3)
 
 - [x] T006 Add the terms Tool mode and Mode menu to `docs/glossary.md` and to the glossary window.
-- [ ] T007 Move the two icons to `assets/icons/commands/`. Update `ATTRIBUTION.md` and the icon tests.
+- [x] T007 Move the two icons to `assets/icons/commands/`. Update `ATTRIBUTION.md` and the icon tests.
 - [ ] T008 Add `modes` to the catalogue and the current mode to `RibbonPrefs` (decision 12). Update the command catalogue of specification 002 in the same commit.
 - [ ] T009 Add the chevron, the long click, the mode menu and the ribbon width in `crates/ui-egui/src/ribbon.rs` (decisions 13 to 15).
 - [ ] T010 Add the modes to the row in the category menu, and use the mode icon and the class colours at all locations of decision 17 (decisions 16 and 17).

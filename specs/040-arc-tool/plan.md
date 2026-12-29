@@ -62,7 +62,7 @@
 | `crates/ui-egui/src/{catalogue,ribbon}.rs` | Tool modes, chevron, long click, mode menu, settings |
 | `crates/ui-egui/src/tests/arc.rs` | New: tests of the tool and of the menu |
 | `crates/ui-egui/src/glossary.rs`, `docs/glossary.md` | Tool mode, Mode menu |
-| `assets/icons/commands/`, `ATTRIBUTION.md`, `scene_tree_icons.rs` | Two icons from [icons/](icons/), counts |
+| `assets/icons/commands/`, `ATTRIBUTION.md`, `scene_tree_icons.rs` | Two icons from [the command icon folder](../../assets/icons/commands/), counts |
 | `specs/002-ribbon-structure/` (specification, catalogue), specification 030 | Status, modes, references |
 | `docs/architecture.md`, `README.md` | References |
 
