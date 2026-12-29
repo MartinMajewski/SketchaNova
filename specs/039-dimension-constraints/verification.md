@@ -307,3 +307,19 @@ T017 stays open for the test of the user in a real window.
 
 In the constraint list, the focus alone applied the value of a dimension that is not satisfied. The geometry thus moved without a confirmation.
 Now only Enter applies an unchanged value. The test `the_focus_alone_does_not_apply_a_value_that_is_not_satisfied` fails without the correction.
+
+## Delivery (T017, 2026-12-29)
+
+The delivered code is the code of commit `411de97`. The later commits change only documents.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Pass |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Pass |
+| `cargo test --workspace --locked` | 754 tests pass, 0 fail, 13 ignored |
+| The 13 ignored tests in a release build | 13 pass, 0 fail |
+| `scripts/third-party-licenses.sh --check` | Pass |
+
+The user got the test version `sketchanova-039-test4`, build 0.1.0-20261228192944, and approved the merge on 2026-12-29.
+The user did not report a result for each step of the quickstart. There are no screenshots of the real window.
+The pictures in `evidence/` are offscreen pictures. Windows and Linux builds are not tested.
