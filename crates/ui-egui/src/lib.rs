@@ -2558,7 +2558,9 @@ impl SketchApp {
             self.draw_tool = None;
             return;
         };
-        if self.draw_tool.as_ref().is_some_and(|t| t.kind != kind) {
+        if std::mem::take(&mut self.ribbon.restart_draw)
+            || self.draw_tool.as_ref().is_some_and(|t| t.kind != kind)
+        {
             self.draw_tool = None;
         }
         self.drop_tree_tool();

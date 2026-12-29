@@ -447,12 +447,17 @@ impl CursorDisplay {
         }
         let size = egui::Vec2::splat(icons::SIZE);
         let padding = vec2(3.0, 2.0);
-        if let Some(texture) = icons::texture(self.painter.ctx(), command.icon, icons::SIZE)
+        if let Some(texture) = icons::texture(self.painter.ctx(), ribbon.icon(command), icons::SIZE)
             && let Some(badge) = icon_rect(self.bounds, centre, size + 2.0 * padding, cards)
         {
             self.painter.rect_filled(badge, 3, T.panel);
             let image = Rect::from_min_size(badge.min + padding, size);
-            icons::paint(&self.painter, image, &texture, T.text);
+            let tint = if command.modes.is_empty() {
+                T.text
+            } else {
+                ribbon.tints(command).0.unwrap_or(T.text)
+            };
+            icons::paint(&self.painter, image, &texture, tint);
         }
         self.painter.ctx().set_cursor_icon(egui::CursorIcon::None);
     }

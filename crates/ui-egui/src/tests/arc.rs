@@ -358,6 +358,7 @@ struct RibbonTest {
     app: SketchApp,
     ctx: egui::Context,
     now: f64,
+    size: egui::Vec2,
     button: egui::Pos2,
     arrow: egui::Pos2,
 }
@@ -371,6 +372,7 @@ impl RibbonTest {
             app,
             ctx,
             now: 0.,
+            size: egui::vec2(1440., 900.),
             button: egui::Pos2::ZERO,
             arrow: egui::Pos2::ZERO,
         };
@@ -379,9 +381,13 @@ impl RibbonTest {
         }
         let out = f.frame(0.1, vec![]);
         let arc = f.app.ribbon.ws().find(ARC).unwrap();
-        let icon = scene_tree_icons::texture(&f.ctx, arc.icon, scene_tree_icons::RIBBON_SIZE)
-            .unwrap()
-            .id();
+        let icon = scene_tree_icons::texture(
+            &f.ctx,
+            f.app.ribbon.icon(arc),
+            scene_tree_icons::RIBBON_SIZE,
+        )
+        .unwrap()
+        .id();
         let caret = scene_tree_icons::Role::Caret
             .texture_at(&f.ctx, scene_tree_icons::CARET_SIZE)
             .unwrap()
@@ -405,10 +411,7 @@ impl RibbonTest {
         let mut raw = egui::RawInput {
             time: Some(self.now),
             events,
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1440., 900.),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             ..Default::default()
         };
         self.app.raw_input_hook(&self.ctx, &mut raw);
@@ -535,5 +538,101 @@ fn a_locked_sketch_disables_both_parts_of_arc() {
     assert_eq!(
         f.app.ribbon.locked(f.app.ribbon.ws().find(ARC).unwrap()),
         Some("The active sketch is locked.")
+    );
+}
+
+#[test]
+fn the_draw_row_selects_a_mode_and_search_and_the_badge_use_it() {
+    let mut f = RibbonTest::new();
+    f.size = egui::vec2(960., 600.);
+    f.frame(0.1, vec![]);
+    f.frame(0.1, vec![]);
+    let output = f.frame(0.1, vec![]);
+    let draw = text_pos(&output, "Draw").unwrap();
+    f.click(draw);
+    let output = f.frame(0.2, vec![]);
+    let arc = f.app.ribbon.ws().find(ARC).unwrap();
+    let position = |out: &egui::FullOutput, id| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) if m.texture_id == id => Some(m.calc_bounds().center()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let row = position(
+        &output,
+        scene_tree_icons::texture(&f.ctx, arc.modes[0].icon, scene_tree_icons::SIZE)
+            .unwrap()
+            .id(),
+    );
+    let caret = scene_tree_icons::Role::Caret
+        .texture_at(&f.ctx, scene_tree_icons::CARET_SIZE)
+        .unwrap()
+        .id();
+    let arrow = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(m)
+                if m.texture_id == caret
+                    && (m.calc_bounds().center().y - row.y).abs() < 2.
+                    && m.calc_bounds().center().x > row.x =>
+            {
+                Some(m.calc_bounds().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    f.click(arrow);
+    let output = f.frame(0.2, vec![]);
+    let centre = position(
+        &output,
+        scene_tree_icons::texture(&f.ctx, arc.modes[1].icon, scene_tree_icons::RIBBON_SIZE)
+            .unwrap()
+            .id(),
+    );
+    f.click(centre);
+    assert!(!egui::Popup::is_any_open(&f.ctx));
+    assert_eq!(
+        f.app.ribbon.draw_kind(),
+        Some(DrawKind::Arc(ArcMode::FromCentre))
+    );
+    f.key(egui::Key::Escape);
+    assert_eq!(f.app.ribbon.tool, None);
+    f.app.ribbon.focus_search = true;
+    f.frame(0.1, vec![]);
+    f.frame(0.1, vec![egui::Event::Text("Arc".into())]);
+    f.key(egui::Key::Enter);
+    assert_eq!(
+        f.app.ribbon.draw_kind(),
+        Some(DrawKind::Arc(ArcMode::FromCentre))
+    );
+    let pointer = egui::pos2(490., 400.);
+    let output = f.frame(0.2, vec![egui::Event::PointerMoved(pointer)]);
+    let id = scene_tree_icons::texture(&f.ctx, arc.modes[1].icon, scene_tree_icons::SIZE)
+        .unwrap()
+        .id();
+    assert!(position(&output, id).distance(pointer) < 40.);
+}
+
+#[test]
+fn the_current_mode_starts_a_new_arc_even_if_it_is_active() {
+    let mut f = RibbonTest::new();
+    f.click(f.button);
+    f.click(egui::pos2(700., 450.));
+    assert_eq!(f.app.step_names()[0], Some("Point"));
+    f.click(f.arrow);
+    f.key(egui::Key::Enter);
+    assert_eq!(f.app.ribbon.tool, Some(ARC));
+    assert_eq!(f.app.step_names()[0], None);
+    assert!(
+        f.app
+            .draw_tool
+            .as_ref()
+            .unwrap()
+            .prompt()
+            .contains("start point")
     );
 }
