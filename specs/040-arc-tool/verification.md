@@ -161,3 +161,62 @@ The two controls share one popup because a second egui memory popup closes the f
 The normal 960 × 600 layout shows the Draw icons. The collapsed category test limits the ribbon to 500 points in that viewport.
 The pictures show no native window or GPU output. The temporary rasterizer is outside the tracked files.
 I did not run the release build or the manual restart and window checks of phase 3.
+
+## T014 — Corrections after the independent review
+
+### Findings and tests
+
+| Finding | Defect and correction | Test |
+|---|---|---|
+| 0 | All mode icons took the active colour. The menu now keeps the Draw colour and marks the current mode. | `arc_images_use_the_draw_colour_and_the_active_and_disabled_colours`, `the_mode_mark_follows_the_saved_choice_without_focus` |
+| 1 | A hold on the chevron could have no effect. The primary press now opens or closes the menu. The release has no effect. | `the_chevron_toggles_on_press_and_ignores_release`, `the_keyboard_reaches_the_chevron_and_the_current_mode` |
+| 2 | A short click could stop Arc with the menu open. A long click could close the menu. The button and the row now distinguish the two actions. | `arc_clicks_preserve_the_open_menu_state_and_kept_point` |
+| 3 | An invalid third position removed the preview. The chord or the radius line and its value now stay visible. The click still adds nothing. | `the_kept_line_survives_an_invalid_third_point`, `three_points_arc_prompts_preview_refusals_and_shared_end_swap` |
+| 4 | An edit of the centre kept the old turn. A move of either point now resets it. | `edits_of_kept_points_reset_the_turn_and_explain_equal_positions` |
+| 5 | The app reported a missing point when the two positions became equal. The notice now gives the correct reason. | `edits_of_kept_points_reset_the_turn_and_explain_equal_positions` |
+| 6 | Three copies of the mode names could differ. The catalogue, settings and tool now use `ArcMode::name`. | `arc_mode_survives_a_restart_and_defaults_to_three_points` |
+| 7 | The placement code kept two optional results. One match now gives the placement for each tool. | `three_clicks_keep_both_ends_and_one_undo_removes_one_arc` and the workspace tests |
+| 8 | The previous tests missed changes to the saved mode, timer, tooltip, mark, Escape and width. The tests below check these changes. | See the next table. |
+
+The old colour test expected the active colour in the menu. It now checks the class colour there and keeps the disabled colour check.
+The old straight-line test expected no preview. It now expects a line.
+I reproduced the behaviour defects before the corrections.
+The [specification](spec.md) changed only in story 3, scenarios 2 and 6, and FR-017.
+Scenario 2 gives the short click rules. Scenario 6 gives the chevron press and release rules. FR-017 also covers a long click with the menu open.
+
+### Temporary changes to check the tests
+
+Each temporary change caused the specified test to fail. I restored the code after each check.
+
+| Temporary change | Test |
+|---|---|
+| Skip the mode map in serialization or ignore the long click that opens the menu | `one_long_click_and_one_mode_click_survive_a_settings_restart` (SC-001, FR-020) |
+| Delay the repaint for eight seconds | `the_repaint_deadline_is_the_end_of_the_half_second_press` |
+| Remove the click instructions from the tooltip | `mode_tooltips_give_the_name_and_the_clicks` |
+| Remove the current mode mark | `the_mode_mark_follows_the_saved_choice_without_focus` |
+| Let Escape reach the category menu | `the_collapsed_draw_category_keeps_the_mode_menu` |
+| Omit the chevron width | `the_chevron_width_changes_the_label_and_icon_limits` |
+
+The restart test uses the app save function and a new app with the same eframe memory storage.
+The repaint test reads the viewport repaint delay. It sets the tooltip delay to two seconds because the default tooltip also requests a repaint after half a second.
+
+### Checks and limits
+
+The following checks passed before each commit.
+
+- `cargo fmt --all --check`
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- `cargo test --workspace --locked`
+
+| State | Passed | Failed | Ignored |
+|---|---:|---:|---:|
+| Before T014 | 783 | 0 | 14 |
+| Preview, edits and placement | 785 | 0 | 14 |
+| Mode controls, colours and names | 788 | 0 | 14 |
+| Additional tests and final evidence | 792 | 0 | 14 |
+
+I kept `resolved_arc`. The current `Geometry::resolve` needs a stored element and point IDs. The preview has positions before these records exist.
+I did not change the event times after a UI delay or the snap ring at the third point in Three Points.
+I inspected the new offscreen pictures of the open mode menu with [Arc active](evidence/modes-1440x900.png) and [Arc inactive](evidence/modes-960x600.png).
+The pictures use Flange 01 and the Profile sketch. They show the class colour and the mark on Three Points.
+T015 remains open. I did not test a native window, a process restart or the release app.

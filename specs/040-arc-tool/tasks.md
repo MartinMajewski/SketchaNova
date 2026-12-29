@@ -25,7 +25,7 @@ The tests of a task are in the same commit as its code. Run the checks of `AGENT
 
 ## Phase 3 — Review and delivery
 
-- [ ] T014 Correct the accepted findings of the independent review.
+- [x] T014 Correct the accepted findings of the independent review.
 - [ ] T015 Run all checks and [quickstart.md](quickstart.md). Record the build number, the results, the screenshots and the limits in `verification.md`.
 
 ## Sequence
