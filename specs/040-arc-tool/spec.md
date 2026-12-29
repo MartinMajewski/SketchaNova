@@ -81,11 +81,11 @@ The user holds the primary button on Arc and selects a mode.
 **Acceptance Scenarios**:
 
 1. **Given** the ribbon, **When** the user looks at Arc, **Then** a chevron shows that Arc has modes. The other buttons have no chevron.
-2. **Given** the ribbon, **When** the user clicks Arc for less than 0.5 seconds, **Then** the tool starts in the current mode, and no menu opens.
+2. **Given** a closed mode menu, **When** the user clicks Arc for less than 0.5 seconds, **Then** Arc starts in the current mode or stops if active. With the menu open, this click only closes it.
 3. **Given** a long click on Arc, **When** 0.5 seconds are over, **Then** the mode menu opens, also while the user still holds the button. The release does not start the tool and does not close the menu.
 4. **Given** the open menu, **When** the user clicks a mode, **Then** the menu closes, and the tool starts in this mode. The Arc button shows the icon of this mode.
 5. **Given** the open menu, **When** the user presses Escape or clicks outside, **Then** only the menu closes. The mode and the active tool do not change.
-6. **Given** the ribbon, **When** the user clicks the chevron, **Then** the menu opens immediately.
+6. **Given** the ribbon, **When** the user presses the chevron, **Then** the menu opens or closes immediately. The release has no effect.
 7. **Given** a small window in which Draw is one button, **When** the user opens its menu, **Then** the row of Arc also has the chevron and the mode menu.
 
 ### User Story 4 - Connect an arc to existing geometry (Priority: P1)
@@ -160,7 +160,7 @@ The user removes the points, stops the tool or removes the arc.
 **Tool modes in the ribbon**
 
 - **FR-016**: The button of a tool with modes MUST show a chevron. A button without modes MUST NOT show it.
-- **FR-017**: A click MUST start the tool in the current mode. A long click on the button, or a click on the chevron, MUST open the mode menu.
+- **FR-017**: With the menu closed, a click MUST start the tool in the current mode or stop the active tool of this command. With the menu open, a short click MUST only close it. A long click MUST open the menu or keep it open. A press on the chevron MUST open or close the menu. The release MUST have no effect.
 - **FR-018**: The mode menu MUST have one button with its own icon for each mode. The tooltip MUST give the name and the clicks of the mode. The menu MUST mark the current mode. All mode icons MUST have the class colour of their category, for Arc the colour of Draw. If the tool is active, the icon on the ribbon button MUST have the present colour of an active command (requested by the user on 2026-12-29).
 - **FR-019**: The selection of a mode MUST close the menu, make this mode the current mode and start the tool. The ribbon button MUST then show the icon of this mode. Its label MUST stay "Arc".
 - **FR-020**: The app MUST keep the current mode after a restart. The project file MUST NOT contain it. The first mode MUST be Three Points.

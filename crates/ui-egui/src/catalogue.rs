@@ -157,12 +157,12 @@ const DRAW: Category = Category {
         )
         .modes(&[
             ToolMode {
-                name: "Three Points",
+                name: crate::draw_tool::ArcMode::ThreePoints.name(),
                 icon: icon!("commands/arc-three-points"),
                 description: "Click the start, the end and a point on the arc.",
             },
             ToolMode {
-                name: "From Centre",
+                name: crate::draw_tool::ArcMode::FromCentre.name(),
                 icon: icon!("commands/arc-from-centre"),
                 description: "Click the centre, the start and the direction of the end.",
             },

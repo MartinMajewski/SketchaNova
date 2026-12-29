@@ -783,3 +783,64 @@ fn edits_of_kept_points_reset_the_turn_and_explain_equal_positions() {
         Some("The two points are at the same position.")
     );
 }
+
+#[test]
+fn the_chevron_toggles_on_press_and_ignores_release() {
+    let mut f = RibbonTest::new();
+    for open in [true, false, true, false] {
+        f.frame(0.1, click_events(f.arrow, true));
+        assert_eq!(egui::Popup::is_any_open(&f.ctx), open);
+        f.frame(if open { 1.1 } else { 0.1 }, click_events(f.arrow, false));
+        assert_eq!(egui::Popup::is_any_open(&f.ctx), open);
+    }
+}
+#[test]
+fn arc_clicks_preserve_the_open_menu_state_and_kept_point() {
+    for long in [true, false] {
+        let mut f = RibbonTest::new();
+        f.click(f.button);
+        f.click(egui::pos2(700., 450.));
+        f.click(f.arrow);
+        f.frame(0.1, click_events(f.button, true));
+        if long {
+            f.frame(0.55, vec![]);
+        }
+        f.frame(0.05, click_events(f.button, false));
+        assert_eq!(f.app.ribbon.tool, Some(ARC));
+        assert_eq!(f.app.step_names()[0], Some("Point"));
+        assert_eq!(egui::Popup::is_any_open(&f.ctx), long);
+    }
+}
+#[test]
+fn one_long_click_and_one_mode_click_survive_a_settings_restart() {
+    let mut f = RibbonTest::new();
+    f.frame(0.1, click_events(f.button, true));
+    f.frame(0.55, vec![]);
+    f.frame(0.05, click_events(f.button, false));
+    let out = f.frame(0.2, vec![]);
+    let mode = &f.app.ribbon.ws().find(ARC).unwrap().modes[1];
+    let id = scene_tree_icons::texture(&f.ctx, mode.icon, scene_tree_icons::RIBBON_SIZE)
+        .unwrap()
+        .id();
+    let pos = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if m.texture_id == id => Some(m.calc_bounds().center()),
+            _ => None,
+        })
+        .unwrap();
+    f.click(pos);
+    assert_eq!(
+        f.app.ribbon.draw_kind(),
+        Some(DrawKind::Arc(ArcMode::FromCentre))
+    );
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(&mut f.app, &mut storage);
+    let mut app = SketchApp::new(&egui::Context::default(), Some(&storage));
+    app.ribbon.start_command(ARC);
+    assert_eq!(
+        app.ribbon.draw_kind(),
+        Some(DrawKind::Arc(ArcMode::FromCentre))
+    );
+}

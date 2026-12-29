@@ -235,12 +235,9 @@ impl RibbonState {
     }
 
     pub fn set_arc_mode(&mut self, mode: crate::draw_tool::ArcMode) {
-        use crate::draw_tool::{ARC, ArcMode};
-        let name = match mode {
-            ArcMode::ThreePoints => "Three Points",
-            ArcMode::FromCentre => "From Centre",
-        };
-        self.prefs.modes.insert(ARC.into(), name.into());
+        self.prefs
+            .modes
+            .insert(crate::draw_tool::ARC.into(), mode.name().into());
     }
 
     /// The draw tool kind of the active command, with the active mode of Arc.
@@ -248,7 +245,7 @@ impl RibbonState {
         use crate::draw_tool::{ARC, ArcMode, DrawKind};
         let mode = self.ws().find(ARC).and_then(|cmd| self.mode(cmd));
         let arc = match mode.map(|m| m.name) {
-            Some("From Centre") => ArcMode::FromCentre,
+            Some(name) if name == ArcMode::FromCentre.name() => ArcMode::FromCentre,
             _ => ArcMode::ThreePoints,
         };
         DrawKind::in_mode(self.tool, arc)
@@ -280,15 +277,18 @@ impl RibbonState {
             })
     }
 
+    fn class_colour(&self, cmd: &Command) -> Option<egui::Color32> {
+        self.ws()
+            .commands()
+            .find(|(_, _, c)| std::ptr::eq(*c, cmd))
+            .and_then(|(_, cat, _)| category_mark(cat.name))
+    }
+
     /// The colours of the icon and of the label (spec 017, FR-021 to FR-023). A command that
     /// comes later keeps its class colour with less strength, and its label is grey. The button
     /// fades all colours of a disabled command.
     pub(crate) fn tints(&self, cmd: &Command) -> Tints {
-        let class = self
-            .ws()
-            .commands()
-            .find(|(_, _, c)| std::ptr::eq(*c, cmd))
-            .and_then(|(_, cat, _)| category_mark(cat.name));
+        let class = self.class_colour(cmd);
         if cmd.status == Status::ComingLater {
             let icon = class.map_or(T.border_control, crate::theme::later);
             (Some(icon), Some(T.border_control))
@@ -429,6 +429,13 @@ const BUTTON_ICON: Vec2 = Vec2::new(icons::RIBBON_SIZE + 20.0, 60.0);
 /// The horizontal item spacing of the theme.
 const BUTTON_GAP: f32 = 8.0;
 const CHEVRON: f32 = 24.;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModeAction {
+    None,
+    Toggle,
+    Open,
+    Click,
+}
 const MARK: Vec2 = Vec2::new(19., 4.);
 const GAP: f32 = 7.;
 
@@ -772,13 +779,24 @@ impl RibbonState {
                 self.press(cmd);
             }
         } else {
-            let (open, _) = self.mode_trigger(ui, cmd, &response);
-            let popup = egui::Popup::from_response(&response)
-                .open_memory(None)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            if open {
-                egui::Popup::toggle_id(ui.ctx(), popup.get_id());
+            let action = self.mode_trigger(ui, cmd, &response);
+            let mut popup = egui::Popup::from_response(&response).open_memory(None);
+            let was_open = popup.is_open();
+            let id = popup.get_id();
+            match action {
+                ModeAction::Toggle => egui::Popup::toggle_id(ui.ctx(), id),
+                ModeAction::Open => egui::Popup::open_id(ui.ctx(), id),
+                ModeAction::Click if was_open => egui::Popup::close_id(ui.ctx(), id),
+                ModeAction::Click => self.press(cmd),
+                ModeAction::None => {}
             }
+            let open = !was_open && popup.is_open();
+            // The release after a long press can still count as an outside click.
+            popup = popup.close_behavior(if response.contains_pointer() {
+                egui::PopupCloseBehavior::IgnoreClicks
+            } else {
+                egui::PopupCloseBehavior::CloseOnClickOutside
+            });
             popup.show(|ui| {
                 if self.mode_buttons(ui, cmd, open) {
                     ui.close();
@@ -795,7 +813,7 @@ impl RibbonState {
         ui: &mut egui::Ui,
         cmd: &'static Command,
         main: &egui::Response,
-    ) -> (bool, bool) {
+    ) -> ModeAction {
         let locked = self.locked(cmd);
         let name = format!("{} modes", cmd.label);
         let arrow = ui
@@ -835,29 +853,27 @@ impl RibbonState {
             start = Some(now);
             ui.data_mut(|d| d.insert_temp(id, now));
         }
-        let mut open = arrow.clicked();
-        let mut clicked = false;
+        if (pressed && arrow.is_pointer_button_down_on()) || (arrow.clicked() && !released) {
+            return ModeAction::Toggle;
+        }
         if let Some(time) = start {
             let inside = main.contains_pointer() && locked.is_none();
             let left = 0.5 - (now - time);
             if !inside || left <= 0. || !down {
                 ui.data_mut(|d| d.remove::<f64>(id));
                 if inside && left <= 0. {
-                    open = true;
+                    return ModeAction::Open;
                 } else if inside && main.clicked() {
-                    clicked = true;
+                    return ModeAction::Click;
                 }
             } else {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
         } else if main.clicked() && !released {
-            clicked = true;
+            return ModeAction::Click;
         }
-        if clicked {
-            self.press(cmd);
-        }
-        (open, clicked)
+        ModeAction::None
     }
 
     fn mode_buttons(&mut self, ui: &mut egui::Ui, cmd: &'static Command, focus: bool) -> bool {
@@ -867,7 +883,7 @@ impl RibbonState {
         ui.horizontal(|ui| {
             for mode in cmd.modes {
                 let active = current.is_some_and(|m| m.name == mode.name);
-                let icon = icons::atom(ui, mode.icon, icons::RIBBON_SIZE, self.tints(cmd).0);
+                let icon = icons::atom(ui, mode.icon, icons::RIBBON_SIZE, self.class_colour(cmd));
                 let button = egui::Button::selectable(active, icon).min_size(Vec2::splat(44.));
                 let r = ui
                     .add_enabled(locked.is_none(), button)
@@ -876,7 +892,7 @@ impl RibbonState {
                 r.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Button, r.enabled(), active, mode.name)
                 });
-                if active && focus {
+                if active && (focus || ui.input(|i| i.pointer.primary_released())) {
                     r.request_focus();
                 }
                 crate::theme::decorate(ui, &r, active);
@@ -916,7 +932,7 @@ impl RibbonState {
                     );
                 }
             }
-            let mut toggle = false;
+            let mut action = ModeAction::None;
             ui.horizontal(|ui| {
                 let is_pinned = pinned.contains(&cmd.label);
                 let (role, color) = if is_pinned {
@@ -958,11 +974,7 @@ impl RibbonState {
                         ui.close();
                     }
                 } else {
-                    let (open, clicked) = self.mode_trigger(ui, cmd, &row);
-                    toggle = open;
-                    if clicked {
-                        ui.close();
-                    }
+                    action = self.mode_trigger(ui, cmd, &row);
                 }
                 if let Some(s) = cmd.shortcut {
                     ui.label(RichText::new(s).small().color(T.text_dim));
@@ -977,9 +989,21 @@ impl RibbonState {
                     .is_some_and(|last| last + 1 >= pass);
                 let escape = was_open
                     && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                if (was_open != toggle) && !escape {
+                let open = match action {
+                    ModeAction::Toggle => !was_open,
+                    ModeAction::Open => true,
+                    ModeAction::Click => {
+                        if !was_open {
+                            self.press(cmd);
+                            ui.close();
+                        }
+                        false
+                    }
+                    ModeAction::None => was_open,
+                };
+                if open && !escape {
                     ui.data_mut(|d| d.insert_temp(id, pass));
-                    if self.mode_buttons(ui, cmd, toggle) {
+                    if self.mode_buttons(ui, cmd, !was_open) {
                         ui.close();
                     }
                 } else {
@@ -1651,7 +1675,7 @@ mod tests {
                 } else {
                     T.geometry_icon
                 };
-                let check = |output: &egui::FullOutput, svg, size| {
+                let check = |output: &egui::FullOutput, svg, size, expected: egui::Color32| {
                     let id = icons::texture(&ctx, svg, size).unwrap().id();
                     let colors: Vec<_> = output
                         .shapes
@@ -1671,24 +1695,29 @@ mod tests {
                     let out = ribbon_frame(&ctx, 1., vec![], |ui| {
                         state.command_button(ui, cmd, labels);
                     });
-                    check(&out, state.icon(cmd), icons::RIBBON_SIZE);
+                    check(&out, state.icon(cmd), icons::RIBBON_SIZE, expected);
                 }
                 let out = ribbon_frame(&ctx, 1., vec![], |ui| {
                     state.mode_buttons(ui, cmd, false);
                 });
                 for m in cmd.modes {
-                    check(&out, m.icon, icons::RIBBON_SIZE);
+                    check(
+                        &out,
+                        m.icon,
+                        icons::RIBBON_SIZE,
+                        if locked { expected } else { T.geometry_icon },
+                    );
                 }
                 let out = ribbon_frame(&ctx, 1., vec![], |ui| {
                     state.category_menu_rows(ui, &key, cat)
                 });
-                check(&out, state.icon(cmd), icons::SIZE);
+                check(&out, state.icon(cmd), icons::SIZE, expected);
                 state.query = "Arc".into();
                 for _ in 0..3 {
                     ribbon_frame(&ctx, 1., vec![], |ui| state.search_field(ui));
                 }
                 let out = ribbon_frame(&ctx, 1., vec![], |ui| state.search_field(ui));
-                check(&out, state.icon(cmd), icons::SIZE);
+                check(&out, state.icon(cmd), icons::SIZE, expected);
                 state.query.clear();
             }
         }

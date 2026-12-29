@@ -75,6 +75,15 @@ pub enum ArcMode {
     FromCentre,
 }
 
+impl ArcMode {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ThreePoints => "Three Points",
+            Self::FromCentre => "From Centre",
+        }
+    }
+}
+
 /// The element that a draw tool makes (spec 030).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawKind {
