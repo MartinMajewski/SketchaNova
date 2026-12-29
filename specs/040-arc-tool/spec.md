@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Draft
+**Status**: Approved. The user approved this specification and its terms on 2026-12-29.
 
 **Input**: User description (2026-12-29):
 
@@ -23,7 +23,7 @@
 
 ## Terms
 
-This feature adds these terms to the [glossary](../../docs/glossary.md). They need the approval of the user together with this specification.
+This feature adds these terms to the [glossary](../../docs/glossary.md). The user approved them on 2026-12-29.
 
 | Term | Meaning |
 |---|---|
