@@ -125,7 +125,8 @@ The user removes the points, stops the tool or removes the arc.
 - **The end click is on an existing point that is not on the circle (From Centre)**: The point gives only the direction. The arc is not connected there. The mark for a connection does not show.
 - **The third point is on an existing point (Three Points)**: Only the position applies. The arc goes through it without a constraint.
 - **Start and end are the two ends of one line or one arc**: The arc is possible and closes the outline.
-- **A clicked point is an end of projected geometry**: Only the position applies, as for Line.
+- **The start or the end is on an end of projected geometry**: Only the position applies, as for Line.
+- **The centre is on a point of projected geometry**: The centre gets the Coincident constraint, as for Circle.
 - **A change of the mode during an arc**: The points go away. The tool continues in the new mode.
 - **The pointer leaves the button before 0.5 seconds**: No menu opens, and no tool starts.
 - **Arc shows "Coming later" or a tool without modes gets a long click**: The present behaviour stays.
