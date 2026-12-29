@@ -353,3 +353,187 @@ fn two_arcs_close_a_slot_that_can_have_a_fill() {
     assert_eq!(slot.members().len(), 4);
     assert!(g.loops(slot.members()).is_closed());
 }
+
+struct RibbonTest {
+    app: SketchApp,
+    ctx: egui::Context,
+    now: f64,
+    button: egui::Pos2,
+    arrow: egui::Pos2,
+}
+
+impl RibbonTest {
+    fn new() -> Self {
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        app.tabs = vec![Tab::new(Project::new("Arc"))];
+        let mut f = Self {
+            app,
+            ctx,
+            now: 0.,
+            button: egui::Pos2::ZERO,
+            arrow: egui::Pos2::ZERO,
+        };
+        for _ in 0..3 {
+            f.frame(0.1, vec![]);
+        }
+        let out = f.frame(0.1, vec![]);
+        let arc = f.app.ribbon.ws().find(ARC).unwrap();
+        let icon = scene_tree_icons::texture(&f.ctx, arc.icon, scene_tree_icons::RIBBON_SIZE)
+            .unwrap()
+            .id();
+        let caret = scene_tree_icons::Role::Caret
+            .texture_at(&f.ctx, scene_tree_icons::CARET_SIZE)
+            .unwrap()
+            .id();
+        let positions = |id| {
+            out.shapes.iter().filter_map(move |s| match &s.shape {
+                egui::Shape::Mesh(m) if m.texture_id == id => Some(m.calc_bounds().center()),
+                _ => None,
+            })
+        };
+        f.button = positions(icon).next().unwrap();
+        f.arrow = positions(caret)
+            .find(|p| p.x > f.button.x && p.x - f.button.x < 55. && (p.y - f.button.y).abs() < 18.)
+            .unwrap();
+        f
+    }
+
+    fn frame(&mut self, dt: f64, events: Vec<egui::Event>) -> egui::FullOutput {
+        use eframe::App;
+        self.now += dt;
+        let mut raw = egui::RawInput {
+            time: Some(self.now),
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1440., 900.),
+            )),
+            ..Default::default()
+        };
+        self.app.raw_input_hook(&self.ctx, &mut raw);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut out = self.ctx.run_ui(raw, |ui| self.app.ui(ui, &mut frame));
+        out.textures_delta.clear();
+        out
+    }
+
+    fn click(&mut self, p: egui::Pos2) {
+        self.frame(0.1, click_events(p, true));
+        self.frame(0.1, click_events(p, false));
+        self.frame(0.1, vec![]);
+    }
+
+    fn key(&mut self, k: egui::Key) {
+        for pressed in [true, false] {
+            self.frame(0.05, vec![key_event(k, pressed)]);
+        }
+    }
+}
+
+#[test]
+fn short_and_long_presses_and_a_departure_use_the_input_queue() {
+    for seconds in [0.3, 0.6, 1.1] {
+        let mut f = RibbonTest::new();
+        f.frame(0.1, click_events(f.button, true));
+        f.frame(seconds - 0.01, vec![]);
+        assert_eq!(egui::Popup::is_any_open(&f.ctx), seconds > 0.5);
+        f.frame(0.01, click_events(f.button, false));
+        assert_eq!(egui::Popup::is_any_open(&f.ctx), seconds > 0.5);
+        assert_eq!(f.app.ribbon.tool, (seconds < 0.5).then_some(ARC));
+        if seconds < 0.5 {
+            f.click(f.button);
+            assert_eq!(f.app.ribbon.tool, None);
+        }
+    }
+    let mut f = RibbonTest::new();
+    f.frame(0.1, click_events(f.button, true));
+    f.frame(0.2, vec![egui::Event::PointerMoved(f.arrow)]);
+    f.frame(0.4, click_events(f.button, false));
+    assert!(!egui::Popup::is_any_open(&f.ctx));
+    assert_eq!(f.app.ribbon.tool, None);
+}
+
+#[test]
+fn the_mode_menu_owns_escape_and_the_outside_click() {
+    let mut f = RibbonTest::new();
+    f.click(f.button);
+    f.click(egui::pos2(700., 450.));
+    assert_eq!(f.app.step_names()[0], Some("Point"));
+    f.click(f.arrow);
+    assert!(egui::Popup::is_any_open(&f.ctx));
+    f.key(egui::Key::Escape);
+    assert!(!egui::Popup::is_any_open(&f.ctx));
+    let before = f.app.draw_tool.as_ref().unwrap().prompt();
+    assert!(before.contains("end point"));
+    f.click(f.arrow);
+    f.click(egui::pos2(740., 490.));
+    assert!(!egui::Popup::is_any_open(&f.ctx));
+    assert_eq!(f.app.draw_tool.as_ref().unwrap().prompt(), before);
+}
+
+#[test]
+fn tab_and_enter_select_from_centre() {
+    let mut f = RibbonTest::new();
+    f.click(f.arrow);
+    assert!(f.ctx.memory(|m| m.focused().is_some()));
+    f.key(egui::Key::Tab);
+    f.key(egui::Key::Enter);
+    assert_eq!(
+        f.app.ribbon.draw_kind(),
+        Some(DrawKind::Arc(ArcMode::FromCentre))
+    );
+    assert!(!egui::Popup::is_any_open(&f.ctx));
+}
+
+#[test]
+fn the_keyboard_reaches_the_chevron_and_the_current_mode() {
+    for key in [egui::Key::Enter, egui::Key::Space] {
+        let mut f = RibbonTest::new();
+        let focused = |f: &RibbonTest| {
+            f.ctx
+                .memory(|m| m.focused())
+                .and_then(|id| f.ctx.read_response(id))
+                .map(|r| r.rect)
+        };
+        for _ in 0..80 {
+            f.key(egui::Key::Tab);
+            if focused(&f).is_some_and(|r| r.contains(f.arrow) && r.width() == 24.) {
+                break;
+            }
+        }
+        let arrow = focused(&f).unwrap();
+        assert!(arrow.contains(f.arrow));
+        assert_eq!(arrow.size(), egui::vec2(24., 60.));
+        f.key(key);
+        assert!(egui::Popup::is_any_open(&f.ctx));
+        let current = focused(&f).unwrap();
+        assert!(current.width() >= 44. && current.height() >= 44.);
+        f.key(egui::Key::Tab);
+        assert!(focused(&f).unwrap().left() > current.left());
+        f.key(egui::Key::Enter);
+        assert_eq!(
+            f.app.ribbon.draw_kind(),
+            Some(DrawKind::Arc(ArcMode::FromCentre))
+        );
+    }
+}
+
+#[test]
+fn a_locked_sketch_disables_both_parts_of_arc() {
+    let mut f = RibbonTest::new();
+    let sketch = f.app.tabs[0].active_sketch().unwrap();
+    f.app.tabs[0].project.pages[0]
+        .sketch_mut(sketch)
+        .unwrap()
+        .locked = true;
+    f.frame(0.1, vec![]);
+    f.click(f.button);
+    f.click(f.arrow);
+    assert!(!egui::Popup::is_any_open(&f.ctx));
+    assert_eq!(f.app.ribbon.tool, None);
+    assert_eq!(
+        f.app.ribbon.locked(f.app.ribbon.ws().find(ARC).unwrap()),
+        Some("The active sketch is locked.")
+    );
+}

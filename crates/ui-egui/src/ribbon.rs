@@ -427,6 +427,7 @@ const BUTTON_FULL: Vec2 = Vec2::new(60.0, 60.0);
 const BUTTON_ICON: Vec2 = Vec2::new(icons::RIBBON_SIZE + 20.0, 60.0);
 /// The horizontal item spacing of the theme.
 const BUTTON_GAP: f32 = 8.0;
+const CHEVRON: f32 = 24.;
 const MARK: Vec2 = Vec2::new(19., 4.);
 const GAP: f32 = 7.;
 
@@ -680,7 +681,9 @@ impl RibbonState {
                         vec![0.0; cmds.len()]
                     };
                     let min = if labels { BUTTON_FULL.x } else { BUTTON_ICON.x };
-                    category_width(&texts, min).max(title)
+                    let extra =
+                        cmds.iter().filter(|c| !c.modes.is_empty()).count() as f32 * CHEVRON;
+                    (category_width(&texts, min) + extra).max(title)
                 })
                 .collect()
         };
@@ -742,6 +745,10 @@ impl RibbonState {
         } else {
             button
         };
+        let gap = ui.spacing().item_spacing.x;
+        if !cmd.modes.is_empty() {
+            ui.spacing_mut().item_spacing.x = 0.;
+        }
         let response = ui
             .add_enabled(locked.is_none(), button.min_size(size))
             .on_hover_text(tooltip(cmd))
@@ -750,11 +757,124 @@ impl RibbonState {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, cmd.label)
         });
-        if response.clicked() {
-            self.press(cmd);
+        ui.spacing_mut().item_spacing.x = gap;
+        if cmd.modes.is_empty() {
+            if response.clicked() {
+                self.press(cmd);
+            }
+        } else {
+            let open = self.mode_trigger(ui, cmd, &response);
+            let popup = egui::Popup::from_response(&response)
+                .open_memory(None)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            if open {
+                egui::Popup::toggle_id(ui.ctx(), popup.get_id());
+            }
+            popup.show(|ui| {
+                if self.mode_buttons(ui, cmd, open) {
+                    ui.close();
+                }
+            });
         }
         crate::theme::decorate(ui, &response, selected);
         response
+    }
+
+    /// The press and the release can arrive in different frames of the input queue.
+    fn mode_trigger(
+        &mut self,
+        ui: &mut egui::Ui,
+        cmd: &'static Command,
+        main: &egui::Response,
+    ) -> bool {
+        let locked = self.locked(cmd);
+        let name = format!("{} modes", cmd.label);
+        let arrow = ui
+            .add_enabled_ui(locked.is_none(), |ui| {
+                let (rect, r) = ui.allocate_exact_size(
+                    egui::vec2(CHEVRON, main.rect.height()),
+                    egui::Sense::click(),
+                );
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), &name));
+                if r.hovered() {
+                    ui.painter().rect_filled(rect, 3, T.row_hover_fill);
+                }
+                if let Some(texture) = icons::Role::Caret.texture_at(ui.ctx(), icons::CARET_SIZE) {
+                    icons::paint(
+                        ui.painter(),
+                        egui::Rect::from_center_size(rect.center(), Vec2::splat(icons::CARET_SIZE)),
+                        &texture,
+                        T.text_dim,
+                    );
+                }
+                crate::theme::decorate(ui, &r, false);
+                r.on_hover_text(&name)
+                    .on_disabled_hover_text(locked.unwrap_or_default())
+            })
+            .inner;
+        let id = main.id.with("mode press");
+        let (now, pressed, down, released) = ui.input(|i| {
+            (
+                i.time,
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+            )
+        });
+        let mut start = ui.data(|d| d.get_temp::<f64>(id));
+        if pressed && main.is_pointer_button_down_on() && locked.is_none() {
+            start = Some(now);
+            ui.data_mut(|d| d.insert_temp(id, now));
+        }
+        let mut open = arrow.clicked();
+        if let Some(time) = start {
+            let inside = main.contains_pointer() && locked.is_none();
+            let left = 0.5 - (now - time);
+            if !inside || left <= 0. || !down {
+                ui.data_mut(|d| d.remove::<f64>(id));
+                if inside && left <= 0. {
+                    open = true;
+                } else if inside && main.clicked() {
+                    self.press(cmd);
+                }
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(left));
+            }
+        } else if main.clicked() && !released {
+            self.press(cmd);
+        }
+        open
+    }
+
+    fn mode_buttons(&mut self, ui: &mut egui::Ui, cmd: &'static Command, focus: bool) -> bool {
+        let locked = self.locked(cmd);
+        let current = self.mode(cmd);
+        let mut selected = false;
+        ui.horizontal(|ui| {
+            for mode in cmd.modes {
+                let active = current.is_some_and(|m| m.name == mode.name);
+                let icon = icons::atom(ui, mode.icon, icons::RIBBON_SIZE, self.tints(cmd).0);
+                let button = egui::Button::selectable(active, icon).min_size(Vec2::splat(44.));
+                let r = ui
+                    .add_enabled(locked.is_none(), button)
+                    .on_hover_text(format!("{}\n{}", mode.name, mode.description))
+                    .on_disabled_hover_text(locked.unwrap_or_default());
+                r.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, r.enabled(), active, mode.name)
+                });
+                if active && focus {
+                    r.request_focus();
+                }
+                crate::theme::decorate(ui, &r, active);
+                if r.clicked() {
+                    self.prefs.modes.insert(cmd.label.into(), mode.name.into());
+                    self.start_command(cmd.label);
+                    selected = true;
+                }
+            }
+        });
+        selected
     }
 
     /// A long menu scrolls, so that it opens under the ribbon in a small window.

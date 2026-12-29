@@ -9510,6 +9510,7 @@ mod tests {
                 }
                 let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
                 let mut position = None;
+                let mut chevrons = Vec::new();
                 // The coordinates show numbers with the pointer on the canvas.
                 let canvas = egui::pos2(size[0] / 2.0, size[1] * 0.7);
                 for _ in 0..4 {
@@ -9521,6 +9522,20 @@ mod tests {
                     let mut frame = eframe::Frame::_new_kittest();
                     let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
                     out.textures_delta.clear();
+                    let caret = scene_tree_icons::Role::Caret
+                        .texture_at(&ctx, scene_tree_icons::CARET_SIZE)
+                        .unwrap()
+                        .id();
+                    chevrons = out
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Mesh(mesh) if mesh.texture_id == caret => {
+                                Some(mesh.calc_bounds().center())
+                            }
+                            _ => None,
+                        })
+                        .collect();
                     position = out.shapes.iter().find_map(|s| match &s.shape {
                         egui::Shape::Text(t) if t.galley.text().starts_with("X ") => {
                             Some(t.visual_bounding_rect())
@@ -9560,8 +9575,11 @@ mod tests {
                         if edge || side == ctx.global_style().spacing.scroll.bar_width {
                             continue;
                         }
+                        // The mode chevron has a width of 24 points (spec 040, decision 13).
+                        let chevron = full.size() == egui::vec2(24., 60.)
+                            && chevrons.iter().any(|p| p.distance(full.center()) < 1.);
                         assert!(
-                            side >= 27.9 || (side - 22.0).abs() < 0.1,
+                            side >= 27.9 || (side - 22.0).abs() < 0.1 || chevron,
                             "{full} is small at {size:?}, {workspace} {tab}"
                         );
                         assert!(
