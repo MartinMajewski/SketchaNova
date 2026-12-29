@@ -33,6 +33,8 @@ pub struct RibbonState {
     on_context: bool,
     /// The active tool. `None` = the selection state.
     pub tool: Option<&'static str>,
+    /// The active mode of Arc.
+    pub arc_mode: crate::draw_tool::ArcMode,
     /// The active sketch is locked: the Sketch tab commands are disabled (spec 004, FR-069).
     pub sketch_locked: bool,
     pub prefs: RibbonPrefs,
@@ -98,6 +100,7 @@ impl RibbonState {
             context: None,
             on_context: false,
             tool: None,
+            arc_mode: crate::draw_tool::ArcMode::default(),
             sketch_locked: false,
             prefs,
             notice: None,
@@ -217,6 +220,11 @@ impl RibbonState {
         } else {
             self.start_command(cmd.label);
         }
+    }
+
+    /// The draw tool kind of the active command, with the active mode of Arc.
+    pub fn draw_kind(&self) -> Option<crate::draw_tool::DrawKind> {
+        crate::draw_tool::DrawKind::in_mode(self.tool, self.arc_mode)
     }
 
     /// The active tool, if it is in the Analyse tab (FR-016).
@@ -1326,8 +1334,8 @@ mod tests {
     #[test]
     fn placeholder_starts_and_escape_stops() {
         let mut s = RibbonState::default();
-        s.start_command("Arc");
-        assert_eq!(s.tool, Some("Arc"));
+        s.start_command("Polygon");
+        assert_eq!(s.tool, Some("Polygon"));
         s.start_command("Trim");
         assert_eq!(s.tool, Some("Trim"));
         s.stop_tool();

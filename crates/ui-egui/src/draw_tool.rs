@@ -65,7 +65,6 @@ pub fn hidden_groups(nodes: &[TreeNode], sketch_id: Id) -> Option<Vec<&str>> {
 pub const LINE: &str = "Line";
 pub const RECTANGLE: &str = "Rectangle";
 pub const CIRCLE: &str = "Circle";
-#[allow(dead_code)]
 pub const ARC: &str = "Arc";
 
 /// One of the ways in which the Arc tool draws an arc (spec 040).
@@ -73,7 +72,6 @@ pub const ARC: &str = "Arc";
 pub enum ArcMode {
     #[default]
     ThreePoints,
-    #[allow(dead_code)]
     FromCentre,
 }
 
@@ -83,7 +81,6 @@ pub enum DrawKind {
     Line,
     Rectangle,
     Circle,
-    #[allow(dead_code)]
     Arc(ArcMode),
     Constrain(ConstraintCommand),
     Dimension(DimensionCommand),
@@ -103,12 +100,12 @@ impl DrawKind {
             Some(LINE) => Some(Self::Line),
             Some(RECTANGLE) => Some(Self::Rectangle),
             Some(CIRCLE) => Some(Self::Circle),
+            Some(ARC) => Some(Self::Arc(ArcMode::ThreePoints)),
             _ => None,
         }
     }
 
     /// As [`Self::of`], with the active mode of Arc.
-    #[allow(dead_code)]
     pub fn in_mode(tool: Option<&str>, arc_mode: ArcMode) -> Option<Self> {
         match tool {
             Some(ARC) => Some(Self::Arc(arc_mode)),
@@ -149,7 +146,6 @@ impl From<Spot> for LineEnd {
 }
 
 /// A counter-clockwise arc with its three model inputs and its resolved shape.
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlannedArc {
     pub center: Spot,
@@ -262,7 +258,6 @@ impl DrawTool {
 
     /// True if the first kept point exists after a refresh, so that a failure comes from the
     /// second point.
-    #[allow(dead_code)]
     pub const fn first_kept_exists(&self) -> bool {
         self.from.is_some()
     }
@@ -297,7 +292,6 @@ impl DrawTool {
     }
 
     /// Records a pointer movement for the turn direction in From Centre (decision 6).
-    #[allow(dead_code)]
     pub fn steer(&mut self, cursor: Point) {
         if let Some((angle, turn)) = self.next_turn(cursor) {
             self.last_angle = Some(angle);
@@ -379,7 +373,6 @@ impl DrawTool {
     }
 
     /// Places one click of an arc. Returns the planned counter-clockwise arc on the third click.
-    #[allow(dead_code)]
     pub fn place_arc(&mut self, position: impl Into<Spot>) -> Option<PlannedArc> {
         let DrawKind::Arc(mode) = self.kind else {
             return None;

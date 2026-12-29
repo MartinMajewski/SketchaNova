@@ -11,7 +11,7 @@
 | Draw | — | **Line** | Tool | I | segment | — |
 | Draw | — | **Rectangle** | Tool | I | box, square | — |
 | Draw | — | **Circle** | Tool | I | round | — |
-| Draw | — | **Arc** | Tool | P | curve | — |
+| Draw | — | **Arc** | Tool | I | curve | — |
 | Draw | — | Polyline | Tool | L | path | — |
 | Draw | — | Polygon | Tool | P | hexagon | — |
 | Draw | — | Ellipse | Tool | L | oval | — |

@@ -139,7 +139,7 @@ const DRAW: Category = Category {
             "Arc",
             icon!("scene-tree/arc"),
             T,
-            P,
+            I,
             "Draw a part of a circle.",
         )
         .syn(&["curve"]),
@@ -1007,7 +1007,7 @@ mod tests {
 
     #[test]
     fn line_and_rectangle_are_implemented_promoted_sketch_commands() {
-        for label in ["Line", "Rectangle"] {
+        for label in ["Line", "Rectangle", "Circle", "Arc"] {
             let workspace = &CATALOGUE[0];
             let (tab, category, command) = workspace
                 .commands()
