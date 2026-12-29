@@ -2598,6 +2598,9 @@ impl SketchApp {
                     Some(sketchanova_sketch::Ref::Point(_)) => {
                         "The first point is hidden or deleted."
                     }
+                    None if line.kept_points_overlap() => {
+                        "The two points are at the same position."
+                    }
                     None if line.first_kept_exists() => "The second point does not exist any more.",
                     None => "The first point does not exist any more.",
                 };
@@ -2711,22 +2714,6 @@ impl SketchApp {
         let Some(tool) = &mut self.draw_tool else {
             return;
         };
-        let planned_arc = if matches!(tool.kind, DrawKind::Arc(_)) {
-            Some(match tool.place_arc(point) {
-                Some(arc) => arc,
-                None => return,
-            })
-        } else {
-            None
-        };
-        let ends = if planned_arc.is_none() {
-            Some(match tool.place(point) {
-                Some(ends) => ends,
-                None => return,
-            })
-        } else {
-            None
-        };
         let auto = self.settings.auto_profile;
         let tab = &mut self.tabs[tool.target.tab];
         let Project { pages, ids, .. } = &mut tab.project;
@@ -2739,31 +2726,30 @@ impl SketchApp {
                 let target = page
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
-                let new = if let Some(arc) = planned_arc {
-                    target
-                        .geometry
-                        .add_arc(ids, arc.center, arc.start, arc.end)?
-                } else if let Some([a, b]) = ends {
-                    match tool.kind {
-                        DrawKind::Constrain(_) | DrawKind::Dimension(_) | DrawKind::Arc(_) => {
-                            return Ok(());
-                        }
-                        DrawKind::Line => target.geometry.add_line(ids, a, b)?,
-                        DrawKind::Rectangle => target.geometry.add_rectangle(ids, a, b)?,
-                        DrawKind::Circle => {
-                            target.geometry.add_circle(ids, a, a.at.distance(b.at))?
-                        }
+                let g = &mut target.geometry;
+                let placement = match tool.kind {
+                    DrawKind::Arc(_) => tool
+                        .place_arc(point)
+                        .map(|arc| g.add_arc(ids, arc.center, arc.start, arc.end)),
+                    DrawKind::Line => tool.place(point).map(|[a, b]| g.add_line(ids, a, b)),
+                    DrawKind::Rectangle => {
+                        tool.place(point).map(|[a, b]| g.add_rectangle(ids, a, b))
                     }
-                } else {
-                    return Ok(());
+                    DrawKind::Circle => tool
+                        .place(point)
+                        .map(|[a, b]| g.add_circle(ids, a, a.at.distance(b.at))),
+                    DrawKind::Constrain(_) | DrawKind::Dimension(_) => None,
+                };
+                let Some(new) = placement.transpose()? else {
+                    return Ok(false);
                 };
                 tool.add(new, &target.geometry);
                 if matches!(tool.kind, DrawKind::Line | DrawKind::Arc(_)) {
                     questions = page.auto_profiles(ids, sketch, &Geometry::default(), &[new], auto);
                 }
-                Ok(())
+                Ok(true)
             });
-        if result.is_ok() {
+        if matches!(result, Ok(true)) {
             tab.step_name = Some(tool.kind.label());
             if !questions.is_empty() {
                 tool.end_series();

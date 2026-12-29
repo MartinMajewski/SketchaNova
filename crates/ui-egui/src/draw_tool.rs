@@ -251,6 +251,12 @@ impl DrawTool {
         self.from.is_some()
     }
 
+    pub fn kept_points_overlap(&self) -> bool {
+        self.from
+            .zip(self.via)
+            .is_some_and(|(a, b)| a.at.distance(b.at) <= SAME_MM)
+    }
+
     fn next_turn(&self, cursor: Point) -> Option<(f64, f64)> {
         let (DrawKind::Arc(ArcMode::FromCentre), Some(center), Some(start)) =
             (self.kind, self.from, self.via)
@@ -407,20 +413,17 @@ impl DrawTool {
         };
         let cursor = cursor.into();
         let first = self.from?;
-        let Some(second) = self.via else {
-            if first.at.distance(cursor.at) <= SAME_MM {
-                return None;
-            }
-            let radius = (mode == ArcMode::FromCentre).then(|| first.at.distance(cursor.at));
-            return Some(ArcPreview::Line {
-                a: first.at,
-                b: cursor.at,
-                radius,
-            });
-        };
-        self.plan_arc(mode, first, second, cursor)
-            .ok()
-            .map(ArcPreview::Arc)
+        if let Some(second) = self.via
+            && let Ok(arc) = self.plan_arc(mode, first, second, cursor)
+        {
+            return Some(ArcPreview::Arc(arc));
+        }
+        let b = self.via.unwrap_or(cursor).at;
+        Some(ArcPreview::Line {
+            a: first.at,
+            b,
+            radius: (mode == ArcMode::FromCentre).then(|| first.at.distance(b)),
+        })
     }
 
     /// Gives the two points of the next line, rectangle or circle. The series gets the line only in [`Self::add`].
@@ -501,7 +504,7 @@ impl DrawTool {
             self.lines.pop();
             self.retry = false;
         }
-        self.from = None;
+        let old_from = self.from.take();
         self.from = match self.start {
             Some(Spot { end: Some(id), .. }) => Some(spot(id)?),
             other => other,
@@ -515,7 +518,7 @@ impl DrawTool {
             if a.at.distance(b.at) <= SAME_MM {
                 return None;
             }
-            if old_via != self.via {
+            if old_from != self.from || old_via != self.via {
                 (self.last_angle, self.turn) = (None, 0.0);
             }
         }
@@ -840,7 +843,10 @@ mod tests {
             tool.prompt(),
             "Click a point beside the line. Press Escape to remove the points."
         );
-        assert_eq!(tool.arc_preview(Point::new(10.0, 0.0)), None);
+        assert!(matches!(
+            tool.arc_preview(Point::new(10., 0.)),
+            Some(ArcPreview::Line { radius: None, .. })
+        ));
 
         // Clockwise arc swaps start and end with their shared points, and ignores third.end.
         let third_cw = Spot {

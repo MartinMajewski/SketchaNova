@@ -723,3 +723,63 @@ fn the_collapsed_draw_category_keeps_the_mode_menu() {
             .any(|s| matches!(&s.shape,egui::Shape::Mesh(m) if m.texture_id==button))
     );
 }
+
+#[test]
+fn the_kept_line_survives_an_invalid_third_point() {
+    for mode in [ArcMode::ThreePoints, ArcMode::FromCentre] {
+        let mut f = Fixture::new(mode, Project::new("Preview"));
+        f.click(40., 30.);
+        f.click(60., 30.);
+        for x in [60., 50., 40.] {
+            let out = f.hover(x, 30.);
+            assert!(out.shapes.iter().any(|s|matches!(s.shape,egui::Shape::LineSegment{stroke,..} if stroke==egui::Stroke::new(1.5,theme::DARK.accent))));
+            assert_eq!(
+                text_count(&out, "R 20.00 mm"),
+                usize::from(mode == ArcMode::FromCentre)
+            );
+            f.click(x, 30.);
+            assert!(f.geometry().elements.is_empty());
+        }
+    }
+}
+
+#[test]
+fn edits_of_kept_points_reset_the_turn_and_explain_equal_positions() {
+    let mut project = Project::new("Edit");
+    let sketch = project.pages[0].sketches()[0].sketch.id;
+    let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+    let a = Point::new(40., 20.);
+    let b = Point::new(50., 20.);
+    let line = g
+        .add_line(&mut project.ids, a, Point::new(20., 20.))
+        .unwrap();
+    let id = g.element(line).unwrap().shape.ends().unwrap()[0];
+    let mut f = Fixture::new(ArcMode::FromCentre, project);
+    f.click(40., 20.);
+    f.click(50., 20.);
+    f.hover(40., 30.);
+    let move_to = |f: &mut Fixture, p| {
+        f.app.tabs[0].project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .move_point(id, p)
+            .unwrap();
+        f.app.sync_draw_tool();
+    };
+    move_to(&mut f, Point::new(40., 40.));
+    let preview = f
+        .app
+        .draw_tool
+        .as_ref()
+        .unwrap()
+        .arc_preview(Point::new(40., 30.));
+    assert!(
+        matches!(preview,Some(ArcPreview::Arc(plan)) if matches!(plan.entity,Entity::Arc{sweep_deg,..} if sweep_deg<27.))
+    );
+    move_to(&mut f, b);
+    assert_eq!(
+        f.app.ribbon.notice.as_deref(),
+        Some("The two points are at the same position.")
+    );
+}
