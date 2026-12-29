@@ -6,7 +6,7 @@ The tests of a task are in the same commit as its code. Run the checks of `AGENT
 
 ## Phase 1 — Arc tool (stories 1, 2, 4 and 5)
 
-- [ ] T001 Add `arc_through` and `Geometry::add_arc` in `crates/sketch/src/model.rs`, with the random test of SC-002 (plan decisions 1 to 3).
+- [x] T001 Add `arc_through` and `Geometry::add_arc` in `crates/sketch/src/model.rs`, with the random test of SC-002 (plan decisions 1 to 3).
 - [ ] T002 Add `DrawKind::Arc(ArcMode)`, the third click, the direction and the prompts in `crates/ui-egui/src/draw_tool.rs` (decisions 4 to 8).
 - [ ] T003 Connect the tool in `crates/ui-egui/src/lib.rs`: placement, connections, one step, automatic profiles and the question for an open profile (decision 10). Change the placeholder tests from Arc to Polygon. Set the status in `catalogue.rs` and in the command catalogue of specification 002 in the same commit.
 - [ ] T004 Add the snap to centres, the connection mark and the preview with radius and angle in `crates/ui-egui/src/canvas.rs` (decisions 8, 9 and 11).
