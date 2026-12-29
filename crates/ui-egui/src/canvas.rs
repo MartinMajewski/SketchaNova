@@ -1255,7 +1255,10 @@ pub fn show(
                 let circle = Entity::Circle { center, radius };
                 dimension_label(&painter, &cam, &circle, tab.project.unit);
             }
-            DrawKind::Circle | DrawKind::Constrain(_) | DrawKind::Dimension(_) => {}
+            DrawKind::Circle
+            | DrawKind::Arc(_)
+            | DrawKind::Constrain(_)
+            | DrawKind::Dimension(_) => {}
         }
     }
 

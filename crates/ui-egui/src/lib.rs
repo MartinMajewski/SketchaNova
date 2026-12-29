@@ -2702,7 +2702,9 @@ impl SketchApp {
                     .sketch_mut(sketch)
                     .ok_or(SketchError::NotFound(sketch))?;
                 let new = match tool.kind {
-                    DrawKind::Constrain(_) | DrawKind::Dimension(_) => return Ok(()),
+                    DrawKind::Constrain(_) | DrawKind::Dimension(_) | DrawKind::Arc(_) => {
+                        return Ok(());
+                    }
                     DrawKind::Line => target.geometry.add_line(ids, a, b)?,
                     DrawKind::Rectangle => target.geometry.add_rectangle(ids, a, b)?,
                     DrawKind::Circle => target.geometry.add_circle(ids, a, a.at.distance(b.at))?,

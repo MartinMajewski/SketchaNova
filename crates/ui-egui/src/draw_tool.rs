@@ -3,7 +3,7 @@ use crate::{Tab, constrain_tool as constraint};
 use sketchanova_doc::ConstraintCommand;
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
-use sketchanova_sketch::{Geometry, LineEnd};
+use sketchanova_sketch::{Entity, Geometry, LineEnd, SAME_MM, arc_through};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawTarget {
@@ -65,6 +65,17 @@ pub fn hidden_groups(nodes: &[TreeNode], sketch_id: Id) -> Option<Vec<&str>> {
 pub const LINE: &str = "Line";
 pub const RECTANGLE: &str = "Rectangle";
 pub const CIRCLE: &str = "Circle";
+#[allow(dead_code)]
+pub const ARC: &str = "Arc";
+
+/// One of the ways in which the Arc tool draws an arc (spec 040).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArcMode {
+    #[default]
+    ThreePoints,
+    #[allow(dead_code)]
+    FromCentre,
+}
 
 /// The element that a draw tool makes (spec 030).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +83,8 @@ pub enum DrawKind {
     Line,
     Rectangle,
     Circle,
+    #[allow(dead_code)]
+    Arc(ArcMode),
     Constrain(ConstraintCommand),
     Dimension(DimensionCommand),
 }
@@ -94,11 +107,21 @@ impl DrawKind {
         }
     }
 
+    /// As [`Self::of`], with the active mode of Arc.
+    #[allow(dead_code)]
+    pub fn in_mode(tool: Option<&str>, arc_mode: ArcMode) -> Option<Self> {
+        match tool {
+            Some(ARC) => Some(Self::Arc(arc_mode)),
+            other => Self::of(other),
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Line => LINE,
             Self::Circle => CIRCLE,
             Self::Rectangle => RECTANGLE,
+            Self::Arc(_) => ARC,
             Self::Constrain(c) => constraint::label(c),
             Self::Dimension(c) => c.label(),
         }
@@ -125,7 +148,57 @@ impl From<Spot> for LineEnd {
     }
 }
 
-/// The active draw tool. A circle is a series of one element: its first point is the centre.
+/// A counter-clockwise arc with its three model inputs and its resolved shape.
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlannedArc {
+    pub center: Spot,
+    pub start: Spot,
+    pub end: Spot,
+    pub entity: Entity,
+}
+
+/// The preview of an arc in progress (spec 040, FR-005).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArcPreview {
+    /// A straight line from the first point to the pointer. `radius` is set in From Centre.
+    Line {
+        a: Point,
+        b: Point,
+        radius: Option<f64>,
+    },
+    /// The arc that the next click adds.
+    Arc(PlannedArc),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArcRetry {
+    SamePoint,
+    OnLine,
+    SameDirection,
+}
+
+fn resolved_arc(center: Point, start: Point, end: Point) -> Option<Entity> {
+    let angle = |q: Point| (q.y - center.y).atan2(q.x - center.x).to_degrees();
+    let start_deg = angle(start);
+    let sweep_deg = (angle(end) - start_deg).rem_euclid(360.0);
+    if !(1e-9..360.0).contains(&sweep_deg) {
+        return None;
+    }
+    let radius = center.distance(start);
+    if (radius - center.distance(end)).abs() > SAME_MM {
+        return None;
+    }
+    Some(Entity::Arc {
+        center,
+        radius,
+        start_deg,
+        sweep_deg,
+    })
+}
+
+/// The active draw tool. A circle or an arc is a series of one element.
 pub struct DrawTool {
     pub kind: DrawKind,
     pub target: DrawTarget,
@@ -134,11 +207,20 @@ pub struct DrawTool {
     pub second: Option<sketchanova_sketch::Ref>,
     /// The first point of the series.
     start: Option<Spot>,
+    /// The second kept point of an arc in progress.
+    via_start: Option<Spot>,
     /// The lines of the series (spec 029). The last line gives the start of the next line.
     lines: Vec<Id>,
-    /// The start of the next line. `refresh` calculates it.
+    /// The start of the next line, or the refreshed first point. `refresh` calculates it.
     from: Option<Spot>,
+    /// The refreshed second point of an arc in progress.
+    via: Option<Spot>,
+    /// The last pointer angle in degrees around the centre in From Centre.
+    last_angle: Option<f64>,
+    /// The signed turn in degrees from the start ray in From Centre.
+    turn: f64,
     retry: bool,
+    arc_retry: Option<ArcRetry>,
 }
 
 impl DrawTool {
@@ -149,10 +231,215 @@ impl DrawTool {
             first: None,
             second: None,
             start: None,
+            via_start: None,
             lines: Vec::new(),
             from: None,
+            via: None,
+            last_angle: None,
+            turn: 0.0,
             retry: false,
+            arc_retry: None,
         }
+    }
+
+    /// True if `snap_end` also uses the centres of shapes on the next click (spec 040, FR-011).
+    #[allow(dead_code)]
+    pub const fn snaps_to_centres(&self) -> bool {
+        matches!(self.kind, DrawKind::Circle)
+            || (matches!(self.kind, DrawKind::Arc(ArcMode::FromCentre)) && self.from.is_none())
+    }
+
+    /// True if a snapped point at `at` connects and shows its mark on the canvas (FR-013).
+    #[allow(dead_code)]
+    pub fn keeps_snap(&self, at: Point) -> bool {
+        match (self.kind, self.from, self.via) {
+            (DrawKind::Arc(ArcMode::FromCentre), Some(center), Some(start)) => {
+                (center.at.distance(at) - center.at.distance(start.at)).abs() <= SAME_MM
+            }
+            _ => true,
+        }
+    }
+
+    /// True if the first kept point exists after a refresh, so that a failure comes from the
+    /// second point.
+    #[allow(dead_code)]
+    pub const fn first_kept_exists(&self) -> bool {
+        self.from.is_some()
+    }
+
+    fn next_turn(&self, cursor: Point) -> Option<(f64, f64)> {
+        let (DrawKind::Arc(ArcMode::FromCentre), Some(center), Some(start)) =
+            (self.kind, self.from, self.via)
+        else {
+            return None;
+        };
+        if !cursor.x.is_finite() || !cursor.y.is_finite() || center.at.distance(cursor) <= SAME_MM {
+            return None;
+        }
+        let deg = |q: Point| (q.y - center.at.y).atan2(q.x - center.at.x).to_degrees();
+        let start_deg = deg(start.at);
+        let angle = deg(cursor);
+        let last = self.last_angle.unwrap_or(start_deg);
+        let mut step = (angle - last).rem_euclid(360.0);
+        if step > 180.0 {
+            step -= 360.0;
+        }
+        let raw = (self.turn + step) % 360.0;
+        let ccw = (angle - start_deg).rem_euclid(360.0);
+        let turn = if !(1e-12..360.0 - 1e-12).contains(&ccw) {
+            0.0
+        } else if raw >= 0.0 {
+            ccw
+        } else {
+            ccw - 360.0
+        };
+        Some((angle, turn))
+    }
+
+    /// Records a pointer movement for the turn direction in From Centre (decision 6).
+    #[allow(dead_code)]
+    pub fn steer(&mut self, cursor: Point) {
+        if let Some((angle, turn)) = self.next_turn(cursor) {
+            self.last_angle = Some(angle);
+            self.turn = turn;
+        }
+    }
+
+    fn plan_arc(
+        &self,
+        mode: ArcMode,
+        first: Spot,
+        second: Spot,
+        third: Spot,
+    ) -> Result<PlannedArc, ArcRetry> {
+        let same_spot = |a: Spot, b: Spot| {
+            a.at.distance(b.at) <= SAME_MM || (a.end.is_some() && a.end == b.end)
+        };
+        if !third.at.x.is_finite() || !third.at.y.is_finite() {
+            return Err(ArcRetry::SamePoint);
+        }
+        match mode {
+            ArcMode::ThreePoints => {
+                if same_spot(first, third) || same_spot(second, third) {
+                    return Err(ArcRetry::SamePoint);
+                }
+                let Some((center_pos, ccw)) = arc_through(first.at, second.at, third.at) else {
+                    return Err(ArcRetry::OnLine);
+                };
+                let (start, end) = if ccw {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                let entity = resolved_arc(center_pos, start.at, end.at).ok_or(ArcRetry::OnLine)?;
+                Ok(PlannedArc {
+                    center: Spot::from(center_pos),
+                    start,
+                    end,
+                    entity,
+                })
+            }
+            ArcMode::FromCentre => {
+                let d = first.at.distance(third.at);
+                if d <= SAME_MM || (first.end.is_some() && first.end == third.end) {
+                    return Err(ArcRetry::SamePoint);
+                }
+                let radius = first.at.distance(second.at);
+                let on_circle = Point::new(
+                    first.at.x + radius * (third.at.x - first.at.x) / d,
+                    first.at.y + radius * (third.at.y - first.at.y) / d,
+                );
+                let user_end = if third.end.is_some() && (d - radius).abs() <= SAME_MM {
+                    third
+                } else {
+                    Spot::from(on_circle)
+                };
+                if on_circle.distance(second.at) <= SAME_MM || same_spot(second, user_end) {
+                    return Err(ArcRetry::SameDirection);
+                }
+                let (_, turn) = self.next_turn(third.at).ok_or(ArcRetry::SameDirection)?;
+                if turn == 0.0 {
+                    return Err(ArcRetry::SameDirection);
+                }
+                let (start, end) = if turn > 0.0 {
+                    (second, user_end)
+                } else {
+                    (user_end, second)
+                };
+                let entity =
+                    resolved_arc(first.at, start.at, end.at).ok_or(ArcRetry::SameDirection)?;
+                Ok(PlannedArc {
+                    center: first,
+                    start,
+                    end,
+                    entity,
+                })
+            }
+        }
+    }
+
+    /// Places one click of an arc. Returns the planned counter-clockwise arc on the third click.
+    #[allow(dead_code)]
+    pub fn place_arc(&mut self, position: impl Into<Spot>) -> Option<PlannedArc> {
+        let DrawKind::Arc(mode) = self.kind else {
+            return None;
+        };
+        let position = position.into();
+        if !position.at.x.is_finite() || !position.at.y.is_finite() {
+            return None;
+        }
+        let Some(first) = self.from else {
+            (self.start, self.from) = (Some(position), Some(position));
+            (self.via_start, self.via) = (None, None);
+            (self.last_angle, self.turn, self.arc_retry) = (None, 0.0, None);
+            return None;
+        };
+        let Some(second) = self.via else {
+            if first.at.distance(position.at) <= SAME_MM
+                || (first.end.is_some() && first.end == position.end)
+            {
+                self.arc_retry = Some(ArcRetry::SamePoint);
+                return None;
+            }
+            (self.via_start, self.via) = (Some(position), Some(position));
+            (self.last_angle, self.turn, self.arc_retry) = (None, 0.0, None);
+            return None;
+        };
+        self.steer(position.at);
+        match self.plan_arc(mode, first, second, position) {
+            Ok(planned) => {
+                self.arc_retry = None;
+                Some(planned)
+            }
+            Err(why) => {
+                self.arc_retry = Some(why);
+                None
+            }
+        }
+    }
+
+    /// The preview of an arc at `cursor`. Uses the same calculation as [`Self::place_arc`].
+    #[allow(dead_code)]
+    pub fn arc_preview(&self, cursor: impl Into<Spot>) -> Option<ArcPreview> {
+        let DrawKind::Arc(mode) = self.kind else {
+            return None;
+        };
+        let cursor = cursor.into();
+        let first = self.from?;
+        let Some(second) = self.via else {
+            if first.at.distance(cursor.at) <= SAME_MM {
+                return None;
+            }
+            let radius = (mode == ArcMode::FromCentre).then(|| first.at.distance(cursor.at));
+            return Some(ArcPreview::Line {
+                a: first.at,
+                b: cursor.at,
+                radius,
+            });
+        };
+        self.plan_arc(mode, first, second, cursor)
+            .ok()
+            .map(ArcPreview::Arc)
     }
 
     /// Gives the two points of the next line, rectangle or circle. The series gets the line only in [`Self::add`].
@@ -165,8 +452,8 @@ impl DrawTool {
         self.retry = from.is_some_and(|p| {
             same(p)
                 || (self.kind == DrawKind::Rectangle
-                    && ((p.at.x - position.at.x).abs() <= sketchanova_sketch::SAME_MM
-                        || (p.at.y - position.at.y).abs() <= sketchanova_sketch::SAME_MM))
+                    && ((p.at.x - position.at.x).abs() <= SAME_MM
+                        || (p.at.y - position.at.y).abs() <= SAME_MM))
         });
         if from.is_none() {
             (self.start, self.from) = (Some(position), Some(position));
@@ -233,9 +520,23 @@ impl DrawTool {
             self.lines.pop();
             self.retry = false;
         }
-        self.from = self.start;
-        if let Some(id) = self.start.and_then(|s| s.end) {
-            self.from = Some(spot(id)?);
+        self.from = None;
+        self.from = match self.start {
+            Some(Spot { end: Some(id), .. }) => Some(spot(id)?),
+            other => other,
+        };
+        let old_via = self.via.take();
+        self.via = match self.via_start {
+            Some(Spot { end: Some(id), .. }) => Some(spot(id)?),
+            other => other,
+        };
+        if let (Some(a), Some(b)) = (self.from, self.via) {
+            if a.at.distance(b.at) <= SAME_MM {
+                return None;
+            }
+            if old_via != self.via {
+                (self.last_angle, self.turn) = (None, 0.0);
+            }
         }
         Some(())
     }
@@ -244,22 +545,63 @@ impl DrawTool {
         Some([self.from?.at, cursor])
     }
 
-    /// True if there is a first point without a line. It is not in the project.
+    /// True if there are unplaced points without a completed line in the series.
     pub fn has_only_first(&self) -> bool {
         self.first.is_some() || (self.start.is_some() && self.lines.is_empty())
     }
 
-    /// Removes the first point or ends the series. The lines stay in the sketch. False if there
+    /// Removes the kept points or ends the series. The lines stay in the sketch. False if there
     /// was no point.
     pub fn end_series(&mut self) -> bool {
         self.lines.clear();
-        (self.from, self.retry, self.second) = (None, false, None);
+        (self.from, self.via, self.retry, self.arc_retry, self.second) =
+            (None, None, false, None, None);
+        (self.last_angle, self.turn) = (None, 0.0);
+        self.via_start = None;
         self.start.take().is_some() || self.first.take().is_some()
     }
 
     pub fn prompt(&self) -> &'static str {
         if let Some(text) = self.dimension_prompt().or(self.constraint_prompt()) {
             return text;
+        }
+        if let DrawKind::Arc(mode) = self.kind {
+            return match (mode, self.from, self.via, self.arc_retry) {
+                (ArcMode::ThreePoints, None, ..) => {
+                    "Click the start point. Press Escape to stop Arc."
+                }
+                (ArcMode::ThreePoints, Some(_), None, None) => {
+                    "Click the end point. Press Escape to remove the start point."
+                }
+                (ArcMode::ThreePoints, Some(_), None, Some(_)) => {
+                    "Click a different point. Press Escape to remove the start point."
+                }
+                (ArcMode::ThreePoints, Some(_), Some(_), None) => {
+                    "Click a point on the arc. Press Escape to remove the points."
+                }
+                (ArcMode::ThreePoints, Some(_), Some(_), Some(ArcRetry::SamePoint)) => {
+                    "Click a different point. Press Escape to remove the points."
+                }
+                (ArcMode::ThreePoints, Some(_), Some(_), Some(_)) => {
+                    "Click a point beside the line. Press Escape to remove the points."
+                }
+                (ArcMode::FromCentre, None, ..) => "Click the centre. Press Escape to stop Arc.",
+                (ArcMode::FromCentre, Some(_), None, None) => {
+                    "Click the start point. Press Escape to remove the centre."
+                }
+                (ArcMode::FromCentre, Some(_), None, Some(_)) => {
+                    "Click a different point. Press Escape to remove the centre."
+                }
+                (ArcMode::FromCentre, Some(_), Some(_), None) => {
+                    "Click the end point. Press Escape to remove the points."
+                }
+                (ArcMode::FromCentre, Some(_), Some(_), Some(ArcRetry::SamePoint)) => {
+                    "Click a different point. Press Escape to remove the points."
+                }
+                (ArcMode::FromCentre, Some(_), Some(_), Some(_)) => {
+                    "Click a different direction. Press Escape to remove the points."
+                }
+            };
         }
         if self.kind == DrawKind::Rectangle {
             return match (self.from, self.retry) {
@@ -456,5 +798,290 @@ mod tests {
             .access(page),
             Access::Missing
         );
+    }
+
+    #[test]
+    fn three_points_arc_prompts_preview_refusals_and_shared_end_swap() {
+        let tab = Tab::new(Project::new("Test"));
+        let target = DrawTarget::active(0, &tab).unwrap();
+        let mut tool = DrawTool::new(
+            DrawKind::in_mode(Some(ARC), ArcMode::ThreePoints).unwrap(),
+            target,
+        );
+        assert_eq!(
+            tool.prompt(),
+            "Click the start point. Press Escape to stop Arc."
+        );
+        assert_eq!(tool.arc_preview(Point::new(10.0, 0.0)), None);
+        assert!(!tool.snaps_to_centres());
+
+        let s = Spot {
+            at: Point::new(0.0, 0.0),
+            end: Some(Id(11)),
+        };
+        let e = Spot {
+            at: Point::new(20.0, 0.0),
+            end: Some(Id(22)),
+        };
+        assert_eq!(tool.place_arc(s), None);
+        assert!(tool.has_only_first());
+        assert_eq!(
+            tool.prompt(),
+            "Click the end point. Press Escape to remove the start point."
+        );
+        assert_eq!(
+            tool.arc_preview(e),
+            Some(ArcPreview::Line {
+                a: s.at,
+                b: e.at,
+                radius: None,
+            })
+        );
+        assert_eq!(tool.place_arc(Point::new(0.0005, 0.0)), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a different point. Press Escape to remove the start point."
+        );
+
+        assert_eq!(tool.place_arc(e), None);
+        assert!(tool.has_only_first());
+        assert_eq!(
+            tool.prompt(),
+            "Click a point on the arc. Press Escape to remove the points."
+        );
+        assert_eq!(tool.place_arc(Point::new(20.0, 0.0005)), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a different point. Press Escape to remove the points."
+        );
+        assert_eq!(tool.place_arc(Point::new(10.0, 0.001)), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a point beside the line. Press Escape to remove the points."
+        );
+        assert_eq!(tool.arc_preview(Point::new(10.0, 0.0)), None);
+
+        // Clockwise arc swaps start and end with their shared points, and ignores third.end.
+        let third_cw = Spot {
+            at: Point::new(10.0, 10.0),
+            end: Some(Id(33)),
+        };
+        let preview = tool.arc_preview(third_cw);
+        let placed = tool.place_arc(third_cw).unwrap();
+        assert_eq!(preview, Some(ArcPreview::Arc(placed.clone())));
+        assert_eq!(placed.center, Spot::from(Point::new(10.0, 0.0)));
+        assert_eq!((placed.start, placed.end), (e, s));
+        assert_eq!(
+            placed.entity,
+            Entity::Arc {
+                center: Point::new(10.0, 0.0),
+                radius: 10.0,
+                start_deg: 0.0,
+                sweep_deg: 180.0,
+            }
+        );
+
+        // Counter-clockwise arc keeps start and end in order.
+        assert!(tool.end_series());
+        assert!(!tool.has_only_first());
+        tool.place_arc(s);
+        tool.place_arc(e);
+        let third_ccw = Point::new(10.0, -10.0);
+        let preview = tool.arc_preview(third_ccw);
+        let placed = tool.place_arc(third_ccw).unwrap();
+        assert_eq!(preview, Some(ArcPreview::Arc(placed.clone())));
+        assert_eq!((placed.start, placed.end), (s, e));
+    }
+
+    #[test]
+    fn from_centre_arc_tracks_turn_direction_full_turn_and_circle_tolerance() {
+        let tab = Tab::new(Project::new("Test"));
+        let target = DrawTarget::active(0, &tab).unwrap();
+        let mut tool = DrawTool::new(
+            DrawKind::in_mode(Some(ARC), ArcMode::FromCentre).unwrap(),
+            target,
+        );
+        assert_eq!(tool.prompt(), "Click the centre. Press Escape to stop Arc.");
+        assert!(tool.snaps_to_centres());
+
+        let center = Spot {
+            at: Point::default(),
+            end: Some(Id(1)),
+        };
+        let start = Spot {
+            at: Point::new(10.0, 0.0),
+            end: Some(Id(2)),
+        };
+        assert_eq!(tool.place_arc(center), None);
+        assert!(!tool.snaps_to_centres());
+        assert_eq!(
+            tool.prompt(),
+            "Click the start point. Press Escape to remove the centre."
+        );
+        assert_eq!(
+            tool.arc_preview(start),
+            Some(ArcPreview::Line {
+                a: center.at,
+                b: start.at,
+                radius: Some(10.0),
+            })
+        );
+        assert_eq!(tool.place_arc(Point::new(0.0, 0.0005)), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a different point. Press Escape to remove the centre."
+        );
+
+        assert_eq!(tool.place_arc(start), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click the end point. Press Escape to remove the points."
+        );
+        // Without movement: shorter way applies, and half a circle goes counter-clockwise.
+        let Some(ArcPreview::Arc(short_cw)) = tool.arc_preview(Point::new(0.0, -25.0)) else {
+            panic!("clockwise preview");
+        };
+        assert_eq!(short_cw.start, Spot::from(Point::new(0.0, -10.0)));
+        assert_eq!(short_cw.end, start);
+        let Some(ArcPreview::Arc(half)) = tool.arc_preview(Point::new(-25.0, 0.0)) else {
+            panic!("half circle preview");
+        };
+        assert_eq!(
+            (half.start, half.end),
+            (start, Spot::from(Point::new(-10.0, 0.0)))
+        );
+
+        // Steer counter-clockwise past 180 degrees to 270 degrees.
+        for p in [
+            Point::new(0.0, 10.0),
+            Point::new(-10.0, 0.0),
+            Point::new(0.0, -25.0),
+        ] {
+            tool.steer(p);
+        }
+        let Some(ArcPreview::Arc(major)) = tool.arc_preview(Point::new(0.0, -25.0)) else {
+            panic!("major arc preview");
+        };
+        assert!(
+            matches!(major.entity, Entity::Arc { sweep_deg, .. } if (sweep_deg - 270.0).abs() < 1e-9)
+        );
+        assert_eq!(
+            (major.start, major.end),
+            (start, Spot::from(Point::new(0.0, -10.0)))
+        );
+
+        // Turn back over the start to clockwise 90 degrees.
+        for p in [
+            Point::new(-10.0, 0.0),
+            Point::new(0.0, 10.0),
+            Point::new(10.0, -2.0),
+            Point::new(0.0, -10.0),
+        ] {
+            tool.steer(p);
+        }
+        let Some(ArcPreview::Arc(back)) = tool.arc_preview(Point::new(0.0, -10.0)) else {
+            panic!("turned back preview");
+        };
+        assert!(
+            matches!(back.entity, Entity::Arc { sweep_deg, .. } if (sweep_deg - 90.0).abs() < 1e-9)
+        );
+        assert_eq!(
+            (back.start, back.end),
+            (Spot::from(Point::new(0.0, -10.0)), start)
+        );
+
+        // Turn back counter-clockwise and complete a full turn: restarts at the start.
+        for p in [
+            Point::new(10.0, 2.0),
+            Point::new(0.0, 10.0),
+            Point::new(-10.0, 0.0),
+            Point::new(0.0, -10.0),
+            Point::new(10.0, 2.0),
+            Point::new(0.0, 10.0),
+        ] {
+            tool.steer(p);
+        }
+        let Some(ArcPreview::Arc(restarted)) = tool.arc_preview(Point::new(0.0, 10.0)) else {
+            panic!("restarted preview");
+        };
+        assert!(
+            matches!(restarted.entity, Entity::Arc { sweep_deg, .. } if (sweep_deg - 90.0).abs() < 1e-9)
+        );
+
+        // Refusals on the centre and on the start direction.
+        assert_eq!(tool.place_arc(Point::default()), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a different point. Press Escape to remove the points."
+        );
+        assert_eq!(tool.place_arc(Point::new(25.0, 0.0)), None);
+        assert_eq!(
+            tool.prompt(),
+            "Click a different direction. Press Escape to remove the points."
+        );
+
+        // Off-circle existing point gives only direction; on-circle existing point connects.
+        let off = Spot {
+            at: Point::new(0.0, 25.0),
+            end: Some(Id(3)),
+        };
+        assert!(!tool.keeps_snap(off.at));
+        let placed_off = tool.place_arc(off).unwrap();
+        assert_eq!(placed_off.end, Spot::from(Point::new(0.0, 10.0)));
+
+        tool.end_series();
+        tool.place_arc(center);
+        tool.place_arc(start);
+        let on = Spot {
+            at: Point::new(0.0, 10.0005),
+            end: Some(Id(4)),
+        };
+        assert!(tool.keeps_snap(on.at));
+        let preview_on = tool.arc_preview(on);
+        let placed_on = tool.place_arc(on).unwrap();
+        assert_eq!(preview_on, Some(ArcPreview::Arc(placed_on.clone())));
+        assert_eq!(placed_on.end, on);
+    }
+
+    #[test]
+    fn refresh_updates_and_validates_both_kept_points_of_an_arc() {
+        let mut tab = Tab::new(Project::new("Test"));
+        let target = DrawTarget::active(0, &tab).unwrap();
+        let (p1, p2) = {
+            let Project { pages, ids, .. } = &mut tab.project;
+            let g = &mut pages[0].sketch_mut(target.sketch_id).unwrap().geometry;
+            let l = g
+                .add_line(ids, Point::new(0.0, 0.0), Point::new(20.0, 0.0))
+                .unwrap();
+            let [a, b] = g.element(l).unwrap().shape.ends().unwrap();
+            (a, b)
+        };
+        let mut tool = DrawTool::new(DrawKind::Arc(ArcMode::ThreePoints), target);
+        tool.place_arc(Spot {
+            at: Point::new(0.0, 0.0),
+            end: Some(p1),
+        });
+        tool.place_arc(Spot {
+            at: Point::new(20.0, 0.0),
+            end: Some(p2),
+        });
+        tab.project.pages[0]
+            .sketch_mut(target.sketch_id)
+            .unwrap()
+            .geometry
+            .move_point(p2, Point::new(30.0, 0.0))
+            .unwrap();
+        assert_eq!(tool.refresh(&tab.project.pages[0]), Some(()));
+        let placed = tool.place_arc(Point::new(15.0, -15.0)).unwrap();
+        assert_eq!(placed.end.at, Point::new(30.0, 0.0));
+
+        tab.project.pages[0]
+            .sketch_mut(target.sketch_id)
+            .unwrap()
+            .geometry
+            .points
+            .retain(|p| p.id != p2);
+        assert_eq!(tool.refresh(&tab.project.pages[0]), None);
+        assert!(tool.first_kept_exists());
     }
 }
