@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28. Tool mode and Mode menu are from 2026-12-29.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -65,6 +65,8 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | Term | Meaning | Note |
 |---|---|---|
 | **Build number** | The start time of the build in UTC: year, month, day, hour, minute and second. It follows the version. | — |
+| **Tool mode** | One of the ways in which a tool draws its element. | — |
+| **Mode menu** | The menu of a ribbon button that shows the tool modes of this tool. | — |
 
 ## Example
 
