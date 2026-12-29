@@ -1983,7 +1983,8 @@ impl eframe::App for SketchApp {
                     c.clear,
                     canvas_blocked || self.dimension_field.is_some(),
                     tool,
-                    self.draw_tool.as_ref(),
+                    self.draw_tool.as_mut(),
+                    self.settings.connect_points,
                     field,
                 )
             })

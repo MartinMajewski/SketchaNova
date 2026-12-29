@@ -96,11 +96,11 @@ The [quickstart](quickstart.md) contains the checks in the app.
 
 ## Work
 
-The user asked for Gemini for the implementation (2026-12-29).
+Gemini wrote T001 to T003 and most of T004. On 2026-12-29, the user selected Codex to continue from T004.
 
 1. **Phase 1**: geometry, tool, preview, connections (stories 1, 2, 4, 5). Until phase 2, tests select the mode directly.
 2. **Phase 2**: tool modes in the ribbon, icons, terms, catalogue, documents (story 3).
 3. **Review**: Claude Opus 5.6 examines the full change, because the authors must be of a different model family. At this time, you get a test version with test steps, as the Definition of Done requires.
-4. **Corrections** by Gemini, then your test and your merge approval.
+4. **Corrections**, then your test and your merge approval.
 
-One Gemini worker does phases 1 and 2 one after the other, because both change `lib.rs` and `canvas.rs`. I examine each phase and run all checks before the next one starts.
+The workers do phases 1 and 2 in sequence, because both change `lib.rs` and `canvas.rs`. I examine each phase and run all checks before the next one starts.

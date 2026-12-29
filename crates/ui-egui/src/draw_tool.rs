@@ -155,7 +155,6 @@ pub struct PlannedArc {
 }
 
 /// The preview of an arc in progress (spec 040, FR-005).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum ArcPreview {
     /// A straight line from the first point to the pointer. `radius` is set in From Centre.
@@ -239,14 +238,12 @@ impl DrawTool {
     }
 
     /// True if `snap_end` also uses the centres of shapes on the next click (spec 040, FR-011).
-    #[allow(dead_code)]
     pub const fn snaps_to_centres(&self) -> bool {
         matches!(self.kind, DrawKind::Circle)
             || (matches!(self.kind, DrawKind::Arc(ArcMode::FromCentre)) && self.from.is_none())
     }
 
     /// True if a snapped point at `at` connects and shows its mark on the canvas (FR-013).
-    #[allow(dead_code)]
     pub fn keeps_snap(&self, at: Point) -> bool {
         match (self.kind, self.from, self.via) {
             (DrawKind::Arc(ArcMode::FromCentre), Some(center), Some(start)) => {
@@ -412,7 +409,6 @@ impl DrawTool {
     }
 
     /// The preview of an arc at `cursor`. Uses the same calculation as [`Self::place_arc`].
-    #[allow(dead_code)]
     pub fn arc_preview(&self, cursor: impl Into<Spot>) -> Option<ArcPreview> {
         let DrawKind::Arc(mode) = self.kind else {
             return None;
