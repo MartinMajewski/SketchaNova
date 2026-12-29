@@ -24,6 +24,7 @@
 ### Session 2026-12-29
 
 - Q: Where does Paste put the copy if the selected row is a part of a composed profile? → A: Directly above the profile, as a normal row of the sketch. The profile does not change.
+- Q: What does Copy do with a complete composed profile? → A: It handles the profile as one sketch element. Paste makes a copy of the profile with all its children.
 
 ## Present state
 
@@ -34,6 +35,7 @@ Specification 004 added copy and paste. `Cmd/Ctrl+C` and `Cmd/Ctrl+V` operate fo
 - The context menu of the layer tree has no Copy and no Paste.
 - The canvas menu has Copy Sketch Geometry only on an element, and Paste Sketch Geometry Here only on an empty position.
 - The Edit menu has only Undo and Redo.
+- A pasted composed profile gets a wrong name. The copy of "Rectangle 1" gets the name "Line 5", and its children keep names that exist already. This is a defect against specification 037, FR-012.
 
 ## User Scenarios & Testing
 
@@ -59,7 +61,26 @@ The user copies an element and selects the position for the copy in the layer tr
 
 ---
 
-### User Story 2 - Get a message for a group (Priority: P1)
+### User Story 2 - Copy a complete composed profile (Priority: P1)
+
+The user copies a composed profile as one sketch element. The copy is a new profile with its own children.
+
+**Why this priority**: Closed outlines with a fill are the usual parts of a drawing. The user must not copy each edge and make the profile again.
+
+**Independent Test**: Draw a rectangle and give it a fill. Select its profile row and press `Cmd+C` and `Cmd+V`. A second profile with four lines and the same fill is directly above the first one. Drag a corner of the copy. The first rectangle does not change.
+
+**Acceptance Scenarios**:
+
+1. **Given** a selected composed profile, open or closed in the layer tree, **When** the user copies and pastes it, **Then** a new profile with copies of all its children is directly above the original.
+2. **Given** the pasted profile, **When** the user compares it with the original, **Then** the sequence of the children, the fill, the holes, the common end points and the constraints between the children are the same.
+3. **Given** the profile "Rectangle 1" with the children "Line 1" to "Line 4", **When** the user pastes it into the same sketch, **Then** the copy has the name "Rectangle 2" and its children have the names "Line 5" to "Line 8".
+4. **Given** the pasted profile, **When** the user changes or deletes one of its children, **Then** the original profile does not change.
+5. **Given** a copied profile, **When** the user selects an element, a sketch or a group and starts Paste, **Then** the rules for one sketch element apply to the profile.
+6. **Given** a selected profile and some of its children in the same selection, **When** the user copies and pastes, **Then** the copy contains the profile one time and each child one time.
+
+---
+
+### User Story 3 - Get a message for a group (Priority: P1)
 
 A group can contain only sketches and other groups. If the user pastes an element into a group, the app gives the reason and changes nothing.
 
@@ -74,7 +95,7 @@ A group can contain only sketches and other groups. If the user pastes an elemen
 
 ---
 
-### User Story 3 - Use the menus (Priority: P2)
+### User Story 4 - Use the menus (Priority: P2)
 
 The user finds Copy and Paste in the context menus and in the Edit menu.
 
@@ -96,7 +117,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **Two or more selected groups or sketches at Paste**: A message tells the user to select one sketch or element. The project does not change.
 - **No selection at Paste**: The copy goes to the front of the active sketch, as before. This also applies to a different page or project.
 - **Paste two times**: The first copy becomes the selection. Thus the second copy goes above the first copy.
-- **Copy of a composed profile**: The copy contains new elements and the same fill, as before.
+- **Two copied profiles with a common child**: The two new profiles have one common new child, as the originals.
 - **Copy of one part of a composed profile**: The copy contains only this part, not the profile.
 - **Constraint to a part that is not in the copy**: The constraint does not come along, as before. Thus the copy does not follow the original.
 - **Projected element**: Copy does not take projected geometry (specification 004, FR-028). If the selection has only projected elements, Copy is disabled and gives the reason. The clipboard keeps its content.
@@ -123,6 +144,13 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **FR-007**: After the paste, the copy MUST be the selection. The target sketch MUST be the active sketch and be open in the layer tree.
 - **FR-008**: A paste MUST be one step with the name "Paste".
 
+**Composed profiles**
+
+- **FR-021**: Copy and Paste MUST handle a composed profile as one sketch element. The copy MUST contain the profile and all its children, with new identities.
+- **FR-022**: The new profile MUST keep the sequence of its children, its fill, its holes, its common end points and the constraints between its children.
+- **FR-023**: The name rule of specification 037, FR-012 MUST apply to the new profile and to each of its children. Each number MUST follow the name of the related original.
+- **FR-024**: After the paste, only the new profile MUST be the selection, not its children.
+
 **Refusal**
 
 - **FR-009**: If a group is selected, Paste MUST show this message: "A group cannot contain sketch elements. Select a sketch or a sketch element, and paste again."
@@ -145,6 +173,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 
 - Specification 003: the Edit menu gets Copy and Paste. The contract `menu-bar.md` changes in the same commit.
 - Specification 004, FR-026 and FR-027: the labels, the menu locations and the target of a paste change.
+- Specification 037, FR-012: no change. This feature corrects the defect for composed profiles and adds a regression test.
 - Specification 022: Copy and Paste in the Edit menu are not out of scope any more.
 
 ## Success Criteria
@@ -154,6 +183,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **SC-003**: The shortcuts, the two context menus and the Edit menu give equal projects for the same selection and clipboard.
 - **SC-004**: After Undo, the project is equal to the project before the paste.
 - **SC-005**: After each refused paste, the project is unchanged, and the next paste at a permitted position operates without a new copy command.
+- **SC-006**: After the paste of a composed profile into its own sketch, each element name in the sketch is unique.
 
 ## Out of scope
 
