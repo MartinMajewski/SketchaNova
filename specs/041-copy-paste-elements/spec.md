@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: Draft. The user must approve this specification before the plan.
+**Status**: Approved. The user approved this specification on 2026-12-29.
 
 **Input**: User description (2026-12-29):
 
@@ -27,6 +27,7 @@
 - Q: What does Copy do with a complete composed profile? → A: It handles the profile as one sketch element. Paste makes a copy of the profile with all its children.
 - Q: Which names do the copies get? → A: The name of the source element with the suffix "-copy" and a number that starts at 1. Unique names are only for the user. The identity of an element does not use its name.
 - Q: What does Paste do with constraints? → A: It makes new constraints that refer to the new elements.
+- Q: Do elements need UUIDs? → A: No. The present ids stay, because they are unique in the project.
 
 ## Present state
 
@@ -187,7 +188,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 
 - Specification 003: the Edit menu gets Copy and Paste. The contract `menu-bar.md` changes in the same commit.
 - Specification 004, FR-026 and FR-027: the labels, the menu locations and the target of a paste change.
-- Specification 037, FR-012 and story 3, scenario 3: FR-025 and FR-026 replace the next number of the name for a pasted element. Insert from Sketch and moved elements keep their names.
+- Specification 037, FR-012 and story 4, scenario 3: FR-025 and FR-026 replace the next number of the name for a pasted element. Insert from Sketch and moved elements keep their names.
 - Specification 022: Copy and Paste in the Edit menu are not out of scope any more.
 
 ## Success Criteria
