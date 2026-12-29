@@ -61,7 +61,7 @@ The refusals kept the geometry and the IDs.
 | FR-009 | `cancel_removes_all_kept_points_before_the_tool_stops`, `draw_tool_drops_stale_points_and_preserves_a_replacement_tool`, `refresh_updates_and_validates_both_kept_points_of_an_arc` |
 | FR-010 | `three_points_arc_prompts_preview_refusals_and_shared_end_swap`, `from_centre_arc_tracks_turn_direction_full_turn_and_circle_tolerance` |
 | FR-011 | `arc_snaps_to_centres_only_for_its_centre_and_hides_off_circle_end_marks`, `a_line_and_an_arc_can_close_a_profile_on_the_grid` |
-| FR-012 | `snap_points_override_the_grid_and_only_permitted_connections_survive_save`, `projected_ends_give_only_their_positions_in_both_modes` |
+| FR-012 | `snap_points_override_the_grid_and_only_permitted_connections_survive_save`, `only_the_centre_gets_a_constraint_on_projected_geometry` |
 | FR-013 | `from_centre_arc_tracks_turn_direction_full_turn_and_circle_tolerance`, `arc_snaps_to_centres_only_for_its_centre_and_hides_off_circle_end_marks` |
 | FR-014 | `two_arcs_close_a_slot_that_can_have_a_fill`, `a_line_and_an_arc_can_close_a_profile_on_the_grid`, `arc_placement_records_one_step_makes_automatic_profiles_and_asks_for_open_profiles` |
 | FR-015 | `snap_points_override_the_grid_and_only_permitted_connections_survive_save`, `add_arc_connects_ends_binds_centre_and_refusals_keep_the_sketch` |

@@ -1238,21 +1238,11 @@ pub fn show(
             // Only Circle and the click for the centre of an arc also use centres (spec 040, FR-011).
             let all = line.snaps_to_centres();
             let tolerance = f64::from(6.0 / cam.zoom);
-            let (at, mut end) = page
-                .snap_end(cam.model_point(screen), tolerance, sketch, all)
+            page.snap_end(cam.model_point(screen), tolerance, sketch, all)
                 // The grid can put the marker on an end that is farther from the pointer.
                 .or_else(|| {
                     page.snap_end(cursor_position(&cam, view, screen), SAME_MM, sketch, all)
-                })?;
-            // Circle can bind to a projection. Arc uses only its position.
-            if all && matches!(line.kind, DrawKind::Arc(_)) {
-                end = end.filter(|&id| {
-                    page.sketch(sketch)
-                        .and_then(|s| s.geometry.point(id))
-                        .is_some_and(|p| p.link.is_none())
-                });
-            }
-            Some((at, end))
+                })
         });
     let snapped_pos = raw_snap.map(|(at, _)| at);
     let snap = raw_snap.filter(|(at, _)| line.as_deref().is_none_or(|l| l.keeps_snap(*at)));
@@ -3100,7 +3090,18 @@ pub(crate) mod tests {
             vec![button(projected, PointerButton::Primary, false)],
             false,
         );
-        assert_eq!(out.draw_point, Some(Spot::from(Point::new(30.0, 40.0))));
+        let snapped = out.draw_point.unwrap();
+        assert_eq!(snapped.at, Point::new(30., 40.));
+        assert!(
+            f.tab.project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry
+                .point(snapped.end.unwrap())
+                .unwrap()
+                .link
+                .is_some()
+        );
         f.press(near_c1, PointerButton::Primary, false);
         let out = f.frame(vec![button(near_c1, PointerButton::Primary, false)], false);
         let first = out.draw_point.unwrap();

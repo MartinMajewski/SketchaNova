@@ -284,7 +284,7 @@ fn a_line_and_an_arc_can_close_a_profile_on_the_grid() {
 }
 
 #[test]
-fn projected_ends_give_only_their_positions_in_both_modes() {
+fn only_the_centre_gets_a_constraint_on_projected_geometry() {
     let mut project = Project::new("Projection");
     let page = &mut project.pages[0];
     let target = page.sketches()[0].sketch.id;
@@ -315,7 +315,10 @@ fn projected_ends_give_only_their_positions_in_both_modes() {
                 .iter()
                 .all(|&id| g.point(id).unwrap().link.is_none())
         );
-        assert!(g.constraints.is_empty());
+        assert_eq!(
+            g.constraints.len(),
+            usize::from(mode == ArcMode::FromCentre)
+        );
         assert!(g.points.iter().any(|p| p.pos == a && p.link.is_none()));
         assert!(g.points.iter().any(|p| p.pos == b && p.link.is_none()));
         f.app.tabs[0].project.validate().unwrap();
