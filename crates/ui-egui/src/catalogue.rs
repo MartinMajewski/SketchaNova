@@ -31,7 +31,14 @@ macro_rules! icon {
         include_str!(concat!("../../../assets/icons/", $path, ".svg"))
     };
 }
+pub struct ToolMode {
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub description: &'static str,
+}
+
 pub struct Command {
+    pub modes: &'static [ToolMode],
     pub label: &'static str,
     /// The SVG of the icon.
     pub icon: &'static str,
@@ -76,6 +83,7 @@ const fn c(
     description: &'static str,
 ) -> Command {
     Command {
+        modes: &[],
         label,
         icon,
         description,
@@ -89,6 +97,11 @@ const fn c(
 }
 
 impl Command {
+    const fn modes(mut self, modes: &'static [ToolMode]) -> Self {
+        self.modes = modes;
+        self
+    }
+
     const fn syn(mut self, synonyms: &'static [&'static str]) -> Self {
         self.synonyms = synonyms;
         self
@@ -142,6 +155,18 @@ const DRAW: Category = Category {
             I,
             "Draw a part of a circle.",
         )
+        .modes(&[
+            ToolMode {
+                name: "Three Points",
+                icon: icon!("commands/arc-three-points"),
+                description: "Click the start, the end and a point on the arc.",
+            },
+            ToolMode {
+                name: "From Centre",
+                icon: icon!("commands/arc-from-centre"),
+                description: "Click the centre, the start and the direction of the end.",
+            },
+        ])
         .syn(&["curve"]),
         c(
             "Polyline",

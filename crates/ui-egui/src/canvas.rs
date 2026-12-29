@@ -420,8 +420,8 @@ impl CursorDisplay {
         }
     }
 
-    pub fn paint(&self, command: &Command, cards: &[Rect]) {
-        let centre = if DrawKind::of(Some(command.label)).is_some() {
+    pub fn paint(&self, command: &Command, ribbon: &RibbonState, cards: &[Rect]) {
+        let centre = if ribbon.draw_kind().is_some() {
             self.line
         } else {
             Some(self.hover)
@@ -1520,7 +1520,7 @@ pub(crate) mod tests {
         f.tab.view.zoom = 10.;
         f.tab.view.fitted = None;
         f.ribbon.start_command(crate::constrain_tool::RIGHT);
-        f.line.kind = DrawKind::of(f.ribbon.tool).unwrap();
+        f.line.kind = f.ribbon.draw_kind().unwrap();
         let p = pos2(300., 200.);
         f.press(p, PointerButton::Primary, false);
         let out = f.frame(vec![button(p, PointerButton::Primary, false)], false);
@@ -1810,7 +1810,9 @@ pub(crate) mod tests {
                         locked: false,
                         placing: false,
                     };
-                    display.paint(command, cards);
+                    let mut ribbon = RibbonState::default();
+                    ribbon.start_command(LINE);
+                    display.paint(command, &ribbon, cards);
                     let texture = icons::Role::Line.texture(&ctx).unwrap();
                     assert_eq!(texture.size(), [(icons::SIZE * density) as usize; 2]);
                     texture_id = Some(texture.id());

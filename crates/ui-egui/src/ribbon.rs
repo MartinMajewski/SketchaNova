@@ -18,6 +18,7 @@ const MAX_HITS: usize = 8;
 #[serde(default)]
 pub struct RibbonPrefs {
     pub workspace: String,
+    pub modes: BTreeMap<String, String>,
     /// Workspace name → name of the last open fixed tab.
     pub last_tab: BTreeMap<String, String>,
     /// "Workspace/Tab/Category" → promoted labels, oldest pin first.
@@ -33,8 +34,6 @@ pub struct RibbonState {
     on_context: bool,
     /// The active tool. `None` = the selection state.
     pub tool: Option<&'static str>,
-    /// The active mode of Arc.
-    pub arc_mode: crate::draw_tool::ArcMode,
     /// The active sketch is locked: the Sketch tab commands are disabled (spec 004, FR-069).
     pub sketch_locked: bool,
     pub prefs: RibbonPrefs,
@@ -100,7 +99,6 @@ impl RibbonState {
             context: None,
             on_context: false,
             tool: None,
-            arc_mode: crate::draw_tool::ArcMode::default(),
             sketch_locked: false,
             prefs,
             notice: None,
@@ -222,9 +220,37 @@ impl RibbonState {
         }
     }
 
+    pub fn mode(&self, cmd: &Command) -> Option<&'static crate::catalogue::ToolMode> {
+        debug_assert!(
+            cmd.modes
+                .iter()
+                .all(|m| !m.icon.is_empty() && !m.description.is_empty())
+        );
+        let saved = self.prefs.modes.get(cmd.label);
+        cmd.modes
+            .iter()
+            .find(|m| saved.is_some_and(|s| s == m.name))
+            .or_else(|| cmd.modes.first())
+    }
+
+    pub fn set_arc_mode(&mut self, mode: crate::draw_tool::ArcMode) {
+        use crate::draw_tool::{ARC, ArcMode};
+        let name = match mode {
+            ArcMode::ThreePoints => "Three Points",
+            ArcMode::FromCentre => "From Centre",
+        };
+        self.prefs.modes.insert(ARC.into(), name.into());
+    }
+
     /// The draw tool kind of the active command, with the active mode of Arc.
     pub fn draw_kind(&self) -> Option<crate::draw_tool::DrawKind> {
-        crate::draw_tool::DrawKind::in_mode(self.tool, self.arc_mode)
+        use crate::draw_tool::{ARC, ArcMode, DrawKind};
+        let mode = self.ws().find(ARC).and_then(|cmd| self.mode(cmd));
+        let arc = match mode.map(|m| m.name) {
+            Some("From Centre") => ArcMode::FromCentre,
+            _ => ArcMode::ThreePoints,
+        };
+        DrawKind::in_mode(self.tool, arc)
     }
 
     /// The active tool, if it is in the Analyse tab (FR-016).
@@ -868,6 +894,7 @@ mod tests {
         assert_eq!(ribbon.search_disabled(hits[0].command), ribbon.locked(line));
         let mut hits = hits;
         static UNLOCKED: Command = Command {
+            modes: &[],
             label: "Measure",
             icon: "",
             description: "",
@@ -1421,6 +1448,34 @@ mod tests {
             .pins
             .insert(k.clone(), vec!["Line".into(), "Old Name".into()]);
         assert_eq!(s.promoted(&k, cat).len(), 1);
+    }
+
+    #[test]
+    fn arc_mode_survives_a_restart_and_defaults_to_three_points() {
+        use crate::draw_tool::{ARC, ArcMode, DrawKind};
+        for name in [None, Some("Old mode"), Some("From Centre")] {
+            let mut prefs = RibbonPrefs::default();
+            if let Some(name) = name {
+                prefs.modes.insert(ARC.into(), name.into());
+            }
+            let mut ribbon = RibbonState::from_prefs(prefs);
+            ribbon.start_command(ARC);
+            let mode = if name == Some("From Centre") {
+                ArcMode::FromCentre
+            } else {
+                ArcMode::ThreePoints
+            };
+            assert_eq!(ribbon.draw_kind(), Some(DrawKind::Arc(mode)));
+            ribbon.set_arc_mode(ArcMode::FromCentre);
+            let mut next = RibbonState::from_prefs(ribbon.to_prefs());
+            next.start_command(ARC);
+            assert_eq!(next.draw_kind(), Some(DrawKind::Arc(ArcMode::FromCentre)));
+            let cmd = next.ws().find(ARC).unwrap();
+            assert_eq!(cmd.modes.len(), 2);
+            assert_ne!(cmd.modes[0].icon, cmd.modes[1].icon);
+            assert!(cmd.modes.iter().all(|m| m.description.starts_with("Click")));
+            assert!(next.ws().find("Line").unwrap().modes.is_empty());
+        }
     }
 
     #[test]

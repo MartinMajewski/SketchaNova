@@ -88,7 +88,7 @@ pub enum DrawKind {
 
 impl DrawKind {
     /// The kind of the ribbon tool with this label. `None`: the command is not a draw tool.
-    pub fn of(tool: Option<&str>) -> Option<Self> {
+    pub fn in_mode(tool: Option<&str>, arc_mode: ArcMode) -> Option<Self> {
         match tool {
             Some(constraint::AXIS) => Some(Self::Constrain(ConstraintCommand::HorizontalVertical)),
             Some(constraint::SAME) => Some(Self::Constrain(ConstraintCommand::Coincident)),
@@ -100,16 +100,8 @@ impl DrawKind {
             Some(LINE) => Some(Self::Line),
             Some(RECTANGLE) => Some(Self::Rectangle),
             Some(CIRCLE) => Some(Self::Circle),
-            Some(ARC) => Some(Self::Arc(ArcMode::ThreePoints)),
-            _ => None,
-        }
-    }
-
-    /// As [`Self::of`], with the active mode of Arc.
-    pub fn in_mode(tool: Option<&str>, arc_mode: ArcMode) -> Option<Self> {
-        match tool {
             Some(ARC) => Some(Self::Arc(arc_mode)),
-            other => Self::of(other),
+            _ => None,
         }
     }
 

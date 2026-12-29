@@ -1817,7 +1817,7 @@ impl eframe::App for SketchApp {
         if !drag_cancelled
             && !menu_open
             && !search_open
-            && DrawKind::of(self.ribbon.tool).is_none()
+            && self.ribbon.draw_kind().is_none()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             self.ribbon.stop_tool();
@@ -2239,7 +2239,7 @@ impl eframe::App for SketchApp {
                 .cursor_command()
                 .and_then(|command| self.ribbon.ws().find(command))
             {
-                cursor.paint(command, &cards);
+                cursor.paint(command, &self.ribbon, &cards);
             } else if self.cursor_command().is_none() {
                 // The lock badge of a non-editable control point (FR-014).
                 cursor.paint_lock(&cards);
@@ -2284,7 +2284,7 @@ impl eframe::App for SketchApp {
 impl SketchApp {
     fn cursor_command(&self) -> Option<&str> {
         match self.ribbon.tool {
-            tool if DrawKind::of(tool).is_some() => tool.filter(|_| self.draw_tool.is_some()),
+            tool if self.ribbon.draw_kind().is_some() => tool.filter(|_| self.draw_tool.is_some()),
             Some("Project") => {
                 let Some((index, TreeTool::Project(tool))) = &self.tree_tool else {
                     return None;
@@ -2545,7 +2545,7 @@ impl SketchApp {
 
     fn stop_draw(&mut self, reason: Option<&str>) {
         self.draw_tool = None;
-        if DrawKind::of(self.ribbon.tool).is_some() {
+        if self.ribbon.draw_kind().is_some() {
             self.ribbon.stop_tool();
         }
         if let Some(reason) = reason {
@@ -2776,7 +2776,7 @@ impl SketchApp {
             Ok(()) => {
                 self.ribbon.sketch_locked = false;
                 if let DrawKind::Arc(mode) = kind {
-                    self.ribbon.arc_mode = mode;
+                    self.ribbon.set_arc_mode(mode);
                 }
                 self.ribbon.start_command(kind.label());
                 self.sync_draw_tool();
@@ -10769,7 +10769,7 @@ mod tests {
         assert_eq!(app.step_names()[0], Some(ARC));
         assert_eq!(app.ribbon.tool, Some(ARC));
 
-        app.ribbon.arc_mode = ArcMode::FromCentre;
+        app.ribbon.set_arc_mode(ArcMode::FromCentre);
         app_frame(&mut app, &ctx, None);
         draw_to(&mut app, &ctx, sketch, Point::new(0.0, 10.0));
         draw_to(&mut app, &ctx, sketch, Point::new(0.0, 20.0));

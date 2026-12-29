@@ -24,7 +24,7 @@ impl Fixture {
         view.center = egui::pos2(50., 30.);
         view.snap_points = true;
         view.snap_grid = false;
-        app.ribbon.arc_mode = mode;
+        app.ribbon.set_arc_mode(mode);
         app.ribbon.start_command(ARC);
         frame_events(&mut app, &ctx, vec![]);
         let output = frame_events(&mut app, &ctx, vec![]);
@@ -204,7 +204,7 @@ fn a_mode_change_drops_both_points_and_a_refusal_keeps_the_ids() {
     let mut f = Fixture::new(ArcMode::ThreePoints, Project::new("Refusal"));
     f.click(40., 30.);
     f.click(60., 30.);
-    f.app.ribbon.arc_mode = ArcMode::FromCentre;
+    f.app.ribbon.set_arc_mode(ArcMode::FromCentre);
     f.hover(50., 40.);
     assert!(f.prompt().contains("Click the centre"));
     f.click(50., 30.);
