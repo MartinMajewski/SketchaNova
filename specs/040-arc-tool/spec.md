@@ -160,7 +160,7 @@ The user removes the points, stops the tool or removes the arc.
 
 - **FR-016**: The button of a tool with modes MUST show a chevron. A button without modes MUST NOT show it.
 - **FR-017**: A click MUST start the tool in the current mode. A long click on the button, or a click on the chevron, MUST open the mode menu.
-- **FR-018**: The mode menu MUST have one button with its own icon for each mode. The tooltip MUST give the name and the clicks of the mode. The menu MUST mark the current mode.
+- **FR-018**: The mode menu MUST have one button with its own icon for each mode. The tooltip MUST give the name and the clicks of the mode. The menu MUST mark the current mode. All mode icons MUST have the class colour of their category, for Arc the colour of Draw. If the tool is active, the icon on the ribbon button MUST have the present colour of an active command (requested by the user on 2026-12-29).
 - **FR-019**: The selection of a mode MUST close the menu, make this mode the current mode and start the tool. The ribbon button MUST then show the icon of this mode. Its label MUST stay "Arc".
 - **FR-020**: The app MUST keep the current mode after a restart. The project file MUST NOT contain it. The first mode MUST be Three Points.
 - **FR-021**: The mode menu MUST be available in each form of the category: with labels, with icons only, and as a row in the category menu. The command search MUST start the tool in the current mode.

@@ -2,7 +2,7 @@
 
 **Branch**: `040-arc-tool` | **Date**: 2026-12-29 | **Spec**: [spec.md](spec.md)
 
-**Status**: Waits for the approval of the user.
+**Status**: Approved. The user approved this plan and the two icons on 2026-12-29, and asked for the identity colours of the draw tools (decision 17).
 
 ## Summary
 
@@ -49,6 +49,7 @@
 15. **Mode menu**: a card below the button with one icon button of at least 44 × 44 points for each mode. The current mode has the present mark for an active command. The first focus is on the current mode. Tab moves the focus, Enter selects, and Escape closes only the menu.
 16. **Category menu**: the row of Arc has the same two parts. The selection of a mode closes both menus.
 17. **Icons**: the ribbon button, the row, the search result and the tool badge at the pointer show the icon of the current mode. The layer tree keeps its icon.
+    The colours come from the present function `tints`: `T.geometry_icon` for Draw, `T.reference_edge` for the active tool, and the present look of a disabled command. The icons in the mode menu use the class colour, and the current mode also has the mark. No new colour is necessary.
 18. **Properties**: the present section of the active draw tool shows "Mode: Three Points" or "Mode: From Centre".
 
 ## Project Structure
@@ -80,6 +81,7 @@ A data model and contracts are not necessary, because no file format and no inte
 | Connection of start, end and centre with the setting on and off; projected geometry; end on and beside the circle | FR-011 to FR-013, FR-015 |
 | Slot from two lines and two arcs with automatic profile; question for an open profile; line and arc with two common ends | FR-014, SC-003 |
 | Press of 0.3 s, of 0.6 s with release, of 1 s; pointer leaves the button; click on the chevron; Escape; click outside | FR-016 to FR-019 |
+| Colours of the mode icons: normal, active and disabled, on the button, in the menu and in the row | FR-018 |
 | Mode after a restart, with old settings and with an unknown name | FR-020 |
 | Ribbon with labels, with icons and as one button at 960 × 600; keyboard only; search | FR-021, FR-022 |
 | Catalogue and glossary tests; placeholder tests use Polygon in place of Arc | FR-023, FR-024 |
