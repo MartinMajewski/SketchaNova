@@ -220,3 +220,20 @@ I did not change the event times after a UI delay or the snap ring at the third 
 I inspected the new offscreen pictures of the open mode menu with [Arc active](evidence/modes-1440x900.png) and [Arc inactive](evidence/modes-960x600.png).
 The pictures use Flange 01 and the Profile sketch. They show the class colour and the mark on Three Points.
 T015 remains open. I did not test a native window, a process restart or the release app.
+
+## Delivery (T015, 2026-12-29)
+
+The delivered code is the code of commit `11a899f`. The later commit changes only documents.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all --check` | Pass |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Pass |
+| `cargo test --workspace --locked` | 792 tests pass, 0 fail, 14 ignored |
+| The 14 ignored tests in a release build | 14 pass, 0 fail |
+| `scripts/third-party-licenses.sh --check` | Pass |
+
+The user got the test version `sketchanova-040-test1`, build 0.1.0-20261229080836 (commit `9511b15`), and approved the feature on 2026-12-29.
+This version did not contain the corrections of T014. The user did not report a result for each step of the quickstart.
+The corrected release build 0.1.0-20261229082512 started and ran without an error. Nobody tested its functions in a real window.
+The pictures in `evidence/` are offscreen pictures. Windows and Linux builds are not tested.
