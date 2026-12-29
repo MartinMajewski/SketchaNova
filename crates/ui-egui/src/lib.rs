@@ -977,45 +977,106 @@ fn copy_text(tab: &Tab) -> Option<String> {
     Some(sketchanova_io::geometry_to_text(&geometry.extract(&ids)))
 }
 
-/// Inserts `copy` into the active sketch of the current page and selects the result (FR-027,
-/// FR-037).
-fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
-    let sketch = tab.active_sketch().ok_or(SketchError::LockedSketch)?;
-    let Project { pages, ids, .. } = &mut tab.project;
-    let page = pages
-        .get_mut(tab.page)
-        .ok_or(SketchError::NotFound(sketch))?;
+/// The anchor is the position of the front selected row, back to front.
+fn paste_target(tab: &Tab) -> Result<(Id, Option<usize>), SketchError> {
+    if tab.selected_nodes.len() > 1 {
+        return Err(SketchError::BadValue(
+            "Select one sketch or a sketch element, and paste again.",
+        ));
+    }
+    let page = tab
+        .project
+        .pages
+        .get(tab.page)
+        .ok_or(SketchError::LockedSketch)?;
+    let (sketch, anchor) = if let Some(&id) = tab.selected_nodes.first() {
+        if page.sketch(id).is_none() {
+            return Err(SketchError::BadValue(
+                "A group cannot contain sketch elements. Select a sketch or a sketch element, and paste again.",
+            ));
+        }
+        (id, None)
+    } else if let Some(first) = tab.selection.first() {
+        let sketch = first.sketch;
+        let g = &page
+            .sketch(sketch)
+            .ok_or(SketchError::NotFound(sketch))?
+            .geometry;
+        let index = g.index();
+        let rows: BTreeSet<_> = tab
+            .selection
+            .iter()
+            .map(|r| {
+                index
+                    .profiles_of(r.element)
+                    .last()
+                    .map_or(r.element, |p| p.id)
+            })
+            .collect();
+        (
+            sketch,
+            g.elements.iter().rposition(|e| rows.contains(&e.id)),
+        )
+    } else {
+        (tab.active_sketch().ok_or(SketchError::LockedSketch)?, None)
+    };
     if page
         .sketches()
-        .into_iter()
+        .iter()
         .any(|v| v.sketch.id == sketch && v.locked)
     {
         return Err(SketchError::LockedSketch);
     }
+    Ok((sketch, anchor))
+}
+
+fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
+    let (sketch, anchor) = paste_target(tab)?;
+    let Project { pages, ids, .. } = &mut tab.project;
+    let page = pages
+        .get_mut(tab.page)
+        .ok_or(SketchError::NotFound(sketch))?;
     let geometry = &mut page
         .sketch_mut(sketch)
         .ok_or(SketchError::NotFound(sketch))?
         .geometry;
-    let mut used: std::collections::BTreeSet<_> =
-        geometry.elements.iter().map(|e| e.name.clone()).collect();
+    let old_len = geometry.elements.len();
     let made = geometry.insert(ids, copy)?;
-    // Reserve all original names before we give a number to a duplicate.
-    for (&id, source) in made.iter().zip(&copy.elements) {
-        if !used.insert(source.name.clone()) {
-            let base = sketchanova_sketch::Geometry::numbered_name(&source.name)
-                .map_or(source.name.as_str(), |(base, _)| base);
-            let name = geometry.next_name(base);
-            geometry
-                .element_mut(id)
-                .ok_or(SketchError::NotFound(id))?
-                .name = name;
+    // The returned rows exclude the children of profiles.
+    let (old, new) = geometry.elements.split_at_mut(old_len);
+    let used: BTreeSet<_> = old.iter().map(|e| e.name.as_str()).collect();
+    let mut next = BTreeMap::new();
+    for (element, source) in new.iter_mut().zip(&copy.elements) {
+        let base = source
+            .name
+            .rsplit_once("-copy")
+            .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(source.name.as_str(), |(base, _)| base);
+        let number = next.entry(base).or_insert(1usize);
+        loop {
+            let name = format!("{base}-copy{number}");
+            *number += 1;
+            if !used.contains(name.as_str()) {
+                element.name = name;
+                break;
+            }
         }
+    }
+    if let Some(at) = anchor {
+        geometry.elements[at + 1..].rotate_right(copy.elements.len());
     }
     tab.selection = made
         .into_iter()
         .map(|element| ElementRef { sketch, element })
         .collect();
     tab.selected_nodes.clear();
+    tab.active_sketches.insert(page.id, sketch);
+    if let Some(row) = tab.selection.last() {
+        project_tool::parents(page, sketch, row.element)
+            .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
+        tab.scroll_row = Some(row.element);
+    }
+    tab.step_name = Some("Paste");
     Ok(())
 }
 
@@ -1535,9 +1596,7 @@ impl SketchApp {
         let result = match sketchanova_io::geometry_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
-            Some(Ok(copy)) => paste_into(tab, &copy)
-                .inspect(|()| tab.step_name = Some("Paste"))
-                .map_err(|e| e.to_string()),
+            Some(Ok(copy)) => paste_into(tab, &copy).map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
             self.modal = Some(Modal::Error(e));
@@ -7095,7 +7154,7 @@ mod tests {
                 .iter()
                 .map(|e| e.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Circle 1", "Circle 3", "Circle 2"]
+            ["Circle 1-copy1", "Circle 1-copy2", "Circle 2-copy1"]
         );
         let mut seed = 37u32;
         assert!(tab.record().is_none());
@@ -9315,6 +9374,252 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, project.pages);
         assert_eq!(app.tabs[0].page, 0);
+    }
+
+    #[test]
+    fn paste_refusals_keep_the_target_and_allow_a_retry() {
+        use sketchanova_doc::TreeNode;
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let holes = sketch_id(&tab, 0, "Holes");
+        let outline = sketch_id(&tab, 0, "Outline");
+        let page = &mut tab.project.pages[0];
+        let group = page
+            .group_sketches(&[holes, outline], &mut tab.project.ids)
+            .unwrap();
+        let g = &page.sketch(holes).unwrap().geometry;
+        let copy = g.extract(&[g.elements[0].id, g.elements[1].id]);
+        tab.closed_groups.insert(group);
+        tab.expanded_sketches.clear();
+        let refused = |tab: &mut Tab, data: &sketchanova_sketch::Geometry, reason: &str| {
+            let before = tab.project.clone();
+            let nodes = tab.selected_nodes.clone();
+            let selection = tab.selection.clone();
+            let active = tab.active_sketch();
+            assert_eq!(paste_into(tab, data).unwrap_err().to_string(), reason);
+            assert_eq!(tab.project, before);
+            assert_eq!(tab.selected_nodes, nodes);
+            assert_eq!(tab.selection, selection);
+            assert_eq!(tab.active_sketch(), active);
+            assert!(tab.closed_groups.contains(&group));
+            assert!(tab.expanded_sketches.is_empty());
+            assert_eq!(tab.scroll_row, None);
+            assert_eq!(tab.step_name, None);
+        };
+        tab.selected_nodes.insert(group);
+        refused(
+            &mut tab,
+            &copy,
+            "A group cannot contain sketch elements. Select a sketch or a sketch element, and paste again.",
+        );
+        tab.selected_nodes.insert(holes);
+        refused(
+            &mut tab,
+            &copy,
+            "Select one sketch or a sketch element, and paste again.",
+        );
+        tab.selected_nodes.remove(&group);
+        let lock = |tab: &mut Tab, locked| {
+            for node in &mut tab.project.pages[0].layers {
+                if let TreeNode::Group(g) = node
+                    && g.id == group
+                {
+                    g.locked = locked;
+                }
+            }
+        };
+        lock(&mut tab, true);
+        refused(&mut tab, &copy, &SketchError::LockedSketch.to_string());
+        lock(&mut tab, false);
+        tab.project.pages[0].sketch_mut(holes).unwrap().locked = true;
+        refused(&mut tab, &copy, &SketchError::LockedSketch.to_string());
+        tab.project.pages[0].sketch_mut(holes).unwrap().locked = false;
+        let mut damaged = copy.clone();
+        damaged.elements[1].id = damaged.elements[0].id;
+        refused(&mut tab, &damaged, "The copied geometry is damaged.");
+        paste_into(&mut tab, &copy).unwrap();
+        assert_eq!(tab.active_sketch(), Some(holes));
+        assert!(!tab.closed_groups.contains(&group));
+        assert!(tab.expanded_sketches.contains(&holes));
+        let g = &tab.project.pages[0].sketch(holes).unwrap().geometry;
+        assert_eq!(tab.scroll_row, Some(g.elements.last().unwrap().id));
+        assert_eq!(tab.scroll_row, Some(tab.selection[1].element));
+    }
+
+    #[test]
+    fn paste_uses_the_front_selected_row_even_in_another_sketch() {
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let sketch = sketch_id(&tab, 0, "Holes");
+        let outline = sketch_id(&tab, 0, "Outline");
+        let page = &mut tab.project.pages[0];
+        tab.active_sketches.insert(page.id, outline);
+        let source = &page.sketch(outline).unwrap().geometry;
+        let copy = source.extract(&[source.elements[0].id]);
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        g.elements[2].locked = true;
+        let projected = g.elements.iter().find(|e| e.link.is_some()).unwrap().id;
+        tab.selection = [2, 0]
+            .map(|i| ElementRef {
+                sketch,
+                element: g.elements[i].id,
+            })
+            .to_vec();
+        let mut expected: Vec<_> = g.elements.iter().map(|e| e.id).collect();
+        for anchor in [expected[2], projected] {
+            paste_into(&mut tab, &copy).unwrap();
+            let at = expected.iter().position(|&id| id == anchor).unwrap() + 1;
+            expected.insert(at, tab.selection[0].element);
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            assert!(g.elements.iter().map(|e| e.id).eq(expected.iter().copied()));
+            assert_eq!(tab.active_sketch(), Some(sketch));
+            assert_eq!(
+                g.elements[at].name,
+                if at == 3 {
+                    "Bottom edge-copy1"
+                } else {
+                    "Bottom edge-copy2"
+                }
+            );
+            tab.selection = vec![ElementRef {
+                sketch,
+                element: projected,
+            }];
+        }
+    }
+
+    #[test]
+    fn paste_above_a_child_uses_the_front_profile() {
+        let (mut app, sketch, edges) = outline_app(&egui::Context::default());
+        let tab = &mut app.tabs[0];
+        let Project { pages, ids, .. } = &mut tab.project;
+        let all: Vec<_> = edges.iter().map(|r| r.element).collect();
+        let first = pages[0].create_profile(ids, sketch, &all).unwrap();
+        pages[0].create_profile(ids, sketch, &all[..2]).unwrap();
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.element_mut(first).unwrap().fill = Some([9; 4]);
+        let copy = g.extract(&[all[0]]);
+        g.add_circle(ids, Point::default(), 1.).unwrap();
+        for edge in [edges[3], edges[0]] {
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            let anchor = g.profiles_of(edge.element).last().unwrap().id;
+            let mut expected = g.elements.clone();
+            tab.selection = vec![edge];
+            paste_into(tab, &copy).unwrap();
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            let at = expected.iter().position(|e| e.id == anchor).unwrap() + 1;
+            expected.insert(at, g.element(tab.selection[0].element).unwrap().clone());
+            assert_eq!(g.elements, expected);
+        }
+    }
+
+    #[test]
+    fn paste_replaces_one_suffix_and_fills_each_gap() {
+        let mut tab = Tab::new(Project::new("Paste"));
+        let sketch = tab.active_sketch().unwrap();
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        for name in ["A-copy2", "A-copy4"] {
+            let id = g
+                .add_circle(&mut tab.project.ids, Point::default(), 1.)
+                .unwrap();
+            g.element_mut(id).unwrap().name = name.into();
+        }
+        let mut copy = g.extract(&g.rows());
+        copy.elements[0].name = format!("A-copy{}", "9".repeat(10000));
+        paste_into(&mut tab, &copy).unwrap();
+        let again = sketchanova_io::geometry_from_text(&copy_text(&tab).unwrap())
+            .unwrap()
+            .unwrap();
+        paste_into(&mut tab, &again).unwrap();
+        let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+        assert_eq!(
+            g.elements
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "A-copy2", "A-copy4", "A-copy1", "A-copy3", "A-copy5", "A-copy6"
+            ]
+        );
+    }
+
+    #[test]
+    fn paste_keeps_the_profile_hole_and_dimensions_in_one_step() {
+        use sketchanova_sketch::Ref;
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let sketch = sketch_id(&tab, 0, "Outline");
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.add_circle(&mut tab.project.ids, Point::new(100., 100.), 5.)
+            .unwrap();
+        let (element, _) = g.create_profile(&mut tab.project.ids, &g.rows()).unwrap();
+        g.element_mut(element).unwrap().fill = Some([10, 20, 30, 255]);
+        g.constraints
+            .iter_mut()
+            .find(|c| c.kind.is_dimension())
+            .unwrap()
+            .place = Some([12., 34.]);
+        tab.selection = vec![ElementRef { sketch, element }];
+        assert!(tab.record().is_none());
+        let before = tab.project.clone();
+        let copy = sketchanova_io::geometry_from_text(&copy_text(&tab).unwrap())
+            .unwrap()
+            .unwrap();
+        paste_into(&mut tab, &copy).unwrap();
+        assert_eq!(tab.selection.len(), 1);
+        let pasted = tab.selection[0].element;
+        assert!(tab.record().is_none());
+        assert_eq!(tab.history.undo_name(), Some("Paste"));
+        let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+        let new = g.extract(&[pasted]);
+        let mut ids = BTreeMap::new();
+        assert_eq!(copy.points.len(), new.points.len());
+        for (a, b) in copy.points.iter().zip(&new.points) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(a.pos, b.pos);
+            ids.insert(a.id, b.id);
+        }
+        assert_eq!(copy.elements.len(), new.elements.len());
+        for (a, b) in copy.elements.iter().zip(&new.elements) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(b.name, format!("{}-copy1", a.name));
+            assert_eq!(a.fill, b.fill);
+            assert!(a.shape.points().iter().map(|p| ids[p]).eq(b.shape.points()));
+            ids.insert(a.id, b.id);
+        }
+        let profile = new.element(pasted).unwrap();
+        assert!(
+            copy.element(element)
+                .unwrap()
+                .members()
+                .iter()
+                .map(|id| ids[id])
+                .eq(profile.members().iter().copied())
+        );
+        let rings = new.rings(profile, 96).unwrap();
+        assert_eq!(rings.len(), 2);
+        assert_eq!(
+            rings,
+            copy.rings(copy.element(element).unwrap(), 96).unwrap()
+        );
+        assert_eq!(copy.constraints.len(), new.constraints.len());
+        for (a, b) in copy.constraints.iter().zip(&new.constraints) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(a.place, b.place);
+            assert!(
+                a.refs
+                    .iter()
+                    .map(|r| match r {
+                        Ref::Point(id) => Ref::Point(ids[id]),
+                        Ref::Element(id) => Ref::Element(ids[id]),
+                    })
+                    .eq(b.refs.iter().copied())
+            );
+        }
+        let mut edited = g.clone();
+        edited.element_mut(element).unwrap().fill = None;
+        edited.delete_element(element).unwrap();
+        assert_eq!(edited.extract(&[pasted]), new);
+        tab.step(false).unwrap();
+        assert_eq!(tab.project.pages, before.pages);
     }
 
     #[test]

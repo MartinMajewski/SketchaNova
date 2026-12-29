@@ -7,10 +7,10 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 **Test**: DoD items 1 to 5 operate with the shortcuts.
 
-- [ ] T001 [US1] [US3] In `crates/ui-egui/src/lib.rs`, add `paste_target` and use it in `paste_into` (plan decisions 1, 2 and 4). Test each target and each refusal: the project, the selection and the ids stay equal, and the next paste of the same text operates.
-- [ ] T002 [US1] In `paste_into`, move the new block above the anchor, set the active sketch, open the parents and scroll to the first new row (decisions 3 and 5). Test the positions, two or more selected elements, parts of one and of two profiles, and a projected anchor.
-- [ ] T003 [US2] In `paste_into`, give names to the complete new block with the "-copy" rule (decisions 6 to 8). Test two pastes, the copy of a copy, a profile with its children, a different sketch and a suffix with a very large number. Change the present tests of the old rule.
-- [ ] T004 [US1] [US2] Test the identities, the constraints, a dimension with its position, the fill, a hole, the child sequence, the independence of the copy and one Undo (decision 9).
+- [x] T001 [US1] [US3] In `crates/ui-egui/src/lib.rs`, add `paste_target` and use it in `paste_into` (plan decisions 1, 2 and 4). Test each target and each refusal: the project, the selection and the ids stay equal, and the next paste of the same text operates.
+- [x] T002 [US1] In `paste_into`, move the new block above the anchor, set the active sketch, open the parents and scroll to the first new row (decisions 3 and 5). Test the positions, two or more selected elements, parts of one and of two profiles, and a projected anchor.
+- [x] T003 [US2] In `paste_into`, give names to the complete new block with the "-copy" rule (decisions 6 to 8). Test two pastes, the copy of a copy, a profile with its children, a different sketch and a suffix with a very large number. Change the present tests of the old rule.
+- [x] T004 [US1] [US2] Test the identities, the constraints, a dimension with its position, the fill, a hole, the child sequence, the independence of the copy and one Undo (decision 9).
 
 ## Phase 2 — Menus (US4)
 
