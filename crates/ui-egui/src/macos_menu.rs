@@ -30,7 +30,7 @@ pub(crate) enum Node {
 /// The menus of the menu bar: title and content.
 pub(crate) type Model = Vec<(String, Vec<Node>)>;
 
-/// The menu data for `menus`. During the edit of a text, Undo and Redo have no key, so that the
+/// The menu data for `menus`. During the edit of a text, Undo, Redo, Copy and Paste have no key, so that the
 /// text field gets it (FR-008).
 pub(crate) fn model(
     menus: &[Menu],
@@ -68,7 +68,7 @@ pub(crate) fn model(
                     action: *action,
                     enabled: action.is_some_and(enabled),
                     shortcut: shortcut
-                        .filter(|_| !(editing && matches!(action, Some(Undo | Redo)))),
+                        .filter(|_| !(editing && action.is_some_and(MenuAction::edits_text))),
                 }),
             })
             .collect()
@@ -260,6 +260,8 @@ fn keys(shortcut: KeyboardShortcut) -> Option<Keys> {
         mods |= Modifiers::SHIFT;
     }
     let code = match shortcut.logical_key {
+        Key::C => Code::KeyC,
+        Key::V => Code::KeyV,
         Key::Comma => Code::Comma,
         Key::Minus => Code::Minus,
         Key::Num0 => Code::Digit0,
@@ -425,8 +427,8 @@ impl crate::SketchApp {
                 .get(self.active)
                 .is_some_and(|t| t.name_edit.is_some());
         let window = crate::window_at_standard(ctx);
-        let enabled = |a| {
-            !(editing && matches!(a, MenuAction::Undo | MenuAction::Redo))
+        let enabled = |a: MenuAction| {
+            !(editing && a.edits_text())
                 && !self.menu_blocked(a)
                 && self.why_disabled(a, window).is_none()
         };
@@ -482,7 +484,10 @@ impl crate::SketchApp {
     /// state does not permit goes away.
     pub(crate) fn run_menu_command(&mut self, ctx: &egui::Context, busy: bool, editing: bool) {
         // Input of the window that waits came first.
-        if !self.input.is_empty() {
+        if !self.input.is_empty()
+            || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))))
+        {
+            ctx.request_repaint();
             return;
         }
         let Some(menu) = &mut self.active_menu else {
@@ -500,7 +505,7 @@ impl crate::SketchApp {
         let window = crate::window_at_standard(ctx);
         if busy
             || dragging
-            || editing && history
+            || editing && action.edits_text()
             || self.menu_blocked(action)
             || self.why_disabled(action, window).is_some()
         {
@@ -631,7 +636,7 @@ pub(crate) mod tests {
     fn each_menu_shortcut_has_a_key_equivalent() {
         let full = model(MENUS, &|_| true, [None; 2], false);
         let shortcuts: Vec<_> = items(&full).iter().filter_map(|i| i.shortcut).collect();
-        assert_eq!(shortcuts.len(), 12);
+        assert_eq!(shortcuts.len(), 14);
         assert!(shortcuts.into_iter().all(|s| keys(s).is_some()));
     }
 

@@ -135,6 +135,8 @@ Each new element has a name that is different from the others in its sketch.
 
 - **FR-010**: Each new element from a draw tool, from Create Profile and from an automatic profile MUST get the name of its type and a number, for example "Line 1". A profile from the Rectangle tool MUST get "Rectangle 1".
 - **FR-011**: The number MUST be one more than the highest number of this name in the sketch. The first number is 1. The numbers have no leading zeros.
+> Changed by specification 041.
+
 - **FR-012**: If the name of a pasted element exists in the target sketch, the copy MUST get the next number of this name. All other copies and moved elements MUST keep their names.
 - **FR-013**: The app MUST NOT change the names in existing projects.
 - **FR-014**: In all sample projects, each name MUST appear only one time in its sketch, and numbers MUST obey FR-011. Meaningful names, for example "Outer edge", MUST stay.

@@ -1033,7 +1033,7 @@ pub(super) struct TreeMenu {
 enum MenuCommand {
     Rename,
     Group,
-    Delete,
+    Clip(crate::canvas::Clip),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2061,7 +2061,7 @@ fn paint_preview_bar(
 }
 
 /// `tool` is the tree tool of this tab, if it is active. `blocked` is the kind of the active
-/// tree tool (FR-035, FR-062, FR-070). The result is true if the user selects Delete.
+/// tree tool (FR-035, FR-062, FR-070). The result gives the clipboard or Delete command.
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
@@ -2070,7 +2070,7 @@ pub fn show(
     tool_active: bool,
     modal: &mut Option<crate::Modal>,
     notice: &mut Option<String>,
-) -> bool {
+) -> Option<crate::canvas::Clip> {
     let active = tab.active_sketch();
     let Tab {
         project,
@@ -2093,7 +2093,7 @@ pub fn show(
     } = tab;
     let Some(page) = project.pages.get_mut(*page) else {
         *tree_drag = None;
-        return false;
+        return None;
     };
     // A selection has only nodes or only elements (spec 021, FR-004). The canvas and the commands
     // can select elements. A command can remove a node.
@@ -2404,7 +2404,7 @@ pub fn show(
                             Err(why) => *notice = Some(why.to_string()),
                         }
                         ui.ctx().request_repaint();
-                        return false;
+                        return None;
                     }
                     _ => {}
                 }
@@ -2443,7 +2443,7 @@ pub fn show(
     let Some((target, response)) = clicks.menu_row else {
         *tree_menu = None;
         egui::Popup::close_id(ui.ctx(), popup_id);
-        return false;
+        return None;
     };
     if response.secondary_clicked() {
         let selected = match target {
@@ -2510,8 +2510,17 @@ pub fn show(
                         command = Some(MenuCommand::Group);
                     }
                 }
+                if let Some(clip) = crate::clipboard_buttons(
+                    ui,
+                    page,
+                    selection,
+                    matches!(target, Item::Element { .. }),
+                    tool_active || blocked.is_some(),
+                ) {
+                    command = Some(MenuCommand::Clip(clip));
+                }
                 if crate::delete_button(ui, page, selected_nodes, selection, lock) {
-                    command = Some(MenuCommand::Delete);
+                    command = Some(MenuCommand::Clip(crate::canvas::Clip::Delete));
                 }
                 if command.is_some() {
                     ui.close();
@@ -2551,7 +2560,10 @@ pub fn show(
     if !egui::Popup::is_id_open(ui.ctx(), popup_id) {
         *tree_menu = None;
     }
-    command == Some(MenuCommand::Delete)
+    match command {
+        Some(MenuCommand::Clip(clip)) => Some(clip),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -2619,7 +2631,7 @@ mod tests {
                     self.blocked.is_some(),
                     &mut self.modal,
                     &mut self.notice,
-                );
+                ) == Some(crate::canvas::Clip::Delete);
             });
             self.output.textures_delta.clear();
         }
@@ -5136,6 +5148,19 @@ mod tests {
         panel.tab.selection = first;
         panel.click(panel.pos(names[1]), egui::Modifiers::SHIFT);
         assert_eq!(panel.elements(), names[0..=1]);
+    }
+
+    #[test]
+    fn clipboard_menus_of_containers_have_only_paste_for_the_clipboard() {
+        for (project, row) in [
+            (sketchanova_doc::Project::sample("Panel"), "Holes"),
+            (sketchanova_doc::Project::showcase("Panel"), "Features"),
+        ] {
+            let mut panel = Panel::new(project);
+            panel.secondary(panel.pos(row));
+            assert_eq!(panel.labels("Copy").count(), 0);
+            assert_eq!(panel.labels("Paste").count(), 1);
+        }
     }
 
     #[test]

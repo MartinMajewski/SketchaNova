@@ -185,4 +185,6 @@ The user can undo a deletion. A question before each larger deletion is thus not
 - The questions before Close, Quit and a save over an older file format stay. Undo cannot restore a closed project or an old file.
 - Visibility and locks are project content, because the project file contains them.
 - Undo does not change the clipboard, exported files or saved files.
+> Changed by specification 041.
+
 - These items are out of scope: a list of the steps, a history after a restart, and Cut, Copy, Paste and Select All in the Edit menu.

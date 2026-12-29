@@ -16,10 +16,10 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 **Test**: DoD items 6 and 7 operate, and all locations give equal projects.
 
-- [ ] T005 [US4] In `crates/ui-egui/src/menu_bar.rs`, `lib.rs` and `specs/003-main-menu/contracts/menu-bar.md`, add Copy and Paste to the Edit menu, with the reason for a disabled Copy (decisions 10 and 11).
-- [ ] T006 [US4] In `crates/ui-egui/src/macos_menu.rs`, add the keys, the rule for text fields and the sequence after a paste event (decision 13). Test them with the present fake host.
-- [ ] T007 [US4] In `crates/ui-egui/src/lib.rs`, `canvas.rs` and `layers.rs`, add the common helper and the entries of the two context menus. Leave out the planned ribbon command Copy in the canvas menu (decisions 14 and 15). Test that all locations give equal projects.
-- [ ] T008 Update `docs/architecture.md` and the references in specifications 004, 022 and 037.
+- [x] T005 [US4] In `crates/ui-egui/src/menu_bar.rs`, `lib.rs` and `specs/003-main-menu/contracts/menu-bar.md`, add Copy and Paste to the Edit menu, with the reason for a disabled Copy (decisions 10 and 11).
+- [x] T006 [US4] In `crates/ui-egui/src/macos_menu.rs`, add the keys, the rule for text fields and the sequence after a paste event (decision 13). Test them with the present fake host.
+- [x] T007 [US4] In `crates/ui-egui/src/lib.rs`, `canvas.rs` and `layers.rs`, add the common helper and the entries of the two context menus. Leave out the planned ribbon command Copy in the canvas menu (decisions 14 and 15). Test that all locations give equal projects.
+- [x] T008 Update `docs/architecture.md` and the references in specifications 004, 022 and 037.
 
 ## Phase 3 — Verification
 

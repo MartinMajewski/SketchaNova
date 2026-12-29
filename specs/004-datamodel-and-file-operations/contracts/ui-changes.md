@@ -41,6 +41,8 @@ Both commands are promoted (show as buttons in the category), in this sequence.
 
 ## Context menus
 
+> Changed by specification 041.
+
 | Where | Condition | Entries |
 |---|---|---|
 | Canvas, on selected geometry | selection not empty | current entries, then a separator, then **Copy Sketch Geometry** (`Cmd/Ctrl+C`) |
