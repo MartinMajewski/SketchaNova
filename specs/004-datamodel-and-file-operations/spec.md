@@ -268,6 +268,8 @@ The application opens files of all older format versions. It migrates them to th
 
 **Copy between sketches**
 
+> Changed by specification 041.
+
 - **FR-026**: When geometry is selected, the canvas context menu MUST show Copy Sketch Geometry. `Cmd/Ctrl+C` MUST do the same.
 - **FR-027**: A right-click on the page MUST show Paste Sketch Geometry Here. `Cmd/Ctrl+V` MUST do the same. If the clipboard holds no SketchCraft geometry, nothing happens. The paste goes into the active sketch of the current page.
 - **FR-028**: A copy MUST hold the selected elements, the points that they refer to, and each constraint that binds only copied geometry. It MUST NOT hold projected geometry.

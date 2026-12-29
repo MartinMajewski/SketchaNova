@@ -17,11 +17,19 @@ pub enum MenuAction {
     CloseProject,
     Undo,
     Redo,
+    Copy,
+    Paste,
     LargerInterface,
     SmallerInterface,
     StandardInterface,
     Glossary,
     Quit,
+}
+
+impl MenuAction {
+    pub(crate) fn edits_text(self) -> bool {
+        matches!(self, Self::Undo | Self::Redo | Self::Copy | Self::Paste)
+    }
 }
 
 pub enum Entry {
@@ -112,6 +120,9 @@ pub const MENUS: &[Menu] = &[
         entries: &[
             cmd("Undo", Some(Undo), Some(Key::Z)),
             cmd_shift("Redo", Redo, Key::Z),
+            SEP,
+            cmd("Copy", Some(Copy), Some(Key::C)),
+            cmd("Paste", Some(Paste), Some(Key::V)),
         ],
     },
     Menu {
@@ -293,7 +304,7 @@ fn commands(
 }
 
 /// Consumes the shortcut of one enabled command and gives its action (FR-012, FR-013). During the
-/// edit of a text, Undo and Redo stay for the text field (spec 022, FR-014). `owned` is true for a
+/// edit of a text, Undo, Redo, Copy and Paste stay for the text field (spec 022, FR-014). `owned` is true for a
 /// command whose shortcut the system menu handles (spec 038, FR-008).
 pub fn shortcuts(
     ctx: &egui::Context,
@@ -304,7 +315,9 @@ pub fn shortcuts(
     for menu in MENUS {
         commands(menu.entries, &mut all);
     }
-    all.retain(|(_, a, _)| !(editing && matches!(a, Some(Undo | Redo)) || a.is_some_and(owned)));
+    all.retain(|(_, a, _)| {
+        !(editing && a.is_some_and(MenuAction::edits_text) || a.is_some_and(owned))
+    });
     let ctrl_y = !editing && !ctx.os().is_mac();
     // `Cmd+S` also matches `Cmd+Shift+S`, so the shortcuts with Shift go first.
     all.sort_by_key(|(_, _, s)| !s.is_some_and(|s| s.modifiers.shift));
@@ -400,7 +413,7 @@ mod tests {
             [
                 "SketchaNova: About | - | Settings | Update | - | Quit",
                 "Project: New | Open… | Open Recent > No recent projects | - | Save | Save As… | - | Project Settings | - | Delete Current Page | - | Close Project",
-                "Edit: Undo | Redo",
+                "Edit: Undo | Redo | - | Copy | Paste",
                 "View: Larger Interface | Smaller Interface | Standard Interface Size",
                 "Window: Coming later",
                 "Help: Glossary",
@@ -428,6 +441,8 @@ mod tests {
                 ("Close Project", CloseProject),
                 ("Undo", Undo),
                 ("Redo", Redo),
+                ("Copy", Copy),
+                ("Paste", Paste),
                 ("Larger Interface", LargerInterface),
                 ("Smaller Interface", SmallerInterface),
                 ("Standard Interface Size", StandardInterface),
@@ -446,7 +461,7 @@ mod tests {
             assert_ne!(k.logical_key, Key::K);
             assert_ne!(k.logical_key, Key::Escape);
         }
-        assert_eq!(keys.len(), 12);
+        assert_eq!(keys.len(), 14);
     }
 
     #[test]

@@ -1000,7 +1000,19 @@ pub fn show(
                 .min_scrolled_height(height)
                 .show(ui, |ui| {
                     crate::controls::menu_buttons(ui);
-                    clip = context_menu(ui, ribbon, selected_kind, &menu);
+                    if let Some(kind) = selected_kind {
+                        context_menu(ui, ribbon, kind, &menu);
+                    }
+                    clip = crate::clipboard_buttons(
+                        ui,
+                        page,
+                        &tab.selection,
+                        selected_kind.is_some(),
+                        ribbon.tool.is_some(),
+                    );
+                    if clip.is_some() {
+                        ui.close();
+                    }
                     if !tab.selection.is_empty()
                         && crate::delete_button(ui, page, &tab.selected_nodes, &tab.selection, None)
                     {
@@ -1486,29 +1498,8 @@ pub(crate) fn command_key(ui: &egui::Ui, key: egui::Key) -> String {
     crate::theme::shortcut_label(ui.ctx(), &shortcut)
 }
 
-/// The commands for the selected element kind (FR-014), then Copy Sketch Geometry. With no
-/// selection: Paste Sketch Geometry Here (contracts/ui-changes.md, Context menus).
-fn context_menu(
-    ui: &mut egui::Ui,
-    ribbon: &mut RibbonState,
-    kind: Option<&str>,
-    actions: &[&str],
-) -> Option<Clip> {
-    let Some(kind) = kind else {
-        let lock = crate::lock_reason(None, ribbon.sketch_locked, crate::Guarded::SketchTool);
-        let paste = ui
-            .add_enabled(
-                lock.is_none(),
-                egui::Button::new("Paste Sketch Geometry Here")
-                    .shortcut_text(command_key(ui, egui::Key::V)),
-            )
-            .on_disabled_hover_text(lock.unwrap_or_default())
-            .clicked();
-        return paste.then(|| {
-            ui.close();
-            Clip::Paste
-        });
-    };
+/// The commands for the selected element kind (FR-014).
+fn context_menu(ui: &mut egui::Ui, ribbon: &mut RibbonState, kind: &str, actions: &[&str]) {
     ui.label(egui::RichText::new(kind).small().color(T.text_dim));
     // The full selection gives the real actions (spec 019, contract commands.md).
     let real = |c: &&Command| (c.kind, c.status) == (Kind::Action, Status::Implemented);
@@ -1518,7 +1509,11 @@ fn context_menu(
         .commands()
         .map(|(_, _, c)| c)
         .filter(|c| real(c) && actions.contains(&c.label))
-        .chain(placeholders.into_iter().filter(|c| !real(c)))
+        .chain(
+            placeholders
+                .into_iter()
+                .filter(|c| !real(c) && c.label != "Copy"),
+        )
         .collect();
     for cmd in commands {
         let locked = ribbon.locked(cmd).filter(|_| real(&cmd));
@@ -1531,13 +1526,6 @@ fn context_menu(
         }
     }
     ui.separator();
-    let copy = ui
-        .add(egui::Button::new("Copy Sketch Geometry").shortcut_text(command_key(ui, egui::Key::C)))
-        .clicked();
-    copy.then(|| {
-        ui.close();
-        Clip::Copy
-    })
 }
 
 #[cfg(test)]

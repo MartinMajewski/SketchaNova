@@ -533,6 +533,53 @@ fn selected_projection(tab: &Tab) -> Option<(Id, Id)> {
     Some((r.sketch, e.link?))
 }
 
+fn paste_lock(tool_active: bool) -> Option<&'static str> {
+    tool_active.then_some("Stop the active tool first.")
+}
+
+fn copy_lock(page: &Page, selection: &[ElementRef], tool_active: bool) -> Option<&'static str> {
+    paste_lock(tool_active).or_else(|| {
+        if selection.is_empty() {
+            Some("Select an element first.")
+        } else if selection
+            .iter()
+            .any(|&r| page.element(r).is_some_and(|(_, e)| e.link.is_none()))
+        {
+            None
+        } else {
+            Some("You cannot copy projected elements.")
+        }
+    })
+}
+
+fn clipboard_buttons(
+    ui: &mut egui::Ui,
+    page: &Page,
+    selection: &[ElementRef],
+    element: bool,
+    tool_active: bool,
+) -> Option<canvas::Clip> {
+    let mut entry = |label: &str, key, why: Option<&str>| {
+        let button = egui::Button::new(label).shortcut_text(canvas::command_key(ui, key));
+        ui.add_enabled(why.is_none(), button)
+            .on_disabled_hover_text(why.unwrap_or_default())
+            .clicked()
+    };
+    if element
+        && entry(
+            "Copy",
+            egui::Key::C,
+            copy_lock(page, selection, tool_active),
+        )
+    {
+        Some(canvas::Clip::Copy)
+    } else if entry("Paste", egui::Key::V, paste_lock(tool_active)) {
+        Some(canvas::Clip::Paste)
+    } else {
+        None
+    }
+}
+
 /// The Delete row of a context menu, with the number of items and the reason if it is disabled
 /// (spec 021, FR-010 and FR-011). True after a click.
 pub(crate) fn delete_button(
@@ -977,45 +1024,111 @@ fn copy_text(tab: &Tab) -> Option<String> {
     Some(sketchanova_io::geometry_to_text(&geometry.extract(&ids)))
 }
 
-/// Inserts `copy` into the active sketch of the current page and selects the result (FR-027,
-/// FR-037).
-fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
-    let sketch = tab.active_sketch().ok_or(SketchError::LockedSketch)?;
-    let Project { pages, ids, .. } = &mut tab.project;
-    let page = pages
-        .get_mut(tab.page)
-        .ok_or(SketchError::NotFound(sketch))?;
+/// The anchor is the position of the front selected row, back to front.
+fn paste_target(tab: &Tab) -> Result<(Id, Option<usize>), SketchError> {
+    if tab.selected_nodes.len() > 1 {
+        return Err(SketchError::BadValue(
+            "Select one sketch or a sketch element, and paste again.",
+        ));
+    }
+    let page = tab
+        .project
+        .pages
+        .get(tab.page)
+        .ok_or(SketchError::LockedSketch)?;
+    let (sketch, anchor) = if let Some(&id) = tab.selected_nodes.first() {
+        if page.sketch(id).is_none() {
+            return Err(SketchError::BadValue(
+                "A group cannot contain sketch elements. Select a sketch or a sketch element, and paste again.",
+            ));
+        }
+        (id, None)
+    } else if let Some(first) = tab.selection.first() {
+        let sketch = first.sketch;
+        let g = &page
+            .sketch(sketch)
+            .ok_or(SketchError::NotFound(sketch))?
+            .geometry;
+        let index = g.index();
+        let rows: BTreeSet<_> = tab
+            .selection
+            .iter()
+            .map(|r| {
+                index
+                    .profiles_of(r.element)
+                    .last()
+                    .map_or(r.element, |p| p.id)
+            })
+            .collect();
+        (
+            sketch,
+            g.elements.iter().rposition(|e| rows.contains(&e.id)),
+        )
+    } else {
+        (tab.active_sketch().ok_or(SketchError::LockedSketch)?, None)
+    };
     if page
         .sketches()
-        .into_iter()
+        .iter()
         .any(|v| v.sketch.id == sketch && v.locked)
     {
         return Err(SketchError::LockedSketch);
     }
+    Ok((sketch, anchor))
+}
+
+fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
+    let (sketch, anchor) = paste_target(tab)?;
+    let Project { pages, ids, .. } = &mut tab.project;
+    let page = pages
+        .get_mut(tab.page)
+        .ok_or(SketchError::NotFound(sketch))?;
+    let used: BTreeSet<_> = page
+        .sketches()
+        .iter()
+        .flat_map(|v| &v.sketch.geometry.elements)
+        .map(|e| e.name.clone())
+        .collect();
     let geometry = &mut page
         .sketch_mut(sketch)
         .ok_or(SketchError::NotFound(sketch))?
         .geometry;
-    let mut used: std::collections::BTreeSet<_> =
-        geometry.elements.iter().map(|e| e.name.clone()).collect();
+    let old_len = geometry.elements.len();
     let made = geometry.insert(ids, copy)?;
-    // Reserve all original names before we give a number to a duplicate.
-    for (&id, source) in made.iter().zip(&copy.elements) {
-        if !used.insert(source.name.clone()) {
-            let base = sketchanova_sketch::Geometry::numbered_name(&source.name)
-                .map_or(source.name.as_str(), |(base, _)| base);
-            let name = geometry.next_name(base);
-            geometry
-                .element_mut(id)
-                .ok_or(SketchError::NotFound(id))?
-                .name = name;
+    // The returned rows exclude the children of profiles.
+    let new = &mut geometry.elements[old_len..];
+    let mut next = BTreeMap::new();
+    for (element, source) in new.iter_mut().zip(&copy.elements) {
+        let base = source
+            .name
+            .rsplit_once("-copy")
+            .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(source.name.as_str(), |(base, _)| base);
+        let number = next.entry(base).or_insert(1usize);
+        loop {
+            let name = format!("{base}-copy{number}");
+            *number += 1;
+            if !used.contains(&name) {
+                element.name = name;
+                break;
+            }
         }
+    }
+    if let Some(at) = anchor {
+        geometry.elements[at + 1..].rotate_right(copy.elements.len());
     }
     tab.selection = made
         .into_iter()
         .map(|element| ElementRef { sketch, element })
         .collect();
     tab.selected_nodes.clear();
+    tab.active_sketches.insert(page.id, sketch);
+    if let Some(row) = tab.selection.last() {
+        project_tool::parents(page, sketch, row.element)
+            .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
+        tab.scroll_row = Some(row.element);
+    }
+    tab.step_name = Some("Paste");
     Ok(())
 }
 
@@ -1306,6 +1419,12 @@ impl SketchApp {
                 }
             }
             CloseProject => self.request_close(self.active),
+            Copy => self.copy(ctx),
+            Paste => {
+                if self.ribbon.tool.is_none() && self.tree_tool.is_none() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                }
+            }
             // A shortcut also comes here if the menu entry is disabled.
             Undo | Redo => {
                 if self.step_lock(action).is_none() {
@@ -1339,6 +1458,8 @@ impl SketchApp {
                 delete_page_lock(pages, self.blocked())
             }
             Undo | Redo => self.step_lock(action),
+            Copy => self.copy_lock(),
+            Paste => paste_lock(self.ribbon.tool.is_some() || self.tree_tool.is_some()),
             _ => self
                 .next_interface_size(action, window)
                 .and_then(Result::err),
@@ -1535,17 +1656,28 @@ impl SketchApp {
         let result = match sketchanova_io::geometry_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
-            Some(Ok(copy)) => paste_into(tab, &copy)
-                .inspect(|()| tab.step_name = Some("Paste"))
-                .map_err(|e| e.to_string()),
+            Some(Ok(copy)) => paste_into(tab, &copy).map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
             self.modal = Some(Modal::Error(e));
         }
     }
 
+    fn copy_lock(&self) -> Option<&'static str> {
+        let active = self.ribbon.tool.is_some() || self.tree_tool.is_some();
+        let Some(tab) = self.tabs.get(self.active) else {
+            return Some("Select an element first.");
+        };
+        let Some(page) = tab.project.pages.get(tab.page) else {
+            return Some("Select an element first.");
+        };
+        copy_lock(page, &tab.selection, active)
+    }
+
     fn copy(&self, ctx: &egui::Context) {
-        if let Some(text) = self.tabs.get(self.active).and_then(copy_text) {
+        if self.copy_lock().is_none()
+            && let Some(text) = self.tabs.get(self.active).and_then(copy_text)
+        {
             ctx.copy_text(text);
         }
     }
@@ -1825,7 +1957,7 @@ impl eframe::App for SketchApp {
         self.sync_tree_tool();
         self.poll_export(&ctx);
         let typing = ui.ctx().egui_wants_keyboard_input();
-        if !menu_open && !typing && self.ribbon.tool.is_none() {
+        if !menu_open && !typing && self.ribbon.tool.is_none() && self.tree_tool.is_none() {
             self.clipboard(&ctx);
         }
         // The search shortcuts (FR-012). `S` operates only when no text field has the focus.
@@ -2012,7 +2144,7 @@ impl eframe::App for SketchApp {
             Some((i, t)) if *i == index => Some(t),
             _ => None,
         };
-        delete_items |= out.clip == Some(canvas::Clip::Delete);
+        let mut clip = out.clip;
         let (layers, page_action) = page_tabs::card(
             &ctx,
             c.layers,
@@ -2021,7 +2153,7 @@ impl eframe::App for SketchApp {
             keys && !editing,
             page_question,
             |ui, tab| {
-                delete_items |= layers::show(
+                clip = layers::show(
                     ui,
                     tab,
                     tool,
@@ -2029,9 +2161,11 @@ impl eframe::App for SketchApp {
                     self.ribbon.tool.is_some(),
                     &mut self.modal,
                     &mut self.ribbon.notice,
-                );
+                )
+                .or(clip);
             },
         );
+        delete_items |= clip == Some(canvas::Clip::Delete);
         if let Some(width) = cards::layers_edge(&ctx, layers) {
             self.layers_width = cards::used_layers_width(width, screen.width());
             ctx.request_repaint();
@@ -2162,9 +2296,9 @@ impl eframe::App for SketchApp {
         if tab.selection != selection {
             ctx.request_repaint();
         }
-        match out.clip {
-            Some(canvas::Clip::Copy) => self.copy(&ctx),
-            Some(canvas::Clip::Paste) => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+        match clip {
+            Some(canvas::Clip::Copy) => self.apply(menu_bar::MenuAction::Copy, &ctx),
+            Some(canvas::Clip::Paste) => self.apply(menu_bar::MenuAction::Paste, &ctx),
             Some(canvas::Clip::Delete) | None => {}
         }
         let Some(tab) = self.tabs.get_mut(self.active) else {
@@ -6287,7 +6421,7 @@ mod tests {
         check(&mut app, "canvas context menu with a selection", true);
         scroll_menu_down(&mut app, &ctx);
         let out = check(&mut app, "the end of the canvas context menu", true);
-        assert!(text_pos(&out, "Copy Sketch Geometry").is_some());
+        assert_eq!(text_count(&out, "Copy"), 1);
     }
 
     /// Spec 027, FR-021: each shortcut text of the application has space between its parts.
@@ -6376,11 +6510,7 @@ mod tests {
             }
             assert!(check(&mut app, view) > window, "{view}");
             let out = frame_events(&mut app, &ctx, vec![]);
-            let entry = match view {
-                "Copy" => "Copy Sketch Geometry",
-                _ => "Paste Sketch Geometry Here",
-            };
-            assert!(text_pos(&out, entry).is_some(), "{view}");
+            assert!(text_pos(&out, view).is_some(), "{view}");
             egui::Popup::close_all(&ctx);
             frame_events(&mut app, &ctx, vec![]);
         }
@@ -7095,7 +7225,7 @@ mod tests {
                 .iter()
                 .map(|e| e.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Circle 1", "Circle 3", "Circle 2"]
+            ["Circle 1-copy1", "Circle 1-copy2", "Circle 2-copy1"]
         );
         let mut seed = 37u32;
         assert!(tab.record().is_none());
@@ -8249,6 +8379,268 @@ mod tests {
         assert_eq!(shortcut(egui::Key::S, false, Quit), Some(Save));
     }
 
+    fn copied_text(out: &egui::FullOutput) -> Option<&str> {
+        out.platform_output
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+                _ => None,
+            })
+    }
+
+    fn requested_paste(out: &egui::FullOutput) -> bool {
+        out.viewport_output
+            .values()
+            .any(|v| v.commands.contains(&egui::ViewportCommand::RequestPaste))
+    }
+
+    #[test]
+    fn plain_text_on_a_group_gives_no_message() {
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        click_at(&mut app, &ctx, text_pos(&out, "Flange").unwrap());
+        let nodes = app.tabs[0].selected_nodes.clone();
+        assert_eq!(nodes.len(), 1);
+        let before = app.tabs[0].project.clone();
+        frame_events(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Paste("plain text".into())],
+        );
+        assert!(app.modal.is_none());
+        assert_eq!(app.tabs[0].selected_nodes, nodes);
+        assert_eq!(app.tabs[0].project, before);
+    }
+
+    #[test]
+    fn tree_and_canvas_shortcuts_put_the_copy_above_the_hole() {
+        for tree in [true, false] {
+            let ctx = egui::Context::default();
+            let mut app = flange(&ctx);
+            let tab = &mut app.tabs[0];
+            let sketch = sketch_id(tab, 0, "Holes");
+            tab.active_sketches.insert(tab.project.pages[0].id, sketch);
+            tab.expanded_sketches.insert(sketch);
+            let out = frame_events(&mut app, &ctx, vec![]);
+            let pos = if tree {
+                text_pos(&out, "Hole 6").unwrap()
+            } else {
+                let origin = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.fill == T.sheet => Some(r.rect.left_bottom()),
+                        _ => None,
+                    })
+                    .unwrap();
+                origin + egui::vec2(115.0, -34.493) * app.tabs[0].view.zoom
+            };
+            click_at(&mut app, &ctx, pos);
+            let out = frame_events(&mut app, &ctx, vec![egui::Event::Copy]);
+            let text = copied_text(&out).unwrap().to_owned();
+            frame_events(&mut app, &ctx, vec![egui::Event::Paste(text)]);
+            let tab = &app.tabs[0];
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            assert_eq!(g.elements[0].name, "Hole 6");
+            assert_eq!(g.elements[1].name, "Hole 6-copy1");
+            assert_eq!(tab.selection[0].element, g.elements[1].id);
+            let source = g.extract(&[g.elements[0].id]);
+            let copy = g.extract(&[g.elements[1].id]);
+            assert_ne!(source.points[0].id, copy.points[0].id);
+            assert_eq!(source.points[0].pos, copy.points[0].pos);
+        }
+    }
+
+    #[test]
+    fn clipboard_commands_give_equal_pages() {
+        let mut expected = None;
+        for location in ["Shortcut", "Edit", "Tree", "Canvas"] {
+            let ctx = egui::Context::default();
+            let (mut app, sketch, refs) = outline_app(&ctx);
+            app.tabs[0].expanded_sketches.insert(sketch);
+            app.tabs[0].selection = vec![refs[0]];
+            for _ in 0..3 {
+                app_frame(&mut app, &ctx, None);
+            }
+            let before = app.tabs[0].project.pages.clone();
+            let command = |app: &mut SketchApp, label: &str| {
+                let out = frame_events(app, &ctx, vec![]);
+                if location == "Edit" {
+                    click_at(app, &ctx, text_pos(&out, "Edit").unwrap());
+                } else {
+                    let pos = if location == "Tree" {
+                        out.shapes
+                            .iter()
+                            .find_map(|entry| match &entry.shape {
+                                egui::Shape::Text(t)
+                                    if t.galley.text() == "Bottom edge" && t.pos.x < 280.0 =>
+                                {
+                                    Some(t.pos + t.galley.size() / 2.0)
+                                }
+                                _ => None,
+                            })
+                            .expect("tree row")
+                    } else {
+                        let origin = out.shapes.iter().find_map(|entry| match &entry.shape {
+                            egui::Shape::Rect(r) if r.fill == T.sheet => Some(r.rect.left_bottom()),
+                            _ => None,
+                        });
+                        origin.unwrap() + egui::vec2(160.0, -45.0) * app.tabs[0].view.zoom
+                    };
+                    for pressed in [true, false] {
+                        let mut events = click_events(pos, pressed);
+                        if let egui::Event::PointerButton { button, .. } = &mut events[1] {
+                            *button = egui::PointerButton::Secondary;
+                        }
+                        frame_events(app, &ctx, events);
+                    }
+                    if location == "Canvas" {
+                        for _ in 0..4 {
+                            app_frame(app, &ctx, None);
+                        }
+                        scroll_menu_down(app, &ctx);
+                    }
+                }
+                let out = frame_events(app, &ctx, vec![]);
+                assert_eq!(text_count(&out, "Copy"), 1, "{location}");
+                let pos = text_pos(&out, label).unwrap();
+                frame_events(app, &ctx, click_events(pos, true));
+                frame_events(app, &ctx, click_events(pos, false))
+            };
+            let out = if location == "Shortcut" {
+                frame_events(&mut app, &ctx, vec![egui::Event::Copy])
+            } else {
+                command(&mut app, "Copy")
+            };
+            let text = copied_text(&out).expect(location).to_owned();
+            if location != "Shortcut" {
+                assert!(requested_paste(&command(&mut app, "Paste")), "{location}");
+            }
+            assert_eq!(app.tabs[0].project.pages, before);
+            frame_events(&mut app, &ctx, vec![egui::Event::Paste(text)]);
+            let pages = &app.tabs[0].project.pages;
+            assert_ne!(pages, &before, "{location}");
+            assert_eq!(
+                pages,
+                expected.get_or_insert_with(|| pages.clone()),
+                "{location}"
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_refusals_keep_the_clipboard() {
+        use menu_bar::MenuAction::{Copy, Paste};
+        let ctx = egui::Context::default();
+        let mut app = plate_app(&ctx, None);
+        let holes = sketch_id(&app.tabs[0], 0, "Holes");
+        let geometry = &app.tabs[0].project.pages[0].sketch(holes).unwrap().geometry;
+        let mut all: Vec<_> = geometry
+            .elements
+            .iter()
+            .map(|e| ElementRef {
+                sketch: holes,
+                element: e.id,
+            })
+            .collect();
+        let projected = all.remove(
+            geometry
+                .elements
+                .iter()
+                .position(|e| e.link.is_some())
+                .unwrap(),
+        );
+        let check = |app: &mut SketchApp, why, paste| {
+            assert_eq!(app.why_disabled(Copy, egui::Vec2::ZERO), Some(why));
+            assert_eq!(app.why_disabled(Paste, egui::Vec2::ZERO), paste);
+            assert!(copied_text(&frame_events(app, &ctx, vec![egui::Event::Copy])).is_none());
+        };
+        check(&mut app, "Select an element first.", None);
+        app.tabs[0].selection = vec![projected];
+        check(&mut app, "You cannot copy projected elements.", None);
+        app.tabs[0].selection.push(all[0]);
+        let out = frame_events(&mut app, &ctx, vec![egui::Event::Copy]);
+        let copy = sketchanova_io::geometry_from_text(copied_text(&out).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(copy.elements.len(), 1);
+        for tool in ["Line", "Project"] {
+            app.ribbon.start_command(tool);
+            app.sync_tree_tool();
+            check(
+                &mut app,
+                "Stop the active tool first.",
+                Some("Stop the active tool first."),
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clipboard_system_undo_waits_for_paste() {
+        use menu_bar::MenuAction::{Copy, Paste, Undo};
+        let ctx = egui::Context::default();
+        let (mut app, _) = menu_app(&ctx);
+        app.set_main_menu(&ctx, settings::MainMenuMode::System);
+        let before = app.tabs[0].project.clone();
+        let sketch = before.pages[0].sketches()[0].sketch;
+        app.tabs[0].selection = vec![ElementRef {
+            sketch: sketch.id,
+            element: sketch
+                .geometry
+                .elements
+                .iter()
+                .find(|e| e.link.is_none())
+                .unwrap()
+                .id,
+        }];
+        app_frame(&mut app, &ctx, None);
+        let menu = app.active_menu.as_ref().unwrap();
+        assert!(menu.owns(Copy) && menu.owns(Paste));
+        menu.pending
+            .lock()
+            .unwrap()
+            .extend([menu.id(Copy), menu.id(Paste), menu.id(Undo)]);
+        let out = frame_events(&mut app, &ctx, vec![]);
+        let text = copied_text(&out).unwrap().to_owned();
+        assert!(requested_paste(&frame_events(&mut app, &ctx, vec![])));
+        frame_events(&mut app, &ctx, vec![egui::Event::Paste(text)]);
+        assert_ne!(app.tabs[0].project.pages, before.pages);
+        app_frame(&mut app, &ctx, None);
+        assert_eq!(app.tabs[0].project.pages, before.pages);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn clipboard_shortcuts_stay_in_the_name_field_in_both_modes() {
+        use settings::MainMenuMode::{Integrated, System};
+        for mode in [Integrated, System] {
+            let ctx = egui::Context::default();
+            let (mut app, _) = menu_app(&ctx);
+            app.set_main_menu(&ctx, mode);
+            app.tabs[0].name_edit = app.tabs[0].project.pages.first().map(page_tabs::rename);
+            app_frame(&mut app, &ctx, None);
+            app_frame(&mut app, &ctx, None);
+            assert!(ctx.text_edit_focused());
+            for action in [menu_bar::MenuAction::Copy, menu_bar::MenuAction::Paste] {
+                assert!(!app.menu_owns(action));
+                if mode == System {
+                    select_item(&mut app, &ctx, action);
+                    assert!(ctx.text_edit_focused());
+                }
+            }
+            let out = frame_events(&mut app, &ctx, vec![egui::Event::Copy]);
+            assert_eq!(
+                copied_text(&out),
+                Some(app.tabs[0].project.pages[0].name.as_str())
+            );
+            frame_events(&mut app, &ctx, vec![egui::Event::Paste("New name".into())]);
+            assert_eq!(app.tabs[0].project.pages[0].name, "New name");
+        }
+    }
+
     /// An app with a system menu that does not use `AppKit`.
     #[cfg(target_os = "macos")]
     fn menu_app(ctx: &egui::Context) -> (SketchApp, macos_menu::tests::Fake) {
@@ -9315,6 +9707,297 @@ mod tests {
         undo_key(&mut app, &ctx);
         assert_eq!(app.tabs[0].project.pages, project.pages);
         assert_eq!(app.tabs[0].page, 0);
+    }
+
+    #[test]
+    fn paste_refusals_keep_the_target_and_allow_a_retry() {
+        use sketchanova_doc::TreeNode;
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let holes = sketch_id(&tab, 0, "Holes");
+        let outline = sketch_id(&tab, 0, "Outline");
+        let page = &mut tab.project.pages[0];
+        let group = page
+            .group_sketches(&[holes, outline], &mut tab.project.ids)
+            .unwrap();
+        let g = &page.sketch(holes).unwrap().geometry;
+        let copy = g.extract(&[g.elements[0].id, g.elements[1].id]);
+        tab.closed_groups.insert(group);
+        tab.expanded_sketches.clear();
+        let refused = |tab: &mut Tab, data: &sketchanova_sketch::Geometry, reason: &str| {
+            let before = tab.project.clone();
+            let nodes = tab.selected_nodes.clone();
+            let selection = tab.selection.clone();
+            let active = tab.active_sketch();
+            assert_eq!(paste_into(tab, data).unwrap_err().to_string(), reason);
+            assert_eq!(tab.project, before);
+            assert_eq!(tab.selected_nodes, nodes);
+            assert_eq!(tab.selection, selection);
+            assert_eq!(tab.active_sketch(), active);
+            assert!(tab.closed_groups.contains(&group));
+            assert!(tab.expanded_sketches.is_empty());
+            assert_eq!(tab.scroll_row, None);
+            assert_eq!(tab.step_name, None);
+        };
+        tab.selected_nodes.insert(group);
+        refused(
+            &mut tab,
+            &copy,
+            "A group cannot contain sketch elements. Select a sketch or a sketch element, and paste again.",
+        );
+        tab.selected_nodes.insert(holes);
+        refused(
+            &mut tab,
+            &copy,
+            "Select one sketch or a sketch element, and paste again.",
+        );
+        tab.selected_nodes.remove(&group);
+        let lock = |tab: &mut Tab, locked| {
+            for node in &mut tab.project.pages[0].layers {
+                if let TreeNode::Group(g) = node
+                    && g.id == group
+                {
+                    g.locked = locked;
+                }
+            }
+        };
+        lock(&mut tab, true);
+        refused(&mut tab, &copy, &SketchError::LockedSketch.to_string());
+        lock(&mut tab, false);
+        tab.project.pages[0].sketch_mut(holes).unwrap().locked = true;
+        refused(&mut tab, &copy, &SketchError::LockedSketch.to_string());
+        tab.project.pages[0].sketch_mut(holes).unwrap().locked = false;
+        let mut damaged = copy.clone();
+        damaged.elements[1].id = damaged.elements[0].id;
+        refused(&mut tab, &damaged, "The copied geometry is damaged.");
+        paste_into(&mut tab, &copy).unwrap();
+        assert_eq!(tab.active_sketch(), Some(holes));
+        assert!(!tab.closed_groups.contains(&group));
+        assert!(tab.expanded_sketches.contains(&holes));
+        let g = &tab.project.pages[0].sketch(holes).unwrap().geometry;
+        assert_eq!(tab.scroll_row, Some(g.elements.last().unwrap().id));
+        assert_eq!(tab.scroll_row, Some(tab.selection[1].element));
+    }
+
+    #[test]
+    fn paste_uses_the_front_selected_row_even_in_another_sketch() {
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let sketch = sketch_id(&tab, 0, "Holes");
+        let outline = sketch_id(&tab, 0, "Outline");
+        let page = &mut tab.project.pages[0];
+        tab.active_sketches.insert(page.id, outline);
+        let source = &page.sketch(outline).unwrap().geometry;
+        let copy = source.extract(&[source.elements[0].id]);
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        g.elements[2].locked = true;
+        let projected = g.elements.iter().find(|e| e.link.is_some()).unwrap().id;
+        tab.selection = [2, 0]
+            .map(|i| ElementRef {
+                sketch,
+                element: g.elements[i].id,
+            })
+            .to_vec();
+        let mut expected: Vec<_> = g.elements.iter().map(|e| e.id).collect();
+        for anchor in [expected[2], projected] {
+            paste_into(&mut tab, &copy).unwrap();
+            let at = expected.iter().position(|&id| id == anchor).unwrap() + 1;
+            expected.insert(at, tab.selection[0].element);
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            assert!(g.elements.iter().map(|e| e.id).eq(expected.iter().copied()));
+            assert_eq!(tab.active_sketch(), Some(sketch));
+            assert_eq!(
+                g.elements[at].name,
+                if at == 3 {
+                    "Bottom edge-copy1"
+                } else {
+                    "Bottom edge-copy2"
+                }
+            );
+            tab.selection = vec![ElementRef {
+                sketch,
+                element: projected,
+            }];
+        }
+    }
+
+    #[test]
+    fn paste_above_a_child_uses_the_front_profile() {
+        let (mut app, sketch, edges) = outline_app(&egui::Context::default());
+        let tab = &mut app.tabs[0];
+        let Project { pages, ids, .. } = &mut tab.project;
+        let all: Vec<_> = edges.iter().map(|r| r.element).collect();
+        let first = pages[0].create_profile(ids, sketch, &all).unwrap();
+        pages[0].create_profile(ids, sketch, &all[..2]).unwrap();
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.element_mut(first).unwrap().fill = Some([9; 4]);
+        let copy = g.extract(&[all[0]]);
+        g.add_circle(ids, Point::default(), 1.).unwrap();
+        for edge in [edges[3], edges[0]] {
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            let anchor = g.profiles_of(edge.element).last().unwrap().id;
+            let mut expected = g.elements.clone();
+            tab.selection = vec![edge];
+            paste_into(tab, &copy).unwrap();
+            let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+            let at = expected.iter().position(|e| e.id == anchor).unwrap() + 1;
+            expected.insert(at, g.element(tab.selection[0].element).unwrap().clone());
+            assert_eq!(g.elements, expected);
+        }
+    }
+
+    #[test]
+    fn paste_replaces_one_suffix_and_fills_each_gap() {
+        let mut tab = Tab::new(Project::new("Paste"));
+        let sketch = tab.active_sketch().unwrap();
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        for name in ["A-copy2", "A-copy4"] {
+            let id = g
+                .add_circle(&mut tab.project.ids, Point::default(), 1.)
+                .unwrap();
+            g.element_mut(id).unwrap().name = name.into();
+        }
+        let mut copy = g.extract(&g.rows());
+        copy.elements[0].name = format!("A-copy{}", "9".repeat(10000));
+        paste_into(&mut tab, &copy).unwrap();
+        let again = sketchanova_io::geometry_from_text(&copy_text(&tab).unwrap())
+            .unwrap()
+            .unwrap();
+        paste_into(&mut tab, &again).unwrap();
+        let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+        assert_eq!(
+            g.elements
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "A-copy2", "A-copy4", "A-copy1", "A-copy3", "A-copy5", "A-copy6"
+            ]
+        );
+    }
+
+    #[test]
+    fn paste_numbers_the_copies_across_the_page() {
+        let mut tab = Tab::new(Project::new("Paste"));
+        let Project { pages, ids, .. } = &mut tab.project;
+        let first = pages[0].sketches()[0].sketch.id;
+        let [second, third] = ["B", "C"].map(|name| {
+            let sketch = sketchanova_doc::Sketch::new(ids, name);
+            let id = sketch.id;
+            pages[0]
+                .layers
+                .push(sketchanova_doc::TreeNode::Sketch(sketch));
+            id
+        });
+        pages[0].group_sketches(&[second, third], ids).unwrap();
+        let g = &mut pages[0].sketch_mut(first).unwrap().geometry;
+        let profile = g
+            .add_rectangle(ids, Point::default(), Point::new(40., 20.))
+            .unwrap();
+        let copy = g.extract(&[profile]);
+        let page = tab.project.add_page();
+        let other = tab.project.pages[page].sketches()[0].sketch.id;
+        for (page, sketch, number) in [
+            (0, second, 1),
+            (0, first, 2),
+            (0, third, 3),
+            (page, other, 1),
+        ] {
+            tab.show_page(page);
+            tab.selected_nodes = [sketch].into();
+            paste_into(&mut tab, &copy).unwrap();
+            let g = &tab.project.pages[page].sketch(sketch).unwrap().geometry;
+            let names = g.elements[g.elements.len() - 5..].iter().map(|e| &e.name);
+            let expected = copy.elements.iter();
+            assert!(
+                names.eq(expected
+                    .map(|e| format!("{}-copy{number}", e.name))
+                    .collect::<Vec<_>>()
+                    .iter())
+            );
+        }
+    }
+
+    #[test]
+    fn paste_keeps_the_profile_hole_and_dimensions_in_one_step() {
+        use sketchanova_sketch::Ref;
+        let mut tab = Tab::new(Project::sample("Paste"));
+        let sketch = sketch_id(&tab, 0, "Outline");
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.add_circle(&mut tab.project.ids, Point::new(100., 100.), 5.)
+            .unwrap();
+        let (element, _) = g.create_profile(&mut tab.project.ids, &g.rows()).unwrap();
+        g.element_mut(element).unwrap().fill = Some([10, 20, 30, 255]);
+        g.constraints
+            .iter_mut()
+            .find(|c| c.kind.is_dimension())
+            .unwrap()
+            .place = Some([12., 34.]);
+        tab.selection = vec![ElementRef { sketch, element }];
+        assert!(tab.record().is_none());
+        let before = tab.project.clone();
+        let copy = sketchanova_io::geometry_from_text(&copy_text(&tab).unwrap())
+            .unwrap()
+            .unwrap();
+        paste_into(&mut tab, &copy).unwrap();
+        assert_eq!(tab.selection.len(), 1);
+        let pasted = tab.selection[0].element;
+        assert!(tab.record().is_none());
+        assert_eq!(tab.history.undo_name(), Some("Paste"));
+        tab.project.validate().unwrap();
+        let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+        let new = g.extract(&[pasted]);
+        let mut ids = BTreeMap::new();
+        assert_eq!(copy.points.len(), new.points.len());
+        for (a, b) in copy.points.iter().zip(&new.points) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(a.pos, b.pos);
+            ids.insert(a.id, b.id);
+        }
+        assert_eq!(copy.elements.len(), new.elements.len());
+        for (a, b) in copy.elements.iter().zip(&new.elements) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(b.name, format!("{}-copy1", a.name));
+            assert_eq!(a.fill, b.fill);
+            assert!(a.shape.points().iter().map(|p| ids[p]).eq(b.shape.points()));
+            ids.insert(a.id, b.id);
+        }
+        let profile = new.element(pasted).unwrap();
+        assert!(
+            copy.element(element)
+                .unwrap()
+                .members()
+                .iter()
+                .map(|id| ids[id])
+                .eq(profile.members().iter().copied())
+        );
+        let rings = new.rings(profile, 96).unwrap();
+        assert_eq!(rings.len(), 2);
+        assert_eq!(
+            rings,
+            copy.rings(copy.element(element).unwrap(), 96).unwrap()
+        );
+        assert_eq!(copy.constraints.len(), new.constraints.len());
+        for (a, b) in copy.constraints.iter().zip(&new.constraints) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(a.kind, b.kind);
+            assert_eq!(a.place, b.place);
+            assert!(
+                a.refs
+                    .iter()
+                    .map(|r| match r {
+                        Ref::Point(id) => Ref::Point(ids[id]),
+                        Ref::Element(id) => Ref::Element(ids[id]),
+                    })
+                    .eq(b.refs.iter().copied())
+            );
+        }
+        let mut edited = g.clone();
+        edited.element_mut(element).unwrap().name = profile.name.clone();
+        assert_eq!(edited.extract(&[pasted]), new);
+        edited.element_mut(element).unwrap().fill = None;
+        edited.delete_element(element).unwrap();
+        assert_eq!(edited.extract(&[pasted]), new);
+        tab.step(false).unwrap();
+        assert_eq!(tab.project.pages, before.pages);
     }
 
     #[test]

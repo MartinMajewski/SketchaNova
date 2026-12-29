@@ -46,6 +46,11 @@ The title of the SketchCraft menu is the logo "◆ SketchCraft" (FR-001a). The s
 |---|---|---|
 | Undo | enabled if a step is available; shows its name; disabled while a layer tool is active | `Cmd/Ctrl+Z` |
 | Redo | enabled if a step is available; shows its name; disabled while a layer tool is active | `Cmd/Ctrl+Shift+Z` (also `Ctrl+Y` on Windows and Linux) |
+| *separator* | | |
+| Copy | enabled if no tool is active and the selection has an element without a projection link | `Cmd/Ctrl+C` |
+| Paste | enabled if no tool is active | `Cmd/Ctrl+V` |
+
+During a text edit, the text field has the shortcuts. The system menu disables the four Edit commands and removes their shortcuts.
 
 ## View
 
