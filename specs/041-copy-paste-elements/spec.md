@@ -180,7 +180,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **FR-015**: The Edit menu MUST show Copy and Paste below Undo and Redo, after a separator. This applies to the menu in the window and to the macOS menu bar.
 - **FR-016**: The labels MUST be "Copy" and "Paste" at all locations. They replace "Copy Sketch Geometry" and "Paste Sketch Geometry Here".
 - **FR-017**: Each menu entry MUST show its shortcut and MUST have the same effect as the shortcut.
-- **FR-018**: If a command cannot operate, its menu entry MUST be disabled and give the reason. Paste on a group is an exception: it stays enabled and shows the message of FR-009.
+- **FR-018**: If Copy cannot operate, its menu entry MUST be disabled. Paste MUST be disabled only while a tool is active. In the window, a disabled entry MUST give the reason. For each other refusal, Paste stays enabled and shows the message, as the shortcut does.
 - **FR-019**: While a text field has the focus, the shortcuts MUST operate on its text. This MUST also apply with the setting "Main menu: System".
 - **FR-020**: The context menu of the canvas MUST NOT show the planned ribbon command Copy, because two entries with one name are not clear. The ribbon command stays in the category Arrange.
 
