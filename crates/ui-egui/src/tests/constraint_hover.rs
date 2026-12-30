@@ -53,7 +53,9 @@ fn the_symbol_and_row_glow_in_both_directions() {
     assert_eq!(symbol(&out), before);
     assert_eq!(f.app.tabs[0].constraint_glow, Some((id, Place::Canvas)));
     assert_eq!(f.app.tabs[0].constraint_hover, [Ref::Element(f.e[0])]);
-    let list = row(&out).unwrap();
+    assert!(row(&out).is_some());
+    f.wait();
+    let list = row(&f.frame()).unwrap();
     point(&mut f, list.center());
     assert_eq!(f.app.tabs[0].constraint_glow, Some((id, Place::List)));
     let out = f.frame();
@@ -122,8 +124,7 @@ fn a_long_list_scrolls_only_for_a_new_canvas_value() {
             }
             _ => None,
         })
-        .filter(|p| p.x > 300. && p.x < 950. && p.y > 260. && p.y < 720.)
-        .next_back()
+        .rfind(|p| p.x > 300. && p.x < 950. && p.y > 260. && p.y < 720.)
         .unwrap();
     point(&mut f, at);
     let Some((last, Place::Canvas)) = f.app.tabs[0].constraint_glow else {
@@ -154,4 +155,145 @@ fn a_long_list_scrolls_only_for_a_new_canvas_value() {
     point(&mut f, first);
     f.wait();
     assert!(row(&f.frame()).unwrap().top() > 265.);
+}
+
+fn both_ways(f: &mut Fix) {
+    f.wait();
+    let at = symbol(&f.frame()).center();
+    point(f, at);
+    f.wait();
+    let Some((id, Place::Canvas)) = f.app.tabs[0].constraint_glow else {
+        panic!()
+    };
+    let list = row(&f.frame()).unwrap();
+    point(f, list.center());
+    assert_eq!(f.app.tabs[0].constraint_glow, Some((id, Place::List)));
+    assert!(f.frame().shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.rect.center()==at && r.stroke.color==T.selection_edge)));
+}
+
+#[test]
+fn locks_and_inactive_sketches_keep_both_directions() {
+    use sketchanova_doc::{Group, Sketch, TreeNode};
+    for mode in 0..4 {
+        let (mut f, _) = axis();
+        let tab = &mut f.app.tabs[0];
+        let project = &mut tab.project;
+        let page = &mut project.pages[0];
+        let sketch = page.sketch_mut(f.sketch).unwrap();
+        match mode {
+            0 => sketch.geometry.element_mut(f.e[0]).unwrap().locked = true,
+            1 => sketch.locked = true,
+            2 => {
+                let children = std::mem::take(&mut page.layers);
+                page.layers.push(TreeNode::Group(Group {
+                    id: project.ids.fresh(),
+                    name: "Group".into(),
+                    visible: true,
+                    locked: true,
+                    children,
+                }));
+            }
+            _ => {
+                let other = Sketch::new(&mut project.ids, "Other");
+                tab.active_sketches.insert(page.id, other.id);
+                page.layers.push(TreeNode::Sketch(other));
+            }
+        }
+        both_ways(&mut f);
+    }
+}
+
+#[test]
+fn a_projection_and_a_composed_profile_keep_both_directions() {
+    for profile in [false, true] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let page = &mut project.pages[0];
+        let ids = &mut project.ids;
+        let element = if profile {
+            page.sketch_mut(f.sketch)
+                .unwrap()
+                .geometry
+                .add_rectangle(ids, Point::new(25., 15.), Point::new(55., 30.))
+                .unwrap()
+        } else {
+            let other = sketchanova_doc::Sketch::new(ids, "Other");
+            let id = other.id;
+            page.layers.push(sketchanova_doc::TreeNode::Sketch(other));
+            page.project(ids, id, f.sketch, Ref::Element(f.e[0]))
+                .unwrap();
+            f.sketch = id;
+            let g = &mut page.sketch_mut(id).unwrap().geometry;
+            let line = g.elements[0].id;
+            g.add_constraint(ids, K::Horizontal, vec![Ref::Element(line)])
+                .unwrap();
+            line
+        };
+        f.app.tabs[0].selection = vec![f.element(element)];
+        both_ways(&mut f);
+    }
+}
+
+#[test]
+fn two_elements_have_only_the_canvas_glow_and_no_change_to_the_project() {
+    use sketchanova_io::svg;
+    let (mut f, id) = axis();
+    f.app.tabs[0].selection = vec![f.element(f.e[0]), f.element(f.e[1])];
+    let project = f.app.tabs[0].project.clone();
+    let export = |p: &Project| svg::to_svg(&p.pages[0], &svg::SvgOptions::default(), |_| {});
+    let steps = f.app.step_names();
+    let at = symbol(&f.frame()).center();
+    let out = point(&mut f, at);
+    assert_eq!(f.app.tabs[0].constraint_glow, Some((id, Place::Canvas)));
+    assert_eq!(f.app.tabs[0].constraint_hover, [Ref::Element(f.e[0])]);
+    assert!(row(&out).is_none());
+    assert_eq!(f.app.step_names(), steps);
+    assert_eq!(export(&f.app.tabs[0].project), export(&project));
+    assert_eq!(f.app.tabs[0].project, project);
+}
+
+#[test]
+fn undo_removes_the_glow_of_a_selected_dimension() {
+    let mut f = fix();
+    let c = f.add_length();
+    f.app.tabs[0].selection = vec![f.element(f.e[0])];
+    f.click(40., 18.);
+    assert!(f.app.tabs[0].dimension.is_some());
+    let at = f.screen(40., 18.);
+    let out = point(&mut f, at);
+    assert_eq!(f.app.tabs[0].constraint_glow, Some((c.id, Place::Canvas)));
+    let list = row(&out).unwrap();
+    point(&mut f, list.center());
+    assert_eq!(f.app.tabs[0].constraint_glow, Some((c.id, Place::List)));
+    f.app.undo_or_redo(false);
+    f.frame();
+    assert!(f.dimensions().is_empty());
+    assert_eq!(f.app.tabs[0].constraint_glow, None);
+}
+
+#[test]
+fn the_properties_card_covers_the_symbol() {
+    let (mut f, _) = axis();
+    f.app.tabs[0].view.center.x -= 100.;
+    f.wait();
+    let at = symbol(&f.frame()).center();
+    assert!(at.x > 980. && at.x < 1260.);
+    point(&mut f, at);
+    assert_eq!(f.app.tabs[0].constraint_glow, None);
+}
+
+#[test]
+fn a_stationary_pointer_does_not_request_continuous_frames() {
+    let (mut f, _) = axis();
+    let at = symbol(&f.frame()).center();
+    point(&mut f, at);
+    for _ in 0..90 {
+        f.frame();
+    }
+    let out = f.frame();
+    assert!(
+        !out.viewport_output[&egui::ViewportId::ROOT]
+            .repaint_delay
+            .is_zero()
+    );
 }
