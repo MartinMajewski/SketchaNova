@@ -440,15 +440,34 @@ fn a_refused_value_closes_the_field_and_shows_the_causes() {
         Some([0., -6.]),
     )
     .unwrap();
+    // Two sides of 40 and 20 mm cannot have a third side of 10 mm.
+    let top = page
+        .sketch(sketch)
+        .unwrap()
+        .geometry
+        .element(f.e[1])
+        .unwrap()
+        .shape
+        .ends()
+        .unwrap()[0];
+    page.add_dimension(
+        &mut project.ids,
+        sketch,
+        K::Distance(20.),
+        vec![Ref::Point(ends[0]), Ref::Point(top)],
+        None,
+    )
+    .unwrap();
     f.frame();
     f.start(DISTANCE);
-    f.click(40., 10.);
-    f.click(40., 18.);
-    f.enter("20");
+    f.click(60., 10.);
+    f.click(20., 30.);
+    f.click(45., 22.);
+    f.enter("10");
     assert_eq!(f.field(), None);
     let warning = f.app.ribbon.warning.as_ref().unwrap();
-    assert_eq!(warning.constraints.len(), 1);
-    assert_eq!(f.dimensions().len(), 1);
+    assert_eq!(warning.constraints.len(), 2);
+    assert_eq!(f.dimensions().len(), 2);
     // The cause shows without a selection, and it blinks.
     f.app.tabs[0].selection.clear();
     assert!(f.sees("40.00 mm"));
@@ -873,4 +892,44 @@ fn pin_accepts_each_type_of_visible_point() {
             "{at:?}"
         );
     }
+}
+
+#[test]
+fn a_duplicate_distance_has_a_derived_preview_and_no_field() {
+    let mut f = fix();
+    let first = f.add_length();
+    let before = f.g().points.clone();
+    f.start(DISTANCE);
+    let at = f.screen(40., 22.);
+    frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(at)]);
+    assert!(f.sees("(40.00 mm)"));
+    f.click(40., 22.);
+    assert_eq!(f.field(), None);
+    assert_eq!(f.g().points, before);
+    assert!(f.dimensions()[1].derived);
+    assert!(f.app.draw_tool.as_ref().unwrap().parts().is_empty());
+    assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
+    f.app.undo_or_redo(false);
+    assert_eq!(f.dimensions(), [first]);
+}
+
+#[test]
+fn a_changed_sketch_updates_the_preview() {
+    let mut f = fix();
+    f.start(DISTANCE);
+    f.click(40., 10.);
+    let at = f.screen(40., 22.);
+    frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(at)]);
+    assert!(f.sees("40.00 mm"));
+    let project = &mut f.app.tabs[0].project;
+    let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+    let ends = g.element(f.e[0]).unwrap().shape.ends().unwrap();
+    g.constrain(
+        &mut project.ids,
+        sketchanova_doc::ConstraintCommand::Pin,
+        &ends.map(Ref::Point),
+    )
+    .unwrap();
+    f.frame();
+    assert!(f.sees("(40.00 mm)"));
 }

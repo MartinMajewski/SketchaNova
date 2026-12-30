@@ -202,6 +202,8 @@ pub struct DrawTool {
     pub first: Option<sketchanova_sketch::Ref>,
     /// The second part of a dimension.
     pub second: Option<sketchanova_sketch::Ref>,
+    /// The last complete choice and its size check.
+    pub(crate) size_check: Option<(Geometry, sketchanova_sketch::Dimension, bool)>,
     /// The first point of the series.
     start: Option<Spot>,
     /// The second kept point of an arc in progress.
@@ -227,6 +229,7 @@ impl DrawTool {
             target,
             first: None,
             second: None,
+            size_check: None,
             start: None,
             via_start: None,
             lines: Vec::new(),
@@ -495,6 +498,7 @@ impl DrawTool {
                     }
             })?;
         }
+        self.check_dimension(&sketch.geometry);
         self.update(&sketch.geometry)
     }
 
@@ -547,6 +551,7 @@ impl DrawTool {
     /// Removes the kept points or ends the series. The lines stay in the sketch. False if there
     /// was no point.
     pub fn end_series(&mut self) -> bool {
+        self.size_check = None;
         self.lines.clear();
         (self.from, self.via, self.retry, self.arc_retry, self.second) =
             (None, None, false, None, None);

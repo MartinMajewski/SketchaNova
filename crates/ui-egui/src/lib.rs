@@ -2767,6 +2767,9 @@ impl SketchApp {
                                 Ok(parts) => {
                                     let mut parts = parts.into_iter();
                                     (tool.first, tool.second) = (parts.next(), parts.next());
+                                    if let Some(g) = self.dimension_sketch(target) {
+                                        tool.check_dimension(g);
+                                    }
                                 }
                                 Err(why) => self.ribbon.notice = Some(why.to_owned()),
                             }

@@ -153,9 +153,27 @@ impl DrawTool {
         self.dimension_command()?.dimension(g, &self.parts())
     }
 
+    pub(crate) fn check_dimension(&mut self, g: &Geometry) {
+        let Some(d) = self.dimension(g) else {
+            self.size_check = None;
+            return;
+        };
+        if self
+            .size_check
+            .as_ref()
+            .is_some_and(|(before, choice, _)| before == g && choice == &d)
+        {
+            return;
+        }
+        let derived = g.is_fixed(&d.kind, &d.refs).unwrap_or(false);
+        self.size_check = Some((g.clone(), d, derived));
+    }
+
     /// The preview at the pointer (FR-006).
     pub fn dimension_preview(&self, g: &Geometry, at: Point) -> Option<Constraint> {
-        let mut c = probe(self.dimension(g)?, None);
+        let (_, d, derived) = self.size_check.as_ref()?;
+        let mut c = probe(d.clone(), None);
+        c.derived = *derived;
         c.place = g.dimension_place(&c, at);
         Some(c)
     }
@@ -440,7 +458,7 @@ impl Field {
 }
 
 impl crate::SketchApp {
-    fn dimension_sketch(&self, target: DrawTarget) -> Option<&Geometry> {
+    pub(crate) fn dimension_sketch(&self, target: DrawTarget) -> Option<&Geometry> {
         let page = self.draw_page(target)?;
         Some(&page.sketch(target.sketch_id)?.geometry)
     }
@@ -468,11 +486,21 @@ impl crate::SketchApp {
         };
         if let Some(part) = pick {
             let chosen = tool.choose_dimension(&g, part);
+            tool.check_dimension(&g);
             self.ribbon.notice = chosen.err().map(str::to_owned);
-        } else if let Some(d) = tool.dimension(&g) {
-            let mut c = probe(d, None);
-            c.place = g.dimension_place(&c, at);
-            self.open_dimension_field(target, Edit::New(c));
+        } else {
+            tool.check_dimension(&g);
+            let Some(c) = tool.dimension_preview(&g, at) else {
+                return;
+            };
+            if c.derived
+                && let Some(value) = c.kind.value()
+            {
+                tool.end_series();
+                self.apply_dimension(target, &Edit::New(c), value);
+            } else {
+                self.open_dimension_field(target, Edit::New(c));
+            }
         }
     }
 
@@ -505,7 +533,7 @@ impl crate::SketchApp {
             FieldAction::Cancel => self.end_dimension_choice(ctx),
             FieldAction::Confirm | FieldAction::Outside => match field.value(unit) {
                 Ok(value) => {
-                    self.apply_dimension(&field, value);
+                    self.apply_dimension(field.target, &field.edit, value);
                     self.end_dimension_choice(ctx);
                 }
                 Err(_) if outside => self.end_dimension_choice(ctx),
@@ -524,8 +552,7 @@ impl crate::SketchApp {
         }
     }
 
-    fn apply_dimension(&mut self, field: &Field, value: f64) {
-        let target = field.target;
+    fn apply_dimension(&mut self, target: DrawTarget, edit: &Edit, value: f64) {
         let tool = self.draw_tool.as_ref();
         let command = tool.and_then(DrawTool::dimension_command);
         let Some(tab) = self.tabs.get_mut(target.tab) else {
@@ -535,7 +562,7 @@ impl crate::SketchApp {
         let Some(page) = pages.get_mut(tab.page) else {
             return;
         };
-        let result = match &field.edit {
+        let result = match edit {
             Edit::New(c) => page
                 .add_dimension(
                     ids,
@@ -551,13 +578,13 @@ impl crate::SketchApp {
         match result {
             Ok(()) => {
                 // The tool stays active and shows the new dimension (FR-010).
-                if let Edit::New(c) = &field.edit
+                if let Edit::New(c) = edit
                     && let Some(sketch) = page.sketch(target.sketch_id)
                 {
                     tab.selected_nodes.clear();
                     tab.selection = crate::constrain_tool::completed_selection(sketch, &c.refs);
                 }
-                tab.step_name = Some(match (&field.edit, command) {
+                tab.step_name = Some(match (edit, command) {
                     (Edit::New(_), Some(command)) => command.label(),
                     _ => CHANGE_STEP,
                 });

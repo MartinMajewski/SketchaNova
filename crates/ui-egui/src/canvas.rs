@@ -1247,6 +1247,7 @@ pub fn show(
     {
         let sign = dimension_marks::sign(&s.geometry, &c);
         let text = dimension_marks::text(sign, &c.kind, layout.value, tab.project.unit);
+        let text = if c.derived { format!("({text})") } else { text };
         let screen = |p| cam.to_screen(p);
         dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
     }
