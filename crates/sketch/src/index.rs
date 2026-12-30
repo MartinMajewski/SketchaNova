@@ -99,7 +99,7 @@ impl<'a> Index<'a> {
         use crate::{ConstraintState as State, Ref};
         let mut counts = BTreeMap::<Id, ConstraintCounts>::new();
         let mut attached = BTreeSet::new();
-        for c in &self.geometry.constraints {
+        for c in self.geometry.constraints.iter().filter(|c| !c.derived) {
             for r in &c.refs {
                 match *r {
                     Ref::Point(p) => attached.extend(self.users(p).map(|e| e.id)),
@@ -318,6 +318,7 @@ mod tests {
         ] {
             crate::check_refs(&kind, &refs, &g).unwrap();
             g.constraints.push(Constraint {
+                derived: false,
                 id: Id(100 + g.constraints.len() as u64),
                 kind,
                 refs,

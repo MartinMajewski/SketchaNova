@@ -10,7 +10,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [x] T001 [US1] [US2] In `crates/sketch/src/{constraint,solver,index}.rs`, give `Fixed` on a point its effect (plan decisions 1, 2 and 7). Test each type of point, a drag, a typed value, Join, a chain of coincident points, two pins at different positions and a moved projection source.
 - [x] T002 [US1] In `crates/sketch/src/constraint.rs`, add `ConstraintCommand::Pin` for one or more points (decision 3). Test the refusals of FR-008 and a point that only dimensions fix.
 - [x] T003 [US3] In `crates/sketch/src/solver.rs`, make the pinned part the anchor (decision 6). Test each combination of pinned ends in both sequences for each dimension type.
-- [ ] T004 [US4] In `crates/sketch/src/{constraint,dimension,solver,index}.rs`, add `derived`, `is_fixed` and the live value (decisions 2, 4 and 8). Test two pins, angles, the second width of a rectangle, projected parts, locked parts and the counts.
+- [x] T004 [US4] In `crates/sketch/src/{constraint,dimension,solver,index}.rs`, add `derived`, `is_fixed` and the live value (decisions 2, 4 and 8). Test two pins, angles, the second width of a rectangle, projected parts, locked parts and the counts.
 - [ ] T005 [US4] [US5] Add `Geometry::sort_dimensions` and `Geometry::fixing` (decisions 5 and 9). Test the sequence with two or more dimensions, a pin after a distance and each type of deletion.
 - [ ] T006 [US5] In `crates/doc/src/{lib,validate}.rs` and `Tab::record`, call the function for changed sketches (decisions 11 and 12). Test one step, Undo and Redo.
 - [ ] T007 In `crates/io`, add format 6 and clipboard 5 with a fixture (data-model.md). In `Geometry::insert`, ignore pins (decision 10). Test all earlier versions and a round trip.

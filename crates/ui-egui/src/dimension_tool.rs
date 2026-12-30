@@ -128,6 +128,7 @@ pub(crate) fn field_value(
 /// A dimension that is not in the sketch, for the preview and the value field.
 pub(crate) fn probe(d: Dimension, place: Option<[f64; 2]>) -> Constraint {
     Constraint {
+        derived: false,
         id: Id(0),
         kind: d.kind,
         refs: d.refs,

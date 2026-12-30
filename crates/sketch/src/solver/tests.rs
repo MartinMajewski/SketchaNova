@@ -1956,6 +1956,11 @@ fn random_dimensions(n: usize) {
             {
                 Ok(id) => {
                     added += 1;
+                    if f.g.constraint(id).unwrap().derived {
+                        assert_eq!(before.0.points, f.g.points);
+                        assert!(!active(&f.g).contains(&id));
+                        continue;
+                    }
                     ids.push(id);
                     check_result(&before.0, &f.g);
                     assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
@@ -2203,6 +2208,67 @@ fn either_pin_anchors_a_new_distance_and_a_changed_distance() {
                     assert!(close(f.at(b), Point::new(1. + 3. * scale, 1. + 4. * scale)));
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn pin_combinations_give_the_same_dimension_state_in_both_orders() {
+    for mask in 0..16 {
+        for reverse in [false, true] {
+            let (mut f, points @ [a, b, p, _], [base, other]) = dimension_fixture(3.);
+            for (i, id) in points.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    f.rule(K::Fixed, &[P(id)]);
+                }
+            }
+            for (kind, mut refs, fixed) in [
+                (K::Distance(12.), vec![P(a), P(b)], mask & 3 == 3),
+                (K::Distance(4.), vec![P(p), E(base)], mask & 7 == 7),
+                (K::Angle(40.), vec![E(base), E(other)], mask == 15),
+            ] {
+                let mut g = f.g.clone();
+                if reverse {
+                    refs.reverse();
+                }
+                let id = g.add_dimension(&mut f.ids, kind, refs, None).unwrap();
+                let c = g.constraint(id).unwrap();
+                assert_eq!(c.derived, fixed, "{mask} {reverse} {c:?}");
+                assert_eq!(satisfied(&g, c), !fixed);
+                for (i, id) in points.into_iter().enumerate() {
+                    if fixed || mask & (1 << i) != 0 {
+                        assert_eq!(g.point(id).unwrap().pos, f.at(id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_circle_centre_can_stay_and_an_arc_radius_can_be_fixed() {
+    for mask in 0..8 {
+        let mut f = Fixture::default();
+        let center = f.point(0., 0.);
+        let start = f.point(3., 0.);
+        let end = f.point(0., 3.);
+        let arc = f.element(Shape::Arc { center, start, end });
+        let circle = f.element(Shape::Circle { center, radius: 3. });
+        for (i, id) in [center, start, end].into_iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                f.rule(K::Fixed, &[P(id)]);
+            }
+        }
+        for e in [arc, circle] {
+            let mut g = f.g.clone();
+            let id = g
+                .add_dimension(&mut f.ids, K::Radius(4.), vec![E(e)], None)
+                .unwrap();
+            assert_eq!(
+                g.constraint(id).unwrap().derived,
+                e == arc && mask & 1 == 1 && mask & 6 != 0,
+                "{mask}"
+            );
         }
     }
 }

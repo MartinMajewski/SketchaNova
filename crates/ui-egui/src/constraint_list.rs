@@ -360,6 +360,7 @@ mod tests {
         }
         g.elements[1].name = "Long name ".repeat(20);
         let c = Constraint {
+            derived: false,
             id: ids.fresh(),
             kind: K::Coincident,
             refs: vec![Ref::Point(a), Ref::Point(b)],

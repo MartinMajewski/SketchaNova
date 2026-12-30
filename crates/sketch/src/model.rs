@@ -626,6 +626,7 @@ impl Geometry {
         check_refs(&kind, &refs, self)?;
         let id = ids.fresh();
         self.constraints.push(Constraint {
+            derived: false,
             id,
             kind,
             refs,
@@ -1387,6 +1388,7 @@ mod tests {
     fn a_shared_point_includes_both_lines_once() {
         let (g, mut ids, p, l) = square();
         let c = Constraint {
+            derived: false,
             id: ids.fresh(),
             kind: ConstraintKind::Coincident,
             refs: vec![Ref::Point(p[1]), Ref::Element(l[0])],

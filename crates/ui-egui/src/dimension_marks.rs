@@ -150,6 +150,7 @@ mod tests {
         let circle = g.add_circle(&mut ids, Point::default(), 3.).unwrap();
         let d = g.dimension_of(&[Ref::Element(circle)]).unwrap();
         let c = Constraint {
+            derived: false,
             id: ids.fresh(),
             kind: d.kind,
             refs: d.refs,

@@ -9361,6 +9361,7 @@ mod tests {
                 .add_line(ids, Point::new(x, y), Point::new(x + 1., y))
                 .unwrap();
             g.constraints.push(Constraint {
+                derived: false,
                 id: ids.fresh(),
                 kind: ConstraintKind::Horizontal,
                 refs: vec![Ref::Element(id)],

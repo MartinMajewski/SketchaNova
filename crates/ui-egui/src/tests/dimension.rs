@@ -638,6 +638,7 @@ fn not_satisfied(f: &mut Fix) {
     let ends = f.g().element(f.e[0]).unwrap().shape.ends().unwrap();
     let id = f.app.tabs[0].project.ids.fresh();
     f.g_mut().constraints.push(Constraint {
+        derived: false,
         id,
         kind: K::Distance(50.),
         refs: vec![Ref::Point(ends[0]), Ref::Point(ends[1])],

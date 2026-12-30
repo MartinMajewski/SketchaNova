@@ -131,6 +131,50 @@ impl Geometry {
         Some(Dimension { kind, refs })
     }
 
+    /// Test the present size without temporary locks. Keep all projections.
+    pub fn is_fixed(&self, kind: &K, refs: &[Ref]) -> Result<bool, SketchError> {
+        crate::check_refs(kind, refs, self)?;
+        let value = measure(self, kind, refs).ok_or_else(|| value_error(kind))?;
+        let kind = kind.with_value(value);
+        if !kind.has_effect() {
+            return Err(value_error(&kind));
+        }
+        let mut trial = self.without_locks();
+        let id = Id(0);
+        trial.constraints.push(Constraint {
+            id,
+            kind,
+            refs: refs.to_vec(),
+            place: None,
+            derived: false,
+        });
+        trial.fixed_by(&active(self), id, &mut crate::solver::Budget::command())
+    }
+
+    fn without_locks(&self) -> Self {
+        let mut trial = self.clone();
+        for e in &mut trial.elements {
+            e.locked = false;
+        }
+        trial
+    }
+
+    fn fixed_by(
+        &self,
+        rules: &std::collections::BTreeSet<Id>,
+        id: Id,
+        budget: &mut crate::solver::Budget,
+    ) -> Result<bool, SketchError> {
+        use crate::solver::{degrees_of_freedom, separates};
+        let refs = &self.constraint(id).ok_or(SketchError::NotFound(id))?.refs;
+        let mut with = rules.clone();
+        with.insert(id);
+        Ok(
+            degrees_of_freedom(self, &with, refs)? >= degrees_of_freedom(self, rules, refs)?
+                && !separates(self, rules, id, budget)?,
+        )
+    }
+
     /// Adds a dimension and moves the geometry to its value, as one change. A refusal
     /// keeps the sketch and the next id.
     pub fn add_dimension(
@@ -151,14 +195,23 @@ impl Geometry {
                 "The project has no space for a new ID.",
             ));
         }
+        let derived = self.is_fixed(&kind, &refs)?;
+        let kind = if derived {
+            kind.with_value(measure(self, &kind, &refs).ok_or_else(|| value_error(&kind))?)
+        } else {
+            kind
+        };
         let (mut next, mut next_ids) = (self.clone(), ids.clone());
         let rules = active(self);
         let hold = *refs.first().ok_or(SketchError::WrongRefs(kind.clone()))?;
         let id = next.add_constraint(&mut next_ids, kind, refs)?;
         if let Some(c) = next.constraints.last_mut() {
             c.place = place;
+            c.derived = derived;
         }
-        self.enforce(&mut next, &rules, id, hold)?;
+        if !derived {
+            self.enforce(&mut next, &rules, id, hold)?;
+        }
         *self = next;
         *ids = next_ids;
         Ok(id)
@@ -182,6 +235,11 @@ impl Geometry {
     /// value that was "Not satisfied" before.
     pub fn set_dimension(&mut self, id: Id, value: f64) -> Result<(), SketchError> {
         let c = self.free_dimension(id)?;
+        if c.derived {
+            return Err(SketchError::BadValue(
+                "A derived dimension cannot control the geometry.",
+            ));
+        }
         let kind = c.kind.with_value(value);
         if !kind.has_effect() {
             return Err(value_error(&kind));
@@ -242,7 +300,7 @@ impl Geometry {
 
     /// The value that the user sees: a diameter for a circle, or the supplement of an angle.
     pub fn shown_value(&self, c: &Constraint) -> Option<f64> {
-        Some(convert(self, c, c.kind.value()?, 2.))
+        Some(convert(self, c, current_value(self, c)?, 2.))
     }
 
     /// The stored value for the value that the user typed.
@@ -349,11 +407,19 @@ fn convert(g: &impl Lookup, c: &Constraint, value: f64, diameter: f64) -> f64 {
 }
 
 /// The drawing of a dimension. `c` can be a preview that is not in the sketch.
+fn current_value(g: &impl Lookup, c: &Constraint) -> Option<f64> {
+    if c.derived {
+        measure(g, &c.kind, &c.refs)
+    } else {
+        c.kind.value()
+    }
+}
+
 fn layout(g: &impl Lookup, c: &Constraint) -> Option<DimensionLayout> {
     let (origin, x, y) = frame(g, c)?;
     let [p, q] = place_of(g, c)?;
     let text = along(along(origin, x, p), y, q);
-    let value = convert(g, c, c.kind.value()?, 2.);
+    let value = convert(g, c, current_value(g, c)?, 2.);
     let mut extensions = Vec::new();
     let (curve, arrows) = match (&c.kind, c.refs.as_slice()) {
         (K::Distance(_), refs) => {
@@ -471,6 +537,7 @@ mod tests {
 
     fn probe(d: &Dimension, place: Option<[f64; 2]>) -> Constraint {
         Constraint {
+            derived: false,
             id: Id(0),
             kind: d.kind.clone(),
             refs: d.refs.clone(),
@@ -665,19 +732,20 @@ mod tests {
         let width = g
             .add_dimension(&mut ids, K::Distance(4.), vec![a, b], None)
             .unwrap();
-        let before = (g.clone(), ids.clone());
-        // The other side adds no new rule with the same value, and contradicts with another.
-        for (value, text) in [
-            (4., "adds no new rule"),
-            (6., "These constraints prevent it: "),
-        ] {
-            let why = g
-                .add_dimension(&mut ids, K::Distance(value), vec![d, c], None)
-                .unwrap_err()
-                .to_string();
-            assert!(why.contains(text), "{why}");
-            assert_eq!((&g, &ids), (&before.0, &before.1));
-        }
+        let before = g.points.clone();
+        let counts = g.index().constraint_counts();
+        let other = g
+            .add_dimension(&mut ids, K::Distance(6.), vec![d, c], None)
+            .unwrap();
+        assert_eq!(g.points, before);
+        assert!(g.constraint(other).unwrap().derived);
+        assert_eq!(g.index().constraint_counts(), counts);
+        assert!(g.set_dimension(other, 6.).is_err());
+        g.set_dimension(width, 6.).unwrap();
+        let label = g.constraint(other).unwrap();
+        assert_eq!(g.shown_value(label), Some(6.));
+        assert_eq!(g.dimension_layout(label).unwrap().value, 6.);
+        g.set_dimension(width, 4.).unwrap();
         // A changed value: the diagonal cannot be shorter than the width.
         let diagonal = g
             .add_dimension(&mut ids, K::Distance(5.), vec![a, c], None)
@@ -696,11 +764,11 @@ mod tests {
         );
         assert_eq!(g, before);
         g.set_dimension(diagonal, 8.).unwrap();
-        assert!(g.constraints.iter().all(|c| satisfied(&g, c)));
+        assert!(g.constraints.iter().all(|c| c.derived || satisfied(&g, c)));
     }
 
     #[test]
-    fn two_locked_or_projected_parts_refuse_a_value() {
+    fn locks_refuse_a_value_and_projections_give_a_derived_dimension() {
         for projected in [false, true] {
             let (mut g, mut ids) = (Geometry::default(), Ids::default());
             let line = if projected {
@@ -727,12 +795,19 @@ mod tests {
             };
             let before = g.clone();
             let refs = g.dimension_of(&[E(line)]).unwrap().refs;
+            if projected {
+                let id = g
+                    .add_dimension(&mut ids, K::Distance(9.), refs, None)
+                    .unwrap();
+                assert!(g.constraint(id).unwrap().derived);
+                assert_eq!(g.points, before.points);
+                continue;
+            }
             let why = g
                 .add_dimension(&mut ids, K::Distance(9.), refs, None)
                 .unwrap_err()
                 .to_string();
-            let cause = if projected { "projected" } else { "locked" };
-            assert!(why.contains(&format!("element is {cause}: Base")), "{why}");
+            assert!(why.contains("element is locked: Base"), "{why}");
             assert_eq!(g, before);
         }
     }

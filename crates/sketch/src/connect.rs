@@ -680,7 +680,7 @@ impl Geometry {
                 }
             }
             let one_point = matches!(c.refs[..], [a, b] if a == b);
-            !(one_point && c.kind == ConstraintKind::Coincident)
+            !(one_point && (c.derived || c.kind == ConstraintKind::Coincident))
         });
         self.points.retain(|p| !kept.contains_key(&p.id));
     }
@@ -735,7 +735,7 @@ impl Geometry {
         for c in self
             .constraints
             .iter()
-            .filter(|c| c.refs.iter().any(changed))
+            .filter(|c| !c.derived && c.refs.iter().any(changed))
         {
             let new = own_end(self, &c.refs)
                 && !before

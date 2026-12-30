@@ -1016,8 +1016,9 @@ fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id,
 }
 
 /// The present value of a dimension with the kind and the references of `c`. It is positive.
-pub(crate) fn measure(g: &Geometry, kind: &K, refs: &[Ref]) -> Option<f64> {
+pub(crate) fn measure(g: &impl Lookup, kind: &K, refs: &[Ref]) -> Option<f64> {
     let probe = Constraint {
+        derived: false,
         id: Id(0),
         kind: kind.with_value(1.),
         refs: refs.to_vec(),

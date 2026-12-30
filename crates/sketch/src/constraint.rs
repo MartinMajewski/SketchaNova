@@ -114,10 +114,15 @@ pub struct Constraint {
     /// The position of a dimension, relative to its geometry (specification 039).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived: bool,
 }
 
 impl Constraint {
     pub fn has_effect(&self) -> bool {
+        if self.derived {
+            return false;
+        }
         self.kind.has_effect()
             || matches!(
                 (&self.kind, self.refs.as_slice()),
