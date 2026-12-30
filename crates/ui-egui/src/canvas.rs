@@ -768,7 +768,7 @@ pub fn show(
             if !all
                 && selected.is_empty()
                 && causes.is_none()
-                && !crate::dimension_in(tab.dimension.as_ref(), a)
+                && !crate::dimension_in(tab.dimension.as_ref(), g)
             {
                 return None;
             }
@@ -1131,7 +1131,7 @@ pub fn show(
             && (all
                 || !selected.is_empty()
                 || causes.is_some()
-                || crate::dimension_in(tab.dimension.as_ref(), v.sketch.id))
+                || crate::dimension_in(tab.dimension.as_ref(), geometry))
         {
             marks.add(
                 geometry,

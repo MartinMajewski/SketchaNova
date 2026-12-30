@@ -9,6 +9,25 @@ use sketchanova_sketch::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+fn visible_elements(g: &Geometry) -> impl Iterator<Item = &sketchanova_sketch::Element> {
+    g.drawing()
+        .into_iter()
+        .filter(|item| item.visible)
+        .map(|item| item.element)
+}
+
+pub(super) fn dimension_visible(g: &Geometry, id: Id) -> bool {
+    let Some(c) = g.constraint(id).filter(|c| c.kind.is_dimension()) else {
+        return false;
+    };
+    visible_elements(g).any(|e| {
+        c.refs.iter().any(|r| match *r {
+            Ref::Element(id) => e.id == id,
+            Ref::Point(id) => e.shape.points().contains(&id),
+        })
+    })
+}
+
 pub(super) struct Warning {
     pub target: crate::draw_tool::DrawTarget,
     pub text: String,
@@ -205,12 +224,7 @@ impl<'a> Marks<'a> {
         };
         let mut anchors = BTreeMap::new();
         let mut extra = BTreeMap::new();
-        for e in g
-            .drawing()
-            .into_iter()
-            .filter(|item| item.visible)
-            .map(|item| item.element)
-        {
+        for e in visible_elements(g) {
             let anchors = if ids.is_none_or(|set| set.contains(&e.id)) {
                 &mut anchors
             } else if causes.is_some() || self.selected.is_some() {

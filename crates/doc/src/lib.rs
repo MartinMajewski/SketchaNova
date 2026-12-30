@@ -839,6 +839,14 @@ pub struct Project {
     pub pages: Vec<Page>,
 }
 
+fn points_or_shapes_changed(g: &Geometry, old: &Geometry) -> bool {
+    g.points != old.points
+        || g.elements
+            .iter()
+            .map(|e| &e.shape)
+            .ne(old.elements.iter().map(|e| &e.shape))
+}
+
 impl Project {
     /// Sort only sketches with a change to the rules, connections or projections.
     /// Keep all changes in the same history step.
@@ -846,8 +854,6 @@ impl Project {
         fn changed(g: &Geometry, old: &Geometry) -> bool {
             g.constraints != old.constraints
                 || g.projections != old.projections
-                || ((g.points != old.points || g.elements != old.elements)
-                    && g.active_constraints() != old.active_constraints())
                 || g.elements.len() != old.elements.len()
                 || g.elements.iter().zip(&old.elements).any(|(a, b)| {
                     a.id != b.id
@@ -859,6 +865,8 @@ impl Project {
                     .iter()
                     .filter(|p| p.link.is_some())
                     .ne(old.points.iter().filter(|p| p.link.is_some()))
+                || (points_or_shapes_changed(g, old)
+                    && g.active_constraints() != old.active_constraints())
         }
         let mut changes = Vec::new();
         let mut updates = Vec::new();
@@ -2181,5 +2189,31 @@ mod tests {
             .derived;
         assert_eq!(changes.len(), 1);
         assert!(derived);
+    }
+
+    #[test]
+    fn r2_only_points_and_shapes_require_an_active_rule_comparison() {
+        let mut project = Project::new("Test");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let id = g
+            .add_circle(&mut project.ids, Point::default(), 5.)
+            .unwrap();
+        let old = g.clone();
+        let e = g.element_mut(id).unwrap();
+        e.name = "Ring".into();
+        e.visible = false;
+        e.locked = true;
+        e.style.construction = true;
+        assert!(!points_or_shapes_changed(g, &old));
+        if let sketchanova_sketch::Shape::Circle { radius, .. } =
+            &mut g.element_mut(id).unwrap().shape
+        {
+            *radius = 7.;
+        }
+        assert!(points_or_shapes_changed(g, &old));
+        let mut moved = old.clone();
+        moved.points[0].pos.x = 1.;
+        assert!(points_or_shapes_changed(&moved, &old));
     }
 }

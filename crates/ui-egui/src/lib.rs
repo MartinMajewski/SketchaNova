@@ -113,8 +113,8 @@ struct SelectedDimension {
     fixing: Option<(Geometry, Vec<Id>)>,
 }
 
-fn dimension_in(selected: Option<&SelectedDimension>, sketch: Id) -> bool {
-    selected.is_some_and(|d| d.sketch == sketch)
+fn dimension_in(selected: Option<&SelectedDimension>, g: &Geometry) -> bool {
+    selected.is_some_and(|d| g.constraints.iter().any(|c| d.visible.contains(&c.id)))
 }
 
 pub struct Tab {
@@ -239,8 +239,7 @@ impl Tab {
                             .into_iter()
                             .find(|v| v.visible && v.sketch.id == d.sketch)
                     })
-                    .and_then(|v| v.sketch.geometry.constraint(d.id))
-                    .is_none_or(|c| !c.kind.is_dimension()))
+                    .is_none_or(|v| !constraint_marks::dimension_visible(&v.sketch.geometry, d.id)))
         {
             self.dimension = None;
         }

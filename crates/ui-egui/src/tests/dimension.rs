@@ -1302,13 +1302,17 @@ fn review_delete_key_ignores_hidden_sketch() {
 }
 
 #[test]
-fn review_dimension_marks_only_need_the_selected_sketch() {
+fn review_dimension_marks_skip_sketches_without_visible_dimensions() {
     let mut f = fix();
     f.add_length();
     f.click(40., 18.);
     let tab = &f.app.tabs[0];
-    assert!(crate::dimension_in(tab.dimension.as_ref(), f.sketch));
-    assert!(!crate::dimension_in(tab.dimension.as_ref(), Id(900)));
+    assert!(crate::dimension_in(tab.dimension.as_ref(), f.g()));
+    let mut other = f.g().clone();
+    for c in &mut other.constraints {
+        c.id = Id(c.id.0 + 900);
+    }
+    assert!(!crate::dimension_in(tab.dimension.as_ref(), &other));
 }
 
 #[test]
@@ -1394,4 +1398,58 @@ fn review_dragging_derived_dimension_keeps_fixing() {
     frame_events(&mut f.app, &f.ctx, click_events(released, false));
     let changes = ptrs.windows(2).filter(|w| w[0] != w[1]).count();
     assert_eq!(changes, 0);
+}
+
+#[test]
+fn r2_fr024_group_selection_keeps_other_sketch_dimensions_visible_on_click() {
+    let mut f = fix();
+    let project = &mut f.app.tabs[0].project;
+    let mut s2 = sketchanova_doc::Sketch::new(&mut project.ids, "Sketch 2");
+    let l2 = s2
+        .geometry
+        .add_line(&mut project.ids, Point::new(20., 40.), Point::new(70., 40.))
+        .unwrap();
+    let d2 = s2.geometry.dimension_of(&[Ref::Element(l2)]).unwrap();
+    s2.geometry
+        .add_dimension(&mut project.ids, d2.kind, d2.refs, Some([0., 8.]))
+        .unwrap();
+    let page = &mut project.pages[0];
+    page.layers.push(sketchanova_doc::TreeNode::Sketch(s2));
+    let children = std::mem::take(&mut page.layers);
+    let group_id = project.ids.fresh();
+    page.layers
+        .push(sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+            id: group_id,
+            name: "Group".into(),
+            visible: true,
+            locked: false,
+            children,
+        }));
+    f.add_length();
+    f.app.tabs[0].selection.clear();
+    f.app.tabs[0].selected_nodes = [group_id].into();
+    f.wait();
+    assert!(f.sees("40.00 mm"));
+    assert!(f.sees("50.00 mm"));
+    f.click(40., 18.);
+    f.frame();
+    assert_eq!(f.app.tabs[0].dimension.as_ref().unwrap().visible.len(), 2);
+    assert!(f.sees("40.00 mm"));
+    assert!(f.sees("50.00 mm"));
+}
+
+#[test]
+fn r2_hiding_element_of_selected_dimension() {
+    let mut f = fix();
+    f.add_length();
+    f.click(40., 18.);
+    assert!(f.app.tabs[0].dimension.is_some());
+    let e0 = f.e[0];
+    f.g_mut().element_mut(e0).unwrap().visible = false;
+    f.frame();
+    let sees_dim = f.sees("40.00 mm");
+    let still_selected = f.app.tabs[0].dimension.is_some();
+    f.key(egui::Key::Delete);
+    let modal_opened = matches!(f.app.modal, Some(Modal::DeleteConstraint { .. }));
+    assert!(!sees_dim && !still_selected && !modal_opened);
 }
