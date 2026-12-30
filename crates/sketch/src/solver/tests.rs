@@ -2177,3 +2177,32 @@ fn pin_command_ignores_dimensions_but_respects_other_rules() {
         assert_eq!(f.g, before);
     }
 }
+
+#[test]
+fn either_pin_anchors_a_new_distance_and_a_changed_distance() {
+    for reverse in [false, true] {
+        for second in [false, true] {
+            let mut f = Fixture::default();
+            let (a, b) = (f.point(1., 1.), f.point(4., 5.));
+            f.line(a, b);
+            let mut refs = vec![P(a), P(b)];
+            if reverse {
+                refs.reverse();
+            }
+            f.rule(K::Fixed, &[P(if second { b } else { a })]);
+            let id =
+                f.g.add_dimension(&mut f.ids, K::Distance(10.), refs, None)
+                    .unwrap();
+            for scale in [2., 3.] {
+                f.g.set_dimension(id, 5. * scale).unwrap();
+                if second {
+                    assert_eq!(f.at(b), Point::new(4., 5.));
+                    assert!(close(f.at(a), Point::new(4. - 3. * scale, 5. - 4. * scale)));
+                } else {
+                    assert_eq!(f.at(a), Point::new(1., 1.));
+                    assert!(close(f.at(b), Point::new(1. + 3. * scale, 1. + 4. * scale)));
+                }
+            }
+        }
+    }
+}

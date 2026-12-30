@@ -1156,7 +1156,17 @@ fn reach(
 ) -> Result<(), SketchError> {
     use Freedom::*;
     let c = g.constraint(id).ok_or(SketchError::NotFound(id))?.clone();
-    if let Some((held, exact)) = dimension_target(g, rules, &c) {
+    let mut target = c.clone();
+    for reverse in [false, true] {
+        if reverse {
+            if target.refs.len() != 2 {
+                break;
+            }
+            target.refs.reverse();
+        }
+        let Some((held, exact)) = dimension_target(g, rules, &target) else {
+            continue;
+        };
         let held = held.as_slice();
         match attempts(
             g,
