@@ -13,3 +13,5 @@ The review of specification 043 found this defect. The code is from specificatio
 - **Evidence of the intended behaviour**: the architecture document says that a click that closes a menu only closes it. The user confirmed the same behaviour for the card.
 - A press beside the card closes it and still operates on the canvas, as before.
 - The wheel over the card does not move or zoom the canvas, as for the other cards.
+
+The user approved the merge on 2026-12-30.
