@@ -228,7 +228,11 @@ impl Tab {
         let now = self.shown_now();
         let before = std::mem::replace(&mut self.shown, now.clone());
         if self.history.is_open(&self.project)
-            && let Err(why) = self.project.validate()
+            && let Err(why) = self.project.validate().and_then(|()| {
+                self.project
+                    .sort_dimensions(self.history.current())
+                    .map_err(|e| e.to_string())
+            })
         {
             self.restore(self.history.current().clone(), before);
             return Some(validation_notice(&why));
@@ -5196,6 +5200,34 @@ mod tests {
     }
 
     /// Findings 11 and 13: a change that breaks a rule of the project file goes away.
+    #[test]
+    fn a_pin_and_its_derived_dimension_share_one_step() {
+        use sketchanova_sketch::{ConstraintCommand, ConstraintKind as K, Ref};
+        let mut project = Project::new("Pin");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        g.add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        let a = Ref::Point(g.points[0].id);
+        let b = Ref::Point(g.points[1].id);
+        g.constrain(&mut project.ids, ConstraintCommand::Pin, &[a])
+            .unwrap();
+        g.add_dimension(&mut project.ids, K::Distance(4.), vec![a, b], None)
+            .unwrap();
+        let mut tab = Tab::new(project.clone());
+        tab.project.pages[0]
+            .constrain(&mut tab.project.ids, sketch, ConstraintCommand::Pin, &[b])
+            .unwrap();
+        assert_eq!(tab.record(), None);
+        let after = tab.project.clone();
+        assert!(after.pages[0].sketch(sketch).unwrap().geometry.constraints[1].derived);
+        tab.step(false).unwrap();
+        assert_eq!(tab.project.pages, project.pages);
+        tab.step(true).unwrap();
+        assert_eq!(tab.project.pages, after.pages);
+    }
+
     #[test]
     fn an_invalid_change_makes_no_step() {
         let ctx = egui::Context::default();

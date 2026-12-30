@@ -840,6 +840,51 @@ pub struct Project {
 }
 
 impl Project {
+    /// Sort only sketches with a change to the rules, connections or projections.
+    /// Keep all changes in the same history step.
+    pub fn sort_dimensions(&mut self, before: &Self) -> Result<Vec<(String, bool)>, SketchError> {
+        fn changed(g: &Geometry, old: &Geometry) -> bool {
+            g.constraints != old.constraints
+                || g.projections != old.projections
+                || g.elements.len() != old.elements.len()
+                || g.elements.iter().zip(&old.elements).any(|(a, b)| {
+                    a.id != b.id
+                        || a.link != b.link
+                        || (a.shape != b.shape
+                            && (a.link.is_some() || a.shape.points() != b.shape.points()))
+                })
+                || g.points
+                    .iter()
+                    .filter(|p| p.link.is_some())
+                    .ne(old.points.iter().filter(|p| p.link.is_some()))
+        }
+        let mut changes = Vec::new();
+        let mut updates = Vec::new();
+        for (index, page) in self.pages.iter().enumerate() {
+            let previous = before.pages.iter().find(|p| p.id == page.id);
+            for view in page.sketches() {
+                let sketch = view.sketch;
+                let g = &sketch.geometry;
+                if !g.constraints.iter().any(|c| c.kind.is_dimension())
+                    || previous
+                        .and_then(|p| p.sketch(sketch.id))
+                        .is_some_and(|s| !changed(g, &s.geometry))
+                {
+                    continue;
+                }
+                let mut next = g.clone();
+                changes.extend(next.sort_dimensions()?);
+                updates.push((index, sketch.id, next.constraints));
+            }
+        }
+        for (index, id, constraints) in updates {
+            if let Some(sketch) = self.pages[index].sketch_mut(id) {
+                sketch.geometry.constraints = constraints;
+            }
+        }
+        Ok(changes)
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         let mut ids = Ids::default();
         let page = Page::new(&mut ids, "Page 1");
@@ -875,6 +920,33 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_structural_change_sorts_dimensions() {
+        use sketchanova_sketch::Ref;
+        let mut project = Project::new("Pin");
+        let page = &mut project.pages[0];
+        let id = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(id).unwrap().geometry;
+        g.add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        let refs = g.points.iter().map(|p| Ref::Point(p.id)).collect();
+        g.add_constraint(&mut project.ids, ConstraintKind::Distance(4.), refs)
+            .unwrap();
+        let before = project.clone();
+        let g = &mut project.pages[0].sketch_mut(id).unwrap().geometry;
+        let refs = g.constraints[0].refs.clone();
+        g.constrain(&mut project.ids, ConstraintCommand::Pin, &refs)
+            .unwrap();
+        let mut renamed = project.clone();
+        renamed.name = "Other".into();
+        assert!(renamed.sort_dimensions(&project).unwrap().is_empty());
+        assert_eq!(renamed.pages, project.pages);
+        let changes = project.sort_dimensions(&before).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].0.starts_with("Distance"));
+        assert!(changes[0].1);
+    }
 
     #[test]
     fn a_new_group_is_empty_and_has_a_free_name() {
