@@ -14,7 +14,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [x] T005 [US4] [US5] Add `Geometry::sort_dimensions` and `Geometry::fixing` (decisions 5 and 9). Test the sequence with two or more dimensions, a pin after a distance and each type of deletion.
 - [x] T006 [US5] In `crates/doc/src/{lib,validate}.rs` and `Tab::record`, call the function for changed sketches (decisions 11 and 12). Test one step, Undo and Redo.
 - [x] T007 In `crates/io`, add format 6 and clipboard 5 with a fixture (data-model.md). In `Geometry::insert`, ignore pins (decision 10). Test all earlier versions and a round trip.
-- [ ] T008 Add the random test of SC-001 and the release time test of SC-008.
+- [x] T008 Add the random test of SC-001 and the release time test of SC-008.
 
 ## Phase 2 — Pin and derived dimensions in the interface (US1 to US5)
 

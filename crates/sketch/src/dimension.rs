@@ -140,7 +140,13 @@ impl Geometry {
             return Err(value_error(&kind));
         }
         let mut trial = self.without_locks();
-        let id = Id(0);
+        // An earlier file can use zero as a constraint ID.
+        let id = (0..=self.constraints.len() as u64)
+            .map(Id)
+            .find(|&id| self.constraint(id).is_none())
+            .ok_or(SketchError::BadValue(
+                "The sketch has no free constraint ID.",
+            ))?;
         trial.constraints.push(Constraint {
             id,
             kind,
@@ -264,10 +270,11 @@ impl Geometry {
         let mut causes = Vec::new();
         for key in part.rules.iter().chain(&links) {
             budget.charge(
-                2_000_000
-                    + (part.refs.len() as u64)
+                2_000_000_u64.saturating_add(
+                    (part.refs.len() as u64)
                         .saturating_pow(2)
                         .saturating_mul(32),
+                ),
             )?;
             let mut without = rules.clone();
             let mut test = trial.clone();

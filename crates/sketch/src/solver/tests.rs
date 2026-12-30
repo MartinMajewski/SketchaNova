@@ -2358,3 +2358,117 @@ fn separate_frees_an_angle_and_keeps_the_pin_on_the_common_point() {
     assert!(!f.g.constraint(id).unwrap().derived);
     assert!(f.g.move_point(a, Point::new(1., 1.)).is_err());
 }
+
+#[test]
+#[ignore = "Run SC-001 of specification 042 in a release build."]
+fn sc_001_ten_thousand_sketches_with_pins() {
+    let mut seed = 42_u64;
+    let mut moved = 0;
+    for i in 0..10_000 {
+        let (mut f, parts) = random_sketch(&mut seed, i);
+        let mut pick = |n: usize| ((random(&mut seed) + 20.) / 40. * n as f64) as usize % n;
+        // The separate lock test covers the refusal of a size between locked points.
+        for element in &mut f.g.elements {
+            element.locked = false;
+        }
+        let mut pins = Vec::new();
+        let start = pick(f.g.points.len());
+        for offset in 0..f.g.points.len() {
+            let p = &f.g.points[(start + offset) % f.g.points.len()];
+            let (id, pos) = (p.id, p.pos);
+            if f.g
+                .constrain(&mut f.ids, crate::ConstraintCommand::Pin, &[P(id)])
+                .is_ok()
+            {
+                pins.push((id, pos));
+                if pins.len() == 1 + i % 3 {
+                    break;
+                }
+            }
+        }
+        assert!(!pins.is_empty());
+        let d = f.g.dimension_of(&parts[pick(11)]).unwrap();
+        let before = f.g.clone();
+        f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+        check_result(&before, &f.g);
+        for _ in 0..3 {
+            let e = f.g.elements[pick(f.g.elements.len())].id;
+            let controls = f.g.control_points(e);
+            let key = controls[pick(controls.len())].key;
+            let target = Point::new(pick(400) as f64 / 10. - 20., pick(400) as f64 / 10. - 20.);
+            let before = f.g.clone();
+            if f.g.drag_control(e, key, target).is_ok() {
+                check_result(&before, &f.g);
+                moved += usize::from(f.g != before);
+            } else {
+                assert_eq!(f.g, before);
+            }
+            for &(p, at) in &pins {
+                assert!(f.at(p).distance(at) <= 1e-6, "sketch {i}, point {p:?}");
+            }
+        }
+    }
+    assert!(moved > 10_000);
+    println!("SC-001: {moved} changes in 30,000 drags");
+}
+
+#[test]
+#[ignore = "Measure SC-008 of specification 042 in a release build."]
+fn sc_008_drag_with_pins_and_derived_dimensions() {
+    use std::time::Instant;
+    let (mut f, points) = stairs();
+    for &p in &points[..10] {
+        f.rule(K::Fixed, &[P(p)]);
+    }
+    for i in 0..10 {
+        let (a, b) = (points[i], points[(i + 1) % 10]);
+        f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(a), P(b)], None)
+            .unwrap();
+    }
+    let start = Instant::now();
+    assert!(f.g.sort_dimensions().unwrap().is_empty());
+    println!("SC-008 sort_dimensions: {:?}", start.elapsed());
+    assert_eq!(f.g.constraints.iter().filter(|c| c.derived).count(), 10);
+    let p = points[50];
+    let mut times = vec![];
+    for _ in 0..101 {
+        let mut g = f.g.clone();
+        let start = Instant::now();
+        let rules = active(&g);
+        drag(&mut g, &rules, &at(p, 251., 250.5), &[]).unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+        assert_eq!(active(&g).len(), 110);
+        assert!(g.point(p).unwrap().pos.distance(Point::new(251., 250.5)) < ACCEPT);
+    }
+    times.remove(0);
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / 100.;
+    println!(
+        "SC-008 drag in ms, mean {mean:.3}, median {:.3}, p95 {:.3}, maximum {:.3}",
+        times[49], times[94], times[99]
+    );
+    assert!(mean < 8.);
+}
+
+#[test]
+fn the_rank_probe_keeps_a_constraint_with_id_zero() {
+    let (mut f, [a, b, _, _], _) = dimension_fixture(3.);
+    f.rule(K::Fixed, &[P(a)]);
+    f.g.constraints[0].id = Id(0);
+    assert!(!f.g.is_fixed(&K::Distance(10.), &[P(a), P(b)]).unwrap());
+}
+
+#[test]
+fn a_derived_dimension_does_not_prevent_a_join() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(4., 0.);
+    let c = f.point(5., 0.);
+    let d = f.point(9., 0.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let id = f.rule(K::Distance(1.), &[P(b), P(c)]);
+    f.g.constraints[0].derived = true;
+    f.g.join(&[l, m]).unwrap();
+    assert!(f.g.constraint(id).is_none());
+}
