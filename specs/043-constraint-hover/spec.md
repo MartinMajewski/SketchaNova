@@ -76,6 +76,8 @@ The user selects a locked element in the layer tree. The highlight operates in b
 - **The symbol of a refusal cause blinks**: The blink stays. In its dark phase, no glow shows.
 - **A control point is above a symbol**: The control point has priority, as now. The constraint does not glow.
 - **The pointer drags something, or a menu or a window is open**: No constraint glows.
+- **A tool is active** (added after the review): The pointer on the canvas starts no glow, because it selects geometry for the tool. The pointer over a row still makes both glow, if the panel shows the list.
+- **A symbol and the text of a dimension are at the same position** (added after the review): The dimension glows, because it also gets the click.
 - **The constraint disappears while it glows**, for example with Undo: The glow goes away.
 - **The user moves through the list with the keyboard**: The row with the focus does not glow. The present focus outline shows.
 
