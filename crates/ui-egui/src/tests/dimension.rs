@@ -1034,6 +1034,7 @@ fn one_notice_names_two_dimensions_and_preserves_a_refusal() {
             g.add_dimension(&mut project.ids, d.kind, d.refs, None)
                 .unwrap();
         }
+        f.app.ribbon.notice = Some("An earlier notice.".into());
         f.frame();
         let project = &mut f.app.tabs[0].project;
         project.pages[0]

@@ -1183,6 +1183,7 @@ pub struct SketchApp {
     input: input::InputQueue,
     /// The press of a click refused a change. The release must not remove the notice.
     new_notice: bool,
+    previous_notice: Option<String>,
     /// The text field with the focus at the end of the last frame.
     text_focus: Option<egui::Id>,
     /// The tab and the page of the last frame.
@@ -1266,6 +1267,7 @@ impl SketchApp {
             dimension_field: None,
             input: input::InputQueue::default(),
             new_notice: false,
+            previous_notice: None,
             text_focus: None,
             text_view: None,
             export: export::SvgExport::default(),
@@ -1603,7 +1605,8 @@ impl SketchApp {
                         }
                         if change.is_some()
                             && self.ribbon.warning.is_none()
-                            && self.ribbon.notice.is_none()
+                            && (self.ribbon.notice.is_none()
+                                || (!old && self.ribbon.notice == self.previous_notice))
                         {
                             self.ribbon.notice = change;
                             ctx.request_repaint();
@@ -2439,6 +2442,7 @@ impl eframe::App for SketchApp {
             ctx.request_repaint();
         }
         self.record_steps(&ctx);
+        self.previous_notice.clone_from(&self.ribbon.notice);
         #[cfg(target_os = "macos")]
         self.sync_menu(&ctx);
         // A hand cursor is painted, not drawn by the system (FR-029).
