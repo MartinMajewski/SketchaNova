@@ -110,6 +110,7 @@ struct SelectedDimension {
     sketch: Id,
     id: Id,
     visible: BTreeSet<Id>,
+    fixing: Option<(Geometry, Vec<Id>)>,
 }
 
 pub struct Tab {
@@ -7561,6 +7562,24 @@ mod tests {
             app.tabs[0].selection = vec![ElementRef { sketch, element: a }];
             for _ in 0..3 {
                 app_frame(&mut app, &ctx, None);
+            }
+            if locked {
+                // The lock explanation puts the constraints below the bottom of the card.
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -200.),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Trackpad,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame_events(
+                    &mut app,
+                    &ctx,
+                    vec![egui::Event::PointerMoved(egui::pos2(1160., 500.)), wheel],
+                );
+                for _ in 0..5 {
+                    frame_events(&mut app, &ctx, vec![]);
+                }
             }
             let output = frame_events(&mut app, &ctx, vec![]);
             let pos = text_pos(&output, "Line 2").unwrap();

@@ -236,6 +236,10 @@ pub fn show(
         let Some(page) = project.pages.get_mut(*page) else {
             return;
         };
+        if let Some(selected) = &mut tab.dimension {
+            ask = dimension(ui, page, selected, unit, &mut tab.constraint_hover);
+            return;
+        }
         let mut nodes = selected_nodes.iter();
         match selection[..] {
             [] => match (nodes.next(), nodes.len()) {
@@ -282,6 +286,94 @@ fn lock_entries(entries: &mut Vec<&str>, locked: bool, sketch_locked: bool) {
     if sketch_locked {
         entries.push("The sketch is locked. Unlock it in the layer tree to change it.");
     }
+}
+
+fn dimension(
+    ui: &mut egui::Ui,
+    page: &Page,
+    selected: &mut crate::SelectedDimension,
+    unit: Unit,
+    hover: &mut Vec<Ref>,
+) -> Ask {
+    use sketchanova_sketch::ConstraintState;
+    let sketch = selected.sketch;
+    let Some(view) = page.sketches().into_iter().find(|v| v.sketch.id == sketch) else {
+        return Ask::Nothing;
+    };
+    let g = &view.sketch.geometry;
+    let Some(c) = g.constraint(selected.id) else {
+        return Ask::Nothing;
+    };
+    let title = if crate::dimension_marks::sign(g, c) == "Ø " {
+        "Diameter"
+    } else {
+        c.kind.name()
+    };
+    heading(ui, title);
+    let state = if c.derived {
+        if selected.fixing.as_ref().is_none_or(|(old, _)| old != g) {
+            selected.fixing = Some((g.clone(), g.fixing(c.id)));
+        }
+        let names = selected
+            .fixing
+            .iter()
+            .flat_map(|(_, ids)| ids)
+            .filter_map(|&id| {
+                if let Some(rule) = g.constraint(id) {
+                    let parts = rule
+                        .refs
+                        .iter()
+                        .map(|&r| g.ref_name(r))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Some(format!("{} ({parts})", rule.kind.name()));
+                }
+                let link = g.projections.iter().find(|p| p.id == id)?;
+                let source = page.sketch(link.source_sketch)?;
+                Some(format!(
+                    "Projection from {} ({})",
+                    source.name,
+                    source.geometry.ref_name(link.source)
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let why = if names.is_empty() {
+            "Other constraints fix the size. Delete one of them to let this dimension act again."
+                .to_owned()
+        } else {
+            format!(
+                "These constraints fix the size: {names}. Delete one of them to let this dimension act again."
+            )
+        };
+        information(
+            ui,
+            &[
+                "This is a derived dimension. It shows the size but does not control the geometry.",
+                &why,
+            ],
+        );
+        "Derived"
+    } else {
+        selected.fixing = None;
+        if g.constraint_state(c) == ConstraintState::NotSatisfied {
+            information(
+                ui,
+                &["The geometry does not have this value. Confirm the value again to apply it."],
+            );
+            "Not satisfied"
+        } else {
+            "Satisfied"
+        }
+    };
+    ui.label(format!("State: {state}"));
+    crate::constraint_list::Row {
+        g,
+        sketch,
+        sketch_locked: view.locked,
+        unit,
+    }
+    .show(ui, c, None, hover)
 }
 
 /// The panel of one selected group or sketch (spec 021, FR-019).
@@ -830,6 +922,88 @@ mod tests {
                 "Remove Projection",
             ],
         );
+    }
+
+    #[test]
+    fn dimension_information_uses_the_causes_until_the_sketch_changes() {
+        use sketchanova_sketch::ConstraintKind as K;
+        let mut project = sketchanova_doc::Project::new("Size");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let circle = g
+            .add_circle(&mut project.ids, Point::default(), 8.)
+            .unwrap();
+        let refs = vec![Ref::Element(circle)];
+        let rule = g
+            .add_dimension(&mut project.ids, K::Radius(8.), refs.clone(), None)
+            .unwrap();
+        let id = g
+            .add_dimension(&mut project.ids, K::Radius(8.), refs, None)
+            .unwrap();
+        let mut tab = Tab::new(project);
+        tab.dimension = Some(crate::SelectedDimension {
+            sketch,
+            id,
+            visible: [id].into(),
+            fixing: None,
+        });
+        let intro =
+            "This is a derived dimension. It shows the size but does not control the geometry.";
+        let known = [
+            "DIAMETER",
+            intro,
+            "These constraints fix the size: Radius (Circle 1). Delete one of them to let this dimension act again.",
+            "State: Derived",
+        ];
+        check_area(&mut tab, &known);
+        let cache = |tab: &Tab| {
+            tab.dimension
+                .as_ref()
+                .unwrap()
+                .fixing
+                .as_ref()
+                .unwrap()
+                .1
+                .as_ptr()
+        };
+        let first = cache(&tab);
+        check_area(&mut tab, &known);
+        assert_eq!(first, cache(&tab));
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.constraints.retain(|c| c.id != rule);
+        check_area(
+            &mut tab,
+            &[
+                "DIAMETER",
+                intro,
+                "Other constraints fix the size. Delete one of them to let this dimension act again.",
+                "State: Derived",
+            ],
+        );
+        let c = &mut tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .constraints[0];
+        c.derived = false;
+        c.kind = K::Radius(9.);
+        check_area(
+            &mut tab,
+            &[
+                "DIAMETER",
+                "The geometry does not have this value. Confirm the value again to apply it.",
+                "State: Not satisfied",
+            ],
+        );
+        assert!(tab.dimension.as_ref().unwrap().fixing.is_none());
+        tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .constraints[0]
+            .kind = K::Radius(8.);
+        check_area(&mut tab, &["DIAMETER", "State: Satisfied"]);
     }
 
     fn count_strokes(out: &egui::FullOutput, color: egui::Color32) -> usize {

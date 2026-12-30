@@ -1201,3 +1201,18 @@ fn the_layer_tree_replaces_a_dimension_by_a_group_or_sketch() {
         );
     }
 }
+
+#[test]
+fn the_selected_dimension_uses_the_list_field_and_element_button() {
+    let mut f = fix();
+    let c = f.add_length();
+    let tip = crate::dimension_marks::tooltip(f.g(), &c, f.g().constraint_state(&c), Unit::Mm);
+    assert!(tip.contains("Satisfied") && tip.contains("Line 1"));
+    f.click(40., 18.);
+    list_enter(&mut f, "40.0", "44");
+    assert!((f.length(f.e[0]) - 44.).abs() < 1e-6);
+    let at = text_pos(&f.frame(), "Line 1").unwrap();
+    click_at(&mut f.app, &f.ctx, at);
+    assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
+    assert!(f.app.tabs[0].dimension.is_none());
+}

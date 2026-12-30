@@ -31,7 +31,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 - [x] T013 [US6] In `crates/ui-egui/src/{lib,canvas}.rs`, add the selected dimension, its look, the context menu and the Delete key (decisions 15 to 17).
 - [x] T014 [US6] In `crates/ui-egui/src/properties.rs`, add the information area with the texts of [contracts/properties-panel.md](contracts/properties-panel.md), and move the present texts (decision 19). Add `info.svg` and update `ATTRIBUTION.md`.
-- [ ] T015 [US6] Add the properties of a dimension with the parts of `constraint_list.rs` (decision 18).
+- [x] T015 [US6] Add the properties of a dimension with the parts of `constraint_list.rs` (decision 18).
 - [ ] T016 Update `docs/architecture.md`, `README.md` and the references in specifications 002, 033, 037, 039 and 041.
 
 ## Phase 4 — Verification

@@ -11,7 +11,7 @@ use egui::{RichText, Ui, vec2};
 use sketchanova_doc::ElementRef;
 use sketchanova_geom::Unit;
 use sketchanova_sketch::{
-    Constraint, ConstraintKind as K, ConstraintState, Element, Geometry, Ref,
+    Constraint, ConstraintKind as K, ConstraintState, Element, Geometry, Id, Ref,
 };
 
 fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
@@ -55,6 +55,43 @@ pub(super) fn show(
         ui.label(RichText::new("None").color(T.text_dim));
     }
     for c in constraints {
+        let request = Row {
+            g,
+            sketch: r.sketch,
+            sketch_locked,
+            unit,
+        }
+        .show(ui, c, Some(e.id), hover);
+        if request != Ask::Nothing {
+            ask = request;
+        }
+    }
+    ask
+}
+
+/// The same controls serve the list and the selected dimension.
+pub(super) struct Row<'a> {
+    pub g: &'a Geometry,
+    pub sketch: Id,
+    pub sketch_locked: bool,
+    pub unit: Unit,
+}
+
+impl Row<'_> {
+    pub(super) fn show(
+        self,
+        ui: &mut Ui,
+        c: &Constraint,
+        omit: Option<Id>,
+        hover: &mut Vec<Ref>,
+    ) -> Ask {
+        let Self {
+            g,
+            sketch,
+            sketch_locked,
+            unit,
+        } = self;
+        let mut ask = Ask::Nothing;
         let related = g.elements_of_constraint(c);
         let state = g.constraint_state(c);
         let mut pointed = None;
@@ -82,11 +119,11 @@ pub(super) fn show(
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
                     let free = !sketch_locked && !g.constraint_locked(c);
                     match value_field(ui, g, c, unit, free) {
-                        Some(Ok(stored)) => ask = Ask::SetDimension(r.sketch, c.id, stored),
+                        Some(Ok(stored)) => ask = Ask::SetDimension(sketch, c.id, stored),
                         Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
                         None => {}
                     }
-                    for other in related.iter().filter(|other| other.id != e.id) {
+                    for other in related.iter().filter(|other| Some(other.id) != omit) {
                         let name = g.ref_name(Ref::Element(other.id));
                         let button = ui
                             .add(egui::Button::new(RichText::new(&name).small()).truncate())
@@ -98,7 +135,7 @@ pub(super) fn show(
                         }
                         if button.clicked() {
                             ask = Ask::Select(ElementRef {
-                                sketch: r.sketch,
+                                sketch,
                                 element: other.id,
                             });
                         }
@@ -119,7 +156,7 @@ pub(super) fn show(
                 .on_disabled_hover_text(why);
             if button.clicked() {
                 ask = Ask::DeleteConstraint(
-                    r.sketch,
+                    sketch,
                     c.id,
                     button
                         .interact_pointer_pos()
@@ -132,8 +169,8 @@ pub(super) fn show(
         } else if row.response.contains_pointer() {
             hover.extend(related.iter().map(|e| Ref::Element(e.id)));
         }
+        ask
     }
-    ask
 }
 
 /// The value of a dimension (specification 039, FR-019). The result is a new stored value, or

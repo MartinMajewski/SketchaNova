@@ -1525,7 +1525,13 @@ pub fn show(
             .filter(|d| !d.hidden)
             .map(|d| d.constraint.id)
             .collect();
+        let fixing = tab
+            .dimension
+            .take()
+            .filter(|d| d.sketch == sketch && d.id == id)
+            .and_then(|d| d.fixing);
         tab.dimension = Some(crate::SelectedDimension {
+            fixing,
             sketch,
             id,
             visible,
