@@ -15,5 +15,5 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 ## Phase 2 — Verification
 
-- [ ] T006 Run all checks and take pictures of the app. Write `specs/043-constraint-hover/verification.md`.
-- [ ] T007 Get the independent review from a different model family. Correct the accepted findings.
+- [x] T006 Run all checks and take pictures of the app. Write `specs/043-constraint-hover/verification.md`.
+- [x] T007 Get the independent review from a different model family. Correct the accepted findings.
