@@ -2556,3 +2556,22 @@ fn review_pin_ignores_temporary_lock_on_coincident_point() {
     let res = f.g.constrain(&mut f.ids, C::Pin, &[P(a)]);
     assert!(res.is_ok());
 }
+
+#[test]
+fn review_sort_dimensions_skips_a_zero_length_line() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(0., 0.);
+    let c = f.point(5., 5.);
+    let l = f.line(a, b);
+    f.element(Shape::Point { p: c });
+    let id = f.rule(K::Distance(5.), &[P(c), E(l)]);
+    f.g.constraints.last_mut().unwrap().derived = true;
+    let other = f.line(a, c);
+    let angle = f.rule(K::Angle(45.), &[E(l), E(other)]);
+    f.g.constraints.last_mut().unwrap().derived = true;
+    f.g.sort_dimensions();
+    assert_eq!(f.g.constraint(angle).unwrap().kind, K::Angle(45.));
+    let kind = &f.g.constraint(id).unwrap().kind;
+    assert_eq!(*kind, K::Distance(5.));
+}

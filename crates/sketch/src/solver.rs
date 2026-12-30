@@ -1037,11 +1037,15 @@ pub(crate) fn measure(g: &impl Lookup, kind: &K, refs: &[Ref]) -> Option<f64> {
         _ => return None,
     };
     let value = zero.error(&values).abs();
-    Some(if matches!(zero, Rule::Angle(_)) {
+    let value = if matches!(zero, Rule::Angle(_)) {
+        if values[..2] == values[2..4] || values[4..6] == values[6..8] {
+            return None;
+        }
         value.to_degrees()
     } else {
         value
-    })
+    };
+    value.is_finite().then_some(value)
 }
 
 /// The parts that stay, and the exact values of the part that moves.

@@ -207,6 +207,9 @@ impl Geometry {
                 continue;
             };
             let measured = old.kind.with_value(value);
+            if measured.check_value().is_err() {
+                continue;
+            }
             let c = &mut trial.constraints[i];
             if old.derived {
                 c.kind = measured.clone();
