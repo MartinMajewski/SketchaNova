@@ -311,6 +311,12 @@ fn dimension(
     };
     heading(ui, title);
     let state = if c.derived {
+        // A text drag changes the position only. It cannot change the causes.
+        if let Some((old, _)) = &mut selected.fixing {
+            for (saved, current) in old.constraints.iter_mut().zip(&g.constraints) {
+                saved.place = current.place;
+            }
+        }
         if selected.fixing.as_ref().is_none_or(|(old, _)| old != g) {
             selected.fixing = Some((g.clone(), g.fixing(c.id)));
         }
@@ -329,7 +335,18 @@ fn dimension(
                     return Some(format!("{} ({parts})", rule.kind.name()));
                 }
                 let link = g.projections.iter().find(|p| p.id == id)?;
-                let source = page.sketch(link.source_sketch)?;
+                let Some(source) = page.sketch(link.source_sketch).filter(|_| !link.lost) else {
+                    let name = g
+                        .elements
+                        .iter()
+                        .find(|e| e.link == Some(id))
+                        .map(|e| e.name.trim())
+                        .filter(|s| !s.is_empty());
+                    return Some(name.map_or_else(
+                        || "Lost projection".to_owned(),
+                        |name| format!("Lost projection ({name})"),
+                    ));
+                };
                 Some(format!(
                     "Projection from {} ({})",
                     source.name,

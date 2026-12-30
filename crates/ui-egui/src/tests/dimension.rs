@@ -1310,3 +1310,88 @@ fn review_dimension_marks_only_need_the_selected_sketch() {
     assert!(crate::dimension_in(tab.dimension.as_ref(), f.sketch));
     assert!(!crate::dimension_in(tab.dimension.as_ref(), Id(900)));
 }
+
+#[test]
+fn review_lost_projection_fixing_cause_has_a_name() {
+    let mut f = fix();
+    let second = sketchanova_doc::Sketch::new(&mut f.app.tabs[0].project.ids, "Target");
+    let target = second.id;
+    let project = &mut f.app.tabs[0].project;
+    project.pages[0]
+        .layers
+        .push(sketchanova_doc::TreeNode::Sketch(second));
+    project.pages[0]
+        .project(&mut project.ids, target, f.sketch, Ref::Element(f.e[0]))
+        .unwrap();
+    let proj_el = project.pages[0].sketch(target).unwrap().geometry.elements[0].id;
+    let d = project.pages[0]
+        .sketch(target)
+        .unwrap()
+        .geometry
+        .dimension_of(&[Ref::Element(proj_el)])
+        .unwrap();
+    let dim_id = project.pages[0]
+        .add_dimension(&mut project.ids, target, d.kind, d.refs, Some([0., 8.]))
+        .unwrap();
+    project.pages[0].delete_sketch(f.sketch).unwrap();
+    let g = &project.pages[0].sketch(target).unwrap().geometry;
+    let causes = g.fixing(dim_id);
+    assert_eq!(causes.len(), 1);
+    let page_id = f.app.tabs[0].project.pages[0].id;
+    f.app.tabs[0].active_sketches.insert(page_id, target);
+    f.app.tabs[0].selection.clear();
+    f.app.tabs[0].dimension = Some(crate::SelectedDimension {
+        sketch: target,
+        id: dim_id,
+        visible: [dim_id].into(),
+        fixing: None,
+    });
+    let out = f.frame();
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("Lost projection (Line 1)")),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn review_dragging_derived_dimension_keeps_fixing() {
+    let mut f = fix();
+    f.add_length();
+    f.start(DISTANCE);
+    f.click(40., 22.);
+    f.key(egui::Key::Escape);
+    f.wait();
+    let at = f.screen(40., 22.);
+    click_at(&mut f.app, &f.ctx, at);
+    f.frame();
+    let ptr = |f: &Fix| {
+        f.app.tabs[0]
+            .dimension
+            .as_ref()
+            .unwrap()
+            .fixing
+            .as_ref()
+            .unwrap()
+            .1
+            .as_ptr()
+    };
+    let mut ptrs = vec![ptr(&f)];
+    frame_events(&mut f.app, &f.ctx, click_events(at, true));
+    for step in 1..=4 {
+        let pos = f.screen(40. + step as f64 * 2., 22. + step as f64 * 2.);
+        frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(pos)]);
+        ptrs.push(ptr(&f));
+    }
+    let released = f.screen(48., 30.);
+    frame_events(&mut f.app, &f.ctx, click_events(released, false));
+    let changes = ptrs.windows(2).filter(|w| w[0] != w[1]).count();
+    assert_eq!(changes, 0);
+}
