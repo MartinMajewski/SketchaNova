@@ -176,10 +176,6 @@ impl Row<'_> {
         let rect = row.response.rect;
         if !hover.blocked && hover.glow.is_none() && ui.rect_contains_pointer(rect) {
             hover.glow = Some((c.id, crate::Place::List));
-            ui.painter().set(
-                background,
-                egui::Shape::Vec(theme::glow(rect.expand(2.), false)),
-            );
             if let Some(id) = pointed {
                 hover.related.push(Ref::Element(id));
             } else {
@@ -187,6 +183,12 @@ impl Row<'_> {
                     .related
                     .extend(related.iter().map(|e| Ref::Element(e.id)));
             }
+        }
+        if hover.glow.is_some_and(|(id, _)| id == c.id) {
+            ui.painter().set(
+                background,
+                egui::Shape::Vec(theme::glow(rect.expand(2.), false)),
+            );
         }
         ask
     }

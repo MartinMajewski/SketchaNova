@@ -1,4 +1,6 @@
 //! The interface of the dimensions (specification 039).
+#[path = "constraint_hover.rs"]
+mod constraint_hover;
 use super::*;
 use crate::dimension_tool::{ANGLE, DIMENSION, DISTANCE, RADIUS};
 use sketchanova_geom::Unit;
@@ -757,6 +759,7 @@ fn a_dimension_in_the_dark_phase_of_its_blink_takes_no_pointer_input() {
     });
     let hover = vec![egui::Event::PointerMoved(at)];
     let out = frame_events(&mut f.app, &f.ctx, hover);
+    assert_eq!(f.app.tabs[0].constraint_glow, None);
     assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Default);
     frame_events(&mut f.app, &f.ctx, click_events(at, true));
     assert!(f.app.tabs[0].control_drag.is_none());

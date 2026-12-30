@@ -120,6 +120,7 @@ fn dimension_in(selected: Option<&SelectedDimension>, g: &Geometry) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
     List,
+    Canvas,
 }
 
 pub struct Tab {
@@ -2267,6 +2268,10 @@ impl eframe::App for SketchApp {
                 || ctx.input(|i| i.pointer.any_down()),
             ..Default::default()
         };
+        if let Some((id, related)) = out.constraint_hit {
+            hover.glow = Some((id, Place::Canvas));
+            hover.related = related;
+        }
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.tree_tool {

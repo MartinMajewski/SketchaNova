@@ -406,6 +406,7 @@ pub enum Clip {
 /// What the canvas asks the application to do.
 #[derive(Default)]
 pub struct Out {
+    pub constraint_hit: Option<(Id, Vec<Ref>)>,
     /// Enter finishes the Project tool.
     pub finish: bool,
     pub clip: Option<Clip>,
@@ -1282,20 +1283,35 @@ pub fn show(
         Vec::new()
     };
     marks.unit = tab.project.unit;
-    if !menu_open
-        && !ui.input(|i| i.pointer.any_down())
-        && ui.ctx().dragged_id().is_none()
-        && let Some((id, crate::Place::List)) = tab.constraint_glow
-    {
-        marks.glow = Some(id);
-    }
+    let mut constraint_hit = None;
     if !marks.is_empty() {
-        marks.paint_dimensions(&painter, &response, tab.project.unit, |p| cam.to_screen(p));
-        marks.paint(
+        let allowed = !menu_open
+            && !ui.input(|i| i.pointer.any_down())
+            && ui.ctx().dragged_id().is_none()
+            && !hover_editable
+            && !hover_locked;
+        if allowed
+            && hover.is_none()
+            && let Some((id, crate::Place::List)) = tab.constraint_glow
+        {
+            marks.glow = Some(id);
+        }
+        let text =
+            marks.paint_dimensions(&painter, &response, tab.project.unit, |p| cam.to_screen(p));
+        let symbol = marks.paint(
             &painter,
             &response,
             displayed.iter().map(|s| cam.to_screen(s.cp.pos)),
         );
+        if allowed && let Some((rect, g, c)) = symbol.or(text) {
+            painter.extend(crate::theme::glow(rect.expand(2.), false));
+            let related = g
+                .elements_of_constraint(c)
+                .iter()
+                .map(|e| Ref::Element(e.id))
+                .collect();
+            constraint_hit = Some((c.id, related));
+        }
     }
     let is_constraint = constraint.is_some();
     let is_dimension = dimension.is_some();
@@ -1575,6 +1591,7 @@ pub fn show(
     }
     (
         Out {
+            constraint_hit,
             finish,
             clip,
             draw_point,

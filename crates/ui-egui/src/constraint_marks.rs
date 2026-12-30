@@ -87,6 +87,8 @@ impl Warning {
     }
 }
 
+pub(super) type Hit<'a> = (Rect, &'a Geometry, &'a sketchanova_sketch::Constraint);
+
 struct Mark<'a> {
     at: Pos2,
     geometry: &'a Geometry,
@@ -363,7 +365,8 @@ impl<'a> Marks<'a> {
         response: &Response,
         unit: sketchanova_geom::Unit,
         screen: impl Fn(Point) -> Pos2,
-    ) {
+    ) -> Option<Hit<'_>> {
+        let mut hit = None;
         for d in self.dimensions.iter().filter(|d| !d.hidden) {
             let (g, c) = (d.geometry, d.constraint);
             let layout = &d.layout;
@@ -390,13 +393,21 @@ impl<'a> Marks<'a> {
                 p.extend(crate::theme::glow(rect.expand(2.), false));
             }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
+                hit = Some((rect, g, c));
                 let tip = dimensions::tooltip(g, c, d.state, unit);
                 response.clone().on_hover_text_at_pointer(tip);
             }
         }
+        hit
     }
 
-    pub fn paint(&self, p: &Painter, response: &Response, controls: impl Iterator<Item = Pos2>) {
+    pub fn paint(
+        &self,
+        p: &Painter,
+        response: &Response,
+        controls: impl Iterator<Item = Pos2>,
+    ) -> Option<Hit<'_>> {
+        let mut hit = None;
         let boxes = self.boxes(p.clip_rect(), controls);
         for (rect, mark) in boxes.into_iter().zip(&self.items) {
             let k = &mark.constraint.kind;
@@ -413,11 +424,13 @@ impl<'a> Marks<'a> {
                 p.extend(crate::theme::glow(rect.expand(2.), false));
             }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
+                hit = Some((rect, mark.geometry, mark.constraint));
                 response
                     .clone()
                     .on_hover_text_at_pointer(mark.tip(self.unit));
             }
         }
+        hit
     }
 }
 
