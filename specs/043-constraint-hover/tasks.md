@@ -11,7 +11,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [x] T002 [US2] In `canvas.rs` and `constraint_marks.rs`, set the state from the pointer on the canvas, with the related elements (decisions 3 and 7). Test symbols, acting and derived dimensions, and each condition without a glow.
 - [x] T003 [US2] In `constraint_list.rs`, scroll one time to a hidden row (decision 8). Test a long list in both directions.
 - [x] T004 [US3] Test locked elements, sketches and groups, projected elements, composed profiles, a selected dimension, two selected elements, Undo and the SVG export (decisions 4 and 9).
-- [ ] T005 Update `docs/architecture.md` and the references in specifications 036 and 037.
+- [x] T005 Update `docs/architecture.md` and the references in specifications 036 and 037.
 
 ## Phase 2 — Verification
 
