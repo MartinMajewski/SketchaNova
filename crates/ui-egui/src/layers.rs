@@ -4335,7 +4335,7 @@ mod tests {
             panel.toggle(panel.pos("Profile"));
             panel.press(panel.pos("Shaft"));
             panel.click(panel.pos("Bore"), egui::Modifiers::COMMAND);
-            panel.tab.record();
+            panel.tab.record().unwrap();
             let before = panel.tab.project.clone();
             let shapes = circles(&before.pages[0]);
             assert_eq!(shapes.len(), 9);
@@ -4384,7 +4384,7 @@ mod tests {
                 sketchanova_io::from_json(&text).unwrap().project,
                 panel.tab.project
             );
-            panel.tab.record();
+            panel.tab.record().unwrap();
             panel.tab.step(false).unwrap();
             assert!(sketchanova_engine::same_content(
                 &panel.tab.project,
@@ -4794,7 +4794,7 @@ mod tests {
             .unwrap();
         let mut panel = Panel::new(p);
         panel.toggle(panel.pos("Outline"));
-        panel.tab.record();
+        panel.tab.record().unwrap();
         let before = panel.tab.project.clone();
         panel.drag_start(panel.grab_pos("Bottom edge"));
         panel.drag_end(panel.pos("Holes"));
@@ -4802,7 +4802,7 @@ mod tests {
             panel.notice.as_deref(),
             Some("The move removed 2 constraints. 1 projection lost its source.")
         );
-        panel.tab.record();
+        panel.tab.record().unwrap();
         panel.tab.step(false).unwrap();
         assert!(sketchanova_engine::same_content(
             &panel.tab.project,
@@ -6328,14 +6328,14 @@ mod tests {
         panel.width = 260.;
         panel.refresh();
         assert_eq!(normal_bars(&panel), 1);
-        assert!(panel.tab.record().is_none());
+        assert!(panel.tab.record().is_ok());
         panel.tab.project.pages[0]
             .sketch_mut(sketch)
             .unwrap()
             .geometry
             .constraints
             .remove(0);
-        assert!(panel.tab.record().is_none());
+        assert!(panel.tab.record().is_ok());
         panel.refresh();
         assert_eq!(normal_bars(&panel), 0);
         panel.tab.step(false).unwrap();

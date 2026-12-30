@@ -440,15 +440,34 @@ fn a_refused_value_closes_the_field_and_shows_the_causes() {
         Some([0., -6.]),
     )
     .unwrap();
+    // Two sides of 40 and 20 mm cannot have a third side of 10 mm.
+    let top = page
+        .sketch(sketch)
+        .unwrap()
+        .geometry
+        .element(f.e[1])
+        .unwrap()
+        .shape
+        .ends()
+        .unwrap()[0];
+    page.add_dimension(
+        &mut project.ids,
+        sketch,
+        K::Distance(20.),
+        vec![Ref::Point(ends[0]), Ref::Point(top)],
+        None,
+    )
+    .unwrap();
     f.frame();
     f.start(DISTANCE);
-    f.click(40., 10.);
-    f.click(40., 18.);
-    f.enter("20");
+    f.click(60., 10.);
+    f.click(20., 30.);
+    f.click(45., 22.);
+    f.enter("10");
     assert_eq!(f.field(), None);
     let warning = f.app.ribbon.warning.as_ref().unwrap();
-    assert_eq!(warning.constraints.len(), 1);
-    assert_eq!(f.dimensions().len(), 1);
+    assert_eq!(warning.constraints.len(), 2);
+    assert_eq!(f.dimensions().len(), 2);
     // The cause shows without a selection, and it blinks.
     f.app.tabs[0].selection.clear();
     assert!(f.sees("40.00 mm"));
@@ -478,13 +497,18 @@ fn a_dimension_replaces_the_symbol_and_the_automatic_label() {
 }
 
 #[test]
-fn the_text_keeps_the_selection_and_a_double_click_opens_the_field() {
+fn the_text_selects_the_dimension_and_a_double_click_opens_the_field() {
     let mut f = fix();
     f.add_length();
     f.app.tabs[0].selection = vec![f.element(f.e[0])];
     f.wait();
     f.click(40., 18.);
-    assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
+    assert!(f.app.tabs[0].selection.is_empty());
+    assert_eq!(
+        f.app.tabs[0].dimension.as_ref().unwrap().id,
+        f.dimensions()[0].id
+    );
+    assert!(copy_text(&f.app.tabs[0]).is_none());
     f.click(40., 18.);
     assert_eq!(f.field(), None);
     let at = f.screen(40., 18.);
@@ -638,6 +662,7 @@ fn not_satisfied(f: &mut Fix) {
     let ends = f.g().element(f.e[0]).unwrap().shape.ends().unwrap();
     let id = f.app.tabs[0].project.ids.fresh();
     f.g_mut().constraints.push(Constraint {
+        derived: false,
         id,
         kind: K::Distance(50.),
         refs: vec![Ref::Point(ends[0]), Ref::Point(ends[1])],
@@ -824,4 +849,607 @@ fn dimensions_of_the_reference_sample_stay_after_save_and_open() {
     let g = &opened.pages[page].sketch(sketch).unwrap().geometry;
     let dimensions = g.constraints.iter().filter(|c| c.kind.is_dimension());
     assert_eq!(dimensions.count(), 2);
+}
+
+#[test]
+fn pin_accepts_each_type_of_visible_point() {
+    let mut f = fix();
+    let project = &mut f.app.tabs[0].project;
+    let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+    let center = g.add_point(&mut project.ids, Point::new(95., 35.)).unwrap();
+    g.add_element(
+        &mut project.ids,
+        "Polygon",
+        sketchanova_sketch::Shape::Polygon {
+            center,
+            radius: 5.,
+            sides: 5,
+            rotation_deg: 0.,
+        },
+    )
+    .unwrap();
+    let p = g.add_point(&mut project.ids, Point::new(90., 15.)).unwrap();
+    g.add_element(
+        &mut project.ids,
+        "Point",
+        sketchanova_sketch::Shape::Point { p },
+    )
+    .unwrap();
+    f.start("Pin");
+    for (x, y) in [
+        (20., 10.),
+        (60., 10.),
+        (75., 40.),
+        (45., 25.),
+        (40., 30.),
+        (40., 25.),
+        (95., 35.),
+        (90., 15.),
+    ] {
+        let at = Point::new(x, y);
+        let id = f.g().points.iter().find(|p| p.pos == at).unwrap().id;
+        f.click(x, y);
+        assert!(
+            f.g()
+                .constraints
+                .iter()
+                .any(|c| c.kind == K::Fixed && c.refs == [Ref::Point(id)]),
+            "{at:?}"
+        );
+    }
+}
+
+#[test]
+fn a_duplicate_distance_has_a_derived_preview_and_no_field() {
+    let mut f = fix();
+    let first = f.add_length();
+    let before = f.g().points.clone();
+    f.start(DISTANCE);
+    let at = f.screen(40., 22.);
+    frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(at)]);
+    assert!(f.sees("(40.00 mm)"));
+    f.click(40., 22.);
+    assert_eq!(f.field(), None);
+    assert_eq!(f.g().points, before);
+    assert!(f.dimensions()[1].derived);
+    assert!(f.app.draw_tool.as_ref().unwrap().parts().is_empty());
+    assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
+    f.app.undo_or_redo(false);
+    assert_eq!(f.dimensions(), [first]);
+}
+
+#[test]
+fn a_changed_sketch_updates_the_preview() {
+    let mut f = fix();
+    f.start(DISTANCE);
+    f.click(40., 10.);
+    let at = f.screen(40., 22.);
+    frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(at)]);
+    assert!(f.sees("40.00 mm"));
+    let project = &mut f.app.tabs[0].project;
+    let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+    let ends = g.element(f.e[0]).unwrap().shape.ends().unwrap();
+    g.constrain(
+        &mut project.ids,
+        sketchanova_doc::ConstraintCommand::Pin,
+        &ends.map(Ref::Point),
+    )
+    .unwrap();
+    f.frame();
+    assert!(f.sees("(40.00 mm)"));
+}
+
+#[test]
+fn the_derived_text_moves_but_its_value_has_no_edit() {
+    let mut f = fix();
+    f.add_length();
+    f.start(DISTANCE);
+    f.click(40., 22.);
+    f.key(egui::Key::Escape);
+    f.wait();
+    let label = "(40.00 mm)";
+    let out = f.frame();
+    let count = out
+        .shapes
+        .iter()
+        .filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label))
+        .count();
+    assert_eq!(count, 1, "the canvas label");
+    let c = f.dimensions()[1].clone();
+    assert_eq!(
+        crate::dimension_marks::tooltip(f.g(), &c, f.g().constraint_state(&c), Unit::Mm),
+        crate::dimension_marks::DERIVED
+    );
+    let at = f.screen(40., 22.);
+    click_at(&mut f.app, &f.ctx, at);
+    click_at(&mut f.app, &f.ctx, at);
+    assert_eq!(f.field(), None);
+    assert_eq!(f.app.tabs[0].dimension.as_ref().unwrap().id, c.id);
+    assert!(f.sees("40.00 mm"));
+    let before = f.g().points.clone();
+    drag(&mut f, (40., 22.), (45., 26.));
+    assert_ne!(f.dimensions()[1].place, c.place);
+    assert_eq!(before, f.g().points);
+}
+
+#[test]
+fn a_derived_diameter_and_supplement_use_the_shown_value() {
+    let mut f = fix();
+    for (command, picks, at, label) in [
+        (RADIUS, vec![(75., 46.)], (88., 45.), "(Ø 12.00 mm)"),
+        (ANGLE, vec![(40., 10.), (35., 37.5)], (10., 3.), "(153.4°)"),
+    ] {
+        f.app.tabs[0].selection.clear();
+        f.start(command);
+        for _ in 0..2 {
+            for &(x, y) in &picks {
+                f.click(x, y);
+            }
+            f.click(at.0, at.1);
+            if f.field().is_some() {
+                f.key(egui::Key::Enter);
+            }
+        }
+        assert!(f.dimensions().last().unwrap().derived);
+        assert!(f.sees(label), "{label}");
+        f.key(egui::Key::Escape);
+    }
+    f.app.tabs[0].project.unit = Unit::In;
+    f.app.tabs[0].selection = vec![f.element(f.e[3])];
+    assert!(f.sees("(Ø 0.47 in)"));
+}
+
+#[test]
+fn pin_and_deletion_show_the_dimension_name_and_state() {
+    let mut f = fix();
+    f.add_length();
+    f.start("Pin");
+    f.click(20., 10.);
+    f.click(60., 10.);
+    let notice = f.app.ribbon.notice.as_deref().unwrap();
+    assert!(
+        notice.starts_with("Distance (Line 1") && notice.ends_with("is now a derived dimension."),
+        "{notice}"
+    );
+    let id = f.g().constraints.last().unwrap().id;
+    f.app.tabs[0].project.pages[0]
+        .delete_constraint(f.sketch, id)
+        .unwrap();
+    f.app.ribbon.notice = None;
+    f.frame();
+    let notice = f.app.ribbon.notice.as_deref().unwrap();
+    assert!(
+        notice.starts_with("Distance (Line 1") && notice.ends_with("is now an acting dimension."),
+        "{notice}"
+    );
+}
+
+#[test]
+fn one_notice_names_two_dimensions_and_preserves_a_refusal() {
+    for refusal in [false, true] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+        let mut pins = Vec::new();
+        for e in f.e[..2].iter() {
+            let d = g.dimension_of(&[Ref::Element(*e)]).unwrap();
+            pins.extend_from_slice(&d.refs);
+            g.add_dimension(&mut project.ids, d.kind, d.refs, None)
+                .unwrap();
+        }
+        f.app.ribbon.notice = Some("An earlier notice.".into());
+        f.frame();
+        let project = &mut f.app.tabs[0].project;
+        project.pages[0]
+            .constrain(
+                &mut project.ids,
+                f.sketch,
+                sketchanova_doc::ConstraintCommand::Pin,
+                &pins,
+            )
+            .unwrap();
+        if refusal {
+            f.app.ribbon.notice = Some("The point cannot move.".into());
+        }
+        f.frame();
+        let notice = f.app.ribbon.notice.as_deref().unwrap();
+        if refusal {
+            assert_eq!(notice, "The point cannot move.");
+        } else {
+            assert_eq!(notice.matches("is now a derived dimension.").count(), 2);
+        }
+    }
+}
+
+fn dimension_menu(f: &mut Fix, at: egui::Pos2) -> egui::Pos2 {
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_events(
+            &mut f.app,
+            &f.ctx,
+            vec![egui::Event::PointerMoved(at), button],
+        );
+    }
+    f.frame();
+    let out = f.frame();
+    assert!(text_pos(&out, "Paste").is_none());
+    text_pos(&out, "Delete").unwrap()
+}
+
+#[test]
+fn the_dimension_menu_and_key_ask_before_delete() {
+    for menu in [false, true] {
+        for derived in [false, true] {
+            let mut f = fix();
+            f.add_length();
+            let y = if derived {
+                f.start(DISTANCE);
+                f.click(40., 22.);
+                f.key(egui::Key::Escape);
+                22.
+            } else {
+                18.
+            };
+            let before = f.dimensions();
+            if menu {
+                let at = f.screen(40., y);
+                let button = dimension_menu(&mut f, at);
+                click_at(&mut f.app, &f.ctx, button);
+            } else {
+                f.click(40., y);
+                f.key(egui::Key::Delete);
+            }
+            assert!(
+                matches!(f.app.modal, Some(Modal::DeleteConstraint { .. })),
+                "menu {menu} derived {derived}"
+            );
+            assert_eq!(f.dimensions(), before);
+            choose_dialog(&mut f.app, &f.ctx, "Delete");
+            f.frame();
+            assert!(f.app.tabs[0].dimension.is_none());
+            assert_eq!(f.dimensions().len() + 1, before.len());
+            f.app.undo_or_redo(false);
+            assert_eq!(f.dimensions(), before);
+        }
+    }
+}
+
+#[test]
+fn a_lock_disables_dimension_delete_and_the_key_shows_the_lock() {
+    for sketch in [false, true] {
+        let mut f = fix();
+        f.add_length();
+        if sketch {
+            f.app.tabs[0].project.pages[0]
+                .sketch_mut(f.sketch)
+                .unwrap()
+                .locked = true;
+        } else {
+            let e = f.e[0];
+            f.g_mut().element_mut(e).unwrap().locked = true;
+        }
+        let at = f.screen(40., 18.);
+        let button = dimension_menu(&mut f, at);
+        click_at(&mut f.app, &f.ctx, button);
+        assert!(f.app.modal.is_none());
+        f.key(egui::Key::Escape);
+        f.click(40., 18.);
+        f.key(egui::Key::Delete);
+        assert!(f.app.modal.is_none());
+        assert!(f.app.tabs[0].lock_flash.is_some());
+    }
+}
+
+#[test]
+fn another_selection_or_a_change_of_view_releases_the_dimension() {
+    for case in 0..8 {
+        let mut f = fix();
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        match case {
+            0 => f.click(35., 37.5),
+            1 => {
+                f.app.tabs[0].selected_nodes.insert(f.sketch);
+            }
+            2 => f.app.tabs[0].select_page(0),
+            3 => {
+                f.app.tabs[0].project.add_page();
+                f.app.tabs[0].show_page(1);
+            }
+            4 => f.app.new_project(),
+            5 => f.app.undo_or_redo(false),
+            6 => f.g_mut().constraints.clear(),
+            _ => f.click(15., 35.),
+        }
+        f.frame();
+        assert!(f.app.tabs[0].dimension.is_none(), "case {case}");
+    }
+}
+
+#[test]
+fn the_layer_tree_replaces_a_dimension_by_a_group_or_sketch() {
+    for group in [true, false] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let page = &mut project.pages[0];
+        let group_id = project.ids.fresh();
+        let children = std::mem::take(&mut page.layers);
+        page.layers
+            .push(sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+                id: group_id,
+                name: "Assembly".into(),
+                visible: true,
+                locked: false,
+                children,
+            }));
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        let at = text_pos(&f.frame(), if group { "Assembly" } else { "Sketch 1" }).unwrap();
+        click_at(&mut f.app, &f.ctx, at);
+        assert!(f.app.tabs[0].dimension.is_none());
+        assert!(
+            f.app.tabs[0]
+                .selected_nodes
+                .contains(&if group { group_id } else { f.sketch })
+        );
+    }
+}
+
+#[test]
+fn the_selected_dimension_uses_the_list_field_and_element_button() {
+    let mut f = fix();
+    let c = f.add_length();
+    let tip = crate::dimension_marks::tooltip(f.g(), &c, f.g().constraint_state(&c), Unit::Mm);
+    assert!(tip.contains("Satisfied") && tip.contains("Line 1"));
+    f.click(40., 18.);
+    list_enter(&mut f, "40.0", "44");
+    assert!((f.length(f.e[0]) - 44.).abs() < 1e-6);
+    let at = text_pos(&f.frame(), "Line 1").unwrap();
+    click_at(&mut f.app, &f.ctx, at);
+    assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
+    assert!(f.app.tabs[0].dimension.is_none());
+}
+
+#[test]
+fn review_pin_on_locked_element_shows_lock_flash() {
+    for profile in [false, true] {
+        let mut f = fix();
+        let line = f.e[1];
+        let project = &mut f.app.tabs[0].project;
+        let id = if profile {
+            project.pages[0]
+                .create_profile(&mut project.ids, f.sketch, &[line, f.e[0]])
+                .unwrap()
+        } else {
+            line
+        };
+        f.g_mut().element_mut(id).unwrap().locked = true;
+        let name = f.g().element(id).unwrap().name.clone();
+        f.start("Pin");
+        f.click(50., 45.);
+        f.frame();
+        assert!(f.app.tabs[0].lock_flash.is_some());
+        assert!(f.app.ribbon.warning.as_ref().unwrap().text.contains(&name));
+    }
+}
+
+#[test]
+fn review_delete_key_leaves_dimensions_during_active_tool() {
+    for tool in ["Line", "Pin", "Distance", "Project", "Insert from Sketch"] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let second = sketchanova_doc::Sketch::new(&mut project.ids, "Sketch 2");
+        let s2_id = second.id;
+        project.pages[0]
+            .layers
+            .push(sketchanova_doc::TreeNode::Sketch(second));
+        project.pages[0]
+            .sketch_mut(s2_id)
+            .unwrap()
+            .geometry
+            .add_line(&mut project.ids, Point::new(1., 1.), Point::new(5., 1.))
+            .unwrap();
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        f.start(tool);
+        f.frame();
+        f.key(egui::Key::Delete);
+        assert!(
+            f.app.tabs[0].dimension.is_none()
+                && !matches!(f.app.modal, Some(Modal::DeleteConstraint { .. })),
+            "tool {tool}"
+        );
+    }
+}
+
+#[test]
+fn review_delete_key_ignores_hidden_sketch() {
+    for parent in [false, true] {
+        let mut f = fix();
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        let project = &mut f.app.tabs[0].project;
+        let page = &mut project.pages[0];
+        if parent {
+            let children = std::mem::take(&mut page.layers);
+            page.layers
+                .push(sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+                    id: project.ids.fresh(),
+                    name: "Group".into(),
+                    visible: false,
+                    locked: false,
+                    children,
+                }));
+        } else {
+            page.sketch_mut(f.sketch).unwrap().visible = false;
+        }
+        f.frame();
+        let still_selected = f.app.tabs[0].dimension.is_some();
+        f.key(egui::Key::Delete);
+        let modal_opened = matches!(f.app.modal, Some(Modal::DeleteConstraint { .. }));
+        assert!(!still_selected);
+        assert!(!modal_opened);
+    }
+}
+
+#[test]
+fn review_dimension_marks_skip_sketches_without_visible_dimensions() {
+    let mut f = fix();
+    f.add_length();
+    f.click(40., 18.);
+    let tab = &f.app.tabs[0];
+    assert!(crate::dimension_in(tab.dimension.as_ref(), f.g()));
+    let mut other = f.g().clone();
+    for c in &mut other.constraints {
+        c.id = Id(c.id.0 + 900);
+    }
+    assert!(!crate::dimension_in(tab.dimension.as_ref(), &other));
+}
+
+#[test]
+fn review_lost_projection_fixing_cause_has_a_name() {
+    let mut f = fix();
+    let second = sketchanova_doc::Sketch::new(&mut f.app.tabs[0].project.ids, "Target");
+    let target = second.id;
+    let project = &mut f.app.tabs[0].project;
+    project.pages[0]
+        .layers
+        .push(sketchanova_doc::TreeNode::Sketch(second));
+    project.pages[0]
+        .project(&mut project.ids, target, f.sketch, Ref::Element(f.e[0]))
+        .unwrap();
+    let proj_el = project.pages[0].sketch(target).unwrap().geometry.elements[0].id;
+    let d = project.pages[0]
+        .sketch(target)
+        .unwrap()
+        .geometry
+        .dimension_of(&[Ref::Element(proj_el)])
+        .unwrap();
+    let dim_id = project.pages[0]
+        .add_dimension(&mut project.ids, target, d.kind, d.refs, Some([0., 8.]))
+        .unwrap();
+    project.pages[0].delete_sketch(f.sketch).unwrap();
+    let g = &project.pages[0].sketch(target).unwrap().geometry;
+    let causes = g.fixing(dim_id);
+    assert_eq!(causes.len(), 1);
+    let page_id = f.app.tabs[0].project.pages[0].id;
+    f.app.tabs[0].active_sketches.insert(page_id, target);
+    f.app.tabs[0].selection.clear();
+    f.app.tabs[0].dimension = Some(crate::SelectedDimension {
+        sketch: target,
+        id: dim_id,
+        visible: [dim_id].into(),
+        fixing: None,
+    });
+    let out = f.frame();
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.iter().any(|t| t.contains("Lost projection (Line 1)")),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn review_dragging_derived_dimension_keeps_fixing() {
+    let mut f = fix();
+    f.add_length();
+    f.start(DISTANCE);
+    f.click(40., 22.);
+    f.key(egui::Key::Escape);
+    f.wait();
+    let at = f.screen(40., 22.);
+    click_at(&mut f.app, &f.ctx, at);
+    f.frame();
+    let ptr = |f: &Fix| {
+        f.app.tabs[0]
+            .dimension
+            .as_ref()
+            .unwrap()
+            .fixing
+            .as_ref()
+            .unwrap()
+            .1
+            .as_ptr()
+    };
+    let mut ptrs = vec![ptr(&f)];
+    frame_events(&mut f.app, &f.ctx, click_events(at, true));
+    for step in 1..=4 {
+        let pos = f.screen(40. + step as f64 * 2., 22. + step as f64 * 2.);
+        frame_events(&mut f.app, &f.ctx, vec![egui::Event::PointerMoved(pos)]);
+        ptrs.push(ptr(&f));
+    }
+    let released = f.screen(48., 30.);
+    frame_events(&mut f.app, &f.ctx, click_events(released, false));
+    let changes = ptrs.windows(2).filter(|w| w[0] != w[1]).count();
+    assert_eq!(changes, 0);
+}
+
+#[test]
+fn r2_fr024_group_selection_keeps_other_sketch_dimensions_visible_on_click() {
+    let mut f = fix();
+    let project = &mut f.app.tabs[0].project;
+    let mut s2 = sketchanova_doc::Sketch::new(&mut project.ids, "Sketch 2");
+    let l2 = s2
+        .geometry
+        .add_line(&mut project.ids, Point::new(20., 40.), Point::new(70., 40.))
+        .unwrap();
+    let d2 = s2.geometry.dimension_of(&[Ref::Element(l2)]).unwrap();
+    s2.geometry
+        .add_dimension(&mut project.ids, d2.kind, d2.refs, Some([0., 8.]))
+        .unwrap();
+    let page = &mut project.pages[0];
+    page.layers.push(sketchanova_doc::TreeNode::Sketch(s2));
+    let children = std::mem::take(&mut page.layers);
+    let group_id = project.ids.fresh();
+    page.layers
+        .push(sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+            id: group_id,
+            name: "Group".into(),
+            visible: true,
+            locked: false,
+            children,
+        }));
+    f.add_length();
+    f.app.tabs[0].selection.clear();
+    f.app.tabs[0].selected_nodes = [group_id].into();
+    f.wait();
+    assert!(f.sees("40.00 mm"));
+    assert!(f.sees("50.00 mm"));
+    f.click(40., 18.);
+    f.frame();
+    assert_eq!(f.app.tabs[0].dimension.as_ref().unwrap().visible.len(), 2);
+    assert!(f.sees("40.00 mm"));
+    assert!(f.sees("50.00 mm"));
+}
+
+#[test]
+fn r2_hiding_element_of_selected_dimension() {
+    let mut f = fix();
+    f.add_length();
+    f.click(40., 18.);
+    assert!(f.app.tabs[0].dimension.is_some());
+    let e0 = f.e[0];
+    f.g_mut().element_mut(e0).unwrap().visible = false;
+    f.frame();
+    let sees_dim = f.sees("40.00 mm");
+    let still_selected = f.app.tabs[0].dimension.is_some();
+    f.key(egui::Key::Delete);
+    let modal_opened = matches!(f.app.modal, Some(Modal::DeleteConstraint { .. }));
+    assert!(!sees_dim && !still_selected && !modal_opened);
 }

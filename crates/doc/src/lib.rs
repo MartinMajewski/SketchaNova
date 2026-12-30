@@ -839,7 +839,60 @@ pub struct Project {
     pub pages: Vec<Page>,
 }
 
+fn points_or_shapes_changed(g: &Geometry, old: &Geometry) -> bool {
+    g.points != old.points
+        || g.elements
+            .iter()
+            .map(|e| &e.shape)
+            .ne(old.elements.iter().map(|e| &e.shape))
+}
+
 impl Project {
+    /// Sort only sketches with a change to the rules, connections or projections.
+    /// Keep all changes in the same history step.
+    pub fn sort_dimensions(&mut self, before: &Self) -> Vec<(String, bool)> {
+        fn changed(g: &Geometry, old: &Geometry) -> bool {
+            g.constraints != old.constraints
+                || g.projections != old.projections
+                || g.elements.len() != old.elements.len()
+                || g.elements.iter().zip(&old.elements).any(|(a, b)| {
+                    a.id != b.id
+                        || a.link != b.link
+                        || (a.shape != b.shape
+                            && (a.link.is_some() || a.shape.points() != b.shape.points()))
+                })
+                || g.points
+                    .iter()
+                    .filter(|p| p.link.is_some())
+                    .ne(old.points.iter().filter(|p| p.link.is_some()))
+                || (points_or_shapes_changed(g, old)
+                    && g.active_constraints() != old.active_constraints())
+        }
+        let mut changes = Vec::new();
+        let mut updates = Vec::new();
+        for (index, page) in self.pages.iter().enumerate() {
+            let previous = before.pages.iter().find(|p| p.id == page.id);
+            for view in page.sketches() {
+                let sketch = view.sketch;
+                let g = &sketch.geometry;
+                if !g.constraints.iter().any(|c| c.kind.is_dimension())
+                    || previous
+                        .and_then(|p| p.sketch(sketch.id))
+                        .is_some_and(|s| !changed(g, &s.geometry))
+                {
+                    continue;
+                }
+                updates.push((index, sketch.id));
+            }
+        }
+        for (index, id) in updates {
+            if let Some(sketch) = self.pages[index].sketch_mut(id) {
+                changes.extend(sketch.geometry.sort_dimensions());
+            }
+        }
+        changes
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         let mut ids = Ids::default();
         let page = Page::new(&mut ids, "Page 1");
@@ -875,6 +928,33 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_structural_change_sorts_dimensions() {
+        use sketchanova_sketch::Ref;
+        let mut project = Project::new("Pin");
+        let page = &mut project.pages[0];
+        let id = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(id).unwrap().geometry;
+        g.add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        let refs = g.points.iter().map(|p| Ref::Point(p.id)).collect();
+        g.add_constraint(&mut project.ids, ConstraintKind::Distance(4.), refs)
+            .unwrap();
+        let before = project.clone();
+        let g = &mut project.pages[0].sketch_mut(id).unwrap().geometry;
+        let refs = g.constraints[0].refs.clone();
+        g.constrain(&mut project.ids, ConstraintCommand::Pin, &refs)
+            .unwrap();
+        let mut renamed = project.clone();
+        renamed.name = "Other".into();
+        assert!(renamed.sort_dimensions(&project).is_empty());
+        assert_eq!(renamed.pages, project.pages);
+        let changes = project.sort_dimensions(&before);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].0.starts_with("Distance"));
+        assert!(changes[0].1);
+    }
 
     #[test]
     fn a_new_group_is_empty_and_has_a_free_name() {
@@ -2044,5 +2124,96 @@ mod tests {
         let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
         geometry.element_mut(profile).unwrap().locked = true;
         assert_eq!(page.pick_fill(inside, sketch), None);
+    }
+
+    #[test]
+    fn review_sort_dimensions_detects_newly_satisfied_constraint_after_drag() {
+        use sketchanova_sketch::{ConstraintCommand as C, ConstraintKind as K, Ref, Shape};
+        let mut project = Project::new("Drag");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let p = g.add_point(&mut project.ids, Point::new(0., 0.)).unwrap();
+        let r = g.add_point(&mut project.ids, Point::new(10., 0.)).unwrap();
+        let q = g.add_point(&mut project.ids, Point::new(20., 0.)).unwrap();
+        g.add_element(&mut project.ids, "P", Shape::Point { p })
+            .unwrap();
+        let line = g
+            .add_element(&mut project.ids, "L", Shape::Line { a: r, b: q })
+            .unwrap();
+        g.constrain(&mut project.ids, C::Pin, &[Ref::Point(p), Ref::Point(r)])
+            .unwrap();
+        let dist = g
+            .add_dimension(
+                &mut project.ids,
+                K::Distance(10.),
+                vec![Ref::Point(r), Ref::Point(q)],
+                None,
+            )
+            .unwrap();
+        // Add an initially NotSatisfied Coincident(p, q)
+        let coinc = g
+            .add_constraint(
+                &mut project.ids,
+                K::Coincident,
+                vec![Ref::Point(p), Ref::Point(q)],
+            )
+            .unwrap();
+        assert_eq!(
+            g.constraint_state(g.constraint(coinc).unwrap()),
+            sketchanova_sketch::ConstraintState::NotSatisfied
+        );
+        let before = project.clone();
+        // Drag q around r (radius 10) to (0, 0), satisfying Coincident(p, q)!
+        project.pages[0]
+            .drag_control(
+                ElementRef {
+                    sketch,
+                    element: line,
+                },
+                ControlKey::Point(q),
+                Point::new(0., 0.),
+            )
+            .unwrap();
+        let g = &project.pages[0].sketch(sketch).unwrap().geometry;
+        assert_eq!(
+            g.constraint_state(g.constraint(coinc).unwrap()),
+            sketchanova_sketch::ConstraintState::Satisfied
+        );
+        let changes = project.sort_dimensions(&before);
+        let derived = project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry
+            .constraint(dist)
+            .unwrap()
+            .derived;
+        assert_eq!(changes.len(), 1);
+        assert!(derived);
+    }
+
+    #[test]
+    fn r2_only_points_and_shapes_require_an_active_rule_comparison() {
+        let mut project = Project::new("Test");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let id = g
+            .add_circle(&mut project.ids, Point::default(), 5.)
+            .unwrap();
+        let old = g.clone();
+        let e = g.element_mut(id).unwrap();
+        e.name = "Ring".into();
+        e.visible = false;
+        e.locked = true;
+        e.style.construction = true;
+        assert!(!points_or_shapes_changed(g, &old));
+        if let sketchanova_sketch::Shape::Circle { radius, .. } =
+            &mut g.element_mut(id).unwrap().shape
+        {
+            *radius = 7.;
+        }
+        assert!(points_or_shapes_changed(g, &old));
+        let mut moved = old.clone();
+        moved.points[0].pos.x = 1.;
+        assert!(points_or_shapes_changed(&moved, &old));
     }
 }

@@ -57,11 +57,11 @@ This contract is the source for the icon names in `catalogue.rs`. It has 88 comm
 | Constrain | Symmetric | Drawing: two arrows at an axis |
 | Constrain | Concentric | Drawing: two circles with one centre |
 | Constrain | Midpoint | Drawing: a line with a triangle at its middle |
-| Constrain | Fix | Phosphor `anchor` |
+| Constrain | Pin | Phosphor `push-pin` |
 | Constrain | Distance | Drawing: two points above an arrow |
 | Constrain | Radius / Diameter | Drawing: a circle with a radius arrow |
 | Constrain | Angle | Phosphor `angle` |
-| Constrain | Reference Dimension | Drawing: a dimension line in brackets |
+| Constrain | Derived Dimension | Drawing: a dimension line in brackets |
 | Constrain | Auto Constrain | Phosphor `magic-wand` |
 | Constrain | Remove Constraints | Phosphor `link-break` |
 | Arrange | Move | Phosphor `arrows-out-cardinal` |

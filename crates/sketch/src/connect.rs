@@ -17,7 +17,8 @@ const EPS: f64 = 1e-9;
 const SAME_CENTRE: f64 = 1e-6;
 const SAME_SWEEP: f64 = 1e-6;
 
-pub(crate) const LOCKED: SketchError = SketchError::BadValue("A locked element uses this point.");
+pub(crate) const LOCKED: SketchError =
+    SketchError::BadValue("A locked element or a pin holds this point.");
 const FULL_TURN: SketchError =
     SketchError::BadValue("An arc with a full turn keeps its start and its end together.");
 const TWO_CENTRES: SketchError =
@@ -669,6 +670,7 @@ impl Geometry {
     /// Removes the points that are gone and uses the kept points in the constraints. A Coincident
     /// constraint of two joined points goes away.
     fn finish_join(&mut self, merged: &[(Id, Id)]) {
+        let mut pins = BTreeSet::new();
         let kept: BTreeMap<Id, Id> = merged.iter().copied().collect();
         self.constraints.retain_mut(|c| {
             for r in &mut c.refs {
@@ -678,8 +680,24 @@ impl Geometry {
                     *p = keep;
                 }
             }
+            if c.kind == ConstraintKind::Fixed
+                && let [Ref::Point(p)] = c.refs[..]
+            {
+                return pins.insert(p);
+            }
+            if c.derived
+                && matches!(c.kind, ConstraintKind::Distance(_))
+                && let [Ref::Point(p), Ref::Element(l)] | [Ref::Element(l), Ref::Point(p)] =
+                    c.refs[..]
+                && self
+                    .elements
+                    .iter()
+                    .any(|e| e.id == l && e.shape.ends().is_some_and(|ends| ends.contains(&p)))
+            {
+                return false;
+            }
             let one_point = matches!(c.refs[..], [a, b] if a == b);
-            !(one_point && c.kind == ConstraintKind::Coincident)
+            !(one_point && (c.derived || c.kind == ConstraintKind::Coincident))
         });
         self.points.retain(|p| !kept.contains_key(&p.id));
     }
@@ -734,7 +752,7 @@ impl Geometry {
         for c in self
             .constraints
             .iter()
-            .filter(|c| c.refs.iter().any(changed))
+            .filter(|c| !c.derived && c.refs.iter().any(changed))
         {
             let new = own_end(self, &c.refs)
                 && !before
@@ -1243,6 +1261,8 @@ mod tests {
         let (x, y) = (f.ends(a)[1], f.ends(b)[0]);
         f.bind(K::Coincident, vec![Ref::Point(x), Ref::Point(y)]);
         f.bind(K::Fixed, vec![Ref::Point(y)]);
+        assert!(f.s.join(&[a, b]).is_err());
+        f.s.point_mut(x).unwrap().pos = f.s.point(y).unwrap().pos;
         assert_eq!(f.s.join(&[a, b]).unwrap(), [(y, x)]);
         assert_eq!(f.s.constraints.len(), 1);
         assert_eq!(f.s.constraints[0].refs, [Ref::Point(x)]);

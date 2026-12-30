@@ -106,7 +106,19 @@ struct Shown {
     nodes: BTreeSet<Id>,
 }
 
+struct SelectedDimension {
+    sketch: Id,
+    id: Id,
+    visible: BTreeSet<Id>,
+    fixing: Option<(Geometry, Vec<Id>)>,
+}
+
+fn dimension_in(selected: Option<&SelectedDimension>, g: &Geometry) -> bool {
+    selected.is_some_and(|d| g.constraints.iter().any(|c| d.visible.contains(&c.id)))
+}
+
 pub struct Tab {
+    dimension: Option<SelectedDimension>,
     pub project: Project,
     /// A copy of the project at the last save or open (research D7).
     pub saved: Project,
@@ -178,6 +190,7 @@ impl Tab {
             upgraded_from: None,
             page: 0,
             selected_page: None,
+            dimension: None,
             selection: Vec::new(),
             active_sketches: BTreeMap::new(),
             expanded_sketches: BTreeSet::new(),
@@ -212,6 +225,26 @@ impl Tab {
         self.selected_page.is_some() && self.selected_page == self.page_id()
     }
 
+    fn check_dimension_selection(&mut self) {
+        if let Some(d) = &self.dimension
+            && (!self.selection.is_empty()
+                || !self.selected_nodes.is_empty()
+                || self.page_is_selected()
+                || self
+                    .project
+                    .pages
+                    .get(self.page)
+                    .and_then(|p| {
+                        p.sketches()
+                            .into_iter()
+                            .find(|v| v.visible && v.sketch.id == d.sketch)
+                    })
+                    .is_none_or(|v| !constraint_marks::dimension_visible(&v.sketch.geometry, d.id)))
+        {
+            self.dimension = None;
+        }
+    }
+
     fn shown_now(&self) -> Shown {
         Shown {
             page: self.page_id(),
@@ -222,25 +255,42 @@ impl Tab {
 
     /// Makes a step of the changes since the last one. If the result breaks a rule of the project
     /// file, the change goes away and the result is the reason.
-    fn record(&mut self) -> Option<String> {
+    fn record(&mut self) -> Result<Option<String>, String> {
+        let mut notice = None;
         self.edit_ended = false;
         let name = self.step_name.take();
         let now = self.shown_now();
         let before = std::mem::replace(&mut self.shown, now.clone());
-        if self.history.is_open(&self.project)
-            && let Err(why) = self.project.validate()
-        {
-            self.restore(self.history.current().clone(), before);
-            return Some(validation_notice(&why));
+        if self.history.is_open(&self.project) {
+            if let Err(why) = self.project.validate() {
+                self.restore(self.history.current().clone(), before);
+                return Err(validation_notice(&why));
+            }
+            let changes = self.project.sort_dimensions(self.history.current());
+            if !changes.is_empty() {
+                notice = Some(
+                    changes
+                        .into_iter()
+                        .map(|(name, derived)| {
+                            if derived {
+                                format!("{name} is now a derived dimension.")
+                            } else {
+                                format!("{name} is now an acting dimension.")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
         }
         self.history.record(&self.project, name, before, now);
-        None
+        Ok(notice)
     }
 
     /// Goes one step back, or forward with `redo`. The result is the project from before.
     fn step(&mut self, redo: bool) -> Option<Project> {
         self.end_name_edit();
-        self.record();
+        let _ = self.record();
         let (project, shown) = if redo {
             self.history.redo()
         } else {
@@ -252,6 +302,12 @@ impl Tab {
 
     /// Replaces the project and shows the page and the selection of `shown`.
     fn restore(&mut self, project: Project, shown: Shown) -> Project {
+        let removed = self.dimension.take().is_some_and(|d| {
+            !project.pages.iter().any(|page| {
+                page.sketch(d.sketch)
+                    .is_some_and(|s| s.geometry.constraint(d.id).is_some())
+            })
+        });
         let current = self.page_id();
         let old = std::mem::replace(&mut self.project, project);
         self.tree_menu = None;
@@ -273,7 +329,7 @@ impl Tab {
         } else {
             self.show_page(index);
         }
-        if page == shown.page {
+        if !removed && page == shown.page {
             self.selection = shown.selection;
             self.selected_nodes = shown.nodes;
         } else {
@@ -320,6 +376,7 @@ impl Tab {
 
     /// Shows a different page, with no selection.
     pub fn show_page(&mut self, index: usize) {
+        self.dimension = None;
         self.page = index;
         self.selected_page = None;
         self.selection.clear();
@@ -332,6 +389,7 @@ impl Tab {
     }
 
     fn select_page(&mut self, index: usize) {
+        self.dimension = None;
         if self.page != index {
             self.show_page(index);
         }
@@ -891,6 +949,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
         .is_some_and(|first| selection.iter().any(|r| r.sketch != first.sketch))
     {
         for label in [
+            constrain_tool::PIN,
             constrain_tool::AXIS,
             constrain_tool::SAME,
             constrain_tool::RIGHT,
@@ -1165,6 +1224,7 @@ pub struct SketchApp {
     input: input::InputQueue,
     /// The press of a click refused a change. The release must not remove the notice.
     new_notice: bool,
+    previous_notice: Option<String>,
     /// The text field with the focus at the end of the last frame.
     text_focus: Option<egui::Id>,
     /// The tab and the page of the last frame.
@@ -1248,6 +1308,7 @@ impl SketchApp {
             dimension_field: None,
             input: input::InputQueue::default(),
             new_notice: false,
+            previous_notice: None,
             text_focus: None,
             text_view: None,
             export: export::SvgExport::default(),
@@ -1360,6 +1421,7 @@ impl SketchApp {
             self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.selected_page = None;
+                tab.dimension = None;
                 tab.tree_menu = None;
                 tab.tree_drag = None;
                 tab.cancel_control_drag();
@@ -1561,22 +1623,37 @@ impl SketchApp {
             // During a press, `shown` stays as it was before it: a drag can clear the selection.
             if tab.edit_ended || (!down && focus.is_none()) {
                 let open = tab.history.is_open(&tab.project);
-                if open && self.ribbon.warning.is_some() {
+                let result = tab.record();
+                if open && self.ribbon.warning.is_some() && !matches!(result, Ok(Some(_))) {
                     self.ribbon.warning = None;
                     tab.lock_flash = None;
                 }
-                let refused = tab.record();
-                // The notice about a refused change is old after the next step, but not after the
-                // step of the same click.
-                let notice = self.ribbon.notice.as_ref();
-                let old = notice.is_some_and(|n| n.starts_with(REFUSED));
-                if refused.is_some() {
-                    self.new_notice = down;
-                    self.ribbon.notice = refused;
-                    ctx.request_repaint();
-                } else if open && old && !std::mem::take(&mut self.new_notice) {
-                    self.ribbon.notice = None;
-                    ctx.request_repaint();
+                // A refusal from the same click has priority over the dimension notice.
+                let old = self
+                    .ribbon
+                    .notice
+                    .as_ref()
+                    .is_some_and(|n| n.starts_with(REFUSED));
+                match result {
+                    Err(why) => {
+                        self.new_notice = down;
+                        self.ribbon.notice = Some(why);
+                        ctx.request_repaint();
+                    }
+                    Ok(change) => {
+                        if open && old && !std::mem::take(&mut self.new_notice) {
+                            self.ribbon.notice = None;
+                            ctx.request_repaint();
+                        }
+                        if change.is_some()
+                            && self.ribbon.warning.is_none()
+                            && (self.ribbon.notice.is_none()
+                                || (!old && self.ribbon.notice == self.previous_notice))
+                        {
+                            self.ribbon.notice = change;
+                            ctx.request_repaint();
+                        }
+                    }
                 }
             } else if !down && !tab.history.is_open(&tab.project) {
                 tab.shown = tab.shown_now();
@@ -1768,8 +1845,9 @@ impl SketchApp {
         };
         // The file gets the open text edit, so the edit is a step. Esc cannot remove it later.
         tab.end_name_edit();
-        if let Some(why) = tab.record() {
-            return Err(sketchanova_io::FileError::Invalid(why));
+        let change = tab.record().map_err(sketchanova_io::FileError::Invalid)?;
+        if self.ribbon.warning.is_none() && self.ribbon.notice.is_none() {
+            self.ribbon.notice = change;
         }
         let Some(path) = new_path.or_else(|| tab.path.clone()) else {
             return Ok(false);
@@ -2170,6 +2248,10 @@ impl eframe::App for SketchApp {
             self.layers_width = cards::used_layers_width(width, screen.width());
             ctx.request_repaint();
         }
+        if self.ribbon.tool.is_some() || blocked.is_some() {
+            tab.dimension = None;
+        }
+        tab.check_dimension_selection();
         let old_hover = std::mem::take(&mut tab.constraint_hover);
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
@@ -2203,6 +2285,26 @@ impl eframe::App for SketchApp {
         });
         if old_hover != tab.constraint_hover {
             ctx.request_repaint();
+        }
+        if delete_items && let Some(d) = &tab.dimension {
+            delete_items = false;
+            let (sketch, id) = (d.sketch, d.id);
+            if let Some(page) = tab.project.pages.get(tab.page) {
+                if canvas::dimension_locked(page, sketch, id) {
+                    canvas::lock_dimension(ui, tab, sketch, id);
+                } else if let Some(g) = page.sketch(sketch).map(|s| &s.geometry)
+                    && let Some(layout) = g.constraint(id).and_then(|c| g.dimension_layout(c))
+                {
+                    ask = properties::Ask::DeleteConstraint(
+                        sketch,
+                        id,
+                        canvas::screen_pos(&tab.view, c.clear, layout.text),
+                    );
+                }
+            }
+        }
+        if let Some((sketch, id, at)) = out.delete_dimension {
+            ask = properties::Ask::DeleteConstraint(sketch, id, at);
         }
         if let properties::Ask::DeleteConstraint(sketch, id, at) = ask
             && let Some(page) = tab.page_id()
@@ -2392,6 +2494,9 @@ impl eframe::App for SketchApp {
         }
         let tab = &mut self.tabs[self.active];
         let tool = self.ribbon.tool;
+        if tool.is_some() && tab.dimension.take().is_some() {
+            ctx.request_repaint();
+        }
         if (!tab.page_is_selected()
             || !tab.selection.is_empty()
             || !tab.selected_nodes.is_empty()
@@ -2400,12 +2505,14 @@ impl eframe::App for SketchApp {
         {
             ctx.request_repaint();
         }
+        tab.check_dimension_selection();
         // After all panels: the next frame shows the source and its projections together
         // (FR-022, SC-010).
         if refresh_all(&mut tab.project) {
             ctx.request_repaint();
         }
         self.record_steps(&ctx);
+        self.previous_notice.clone_from(&self.ribbon.notice);
         #[cfg(target_os = "macos")]
         self.sync_menu(&ctx);
         // A hand cursor is painted, not drawn by the system (FR-029).
@@ -2765,6 +2872,9 @@ impl SketchApp {
                                 Ok(parts) => {
                                     let mut parts = parts.into_iter();
                                     (tool.first, tool.second) = (parts.next(), parts.next());
+                                    if let Some(g) = self.dimension_sketch(target) {
+                                        tool.check_dimension(g);
+                                    }
                                 }
                                 Err(why) => self.ribbon.notice = Some(why.to_owned()),
                             }
@@ -5197,6 +5307,39 @@ mod tests {
 
     /// Findings 11 and 13: a change that breaks a rule of the project file goes away.
     #[test]
+    fn a_pin_and_its_derived_dimension_share_one_step() {
+        use sketchanova_sketch::{ConstraintCommand, ConstraintKind as K, Ref};
+        let mut project = Project::new("Pin");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        g.add_line(&mut project.ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        let a = Ref::Point(g.points[0].id);
+        let b = Ref::Point(g.points[1].id);
+        g.constrain(&mut project.ids, ConstraintCommand::Pin, &[a])
+            .unwrap();
+        g.add_dimension(&mut project.ids, K::Distance(4.), vec![a, b], None)
+            .unwrap();
+        let mut tab = Tab::new(project.clone());
+        tab.project.pages[0]
+            .constrain(&mut tab.project.ids, sketch, ConstraintCommand::Pin, &[b])
+            .unwrap();
+        assert!(
+            tab.record()
+                .unwrap()
+                .unwrap()
+                .contains("is now a derived dimension.")
+        );
+        let after = tab.project.clone();
+        assert!(after.pages[0].sketch(sketch).unwrap().geometry.constraints[1].derived);
+        tab.step(false).unwrap();
+        assert_eq!(tab.project.pages, project.pages);
+        tab.step(true).unwrap();
+        assert_eq!(tab.project.pages, after.pages);
+    }
+
+    #[test]
     fn an_invalid_change_makes_no_step() {
         let ctx = egui::Context::default();
         let mut app = flange(&ctx);
@@ -7228,7 +7371,7 @@ mod tests {
             ["Circle 1-copy1", "Circle 1-copy2", "Circle 2-copy1"]
         );
         let mut seed = 37u32;
-        assert!(tab.record().is_none());
+        assert!(tab.record().is_ok());
         for _ in 0..1000 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
@@ -7246,7 +7389,7 @@ mod tests {
                 }
                 _ => paste_into(&mut tab, &copy).unwrap(),
             }
-            assert!(tab.record().is_none());
+            assert!(tab.record().is_ok());
             let g = geometry(&tab);
             let names: std::collections::BTreeSet<_> = g.elements.iter().map(|e| &e.name).collect();
             assert_eq!(names.len(), g.elements.len());
@@ -7279,7 +7422,7 @@ mod tests {
             )
             .unwrap();
         tab.step_name = Some("Horizontal");
-        tab.record();
+        tab.record().unwrap();
         let before = tab.project.clone();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
         for (i, at) in [
@@ -7432,6 +7575,24 @@ mod tests {
             app.tabs[0].selection = vec![ElementRef { sketch, element: a }];
             for _ in 0..3 {
                 app_frame(&mut app, &ctx, None);
+            }
+            if locked {
+                // The lock explanation puts the constraints below the bottom of the card.
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -200.),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Trackpad,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame_events(
+                    &mut app,
+                    &ctx,
+                    vec![egui::Event::PointerMoved(egui::pos2(1160., 500.)), wheel],
+                );
+                for _ in 0..5 {
+                    frame_events(&mut app, &ctx, vec![]);
+                }
             }
             let output = frame_events(&mut app, &ctx, vec![]);
             let pos = text_pos(&output, "Line 2").unwrap();
@@ -7654,9 +7815,64 @@ mod tests {
     }
 
     #[test]
+    fn pin_uses_point_elements_in_one_step_or_waits_for_a_point() {
+        use sketchanova_sketch::{Ref, Shape};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Pin");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let points = [1., 2.].map(|x| {
+            let p = g.add_point(&mut project.ids, Point::new(x, 0.)).unwrap();
+            let element = g
+                .add_element(&mut project.ids, "Point", Shape::Point { p })
+                .unwrap();
+            ElementRef { sketch, element }
+        });
+        let line = g
+            .add_line(&mut project.ids, Point::default(), Point::new(5., 0.))
+            .unwrap();
+        let end = g.element(line).unwrap().shape.ends().unwrap()[0];
+        app.tabs = vec![Tab::new(project.clone())];
+        for word in ["fix", "lock", "anchor"] {
+            assert!(
+                crate::search::search(word, app.ribbon.ws())
+                    .iter()
+                    .any(|hit| hit.command.label == "Pin")
+            );
+        }
+        app.tabs[0].selection = points.to_vec();
+        app.ribbon.start_command("Pin");
+        app_frame(&mut app, &ctx, None);
+        assert!(app.draw_tool.is_none());
+        assert_eq!(
+            app.tabs[0].project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry
+                .constraints
+                .len(),
+            2
+        );
+        app.undo_or_redo(false);
+        assert_eq!(app.tabs[0].project.pages, project.pages);
+        app.tabs[0].selection = vec![ElementRef {
+            sketch,
+            element: line,
+        }];
+        app.ribbon.start_command("Pin");
+        app_frame(&mut app, &ctx, None);
+        let tool = app.draw_tool.as_mut().unwrap();
+        assert_eq!(tool.first, None);
+        assert_eq!(tool.choose(Ref::Point(end)), Some(vec![Ref::Point(end)]));
+        assert!(tool.constraint_prompt().is_some());
+    }
+
+    #[test]
     fn each_constraint_tool_adds_one_step_and_stays_active() {
-        use crate::constrain_tool::{AXIS, RIGHT, SAME};
-        for label in [AXIS, RIGHT, SAME] {
+        use crate::constrain_tool::{AXIS, PIN, RIGHT, SAME};
+        for label in [AXIS, PIN, RIGHT, SAME] {
             let ctx = egui::Context::default();
             let mut app = SketchApp::new(&ctx, None);
             let mut project = Project::new("Test");
@@ -7677,7 +7893,7 @@ mod tests {
             let expected: Vec<_> = g
                 .elements
                 .iter()
-                .take(if label == AXIS { 1 } else { 2 })
+                .take(if matches!(label, AXIS | PIN) { 1 } else { 2 })
                 .map(|e| ElementRef {
                     sketch,
                     element: e.id,
@@ -7694,13 +7910,13 @@ mod tests {
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
             let p = app.tabs[0].view.cursor_mm.unwrap();
             let origin = at + egui::vec2(100. - p.x as f32, p.y as f32 - 100.) * 5.;
-            let first = if label == SAME {
+            let first = if matches!(label, SAME | PIN) {
                 origin + egui::vec2(100., 0.)
             } else {
                 origin
             };
             click_at(&mut app, &ctx, first);
-            if label != AXIS {
+            if !matches!(label, AXIS | PIN) {
                 assert!(app.tabs[0].selection.is_empty());
                 assert!(app.draw_tool.as_ref().unwrap().first.is_some());
                 let frame = frame_events(&mut app, &ctx, vec![]);
@@ -9361,6 +9577,7 @@ mod tests {
                 .add_line(ids, Point::new(x, y), Point::new(x + 1., y))
                 .unwrap();
             g.constraints.push(Constraint {
+                derived: false,
                 id: ids.fresh(),
                 kind: ConstraintKind::Horizontal,
                 refs: vec![Ref::Element(id)],
@@ -9932,7 +10149,7 @@ mod tests {
             .unwrap()
             .place = Some([12., 34.]);
         tab.selection = vec![ElementRef { sketch, element }];
-        assert!(tab.record().is_none());
+        assert!(tab.record().is_ok());
         let before = tab.project.clone();
         let copy = sketchanova_io::geometry_from_text(&copy_text(&tab).unwrap())
             .unwrap()
@@ -9940,7 +10157,7 @@ mod tests {
         paste_into(&mut tab, &copy).unwrap();
         assert_eq!(tab.selection.len(), 1);
         let pasted = tab.selection[0].element;
-        assert!(tab.record().is_none());
+        assert!(tab.record().is_ok());
         assert_eq!(tab.history.undo_name(), Some("Paste"));
         tab.project.validate().unwrap();
         let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;

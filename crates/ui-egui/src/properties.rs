@@ -236,6 +236,10 @@ pub fn show(
         let Some(page) = project.pages.get_mut(*page) else {
             return;
         };
+        if let Some(selected) = &mut tab.dimension {
+            ask = dimension(ui, page, selected, unit, &mut tab.constraint_hover);
+            return;
+        }
         let mut nodes = selected_nodes.iter();
         match selection[..] {
             [] => match (nodes.next(), nodes.len()) {
@@ -256,6 +260,139 @@ pub fn show(
     ask
 }
 
+fn information(ui: &mut egui::Ui, entries: &[&str]) {
+    use crate::scene_tree_icons::{self as icons, Role};
+    if entries.is_empty() {
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(18.), egui::Sense::hover());
+        if let Some(icon) = Role::Info.texture(ui.ctx()) {
+            icons::paint(ui.painter(), rect, &icon, T.text_dim);
+        }
+        ui.vertical(|ui| {
+            for text in entries {
+                ui.label(RichText::new(*text).color(T.text_dim));
+            }
+        });
+    });
+    ui.add_space(8.);
+}
+
+fn lock_entries(entries: &mut Vec<&str>, locked: bool, sketch_locked: bool) {
+    if locked {
+        entries.push("This element is locked. Unlock it in the layer tree to change it.");
+    }
+    if sketch_locked {
+        entries.push("The sketch is locked. Unlock it in the layer tree to change it.");
+    }
+}
+
+fn dimension(
+    ui: &mut egui::Ui,
+    page: &Page,
+    selected: &mut crate::SelectedDimension,
+    unit: Unit,
+    hover: &mut Vec<Ref>,
+) -> Ask {
+    use sketchanova_sketch::ConstraintState;
+    let sketch = selected.sketch;
+    let Some(view) = page.sketches().into_iter().find(|v| v.sketch.id == sketch) else {
+        return Ask::Nothing;
+    };
+    let g = &view.sketch.geometry;
+    let Some(c) = g.constraint(selected.id) else {
+        return Ask::Nothing;
+    };
+    let title = if crate::dimension_marks::sign(g, c) == "Ø " {
+        "Diameter"
+    } else {
+        c.kind.name()
+    };
+    heading(ui, title);
+    let state = if c.derived {
+        // A text drag changes the position only. It cannot change the causes.
+        if let Some((old, _)) = &mut selected.fixing {
+            for (saved, current) in old.constraints.iter_mut().zip(&g.constraints) {
+                saved.place = current.place;
+            }
+        }
+        if selected.fixing.as_ref().is_none_or(|(old, _)| old != g) {
+            selected.fixing = Some((g.clone(), g.fixing(c.id)));
+        }
+        let names = selected
+            .fixing
+            .iter()
+            .flat_map(|(_, ids)| ids)
+            .filter_map(|&id| {
+                if let Some(rule) = g.constraint(id) {
+                    let parts = rule
+                        .refs
+                        .iter()
+                        .map(|&r| g.ref_name(r))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Some(format!("{} ({parts})", rule.kind.name()));
+                }
+                let link = g.projections.iter().find(|p| p.id == id)?;
+                let Some(source) = page.sketch(link.source_sketch).filter(|_| !link.lost) else {
+                    let name = g
+                        .elements
+                        .iter()
+                        .find(|e| e.link == Some(id))
+                        .map(|e| e.name.trim())
+                        .filter(|s| !s.is_empty());
+                    return Some(name.map_or_else(
+                        || "Lost projection".to_owned(),
+                        |name| format!("Lost projection ({name})"),
+                    ));
+                };
+                Some(format!(
+                    "Projection from {} ({})",
+                    source.name,
+                    source.geometry.ref_name(link.source)
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let why = if names.is_empty() {
+            "Other constraints fix the size. Delete one of them to let this dimension act again."
+                .to_owned()
+        } else {
+            format!(
+                "These constraints fix the size: {names}. Delete one of them to let this dimension act again."
+            )
+        };
+        information(
+            ui,
+            &[
+                "This is a derived dimension. It shows the size but does not control the geometry.",
+                &why,
+            ],
+        );
+        "Derived"
+    } else {
+        selected.fixing = None;
+        if g.constraint_state(c) == ConstraintState::NotSatisfied {
+            information(
+                ui,
+                &["The geometry does not have this value. Confirm the value again to apply it."],
+            );
+            "Not satisfied"
+        } else {
+            "Satisfied"
+        }
+    };
+    ui.label(format!("State: {state}"));
+    crate::constraint_list::Row {
+        g,
+        sketch,
+        sketch_locked: view.locked,
+        unit,
+    }
+    .show(ui, c, None, hover)
+}
+
 /// The panel of one selected group or sketch (spec 021, FR-019).
 fn node_view(ui: &mut egui::Ui, page: &mut Page, id: Id, edit: &mut Option<NameEdit>) {
     let (title, count) = match page.sketch(id) {
@@ -265,6 +402,12 @@ fn node_view(ui: &mut egui::Ui, page: &mut Page, id: Id, edit: &mut Option<NameE
     let refused = page.check_node(id).err().map(|e| e.to_string());
     let page_id = page.id;
     heading(ui, title);
+    if refused.is_some() {
+        information(
+            ui,
+            &["This item is locked. Unlock it in the layer tree to change it."],
+        );
+    }
     Grid::new("node_props")
         .num_columns(2)
         .spacing([12.0, 8.0])
@@ -394,10 +537,6 @@ fn appearance(
     if let Some(p) = geometry.element_mut(profile.id) {
         p.fill = fill;
     }
-    if locked && !profile.locked {
-        let text = "An element of the profile is locked, so its line cannot change.";
-        ui.label(RichText::new(text).color(T.text_dim));
-    }
     if changed.contains(&true) && ui.is_enabled() {
         // The controls are disabled if an element is locked, so this has no other refusal.
         let _ = geometry.set_profile_style(profile.id, |style| {
@@ -424,6 +563,20 @@ fn profile(
 ) {
     heading(ui, "Composed profile");
     let closed = geometry.loops(e.members()).is_closed();
+    let mut entries = Vec::new();
+    lock_entries(&mut entries, e.locked, sketch_locked);
+    let index = geometry.index();
+    if e.members()
+        .iter()
+        .filter_map(|&id| index.element(id))
+        .any(|m| m.locked || (!e.locked && index.is_locked(m)))
+    {
+        entries.push("An element of the profile is locked, so its line cannot change.");
+    }
+    if !closed {
+        entries.push("The fill shows when the outline is closed. The canvas marks the open ends.");
+    }
+    information(ui, &entries);
     ui.scope(|ui| {
         if e.locked || sketch_locked {
             ui.disable();
@@ -450,11 +603,6 @@ fn profile(
         heading(ui, "Appearance");
         appearance(ui, geometry, e);
     });
-    if !closed {
-        ui.add_space(4.0);
-        let text = "The fill shows when the outline is closed. The canvas marks the open ends.";
-        ui.label(RichText::new(text).color(T.text_dim));
-    }
 }
 
 fn element(
@@ -477,12 +625,12 @@ fn element(
             .iter()
             .find(|p| Some(p.id) == e.link)?;
         Some(if pr.lost {
-            "Lost: the source is deleted".to_owned()
+            "The source of this projection does not exist.".to_owned()
         } else {
             let name = page
                 .sketch(pr.source_sketch)
                 .map_or("?", |l| l.name.as_str());
-            format!("Projected from {name}")
+            format!("Projected from {name}. Remove the projection to delete this geometry.")
         })
     });
     let sketch_locked = page
@@ -503,8 +651,13 @@ fn element(
     let entity = geometry.resolve(&e);
     heading(ui, e.shape.kind());
     let mut ask = Ask::Nothing;
-    if let Some(state) = state {
-        ui.label(RichText::new(state).color(T.text_dim));
+    let mut entries: Vec<_> = state.as_deref().into_iter().collect();
+    lock_entries(&mut entries, geometry.is_locked(&e), sketch_locked);
+    if e.style.construction && e.shape.is_closed() {
+        entries.push("Construction geometry shows no fill.");
+    }
+    information(ui, &entries);
+    if state.is_some() {
         let button = ui
             .add_enabled(!sketch_locked, egui::Button::new("Remove Projection"))
             .on_hover_text("Remove the projected geometry and its constraints (Delete)")
@@ -629,11 +782,6 @@ fn element(
         }
     });
 
-    if e.style.construction && e.shape.is_closed() && e.link.is_none() {
-        ui.add_space(4.0);
-        ui.label(RichText::new("Construction geometry shows no fill.").color(T.text_dim));
-    }
-
     let request = crate::constraint_list::show(ui, geometry, r, &e, sketch_locked, hover, unit);
     if request == Ask::Nothing {
         ask
@@ -666,6 +814,213 @@ mod tests {
         });
         out.textures_delta.clear();
         out
+    }
+
+    fn check_area(tab: &mut Tab, expected: &[&str]) {
+        let ctx = egui::Context::default();
+        let out = props_frame(&ctx, vec![], tab, None);
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text(), t.pos.y)),
+                _ => None,
+            })
+            .collect();
+        let at = labels
+            .iter()
+            .position(|(t, _)| *t == expected[0])
+            .unwrap_or_else(|| panic!("{labels:?}"));
+        let shown = &labels[at..at + expected.len()];
+        assert_eq!(shown.iter().map(|(t, _)| *t).collect::<Vec<_>>(), expected);
+        assert!(shown.windows(2).all(|pair| pair[0].1 < pair[1].1));
+    }
+
+    #[test]
+    fn information_precedes_the_controls_even_when_locked() {
+        use sketchanova_doc::{Group, Project, TreeNode};
+        let mut tab = Tab::new(Project::sample("Props"));
+        let Project { pages, ids, .. } = &mut tab.project;
+        let sketch = pages[0].sketches()[0].sketch.id;
+        let edges = pages[0].sketch(sketch).unwrap().geometry.rows();
+        let id = pages[0].create_profile(ids, sketch, &edges[..2]).unwrap();
+        let g = &mut pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.element_mut(edges[0]).unwrap().locked = true;
+        tab.selection = vec![ElementRef {
+            sketch,
+            element: id,
+        }];
+        check_area(
+            &mut tab,
+            &[
+                "COMPOSED PROFILE",
+                "An element of the profile is locked, so its line cannot change.",
+                "The fill shows when the outline is closed. The canvas marks the open ends.",
+                "Name",
+            ],
+        );
+        let page = &mut tab.project.pages[0];
+        let holes = page.sketches()[1].sketch.id;
+        let h = page.sketch_mut(holes).unwrap();
+        h.locked = true;
+        let circle = h
+            .geometry
+            .elements
+            .iter_mut()
+            .find(|e| e.shape.is_closed())
+            .unwrap();
+        circle.style.construction = true;
+        circle.locked = true;
+        tab.selection = vec![ElementRef {
+            sketch: holes,
+            element: circle.id,
+        }];
+        check_area(
+            &mut tab,
+            &[
+                "CIRCLE",
+                "This element is locked. Unlock it in the layer tree to change it.",
+                "The sketch is locked. Unlock it in the layer tree to change it.",
+                "Construction geometry shows no fill.",
+                "Name",
+            ],
+        );
+        tab.selection.clear();
+        let group = tab.project.ids.fresh();
+        tab.project.pages[0].layers.push(TreeNode::Group(Group {
+            id: group,
+            name: "G".into(),
+            visible: true,
+            locked: true,
+            children: vec![],
+        }));
+        for (id, title) in [(group, "GROUP"), (holes, "SKETCH")] {
+            tab.selected_nodes = [id].into();
+            check_area(
+                &mut tab,
+                &[
+                    title,
+                    "This item is locked. Unlock it in the layer tree to change it.",
+                    "Name",
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn the_projection_source_is_above_remove_projection() {
+        let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
+        let page = &tab.project.pages[0];
+        let h = page.sketches()[1].sketch;
+        let sketch = h.id;
+        let element = h
+            .geometry
+            .elements
+            .iter()
+            .find(|e| e.link.is_some())
+            .unwrap()
+            .id;
+        let source = &page.sketches()[0].sketch.name;
+        let entry =
+            format!("Projected from {source}. Remove the projection to delete this geometry.");
+        tab.selection = vec![ElementRef { sketch, element }];
+        check_area(&mut tab, &["LINE", &entry, "Remove Projection"]);
+        tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .projections[0]
+            .lost = true;
+        check_area(
+            &mut tab,
+            &[
+                "LINE",
+                "The source of this projection does not exist.",
+                "Remove Projection",
+            ],
+        );
+    }
+
+    #[test]
+    fn dimension_information_uses_the_causes_until_the_sketch_changes() {
+        use sketchanova_sketch::ConstraintKind as K;
+        let mut project = sketchanova_doc::Project::new("Size");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let circle = g
+            .add_circle(&mut project.ids, Point::default(), 8.)
+            .unwrap();
+        let refs = vec![Ref::Element(circle)];
+        let rule = g
+            .add_dimension(&mut project.ids, K::Radius(8.), refs.clone(), None)
+            .unwrap();
+        let id = g
+            .add_dimension(&mut project.ids, K::Radius(8.), refs, None)
+            .unwrap();
+        let mut tab = Tab::new(project);
+        tab.dimension = Some(crate::SelectedDimension {
+            sketch,
+            id,
+            visible: [id].into(),
+            fixing: None,
+        });
+        let intro =
+            "This is a derived dimension. It shows the size but does not control the geometry.";
+        let known = [
+            "DIAMETER",
+            intro,
+            "These constraints fix the size: Radius (Circle 1). Delete one of them to let this dimension act again.",
+            "State: Derived",
+        ];
+        check_area(&mut tab, &known);
+        let cache = |tab: &Tab| {
+            tab.dimension
+                .as_ref()
+                .unwrap()
+                .fixing
+                .as_ref()
+                .unwrap()
+                .1
+                .as_ptr()
+        };
+        let first = cache(&tab);
+        check_area(&mut tab, &known);
+        assert_eq!(first, cache(&tab));
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        g.constraints.retain(|c| c.id != rule);
+        check_area(
+            &mut tab,
+            &[
+                "DIAMETER",
+                intro,
+                "Other constraints fix the size. Delete one of them to let this dimension act again.",
+                "State: Derived",
+            ],
+        );
+        let c = &mut tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .constraints[0];
+        c.derived = false;
+        c.kind = K::Radius(9.);
+        check_area(
+            &mut tab,
+            &[
+                "DIAMETER",
+                "The geometry does not have this value. Confirm the value again to apply it.",
+                "State: Not satisfied",
+            ],
+        );
+        assert!(tab.dimension.as_ref().unwrap().fixing.is_none());
+        tab.project.pages[0]
+            .sketch_mut(sketch)
+            .unwrap()
+            .geometry
+            .constraints[0]
+            .kind = K::Radius(8.);
+        check_area(&mut tab, &["DIAMETER", "State: Satisfied"]);
     }
 
     fn count_strokes(out: &egui::FullOutput, color: egui::Color32) -> usize {

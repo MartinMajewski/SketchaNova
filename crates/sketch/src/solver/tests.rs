@@ -744,7 +744,7 @@ fn a_new_rule_holds_the_correct_part_and_can_release_it() {
     let fixed = f.rule(K::Fixed, &[P(q)]);
     assert_eq!(
         f.g.constraint_state(f.g.constraint(fixed).unwrap()),
-        ConstraintState::NoEffect
+        ConstraintState::Satisfied
     );
     let v = f.rule(K::Vertical, &[E(l)]);
     assert_eq!(
@@ -1956,6 +1956,11 @@ fn random_dimensions(n: usize) {
             {
                 Ok(id) => {
                     added += 1;
+                    if f.g.constraint(id).unwrap().derived {
+                        assert_eq!(before.0.points, f.g.points);
+                        assert!(!active(&f.g).contains(&id));
+                        continue;
+                    }
                     ids.push(id);
                     check_result(&before.0, &f.g);
                     assert!(satisfied(&f.g, f.g.constraint(id).unwrap()));
@@ -2075,4 +2080,541 @@ fn a_large_change_keeps_work_for_the_direct_solution() {
     let cost = Budget::command().0 - direct.0;
     // The steps need more work than this. The direct solution does not.
     add_dimension(&mut g, &rules, id, &mut Budget(3 * cost)).unwrap();
+}
+
+#[test]
+fn pins_hold_each_point_type_and_element_fixed_has_no_effect() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(0., 2.);
+    let line = f.line(start, end);
+    f.element(Shape::Arc { center, start, end });
+    f.element(Shape::Circle { center, radius: 2. });
+    f.element(Shape::Polygon {
+        center,
+        radius: 2.,
+        sides: 5,
+        rotation_deg: 0.,
+    });
+    f.element(Shape::Point { p: center });
+    let inert = f.rule(K::Fixed, &[E(line)]);
+    assert!(!active(&f.g).contains(&inert));
+    for p in [center, start, end] {
+        f.rule(K::Fixed, &[P(p)]);
+        let old = f.at(p);
+        let rules = active(&f.g);
+        assert!(drag(&mut f.g, &rules, &at(p, 4., 5.), &[]).is_err());
+        assert!(f.g.move_point(p, Point::new(4., 5.)).is_err());
+        assert_eq!(f.at(p), old);
+    }
+}
+
+#[test]
+fn pin_precedes_a_chain_when_a_projection_moves() {
+    let mut f = Fixture::default();
+    let [a, b, c] = std::array::from_fn(|_| f.point(0., 0.));
+    f.g.point_mut(a).unwrap().link = Some(Id(90));
+    f.rule(K::Coincident, &[P(a), P(b)]);
+    f.rule(K::Coincident, &[P(b), P(c)]);
+    f.rule(K::Fixed, &[P(c)]);
+    let before = active(&f.g);
+    let target = Point::new(4., 3.);
+    assert!(f.g.move_point(b, target).is_err());
+    f.g.point_mut(a).unwrap().pos = target;
+    follow(&mut f.g, &[(a, target)], &before);
+    assert_eq!(f.at(c), Point::new(0., 0.));
+    assert_eq!(active(&f.g).len(), 2);
+}
+
+#[test]
+fn coincident_moves_only_the_free_point_and_names_both_pins() {
+    for reverse in [false, true] {
+        let mut f = Fixture::default();
+        let a = f.point(2., 3.);
+        let b = f.point(5., 6.);
+        let c = f.point(8., 9.);
+        let pins = [f.rule(K::Fixed, &[P(a)]), f.rule(K::Fixed, &[P(c)])];
+        let mut refs = [P(a), P(b)];
+        if reverse {
+            refs.reverse();
+        }
+        f.g.constrain(&mut f.ids, crate::ConstraintCommand::Coincident, &refs)
+            .unwrap();
+        assert_eq!(f.at(a), Point::new(2., 3.));
+        assert_eq!(f.at(b), f.at(a));
+        assert!(f.g.move_point(b, Point::default()).is_err());
+        let error =
+            f.g.constrain(
+                &mut f.ids,
+                crate::ConstraintCommand::Coincident,
+                &[P(a), P(c)],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error,SketchError::ConstraintRefused{constraints,..} if constraints==pins)
+        );
+    }
+}
+
+#[test]
+fn pin_command_ignores_dimensions_but_respects_other_rules() {
+    use crate::ConstraintCommand::Pin;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(6., 0.);
+    let c = f.point(3., 4.);
+    let d = f.point(3., 4.);
+    let e = f.point(9., 0.);
+    let locked = f.element(Shape::Point { p: e });
+    f.g.element_mut(locked).unwrap().locked = true;
+    f.g.constrain(&mut f.ids, Pin, &[P(a), P(b)]).unwrap();
+    for p in [a, b] {
+        f.rule(K::Distance(5.), &[P(p), P(c)]);
+    }
+    f.g.constrain(&mut f.ids, Pin, &[P(c)]).unwrap();
+    f.rule(K::Coincident, &[P(c), P(d)]);
+    let projected = f.point(2., 2.);
+    f.g.point_mut(projected).unwrap().link = Some(Id(90));
+    for r in [P(a), P(d), P(e), P(projected), E(locked)] {
+        let before = f.g.clone();
+        assert!(f.g.constrain(&mut f.ids, Pin, &[r]).is_err());
+        assert_eq!(f.g, before);
+    }
+}
+
+#[test]
+fn either_pin_anchors_a_new_distance_and_a_changed_distance() {
+    for reverse in [false, true] {
+        for second in [false, true] {
+            let mut f = Fixture::default();
+            let (a, b) = (f.point(1., 1.), f.point(4., 5.));
+            f.line(a, b);
+            let mut refs = vec![P(a), P(b)];
+            if reverse {
+                refs.reverse();
+            }
+            f.rule(K::Fixed, &[P(if second { b } else { a })]);
+            let id =
+                f.g.add_dimension(&mut f.ids, K::Distance(10.), refs, None)
+                    .unwrap();
+            for scale in [2., 3.] {
+                f.g.set_dimension(id, 5. * scale).unwrap();
+                if second {
+                    assert_eq!(f.at(b), Point::new(4., 5.));
+                    assert!(close(f.at(a), Point::new(4. - 3. * scale, 5. - 4. * scale)));
+                } else {
+                    assert_eq!(f.at(a), Point::new(1., 1.));
+                    assert!(close(f.at(b), Point::new(1. + 3. * scale, 1. + 4. * scale)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn pin_combinations_give_the_same_dimension_state_in_both_orders() {
+    for mask in 0..16 {
+        for reverse in [false, true] {
+            let (mut f, points @ [a, b, p, _], [base, other]) = dimension_fixture(3.);
+            for (i, id) in points.into_iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    f.rule(K::Fixed, &[P(id)]);
+                }
+            }
+            for (kind, mut refs, fixed) in [
+                (K::Distance(12.), vec![P(a), P(b)], mask & 3 == 3),
+                (K::Distance(4.), vec![P(p), E(base)], mask & 7 == 7),
+                (K::Angle(40.), vec![E(base), E(other)], mask == 15),
+            ] {
+                let mut g = f.g.clone();
+                if reverse {
+                    refs.reverse();
+                }
+                let id = g.add_dimension(&mut f.ids, kind, refs, None).unwrap();
+                let c = g.constraint(id).unwrap();
+                assert_eq!(c.derived, fixed, "{mask} {reverse} {c:?}");
+                assert_eq!(satisfied(&g, c), !fixed);
+                for (i, id) in points.into_iter().enumerate() {
+                    if fixed || mask & (1 << i) != 0 {
+                        assert_eq!(g.point(id).unwrap().pos, f.at(id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_circle_centre_can_stay_and_an_arc_radius_can_be_fixed() {
+    for mask in 0..8 {
+        let mut f = Fixture::default();
+        let center = f.point(0., 0.);
+        let start = f.point(3., 0.);
+        let end = f.point(0., 3.);
+        let arc = f.element(Shape::Arc { center, start, end });
+        let circle = f.element(Shape::Circle { center, radius: 3. });
+        for (i, id) in [center, start, end].into_iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                f.rule(K::Fixed, &[P(id)]);
+            }
+        }
+        for e in [arc, circle] {
+            let mut g = f.g.clone();
+            let id = g
+                .add_dimension(&mut f.ids, K::Radius(4.), vec![E(e)], None)
+                .unwrap();
+            assert_eq!(
+                g.constraint(id).unwrap().derived,
+                e == arc && mask & 1 == 1 && mask & 6 != 0,
+                "{mask}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pins_change_dimensions_in_order_without_a_move() {
+    let (mut f, [a, b, _, _], _) = dimension_fixture(3.);
+    let first = f.rule(K::Distance(10.), &[P(a), P(b)]);
+    let second =
+        f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(b), P(a)], None)
+            .unwrap();
+    let inactive = f.rule(K::Distance(11.), &[P(a), P(b)]);
+    let pins =
+        f.g.constrain(&mut f.ids, crate::ConstraintCommand::Pin, &[P(a), P(b)])
+            .unwrap();
+    let before = f.g.points.clone();
+    assert_eq!(f.g.sort_dimensions().len(), 1);
+    assert_eq!(f.g.fixing(second), pins);
+    assert!(f.g.constraint(first).unwrap().derived);
+    assert!(!f.g.constraint(inactive).unwrap().derived);
+    f.g.delete_constraint(pins[0]).unwrap();
+    assert_eq!(f.g.sort_dimensions().len(), 1);
+    assert!(!f.g.constraint(first).unwrap().derived);
+    assert_eq!(f.g.fixing(second), [first]);
+    f.g.delete_constraint(first).unwrap();
+    f.g.sort_dimensions();
+    assert!(!f.g.constraint(second).unwrap().derived);
+    assert_eq!(f.g.points, before);
+}
+
+#[test]
+fn deletion_of_a_projection_or_element_frees_a_size() {
+    for projection in [false, true] {
+        let (mut f, [a, b, _, _], _) = dimension_fixture(3.);
+        f.rule(K::Fixed, &[P(a)]);
+        let (p, key) = if projection {
+            let link =
+                f.g.add_projection(
+                    &mut f.ids,
+                    Id(90),
+                    P(Id(91)),
+                    &[Point::new(10., 0.)],
+                    None,
+                    "",
+                )
+                .unwrap();
+            (f.g.projection_points(link)[0], link)
+        } else {
+            let p = f.point(10., 0.);
+            let e = f.element(Shape::Point { p });
+            f.rule(K::Fixed, &[P(p)]);
+            (p, e)
+        };
+        f.rule(K::Coincident, &[P(b), P(p)]);
+        let id =
+            f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(a), P(b)], None)
+                .unwrap();
+        assert!(f.g.constraint(id).unwrap().derived);
+        if projection {
+            assert!(f.g.fixing(id).contains(&key));
+            f.g.remove_projection(key).unwrap();
+        } else {
+            f.g.delete_elements(&Set::from([key])).unwrap();
+        }
+        f.g.sort_dimensions();
+        assert!(!f.g.constraint(id).unwrap().derived);
+    }
+}
+
+#[test]
+fn separate_frees_an_angle_and_keeps_the_pin_on_the_common_point() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 0.);
+    let c = f.point(0., 4.);
+    let l = f.line(a, b);
+    let m = f.line(a, c);
+    for p in [a, b, c] {
+        f.rule(K::Fixed, &[P(p)]);
+    }
+    let id =
+        f.g.add_dimension(&mut f.ids, K::Angle(90.), vec![E(l), E(m)], None)
+            .unwrap();
+    assert!(f.g.constraint(id).unwrap().derived);
+    f.g.separate(&mut f.ids, &[m]).unwrap();
+    f.g.sort_dimensions();
+    assert!(!f.g.constraint(id).unwrap().derived);
+    assert!(f.g.move_point(a, Point::new(1., 1.)).is_err());
+}
+
+#[test]
+#[ignore = "Run SC-001 of specification 042 in a release build."]
+fn sc_001_ten_thousand_sketches_with_pins() {
+    let mut seed = 42_u64;
+    let mut moved = 0;
+    for i in 0..10_000 {
+        let (mut f, parts) = random_sketch(&mut seed, i);
+        let mut pick = |n: usize| ((random(&mut seed) + 20.) / 40. * n as f64) as usize % n;
+        // The separate lock test covers the refusal of a size between locked points.
+        for element in &mut f.g.elements {
+            element.locked = false;
+        }
+        let mut pins = Vec::new();
+        let start = pick(f.g.points.len());
+        for offset in 0..f.g.points.len() {
+            let p = &f.g.points[(start + offset) % f.g.points.len()];
+            let (id, pos) = (p.id, p.pos);
+            if f.g
+                .constrain(&mut f.ids, crate::ConstraintCommand::Pin, &[P(id)])
+                .is_ok()
+            {
+                pins.push((id, pos));
+                if pins.len() == 1 + i % 3 {
+                    break;
+                }
+            }
+        }
+        assert!(!pins.is_empty());
+        let d = f.g.dimension_of(&parts[pick(11)]).unwrap();
+        let before = f.g.clone();
+        f.g.add_dimension(&mut f.ids, d.kind, d.refs, None).unwrap();
+        check_result(&before, &f.g);
+        for _ in 0..3 {
+            let e = f.g.elements[pick(f.g.elements.len())].id;
+            let controls = f.g.control_points(e);
+            let key = controls[pick(controls.len())].key;
+            let target = Point::new(pick(400) as f64 / 10. - 20., pick(400) as f64 / 10. - 20.);
+            let before = f.g.clone();
+            if f.g.drag_control(e, key, target).is_ok() {
+                check_result(&before, &f.g);
+                moved += usize::from(f.g != before);
+            } else {
+                assert_eq!(f.g, before);
+            }
+            for &(p, at) in &pins {
+                assert!(f.at(p).distance(at) <= 1e-6, "sketch {i}, point {p:?}");
+            }
+        }
+    }
+    assert!(moved > 10_000);
+    println!("SC-001: {moved} changes in 30,000 drags");
+}
+
+#[test]
+#[ignore = "Measure SC-008 of specification 042 in a release build."]
+fn sc_008_drag_with_pins_and_derived_dimensions() {
+    use std::time::Instant;
+    let (mut f, points) = stairs();
+    for &p in &points[..10] {
+        f.rule(K::Fixed, &[P(p)]);
+    }
+    for i in 0..10 {
+        let (a, b) = (points[i], points[(i + 1) % 10]);
+        f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(a), P(b)], None)
+            .unwrap();
+    }
+    let start = Instant::now();
+    assert!(f.g.sort_dimensions().is_empty());
+    println!("SC-008 sort_dimensions: {:?}", start.elapsed());
+    assert_eq!(f.g.constraints.iter().filter(|c| c.derived).count(), 10);
+    let p = points[50];
+    let mut times = vec![];
+    for _ in 0..101 {
+        let mut g = f.g.clone();
+        let start = Instant::now();
+        let rules = active(&g);
+        drag(&mut g, &rules, &at(p, 251., 250.5), &[]).unwrap();
+        times.push(start.elapsed().as_secs_f64() * 1000.);
+        assert_eq!(active(&g).len(), 110);
+        assert!(g.point(p).unwrap().pos.distance(Point::new(251., 250.5)) < ACCEPT);
+    }
+    times.remove(0);
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / 100.;
+    println!(
+        "SC-008 drag in ms, mean {mean:.3}, median {:.3}, p95 {:.3}, maximum {:.3}",
+        times[49], times[94], times[99]
+    );
+    assert!(mean < 8.);
+}
+
+#[test]
+fn the_rank_probe_keeps_a_constraint_with_id_zero() {
+    let (mut f, [a, b, _, _], _) = dimension_fixture(3.);
+    f.rule(K::Fixed, &[P(a)]);
+    f.g.constraints[0].id = Id(0);
+    assert!(!f.g.is_fixed(&K::Distance(10.), &[P(a), P(b)]).unwrap());
+}
+
+#[test]
+fn a_derived_dimension_does_not_prevent_a_join() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(4., 0.);
+    let c = f.point(5., 0.);
+    let d = f.point(9., 0.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let id = f.rule(K::Distance(1.), &[P(b), P(c)]);
+    f.g.constraints[0].derived = true;
+    f.g.join(&[l, m]).unwrap();
+    assert!(f.g.constraint(id).is_none());
+}
+
+#[test]
+fn review_constraints_take_priority_over_dimensions() {
+    use crate::ConstraintCommand as C;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(0., 10.);
+    let l1 = f.line(a, b);
+    let l2 = f.line(a, c);
+    f.g.add_dimension(&mut f.ids, K::Angle(90.), vec![E(l1), E(l2)], None)
+        .unwrap();
+    let perpendicular = f.g.constrain(&mut f.ids, C::Perpendicular, &[E(l1), E(l2)]);
+
+    let mut f2 = Fixture::default();
+    let a = f2.point(0., 0.);
+    let b = f2.point(10., 0.);
+    let c = f2.point(0., 10.);
+    let l1 = f2.line(a, b);
+    let l2 = f2.line(a, c);
+    f2.g.constrain(&mut f2.ids, C::HorizontalVertical, &[E(l1)])
+        .unwrap();
+    f2.g.add_dimension(&mut f2.ids, K::Angle(90.), vec![E(l1), E(l2)], None)
+        .unwrap();
+    let vertical = f2.g.constrain(&mut f2.ids, C::HorizontalVertical, &[E(l2)]);
+
+    let mut f3 = Fixture::default();
+    let a = f3.point(0., 0.);
+    let b = f3.point(10., 0.);
+    let p = f3.point(10., 0.);
+    let l1 = f3.line(a, b);
+    f3.element(Shape::Point { p });
+    f3.g.constrain(&mut f3.ids, C::Pin, &[P(a), P(p)]).unwrap();
+    f3.g.constrain(&mut f3.ids, C::HorizontalVertical, &[E(l1)])
+        .unwrap();
+    f3.g.add_dimension(&mut f3.ids, K::Distance(10.), vec![P(a), P(b)], None)
+        .unwrap();
+    let coincident = f3.g.constrain(&mut f3.ids, C::Coincident, &[P(b), P(p)]);
+
+    assert!(perpendicular.is_ok());
+    assert!(vertical.is_ok());
+    assert!(coincident.is_ok());
+    for g in [&mut f.g, &mut f2.g, &mut f3.g] {
+        assert_eq!(g.sort_dimensions().first().map(|x| x.1), Some(true));
+    }
+}
+
+#[test]
+fn review_a_conflict_names_the_acting_angle() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(10., 10.);
+    let l = f.line(a, b);
+    let m = f.line(a, c);
+    let angle =
+        f.g.add_dimension(&mut f.ids, K::Angle(45.), vec![E(l), E(m)], None)
+            .unwrap();
+    let before = f.g.clone();
+    let result = f.g.constrain(
+        &mut f.ids,
+        crate::ConstraintCommand::Perpendicular,
+        &[E(l), E(m)],
+    );
+    assert!(
+        matches!(result,Err(crate::SketchError::ConstraintRefused{constraints,..}) if constraints.contains(&angle))
+    );
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn review_pin_ignores_temporary_lock_on_coincident_point() {
+    use crate::ConstraintCommand as C;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(0., 0.);
+    f.element(Shape::Point { p: a });
+    let eb = f.element(Shape::Point { p: b });
+    f.g.constrain(&mut f.ids, C::Coincident, &[P(a), P(b)])
+        .unwrap();
+    f.g.element_mut(eb).unwrap().locked = true;
+    let res = f.g.constrain(&mut f.ids, C::Pin, &[P(a)]);
+    assert!(res.is_ok());
+}
+
+#[test]
+fn review_sort_dimensions_skips_a_zero_length_line() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(0., 0.);
+    let c = f.point(5., 5.);
+    let l = f.line(a, b);
+    f.element(Shape::Point { p: c });
+    let id = f.rule(K::Distance(5.), &[P(c), E(l)]);
+    f.g.constraints.last_mut().unwrap().derived = true;
+    let other = f.line(a, c);
+    let angle = f.rule(K::Angle(45.), &[E(l), E(other)]);
+    f.g.constraints.last_mut().unwrap().derived = true;
+    f.g.sort_dimensions();
+    assert_eq!(f.g.constraint(angle).unwrap().kind, K::Angle(45.));
+    let kind = &f.g.constraint(id).unwrap().kind;
+    assert_eq!(*kind, K::Distance(5.));
+}
+
+#[test]
+fn review_join_two_pinned_points_keeps_one_pin() {
+    use crate::ConstraintCommand as C;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(10., 0.);
+    let d = f.point(20., 0.);
+    let l1 = f.line(a, b);
+    let l2 = f.line(c, d);
+    f.g.constrain(&mut f.ids, C::Pin, &[P(a), P(b), P(c)])
+        .unwrap();
+    let dist =
+        f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(a), P(b)], None)
+            .unwrap();
+    assert!(f.g.constraint(dist).unwrap().derived);
+    assert_eq!(f.g.fixing(dist).len(), 2);
+    f.g.join(&[l1, l2]).unwrap();
+    let pins_on_b: Vec<_> =
+        f.g.constraints
+            .iter()
+            .filter(|x| x.kind == K::Fixed && x.refs == [P(b)])
+            .collect();
+    let fixing_after = f.g.fixing(dist);
+    assert_eq!(pins_on_b.len(), 1);
+    assert_eq!(fixing_after.len(), 2);
+}
+
+#[test]
+fn review_join_removes_a_derived_distance_to_the_same_line() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(10., 0.);
+    let d = f.point(20., 0.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let id = f.rule(K::Distance(1.), &[P(c), E(l)]);
+    f.g.constraints.last_mut().unwrap().derived = true;
+    f.g.join(&[l, m]).unwrap();
+    assert!(f.g.constraint(id).is_none());
 }

@@ -11,7 +11,7 @@ use egui::{RichText, Ui, vec2};
 use sketchanova_doc::ElementRef;
 use sketchanova_geom::Unit;
 use sketchanova_sketch::{
-    Constraint, ConstraintKind as K, ConstraintState, Element, Geometry, Ref,
+    Constraint, ConstraintKind as K, ConstraintState, Element, Geometry, Id, Ref,
 };
 
 fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
@@ -55,6 +55,43 @@ pub(super) fn show(
         ui.label(RichText::new("None").color(T.text_dim));
     }
     for c in constraints {
+        let request = Row {
+            g,
+            sketch: r.sketch,
+            sketch_locked,
+            unit,
+        }
+        .show(ui, c, Some(e.id), hover);
+        if request != Ask::Nothing {
+            ask = request;
+        }
+    }
+    ask
+}
+
+/// The same controls serve the list and the selected dimension.
+pub(super) struct Row<'a> {
+    pub g: &'a Geometry,
+    pub sketch: Id,
+    pub sketch_locked: bool,
+    pub unit: Unit,
+}
+
+impl Row<'_> {
+    pub(super) fn show(
+        self,
+        ui: &mut Ui,
+        c: &Constraint,
+        omit: Option<Id>,
+        hover: &mut Vec<Ref>,
+    ) -> Ask {
+        let Self {
+            g,
+            sketch,
+            sketch_locked,
+            unit,
+        } = self;
+        let mut ask = Ask::Nothing;
         let related = g.elements_of_constraint(c);
         let state = g.constraint_state(c);
         let mut pointed = None;
@@ -82,11 +119,11 @@ pub(super) fn show(
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
                     let free = !sketch_locked && !g.constraint_locked(c);
                     match value_field(ui, g, c, unit, free) {
-                        Some(Ok(stored)) => ask = Ask::SetDimension(r.sketch, c.id, stored),
+                        Some(Ok(stored)) => ask = Ask::SetDimension(sketch, c.id, stored),
                         Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
                         None => {}
                     }
-                    for other in related.iter().filter(|other| other.id != e.id) {
+                    for other in related.iter().filter(|other| Some(other.id) != omit) {
                         let name = g.ref_name(Ref::Element(other.id));
                         let button = ui
                             .add(egui::Button::new(RichText::new(&name).small()).truncate())
@@ -98,7 +135,7 @@ pub(super) fn show(
                         }
                         if button.clicked() {
                             ask = Ask::Select(ElementRef {
-                                sketch: r.sketch,
+                                sketch,
                                 element: other.id,
                             });
                         }
@@ -119,7 +156,7 @@ pub(super) fn show(
                 .on_disabled_hover_text(why);
             if button.clicked() {
                 ask = Ask::DeleteConstraint(
-                    r.sketch,
+                    sketch,
                     c.id,
                     button
                         .interact_pointer_pos()
@@ -132,8 +169,8 @@ pub(super) fn show(
         } else if row.response.contains_pointer() {
             hover.extend(related.iter().map(|e| Ref::Element(e.id)));
         }
+        ask
     }
-    ask
 }
 
 /// The value of a dimension (specification 039, FR-019). The result is a new stored value, or
@@ -145,6 +182,16 @@ fn value_field(
     unit: Unit,
     free: bool,
 ) -> Option<Result<f64, &'static str>> {
+    if c.derived {
+        use crate::dimension_marks::{DERIVED, sign, text};
+        let mut value = g.shown_value(c)?;
+        let label = text(sign(g, c), c, value, unit);
+        let field = egui::DragValue::new(&mut value).custom_formatter(|_, _| label.clone());
+        ui.add_enabled_ui(false, |ui| number(ui, field))
+            .inner
+            .on_disabled_hover_text(DERIVED);
+        return None;
+    }
     let angle = matches!(c.kind, K::Angle(_));
     let shown = field_number(g, c, unit)?;
     let format = |v: f64| egui::emath::format_with_decimals_in_range(v, 1..=3);
@@ -214,6 +261,33 @@ mod tests {
     use super::*;
     use sketchanova_geom::Point;
     use sketchanova_sketch::{Ids, LineEnd};
+
+    #[test]
+    fn a_derived_field_shows_the_measured_diameter_without_an_edit() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let circle = g.add_circle(&mut ids, Point::default(), 8.).unwrap();
+        g.add_constraint(&mut ids, K::Radius(8.), vec![Ref::Element(circle)])
+            .unwrap();
+        let id = g
+            .add_dimension(&mut ids, K::Radius(8.), vec![Ref::Element(circle)], None)
+            .unwrap();
+        let c = g.constraint(id).unwrap();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &T);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(value_field(ui, &g, c, Unit::Mm, true), None);
+        });
+        out.textures_delta.clear();
+        assert!(
+            out.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="(Ø 16.00 mm)")
+            )
+        );
+        assert_eq!(
+            marks::tooltip(&g, c, g.constraint_state(c), Unit::Mm),
+            crate::dimension_marks::DERIVED
+        );
+    }
 
     #[test]
     fn the_glow_shows_the_state_and_all_single_rows_have_equal_height() {
@@ -360,6 +434,7 @@ mod tests {
         }
         g.elements[1].name = "Long name ".repeat(20);
         let c = Constraint {
+            derived: false,
             id: ids.fresh(),
             kind: K::Coincident,
             refs: vec![Ref::Point(a), Ref::Point(b)],

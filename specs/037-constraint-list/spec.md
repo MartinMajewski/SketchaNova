@@ -160,3 +160,7 @@ Each new element has a name that is different from the others in its sketch.
 - Specification 036 (indicators in the layer tree and symbols on the canvas) is separate work. This feature does not change the layer tree rows or the rules for the symbols on the canvas.
 - The file of the user "Application mark v2", which is not in the repository, does not change.
 - The project file format does not change.
+
+## Change from specification 042
+
+The [information area](../042-pin-constraint/contracts/properties-panel.md) shows the explanations below the title. A derived dimension has a disabled field and no state glow.

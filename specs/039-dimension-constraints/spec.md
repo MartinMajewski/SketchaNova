@@ -100,7 +100,7 @@ The user types a value that contradicts the other constraints.
 
 **Why this priority**: A dimension with an incorrect value causes incorrect parts.
 
-**Independent Test**: Add a length to both horizontal sides of a rectangle. The app refuses the second one, because it adds no new rule.
+**Independent Test**: Give two sides of a triangle lengths of 40 mm and 20 mm. The app refuses 10 mm for the third side.
 
 **Acceptance Scenarios**:
 
@@ -133,7 +133,7 @@ The user types a value that contradicts the other constraints.
 
 - **FR-001**: The solver MUST obey Distance (two points, or a point and a line), Radius (a circle or an arc) and Angle (two lines). All rules of specification 033 for drags, locks, limits and refusals MUST apply.
 - **FR-002**: A Distance or a Radius is satisfied if its error is not more than 0.000001 mm. An Angle is satisfied if its error is not more than 0.000001 radians.
-- **FR-003**: If the other constraints permit it, a new or changed value MUST move the geometry as follows:
+- **FR-003**: A pinned point MUST stay in position, also on the second part (specification 042). If the other constraints permit it, a new or changed value MUST move the geometry as follows:
   - Length of a line: the start point and the direction stay.
   - Distance between two parts: the first part stays. The second part moves along the shortest connection and stays on its side.
   - Radius: the centre stays. An arc keeps its sweep angle.
@@ -161,7 +161,7 @@ The user types a value that contradicts the other constraints.
 - **FR-009**: Escape and a right-click MUST go back one level. In the field or during the placement, they MUST remove the present choice and change nothing. The next one stops the tool.
 - **FR-010**: After success, the tool MUST stay active and MUST select the elements of the dimension, so that it is visible.
 - **FR-011**: The new dimension and the change of the geometry MUST be one step. Each later change of the value or the position MUST be one step.
-- **FR-012**: The app MUST refuse a dimension that contradicts other constraints or adds no new rule, with the warning of specification 033.
+- **FR-012**: If the size is fixed, the app MUST add a derived dimension (specification 042). If a typed value contradicts other constraints, the app MUST show the warning of specification 033 and refuse the value.
 
 **Display**
 
@@ -170,7 +170,7 @@ The user types a value that contradicts the other constraints.
 - **FR-015**: Text and arrows MUST keep their size at each zoom. Dimensions MUST use the constraint colour. A dimension that is not satisfied MUST use the warning colour.
 - **FR-016**: The text MUST show 2 decimals for lengths and 1 decimal for angles. If this hides a part of the value, the tooltip MUST show the exact value.
 - **FR-017**: If a visible dimension gives the same size as the automatic label, the automatic label MUST NOT show.
-- **FR-018**: If the Select state is active, a double-click on the text MUST open the field, and a drag of the text MUST move the dimension. The drag MUST NOT change the geometry, the value or the angle that the dimension measures. If the sketch or an element of the dimension is locked, both MUST be refused with the lock reaction.
+- **FR-018**: In the Select state, a click on the text MUST select the dimension (specification 042). A double-click MUST select a derived dimension or open the field of an acting dimension. A drag of the text MUST move the dimension. The drag MUST NOT change the geometry, the value or the angle that the dimension measures. If the sketch or an element of the dimension is locked, both MUST be refused with the lock reaction.
 - **FR-019**: The constraint list MUST show the value of each dimension in a field that the user can change. The other parts of the row do not change.
 - **FR-020**: The SVG export MUST NOT contain dimensions.
 

@@ -171,6 +171,12 @@ fn check_page(page: &Page) -> Result<(), String> {
                 .map_err(|err| at(5, format!("the constraint {}: {err}", c.id.0)))?;
             check_refs(&c.kind, &c.refs, s)
                 .map_err(|err| at(4, format!("the constraint {}: {err}", c.id.0)))?;
+            if c.derived && !c.kind.is_dimension() {
+                return Err(at(
+                    4,
+                    format!("the constraint {} cannot be derived.", c.id.0),
+                ));
+            }
             if let Some(place) = c.place {
                 if !c.kind.is_dimension() {
                     return Err(at(
@@ -301,6 +307,18 @@ mod tests {
             .find(|c| matches!(c.kind, ConstraintKind::Radius(_)))
             .unwrap();
         c.kind = ConstraintKind::Parallel;
+        assert_eq!(rule(&p), "Rule 4");
+    }
+
+    #[test]
+    fn only_a_dimension_can_be_derived() {
+        let mut p = sample();
+        holes(&mut p)
+            .constraints
+            .iter_mut()
+            .find(|c| !c.kind.is_dimension())
+            .unwrap()
+            .derived = true;
         assert_eq!(rule(&p), "Rule 4");
     }
 

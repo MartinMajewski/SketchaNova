@@ -416,6 +416,7 @@ pub struct Out {
     pub dimension_click: Option<(Option<Ref>, Point)>,
     /// A double-click on a dimension text.
     pub edit_dimension: Option<Id>,
+    pub delete_dimension: Option<(Id, Id, Pos2)>,
 }
 
 pub struct CursorDisplay {
@@ -589,7 +590,7 @@ fn drag_step(ui: &egui::Ui, tab: &mut Tab, clear: Rect) -> Option<Point> {
     Some(to)
 }
 
-fn dimension_locked(page: &Page, sketch: Id, id: Id) -> bool {
+pub(super) fn dimension_locked(page: &Page, sketch: Id, id: Id) -> bool {
     page.sketches()
         .into_iter()
         .find(|v| v.sketch.id == sketch)
@@ -600,7 +601,7 @@ fn dimension_locked(page: &Page, sketch: Id, id: Id) -> bool {
 }
 
 /// Shows the locks that keep the dimension `id` (specification 028).
-fn lock_dimension(ui: &egui::Ui, tab: &mut Tab, sketch: Id, id: Id) {
+pub(super) fn lock_dimension(ui: &egui::Ui, tab: &mut Tab, sketch: Id, id: Id) {
     let Some(page) = tab.project.pages.get(tab.page) else {
         return;
     };
@@ -649,6 +650,7 @@ pub fn show(
     connect_points: bool,
     field: Option<(Id, &Constraint)>,
 ) -> (Out, Option<CursorDisplay>) {
+    tab.check_dimension_selection();
     let tool = ribbon.tool;
     let active = tab.active_sketch();
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
@@ -763,10 +765,15 @@ pub fn show(
                 .as_ref()
                 .filter(|w| w.target.sketch_id == a && !w.constraints.is_empty())
                 .map(|w| &w.constraints);
-            if !all && selected.is_empty() && causes.is_none() {
+            if !all
+                && selected.is_empty()
+                && causes.is_none()
+                && !crate::dimension_in(tab.dimension.as_ref(), g)
+            {
                 return None;
             }
             let mut marks = crate::constraint_marks::Marks::default();
+            marks.selected = tab.dimension.as_ref();
             // A dimension in the dark phase of its blink takes no pointer input.
             let start = ribbon.warning.as_ref().and_then(|w| w.start);
             marks.hide_causes =
@@ -785,12 +792,8 @@ pub fn show(
                 .filter(|d| !d.hidden && !ribbon.dark_causes.contains(&d.constraint.id))
                 .find_map(|d| {
                     let layout = &d.layout;
-                    let text = dimension_marks::text(
-                        d.sign,
-                        &d.constraint.kind,
-                        layout.value,
-                        tab.project.unit,
-                    );
+                    let text =
+                        dimension_marks::text(d.sign, d.constraint, layout.value, tab.project.unit);
                     let rect =
                         dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
                     let grab = cam.model_point(h);
@@ -799,6 +802,7 @@ pub fn show(
                 })
         });
     let mut edit_dimension = None;
+    let mut select_dimension = None;
     if let Some((sketch, id, offset, press)) = text_hit {
         if !was_press && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
             tab.control_press = true;
@@ -812,7 +816,21 @@ pub fn show(
                 tool,
             });
         }
-        if response.double_clicked() {
+        if response.secondary_clicked()
+            || (response.clicked()
+                && tab.control_drag.as_ref().is_some_and(|d| {
+                    !d.started
+                        && matches!(d.grab,control::Grab::Dimension{id:pressed,..} if pressed==id)
+                }))
+        {
+            select_dimension = Some((sketch, id));
+        }
+        if response.double_clicked()
+            && page
+                .sketch(sketch)
+                .and_then(|s| s.geometry.constraint(id))
+                .is_some_and(|c| !c.derived)
+        {
             if dimension_locked(page, sketch, id) {
                 edit_dimension = Some(Err((sketch, id)));
             } else {
@@ -938,7 +956,7 @@ pub fn show(
     // shortcut: the guard blocks only selection clicks, extend it to tool clicks with the first drawing tool spec.
     // A right-click on a selected element keeps the selection for its context menu.
     // A control point press and its release do not select, also after a cancel (FR-015, FR-022).
-    // A click on a dimension text does not change the selection (specification 039).
+    // A press on a dimension selects only after a release without a drag.
     if tool.is_none() && !menu_open && !was_press && !tab.control_press && text_hit.is_none() {
         // The canvas has no sequence for a range, so both keys add (spec 021, FR-007).
         // An element of an inactive sketch starts a new selection (spec 026, FR-002).
@@ -959,6 +977,7 @@ pub fn show(
             }
             // A click on an element of an inactive sketch changes nothing (spec 028, FR-007).
             if hovered.is_some() || (reference.is_none() && !add) {
+                tab.dimension = None;
                 crate::select(&mut tab.selection, hovered, add);
                 tab.selected_nodes.clear();
                 picked = true;
@@ -970,6 +989,7 @@ pub fn show(
                 })
             })
         {
+            tab.dimension = None;
             crate::select(&mut tab.selection, hovered, false);
             tab.selected_nodes.clear();
             picked = true;
@@ -988,11 +1008,38 @@ pub fn show(
         .and_then(|&r| page.element(r))
         .map(|(_, e)| e.shape.kind());
     let mut clip = None;
+    let mut delete_dimension = None;
     if tool.is_none() {
         // The selection can be new in this frame.
         let crate::Actions { menu, refused } = crate::actions(page, &tab.selection);
         ribbon.refused = refused;
         response.context_menu(|ui| {
+            if let Some((sketch, id)) =
+                select_dimension.or_else(|| tab.dimension.as_ref().map(|d| (d.sketch, d.id)))
+            {
+                crate::controls::menu_buttons(ui);
+                let why = if page
+                    .sketches()
+                    .iter()
+                    .any(|v| v.sketch.id == sketch && v.locked)
+                {
+                    Some("The sketch is locked.")
+                } else if dimension_locked(page, sketch, id) {
+                    Some("A locked element uses this constraint.")
+                } else {
+                    None
+                };
+                if crate::delete_entry(ui, "Delete", Some("Del"), why) {
+                    delete_dimension = Some((
+                        sketch,
+                        id,
+                        ui.input(|i| i.pointer.latest_pos())
+                            .unwrap_or(ui.min_rect().center()),
+                    ));
+                    ui.close();
+                }
+                return;
+            }
             // A long menu scrolls, so that its last commands stay in the window.
             let height = ui.ctx().content_rect().height() - 40.0;
             egui::ScrollArea::vertical()
@@ -1026,6 +1073,7 @@ pub fn show(
     let shown = project.as_deref().map(|t| t.shown(page));
     let whole = selected_sketches(page, &tab.selected_nodes, &tab.selection);
     let mut marks = crate::constraint_marks::Marks::default();
+    marks.selected = tab.dimension.as_ref();
     if let Some(w) = &mut ribbon.warning {
         let start = *w.start.get_or_insert_with(|| {
             let now = ui.input(|i| i.time);
@@ -1079,7 +1127,12 @@ pub fn show(
             .filter(|w| w.target.sketch_id == v.sketch.id && !w.constraints.is_empty())
             .map(|w| &w.constraints);
         let all = whole.contains(&v.sketch.id);
-        if !geometry.constraints.is_empty() && (all || !selected.is_empty() || causes.is_some()) {
+        if !geometry.constraints.is_empty()
+            && (all
+                || !selected.is_empty()
+                || causes.is_some()
+                || crate::dimension_in(tab.dimension.as_ref(), geometry))
+        {
             marks.add(
                 geometry,
                 index.as_ref().filter(|_| active == Some(v.sketch.id)),
@@ -1088,6 +1141,13 @@ pub fn show(
                 |p| cam.to_screen(p),
             );
         }
+        let related = tab
+            .dimension
+            .as_ref()
+            .filter(|d| d.sketch == v.sketch.id)
+            .and_then(|d| geometry.constraint(d.id))
+            .map(|c| geometry.elements_of_constraint(c))
+            .unwrap_or_default();
         for item in geometry.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
             if let Some([r, g, b, a]) = e.fill
@@ -1106,7 +1166,10 @@ pub fn show(
             let chosen = Some(Ref::Element(e.id));
             let highlight = if choices[0] == chosen || choices[1] == chosen {
                 Some(T.selection)
-            } else if choices[2] == chosen || tab.constraint_hover.contains(&Ref::Element(e.id)) {
+            } else if choices[2] == chosen
+                || related.iter().any(|other| other.id == e.id)
+                || tab.constraint_hover.contains(&Ref::Element(e.id))
+            {
                 Some(T.axis)
             } else if selected.contains(&e.id) {
                 Some(T.selection)
@@ -1169,7 +1232,7 @@ pub fn show(
         && !marks
             .dimensions
             .iter()
-            .any(|d| d.state == ConstraintState::Satisfied && same_size(d.constraint, e))
+            .any(|d| (d.constraint.derived || d.state == ConstraintState::Satisfied) && same_size(d.constraint, e))
         && !field.is_some_and(|(_, c)| c.id == Id(0) && same_size(c, e))
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
@@ -1246,7 +1309,7 @@ pub fn show(
         && let Some(layout) = s.geometry.dimension_layout(&c)
     {
         let sign = dimension_marks::sign(&s.geometry, &c);
-        let text = dimension_marks::text(sign, &c.kind, layout.value, tab.project.unit);
+        let text = dimension_marks::text(sign, &c, layout.value, tab.project.unit);
         let screen = |p| cam.to_screen(p);
         dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
     }
@@ -1462,6 +1525,30 @@ pub fn show(
     // shortcut: a drag back to the start can differ in the last bit for a polygon or an arc, compare with a tolerance when this shows as a false change.
     // A release commits the drag. The page keeps its last state: one project change, or no
     // change if the geometry is back at its start (FR-021).
+    if let Some((sketch, id)) = select_dimension {
+        let visible = marks
+            .dimensions
+            .iter()
+            .filter(|d| !d.hidden)
+            .map(|d| d.constraint.id)
+            .collect();
+        let fixing = tab
+            .dimension
+            .take()
+            .filter(|d| d.sketch == sketch && d.id == id)
+            .and_then(|d| d.fixing);
+        tab.dimension = Some(crate::SelectedDimension {
+            fixing,
+            sketch,
+            id,
+            visible,
+        });
+        tab.selection.clear();
+        tab.selected_nodes.clear();
+        tab.selected_page = None;
+        tab.anchor = None;
+        ui.ctx().request_repaint();
+    }
     let edit_dimension = match edit_dimension {
         Some(Ok(id)) => Some(id),
         Some(Err((sketch, id))) => {
@@ -1487,6 +1574,7 @@ pub fn show(
             constraint_part: pick.filter(|_| place_line && is_constraint),
             dimension_click,
             edit_dimension,
+            delete_dimension,
             cancel_draw,
         },
         display,

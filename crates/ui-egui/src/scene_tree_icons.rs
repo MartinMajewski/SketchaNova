@@ -36,6 +36,7 @@ pub(super) enum Role {
     Show,
     Hide,
     Lock,
+    Info,
     Unlock,
     Add,
     AddSketch,
@@ -96,6 +97,7 @@ impl Role {
             Self::Show => phosphor!("eye"),
             Self::Hide => phosphor!("eye-slash"),
             Self::Lock => phosphor!("lock"),
+            Self::Info => phosphor!("info"),
             Self::Unlock => phosphor!("lock-open"),
             Self::Add => phosphor!("plus"),
             Self::AddSketch => phosphor!("file-plus"),
@@ -469,7 +471,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 73 + 49);
+        assert_eq!(svgs.len(), 1 + 74 + 49);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

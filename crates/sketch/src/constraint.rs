@@ -22,7 +22,7 @@ pub enum ConstraintKind {
 impl ConstraintKind {
     pub const fn name(&self) -> &'static str {
         match self {
-            ConstraintKind::Fixed => "Fixed",
+            ConstraintKind::Fixed => "Pin",
             ConstraintKind::Coincident => "Coincident",
             ConstraintKind::Horizontal => "Horizontal",
             ConstraintKind::Vertical => "Vertical",
@@ -114,6 +114,22 @@ pub struct Constraint {
     /// The position of a dimension, relative to its geometry (specification 039).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<[f64; 2]>,
+    /// A derived dimension shows the measured size and does not control the geometry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived: bool,
+}
+
+impl Constraint {
+    pub fn has_effect(&self) -> bool {
+        if self.derived {
+            return false;
+        }
+        self.kind.has_effect()
+            || matches!(
+                (&self.kind, self.refs.as_slice()),
+                (ConstraintKind::Fixed, [Ref::Point(_)])
+            )
+    }
 }
 
 /// The class of one reference, for the reference table.
@@ -302,6 +318,7 @@ mod tests {
 /// Commands of specification 033. The direction depends on the geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConstraintCommand {
+    Pin,
     HorizontalVertical,
     Coincident,
     Perpendicular,
@@ -316,7 +333,7 @@ pub enum ConstraintState {
 
 impl Geometry {
     pub fn constraint_state(&self, c: &Constraint) -> ConstraintState {
-        if !c.kind.has_effect() {
+        if !c.has_effect() {
             ConstraintState::NoEffect
         } else if crate::solver::satisfied(self, c) {
             ConstraintState::Satisfied
@@ -410,7 +427,9 @@ impl Geometry {
         let mut with = rules.clone();
         with.insert(id);
         let mut budget = crate::solver::Budget::command();
-        let result = if kind.is_dimension() {
+        let result = if kind == ConstraintKind::Fixed {
+            Ok(())
+        } else if kind.is_dimension() {
             crate::solver::add_dimension(next, &with, id, &mut budget)
         } else {
             crate::solver::add_rule(next, &with, parts, hold, &mut budget)
@@ -422,6 +441,19 @@ impl Geometry {
             let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
             return Err(self.constraint_refusal(&kind, parts, id, causes));
         }
+        // The solution obeys acting dimensions. Only other rules can make a new constraint redundant.
+        if !kind.is_dimension() {
+            for c in &next.constraints {
+                if c.kind.is_dimension() {
+                    with.remove(&c.id);
+                }
+            }
+        }
+        let mut prior = with.clone();
+        prior.remove(&id);
+        let rules = &prior;
+        let unlocked = (kind == ConstraintKind::Fixed).then(|| next.without_locks());
+        let next = unlocked.as_ref().unwrap_or(next);
         let before = crate::solver::degrees_of_freedom(next, rules, parts)?;
         let after = crate::solver::degrees_of_freedom(next, &with, parts)?;
         if after >= before && !crate::solver::separates(next, rules, id, &mut budget)? {
@@ -465,13 +497,19 @@ impl Geometry {
         let mut next_ids = ids.clone();
         let mut rules = crate::solver::active(self);
         let mut added = Vec::new();
-        let batch =
-            command == C::HorizontalVertical && matches!(refs.first(), Some(Ref::Element(_)));
+        let batch = command == C::Pin
+            || command == C::HorizontalVertical && matches!(refs.first(), Some(Ref::Element(_)));
         if refs.is_empty() {
             return Err(SketchError::BadValue("Select geometry for the constraint."));
         }
         for parts in refs.chunks(if batch { 1 } else { refs.len() }) {
             let (kind, hold) = match command {
+                C::Pin => {
+                    let [Ref::Point(p)] = parts else {
+                        return Err(SketchError::WrongRefs(K::Fixed));
+                    };
+                    (K::Fixed, Ref::Point(*p))
+                }
                 C::HorizontalVertical => {
                     check_refs(&K::Horizontal, parts, self)?;
                     let [a, b] = match parts {
@@ -521,6 +559,25 @@ impl Geometry {
                 ));
             }
             let id = next.add_constraint(&mut next_ids, kind, parts.to_vec())?;
+            if command == C::Pin
+                && let [Ref::Point(p)] = parts
+            {
+                let index = self.index();
+                if index.locked_points.contains(p) {
+                    let mut causes = std::collections::BTreeSet::from([id]);
+                    for e in self
+                        .elements
+                        .iter()
+                        .filter(|e| e.shape.points().contains(p))
+                    {
+                        if e.locked {
+                            causes.insert(e.id);
+                        }
+                        causes.extend(index.profiles_of(e.id).filter(|m| m.locked).map(|m| m.id));
+                    }
+                    return Err(self.constraint_refusal(&K::Fixed, parts, id, causes));
+                }
+            }
             let mut with = rules.clone();
             with.insert(id);
             self.enforce(&mut next, &rules, id, hold)?;

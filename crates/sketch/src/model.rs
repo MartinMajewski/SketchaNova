@@ -626,6 +626,7 @@ impl Geometry {
         check_refs(&kind, &refs, self)?;
         let id = ids.fresh();
         self.constraints.push(Constraint {
+            derived: false,
             id,
             kind,
             refs,
@@ -1161,6 +1162,12 @@ impl Geometry {
             next.check_arc(&e.shape)?;
         }
         for c in &copy.constraints {
+            if c.derived && !c.kind.is_dimension() {
+                return Err(DAMAGED);
+            }
+            if c.kind == ConstraintKind::Fixed && matches!(c.refs.as_slice(), [Ref::Point(_)]) {
+                continue;
+            }
             let refs = c
                 .refs
                 .iter()
@@ -1172,6 +1179,7 @@ impl Geometry {
             next.add_constraint(&mut new_ids, c.kind.clone(), refs)?;
             if let Some(added) = next.constraints.last_mut() {
                 added.place = c.place;
+                added.derived = c.derived;
             }
         }
         let profiles = next.elements.iter().filter(|e| made.contains(&e.id));
@@ -1387,6 +1395,7 @@ mod tests {
     fn a_shared_point_includes_both_lines_once() {
         let (g, mut ids, p, l) = square();
         let c = Constraint {
+            derived: false,
             id: ids.fresh(),
             kind: ConstraintKind::Coincident,
             refs: vec![Ref::Point(p[1]), Ref::Element(l[0])],

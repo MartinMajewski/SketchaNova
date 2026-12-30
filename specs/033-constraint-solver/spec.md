@@ -193,3 +193,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 ## Change from specification 037
 
 [Specification 037](../037-constraint-list/spec.md) replaces FR-023. The constraint list has symbols and buttons for related elements. A warning asks for confirmation before deletion.
+
+## Change from specification 042
+
+Pin holds a point in position. The solver ignores derived dimensions. See [specification 042](../042-pin-constraint/spec.md).

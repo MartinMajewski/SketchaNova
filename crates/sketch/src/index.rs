@@ -81,7 +81,7 @@ impl<'a> Index<'a> {
     pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
         use crate::ConstraintState as S;
         match self.active.get() {
-            _ if !c.kind.has_effect() => S::NoEffect,
+            _ if !c.has_effect() => S::NoEffect,
             active
                 if active.map_or_else(
                     || crate::solver::satisfied(self, c),
@@ -99,7 +99,7 @@ impl<'a> Index<'a> {
         use crate::{ConstraintState as State, Ref};
         let mut counts = BTreeMap::<Id, ConstraintCounts>::new();
         let mut attached = BTreeSet::new();
-        for c in &self.geometry.constraints {
+        for c in self.geometry.constraints.iter().filter(|c| !c.derived) {
             for r in &c.refs {
                 match *r {
                     Ref::Point(p) => attached.extend(self.users(p).map(|e| e.id)),
@@ -318,6 +318,7 @@ mod tests {
         ] {
             crate::check_refs(&kind, &refs, &g).unwrap();
             g.constraints.push(Constraint {
+                derived: false,
                 id: Id(100 + g.constraints.len() as u64),
                 kind,
                 refs,
@@ -340,10 +341,10 @@ mod tests {
                 g.constraints_of(e.id).len()
             );
         }
-        assert_eq!(counts[&line].no_effect, 5);
+        assert_eq!(counts[&line].no_effect, 4);
         assert!(counts[&line].not_satisfied > 0);
         assert!(counts[&line].satisfied > 0);
-        assert_eq!(counts[&g.elements[3].id].no_effect, 1);
+        assert_eq!(counts[&g.elements[3].id].no_effect, 0);
     }
 
     #[test]

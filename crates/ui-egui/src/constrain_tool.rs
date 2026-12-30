@@ -4,6 +4,7 @@ use sketchanova_doc::{ConstraintCommand as Command, Geometry};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Ref, Shape};
 
+pub const PIN: &str = "Pin";
 pub const AXIS: &str = "Horizontal / Vertical";
 pub const SAME: &str = "Coincident";
 pub const RIGHT: &str = "Perpendicular";
@@ -12,6 +13,7 @@ pub const fn label(command: Command) -> &'static str {
     match command {
         Command::HorizontalVertical => AXIS,
         Command::Coincident => SAME,
+        Command::Pin => PIN,
         Command::Perpendicular => RIGHT,
     }
 }
@@ -39,6 +41,7 @@ impl DrawTool {
             (Command::Coincident, Some(Ref::Point(_))) => {
                 "Click another point, a line, a circle or an arc. Press Escape to remove the first point."
             }
+            (Command::Pin, _) => "Click a point to pin it. Press Escape to stop.",
             (Command::Perpendicular, None) => "Click the first line. Press Escape to stop.",
             (Command::Perpendicular, Some(_)) => {
                 "Click the line to turn. Press Escape to remove the first line."
@@ -87,6 +90,7 @@ impl DrawTool {
                             Shape::Line { .. } | Shape::Circle { .. } | Shape::Arc { .. }
                         )
                 }
+                Command::Pin => false,
                 Command::Perpendicular => matches!(e.shape, Shape::Line { .. }),
             };
             if allowed
@@ -105,6 +109,9 @@ impl DrawTool {
 
     pub fn choose(&mut self, part: Ref) -> Option<Vec<Ref>> {
         let command = self.command()?;
+        if command == Command::Pin {
+            return matches!(part, Ref::Point(_)).then_some(vec![part]);
+        }
         if self.first == Some(part) {
             return None;
         }
@@ -172,9 +179,11 @@ fn selected_parts(
         }
         let e = g.element(r.element)?;
         parts.push(match (&e.shape, command) {
-            (Shape::Point { p }, Command::Coincident | Command::HorizontalVertical) => {
-                Ref::Point(*p)
-            }
+            (
+                Shape::Point { p },
+                Command::Pin | Command::Coincident | Command::HorizontalVertical,
+            ) => Ref::Point(*p),
+            (_, Command::Pin) => return None,
             (Shape::Line { .. }, _)
             | (Shape::Circle { .. } | Shape::Arc { .. }, Command::Coincident) => Ref::Element(e.id),
             _ => return None,
@@ -209,6 +218,7 @@ pub fn selection(
     let mut parts = selected_parts(command, tab, sketch)?;
     let lines = parts.iter().all(|p| matches!(p, Ref::Element(_)));
     match (command, parts.as_slice()) {
+        (Command::Pin, [_, ..]) => Some(parts),
         (Command::HorizontalVertical, [_, ..]) if lines => Some(parts),
         (Command::HorizontalVertical, [Ref::Point(_), Ref::Point(_)])
         | (Command::Perpendicular, [_, _])

@@ -9,6 +9,25 @@ use sketchanova_sketch::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+fn visible_elements(g: &Geometry) -> impl Iterator<Item = &sketchanova_sketch::Element> {
+    g.drawing()
+        .into_iter()
+        .filter(|item| item.visible)
+        .map(|item| item.element)
+}
+
+pub(super) fn dimension_visible(g: &Geometry, id: Id) -> bool {
+    let Some(c) = g.constraint(id).filter(|c| c.kind.is_dimension()) else {
+        return false;
+    };
+    visible_elements(g).any(|e| {
+        c.refs.iter().any(|r| match *r {
+            Ref::Element(id) => e.id == id,
+            Ref::Point(id) => e.shape.points().contains(&id),
+        })
+    })
+}
+
 pub(super) struct Warning {
     pub target: crate::draw_tool::DrawTarget,
     pub text: String,
@@ -83,6 +102,7 @@ impl Mark<'_> {
 
 #[derive(Default)]
 pub(super) struct Marks<'a> {
+    pub selected: Option<&'a crate::SelectedDimension>,
     pub hide_causes: bool,
     pub warning_box: Option<Rect>,
     items: Vec<Mark<'a>>,
@@ -114,7 +134,6 @@ pub(super) fn state_text(state: State) -> &'static str {
 fn command(k: &K) -> &'static str {
     match k {
         K::Horizontal | K::Vertical => crate::constrain_tool::AXIS,
-        K::Fixed => "Fix",
         K::Radius(_) => "Radius / Diameter",
         _ => k.name(),
     }
@@ -159,6 +178,9 @@ pub(super) fn tooltip(
     state: State,
     unit: Unit,
 ) -> String {
+    if c.derived {
+        return dimensions::DERIVED.to_owned();
+    }
     let parts = c
         .refs
         .iter()
@@ -202,15 +224,10 @@ impl<'a> Marks<'a> {
         };
         let mut anchors = BTreeMap::new();
         let mut extra = BTreeMap::new();
-        for e in g
-            .drawing()
-            .into_iter()
-            .filter(|item| item.visible)
-            .map(|item| item.element)
-        {
+        for e in visible_elements(g) {
             let anchors = if ids.is_none_or(|set| set.contains(&e.id)) {
                 &mut anchors
-            } else if causes.is_some() {
+            } else if causes.is_some() || self.selected.is_some() {
                 &mut extra
             } else {
                 continue;
@@ -231,6 +248,7 @@ impl<'a> Marks<'a> {
         }
         for c in &g.constraints {
             let cause = causes.is_some_and(|set| set.contains(&c.id));
+            let kept = self.selected.is_some_and(|d| d.visible.contains(&c.id));
             let hidden = cause && self.hide_causes;
             if hidden && !c.kind.is_dimension() {
                 continue;
@@ -238,7 +256,7 @@ impl<'a> Marks<'a> {
             let Some(&at) = c.refs.iter().find_map(|r| {
                 anchors
                     .get(r)
-                    .or_else(|| if cause { extra.get(r) } else { None })
+                    .or_else(|| if cause || kept { extra.get(r) } else { None })
             }) else {
                 continue;
             };
@@ -348,14 +366,25 @@ impl<'a> Marks<'a> {
         for d in self.dimensions.iter().filter(|d| !d.hidden) {
             let (g, c) = (d.geometry, d.constraint);
             let layout = &d.layout;
-            let color = if d.state == State::NotSatisfied {
+            let selected = self.selected.is_some_and(|s| s.id == c.id);
+            let color = if selected {
+                T.selection
+            } else if d.state == State::NotSatisfied {
                 T.danger
             } else {
                 T.constraint
             };
-            let text = dimensions::text(d.sign, &c.kind, layout.value, unit);
+            let text = dimensions::text(d.sign, c, layout.value, unit);
             let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
             dimensions::paint(p, &screen, layout, text, color);
+            if selected {
+                p.rect_stroke(
+                    rect,
+                    4.,
+                    egui::Stroke::new(1.5, T.selection),
+                    egui::StrokeKind::Outside,
+                );
+            }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 let tip = dimensions::tooltip(g, c, d.state, unit);
                 response.clone().on_hover_text_at_pointer(tip);

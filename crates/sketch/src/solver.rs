@@ -145,7 +145,7 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
         Some(rule(sign * value))
     };
     match (&c.kind, c.refs.as_slice()) {
-        (kind, _) if !kind.has_effect() => None,
+        _ if !c.has_effect() => None,
         (K::Distance(value), [Point(a), Point(b)]) => Some((
             Rule::Distance(*value),
             [*a, *b].into_iter().flat_map(pair).collect(),
@@ -193,6 +193,9 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
 }
 
 pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
+    if !c.has_effect() || c.kind == K::Fixed {
+        return c.has_effect();
+    }
     if let (K::Coincident, [Ref::Point(a), Ref::Point(b)]) = (&c.kind, c.refs.as_slice()) {
         return g
             .point(*a)
@@ -266,6 +269,13 @@ impl Classes {
                         classes.parent.insert(a.max(b), a.min(b));
                     }
                 }
+            }
+        }
+        for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            if let (K::Fixed, [Ref::Point(id)]) = (&c.kind, c.refs.as_slice()) {
+                let p = g.point(*id).ok_or(SketchError::NotFound(*id))?;
+                classes.pin(X(*id), p.pos.x)?;
+                classes.pin(Y(*id), p.pos.y)?;
             }
         }
         let index = g.index();
@@ -396,7 +406,7 @@ impl Budget {
         Self(10_000_000_000)
     }
 
-    fn charge(&mut self, cost: u64) -> Result<(), SketchError> {
+    pub(crate) fn charge(&mut self, cost: u64) -> Result<(), SketchError> {
         self.0 = self.0.checked_sub(cost).ok_or(WORK_LIMIT)?;
         Ok(())
     }
@@ -583,7 +593,7 @@ impl System {
                     slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
                 }
                 equations.push((rule, v));
-            } else if equal(g, c).is_none() {
+            } else if c.kind != K::Fixed && equal(g, c).is_none() {
                 return Err(SketchError::WrongRefs(c.kind.clone()));
             }
         }
@@ -1006,8 +1016,9 @@ fn turn_targets(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<(Id, Id,
 }
 
 /// The present value of a dimension with the kind and the references of `c`. It is positive.
-pub(crate) fn measure(g: &Geometry, kind: &K, refs: &[Ref]) -> Option<f64> {
+pub(crate) fn measure(g: &impl Lookup, kind: &K, refs: &[Ref]) -> Option<f64> {
     let probe = Constraint {
+        derived: false,
         id: Id(0),
         kind: kind.with_value(1.),
         refs: refs.to_vec(),
@@ -1026,11 +1037,15 @@ pub(crate) fn measure(g: &Geometry, kind: &K, refs: &[Ref]) -> Option<f64> {
         _ => return None,
     };
     let value = zero.error(&values).abs();
-    Some(if matches!(zero, Rule::Angle(_)) {
+    let value = if matches!(zero, Rule::Angle(_)) {
+        if values[..2] == values[2..4] || values[4..6] == values[6..8] {
+            return None;
+        }
         value.to_degrees()
     } else {
         value
-    })
+    };
+    value.is_finite().then_some(value)
 }
 
 /// The parts that stay, and the exact values of the part that moves.
@@ -1146,7 +1161,17 @@ fn reach(
 ) -> Result<(), SketchError> {
     use Freedom::*;
     let c = g.constraint(id).ok_or(SketchError::NotFound(id))?.clone();
-    if let Some((held, exact)) = dimension_target(g, rules, &c) {
+    let mut target = c.clone();
+    for reverse in [false, true] {
+        if reverse {
+            if target.refs.len() != 2 {
+                break;
+            }
+            target.refs.reverse();
+        }
+        let Some((held, exact)) = dimension_target(g, rules, &target) else {
+            continue;
+        };
         let held = held.as_slice();
         match attempts(
             g,
@@ -2066,7 +2091,7 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
         .constraints
         .iter()
         // A dimension that did not apply before keeps no effect (specification 039).
-        .filter(|c| c.kind.has_effect() && (!c.kind.is_dimension() || before.contains(&c.id)))
+        .filter(|c| c.has_effect() && (!c.kind.is_dimension() || before.contains(&c.id)))
         .map(|c| c.id)
         .collect();
     if all.is_empty() {
@@ -2087,13 +2112,13 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
             .constraints
             .iter()
             .filter(|c| part.rules.contains(&c.id))
-            .map(|c| c.id)
+            .map(|c| (c.kind != K::Fixed, !before.contains(&c.id), c.id))
             .collect();
-        order.sort_by_key(|id| !before.contains(id));
+        order.sort_by_key(|&(other, inactive, _)| (other, inactive));
         let mut accepted = Set::new();
         let seeds: Vec<_> = part.refs.iter().copied().collect();
         let mut best = g.clone();
-        for id in order {
+        for (_, _, id) in order {
             accepted.insert(id);
             let mut trial = g.clone();
             if settle(&mut trial, &accepted, &seeds, &[], &[]).is_ok() {
