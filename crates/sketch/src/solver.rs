@@ -406,7 +406,7 @@ impl Budget {
         Self(10_000_000_000)
     }
 
-    fn charge(&mut self, cost: u64) -> Result<(), SketchError> {
+    pub(crate) fn charge(&mut self, cost: u64) -> Result<(), SketchError> {
         self.0 = self.0.checked_sub(cost).ok_or(WORK_LIMIT)?;
         Ok(())
     }

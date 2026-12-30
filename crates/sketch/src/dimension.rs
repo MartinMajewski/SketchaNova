@@ -175,6 +175,117 @@ impl Geometry {
         )
     }
 
+    /// Give acting dimensions priority. Return each changed name and its new derived state.
+    pub fn sort_dimensions(&mut self) -> Result<Vec<(String, bool)>, SketchError> {
+        let mut trial = self.without_locks();
+        let mut rules = std::collections::BTreeSet::new();
+        let mut order = Vec::new();
+        for (i, c) in self.constraints.iter().enumerate() {
+            if c.derived || satisfied(self, c) {
+                if c.kind.is_dimension() {
+                    order.push(i);
+                } else {
+                    rules.insert(c.id);
+                }
+            }
+        }
+        order.sort_by_key(|&i| self.constraints[i].derived);
+        let mut changes = Vec::new();
+        for i in order {
+            let old = &self.constraints[i];
+            let Some(value) = measure(self, &old.kind, &old.refs) else {
+                continue;
+            };
+            let measured = old.kind.with_value(value);
+            let c = &mut trial.constraints[i];
+            if old.derived {
+                c.kind = measured.clone();
+                if !measured.has_effect() {
+                    continue;
+                }
+                c.derived = false;
+            }
+            let fixed = trial.fixed_by(&rules, old.id, &mut crate::solver::Budget::command())?;
+            let c = &mut trial.constraints[i];
+            c.derived = fixed;
+            if fixed {
+                c.kind = measured;
+            } else {
+                rules.insert(c.id);
+            }
+            if fixed != old.derived {
+                for name in crate::solver::names(self, &[old.id].into()) {
+                    changes.push((name, fixed));
+                }
+            }
+        }
+        self.constraints = trial.constraints;
+        Ok(changes)
+    }
+
+    /// The constraint and projection IDs whose removal would free this size.
+    /// An incomplete search gives no causes.
+    pub fn fixing(&self, id: Id) -> Vec<Id> {
+        self.fixing_with_budget(id, &mut crate::solver::Budget::command())
+            .unwrap_or_default()
+    }
+
+    fn fixing_with_budget(
+        &self,
+        id: Id,
+        budget: &mut crate::solver::Budget,
+    ) -> Result<Vec<Id>, SketchError> {
+        let mut trial = self.without_locks();
+        let Some(c) = trial
+            .constraints
+            .iter_mut()
+            .find(|c| c.id == id && c.derived)
+        else {
+            return Ok(vec![]);
+        };
+        let Some(value) = measure(self, &c.kind, &c.refs) else {
+            return Ok(vec![]);
+        };
+        c.kind = c.kind.with_value(value);
+        c.derived = false;
+        if !c.has_effect() {
+            return Ok(vec![]);
+        }
+        let rules = active(self);
+        let part = crate::solver::Part::new(self, &rules, &c.refs);
+        let links = part
+            .refs
+            .iter()
+            .filter_map(|r| match *r {
+                Ref::Point(p) => self.point(p)?.link,
+                Ref::Element(e) => self.element(e)?.link,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut causes = Vec::new();
+        for key in part.rules.iter().chain(&links) {
+            budget.charge(
+                2_000_000
+                    + (part.refs.len() as u64)
+                        .saturating_pow(2)
+                        .saturating_mul(32),
+            )?;
+            let mut without = rules.clone();
+            let mut test = trial.clone();
+            if !without.remove(key) {
+                for p in test.points.iter_mut().filter(|p| p.link == Some(*key)) {
+                    p.link = None;
+                }
+                for e in test.elements.iter_mut().filter(|e| e.link == Some(*key)) {
+                    e.link = None;
+                }
+            }
+            if !test.fixed_by(&without, id, budget)? {
+                causes.push(*key);
+            }
+        }
+        Ok(causes)
+    }
+
     /// Adds a dimension and moves the geometry to its value, as one change. A refusal
     /// keeps the sketch and the next id.
     pub fn add_dimension(

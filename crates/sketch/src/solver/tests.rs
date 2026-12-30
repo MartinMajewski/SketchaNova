@@ -2272,3 +2272,89 @@ fn a_circle_centre_can_stay_and_an_arc_radius_can_be_fixed() {
         }
     }
 }
+
+#[test]
+fn pins_change_dimensions_in_order_without_a_move() {
+    let (mut f, [a, b, _, _], _) = dimension_fixture(3.);
+    let first = f.rule(K::Distance(10.), &[P(a), P(b)]);
+    let second =
+        f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(b), P(a)], None)
+            .unwrap();
+    let inactive = f.rule(K::Distance(11.), &[P(a), P(b)]);
+    let pins =
+        f.g.constrain(&mut f.ids, crate::ConstraintCommand::Pin, &[P(a), P(b)])
+            .unwrap();
+    let before = f.g.points.clone();
+    assert_eq!(f.g.sort_dimensions().unwrap().len(), 1);
+    assert_eq!(f.g.fixing(second), pins);
+    assert!(f.g.constraint(first).unwrap().derived);
+    assert!(!f.g.constraint(inactive).unwrap().derived);
+    f.g.delete_constraint(pins[0]).unwrap();
+    assert_eq!(f.g.sort_dimensions().unwrap().len(), 1);
+    assert!(!f.g.constraint(first).unwrap().derived);
+    assert_eq!(f.g.fixing(second), [first]);
+    f.g.delete_constraint(first).unwrap();
+    f.g.sort_dimensions().unwrap();
+    assert!(!f.g.constraint(second).unwrap().derived);
+    assert_eq!(f.g.points, before);
+}
+
+#[test]
+fn deletion_of_a_projection_or_element_frees_a_size() {
+    for projection in [false, true] {
+        let (mut f, [a, b, _, _], _) = dimension_fixture(3.);
+        f.rule(K::Fixed, &[P(a)]);
+        let (p, key) = if projection {
+            let link =
+                f.g.add_projection(
+                    &mut f.ids,
+                    Id(90),
+                    P(Id(91)),
+                    &[Point::new(10., 0.)],
+                    None,
+                    "",
+                )
+                .unwrap();
+            (f.g.projection_points(link)[0], link)
+        } else {
+            let p = f.point(10., 0.);
+            let e = f.element(Shape::Point { p });
+            f.rule(K::Fixed, &[P(p)]);
+            (p, e)
+        };
+        f.rule(K::Coincident, &[P(b), P(p)]);
+        let id =
+            f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(a), P(b)], None)
+                .unwrap();
+        assert!(f.g.constraint(id).unwrap().derived);
+        if projection {
+            assert!(f.g.fixing(id).contains(&key));
+            f.g.remove_projection(key).unwrap();
+        } else {
+            f.g.delete_elements(&Set::from([key])).unwrap();
+        }
+        f.g.sort_dimensions().unwrap();
+        assert!(!f.g.constraint(id).unwrap().derived);
+    }
+}
+
+#[test]
+fn separate_frees_an_angle_and_keeps_the_pin_on_the_common_point() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(3., 0.);
+    let c = f.point(0., 4.);
+    let l = f.line(a, b);
+    let m = f.line(a, c);
+    for p in [a, b, c] {
+        f.rule(K::Fixed, &[P(p)]);
+    }
+    let id =
+        f.g.add_dimension(&mut f.ids, K::Angle(90.), vec![E(l), E(m)], None)
+            .unwrap();
+    assert!(f.g.constraint(id).unwrap().derived);
+    f.g.separate(&mut f.ids, &[m]).unwrap();
+    f.g.sort_dimensions().unwrap();
+    assert!(!f.g.constraint(id).unwrap().derived);
+    assert!(f.g.move_point(a, Point::new(1., 1.)).is_err());
+}
