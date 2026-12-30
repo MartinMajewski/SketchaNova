@@ -42,6 +42,7 @@ fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
 #[derive(Default)]
 pub(super) struct Hover {
     pub blocked: bool,
+    pub reveal: bool,
     pub glow: Option<(Id, crate::Place)>,
     pub related: Vec<Ref>,
 }
@@ -185,6 +186,9 @@ impl Row<'_> {
             }
         }
         if hover.glow.is_some_and(|(id, _)| id == c.id) {
+            if hover.reveal && !ui.clip_rect().contains_rect(rect.expand(2.)) {
+                ui.scroll_to_rect(rect.expand(2.), None);
+            }
             ui.painter().set(
                 background,
                 egui::Shape::Vec(theme::glow(rect.expand(2.), false)),

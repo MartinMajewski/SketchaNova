@@ -2270,6 +2270,7 @@ impl eframe::App for SketchApp {
         };
         if let Some((id, related)) = out.constraint_hit {
             hover.glow = Some((id, Place::Canvas));
+            hover.reveal = old_glow != hover.glow;
             hover.related = related;
         }
         let mut ask = properties::Ask::Nothing;

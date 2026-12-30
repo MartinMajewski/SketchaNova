@@ -952,12 +952,16 @@ fn the_derived_text_moves_but_its_value_has_no_edit() {
     f.wait();
     let label = "(40.00 mm)";
     let out = f.frame();
-    let count = out
-        .shapes
-        .iter()
-        .filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label))
-        .count();
-    assert_eq!(count, 1, "the canvas label");
+    // The pointer is still on the text. The list now shows the same value.
+    let mut labels = [0, 0];
+    for s in &out.shapes {
+        if let egui::Shape::Text(t) = &s.shape
+            && t.galley.text() == label
+        {
+            labels[usize::from(t.pos.x > 980.)] += 1;
+        }
+    }
+    assert_eq!(labels, [1, 1], "one canvas label and one list value");
     let c = f.dimensions()[1].clone();
     assert_eq!(
         crate::dimension_marks::tooltip(f.g(), &c, f.g().constraint_state(&c), Unit::Mm),

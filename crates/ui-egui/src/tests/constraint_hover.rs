@@ -99,3 +99,59 @@ fn the_text_of_an_acting_or_derived_dimension_highlights_its_row() {
         assert_eq!(f.app.tabs[0].constraint_glow, None);
     }
 }
+
+#[test]
+fn a_long_list_scrolls_only_for_a_new_canvas_value() {
+    let (mut f, id) = axis();
+    let project = &mut f.app.tabs[0].project;
+    let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+    for _ in 1..100 {
+        let mut copy = g.constraints[0].clone();
+        copy.id = project.ids.fresh();
+        g.constraints.push(copy);
+    }
+    f.wait();
+    let out = f.frame();
+    let first = symbol(&out).center();
+    let at = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Rect(r) if r.rect.size() == vec2(20., 20.) && r.fill == T.panel => {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .filter(|p| p.x > 300. && p.x < 950. && p.y > 260. && p.y < 720.)
+        .next_back()
+        .unwrap();
+    point(&mut f, at);
+    let Some((last, Place::Canvas)) = f.app.tabs[0].constraint_glow else {
+        panic!()
+    };
+    assert_ne!(last, id);
+    f.wait();
+    let visible = row(&f.frame()).unwrap();
+    assert!(
+        visible.top() > 265. && visible.bottom() < 735.,
+        "{visible:?}"
+    );
+    point(&mut f, visible.center());
+    assert_eq!(f.app.tabs[0].constraint_glow, Some((last, Place::List)));
+    f.wait();
+    assert_eq!(row(&f.frame()), Some(visible));
+    point(&mut f, at);
+    f.wait();
+    // Move the row out of view. The same canvas value must not scroll again.
+    let g = f.g_mut();
+    let index = g.constraints.iter().position(|c| c.id == last).unwrap();
+    g.constraints.swap(0, index);
+    // Keep the pointer over the same symbol at its new position.
+    point(&mut f, first);
+    f.wait();
+    assert!(row(&f.frame()).is_none_or(|r| r.bottom() < 265.));
+    point(&mut f, Pos2::ZERO);
+    point(&mut f, first);
+    f.wait();
+    assert!(row(&f.frame()).unwrap().top() > 265.);
+}
