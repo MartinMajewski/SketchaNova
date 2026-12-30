@@ -765,7 +765,11 @@ pub fn show(
                 .as_ref()
                 .filter(|w| w.target.sketch_id == a && !w.constraints.is_empty())
                 .map(|w| &w.constraints);
-            if !all && selected.is_empty() && causes.is_none() && tab.dimension.is_none() {
+            if !all
+                && selected.is_empty()
+                && causes.is_none()
+                && !crate::dimension_in(tab.dimension.as_ref(), a)
+            {
                 return None;
             }
             let mut marks = crate::constraint_marks::Marks::default();
@@ -1124,7 +1128,10 @@ pub fn show(
             .map(|w| &w.constraints);
         let all = whole.contains(&v.sketch.id);
         if !geometry.constraints.is_empty()
-            && (all || !selected.is_empty() || causes.is_some() || tab.dimension.is_some())
+            && (all
+                || !selected.is_empty()
+                || causes.is_some()
+                || crate::dimension_in(tab.dimension.as_ref(), v.sketch.id))
         {
             marks.add(
                 geometry,

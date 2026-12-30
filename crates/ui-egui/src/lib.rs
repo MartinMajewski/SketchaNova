@@ -113,6 +113,10 @@ struct SelectedDimension {
     fixing: Option<(Geometry, Vec<Id>)>,
 }
 
+fn dimension_in(selected: Option<&SelectedDimension>, sketch: Id) -> bool {
+    selected.is_some_and(|d| d.sketch == sketch)
+}
+
 pub struct Tab {
     dimension: Option<SelectedDimension>,
     pub project: Project,
@@ -230,8 +234,12 @@ impl Tab {
                     .project
                     .pages
                     .get(self.page)
-                    .and_then(|p| p.sketch(d.sketch))
-                    .and_then(|s| s.geometry.constraint(d.id))
+                    .and_then(|p| {
+                        p.sketches()
+                            .into_iter()
+                            .find(|v| v.visible && v.sketch.id == d.sketch)
+                    })
+                    .and_then(|v| v.sketch.geometry.constraint(d.id))
                     .is_none_or(|c| !c.kind.is_dimension()))
         {
             self.dimension = None;
@@ -2241,6 +2249,9 @@ impl eframe::App for SketchApp {
             self.layers_width = cards::used_layers_width(width, screen.width());
             ctx.request_repaint();
         }
+        if self.ribbon.tool.is_some() || blocked.is_some() {
+            tab.dimension = None;
+        }
         tab.check_dimension_selection();
         let old_hover = std::mem::take(&mut tab.constraint_hover);
         let mut ask = properties::Ask::Nothing;
@@ -2484,6 +2495,9 @@ impl eframe::App for SketchApp {
         }
         let tab = &mut self.tabs[self.active];
         let tool = self.ribbon.tool;
+        if tool.is_some() && tab.dimension.take().is_some() {
+            ctx.request_repaint();
+        }
         if (!tab.page_is_selected()
             || !tab.selection.is_empty()
             || !tab.selected_nodes.is_empty()

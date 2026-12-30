@@ -1239,3 +1239,74 @@ fn review_pin_on_locked_element_shows_lock_flash() {
         assert!(f.app.ribbon.warning.as_ref().unwrap().text.contains(&name));
     }
 }
+
+#[test]
+fn review_delete_key_leaves_dimensions_during_active_tool() {
+    for tool in ["Line", "Pin", "Distance", "Project", "Insert from Sketch"] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let second = sketchanova_doc::Sketch::new(&mut project.ids, "Sketch 2");
+        let s2_id = second.id;
+        project.pages[0]
+            .layers
+            .push(sketchanova_doc::TreeNode::Sketch(second));
+        project.pages[0]
+            .sketch_mut(s2_id)
+            .unwrap()
+            .geometry
+            .add_line(&mut project.ids, Point::new(1., 1.), Point::new(5., 1.))
+            .unwrap();
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        f.start(tool);
+        f.frame();
+        f.key(egui::Key::Delete);
+        assert!(
+            f.app.tabs[0].dimension.is_none()
+                && !matches!(f.app.modal, Some(Modal::DeleteConstraint { .. })),
+            "tool {tool}"
+        );
+    }
+}
+
+#[test]
+fn review_delete_key_ignores_hidden_sketch() {
+    for parent in [false, true] {
+        let mut f = fix();
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        let project = &mut f.app.tabs[0].project;
+        let page = &mut project.pages[0];
+        if parent {
+            let children = std::mem::take(&mut page.layers);
+            page.layers
+                .push(sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+                    id: project.ids.fresh(),
+                    name: "Group".into(),
+                    visible: false,
+                    locked: false,
+                    children,
+                }));
+        } else {
+            page.sketch_mut(f.sketch).unwrap().visible = false;
+        }
+        f.frame();
+        let still_selected = f.app.tabs[0].dimension.is_some();
+        f.key(egui::Key::Delete);
+        let modal_opened = matches!(f.app.modal, Some(Modal::DeleteConstraint { .. }));
+        assert!(!still_selected);
+        assert!(!modal_opened);
+    }
+}
+
+#[test]
+fn review_dimension_marks_only_need_the_selected_sketch() {
+    let mut f = fix();
+    f.add_length();
+    f.click(40., 18.);
+    let tab = &f.app.tabs[0];
+    assert!(crate::dimension_in(tab.dimension.as_ref(), f.sketch));
+    assert!(!crate::dimension_in(tab.dimension.as_ref(), Id(900)));
+}
