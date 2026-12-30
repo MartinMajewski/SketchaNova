@@ -83,6 +83,7 @@ impl Mark<'_> {
 
 #[derive(Default)]
 pub(super) struct Marks<'a> {
+    pub selected: Option<&'a crate::SelectedDimension>,
     pub hide_causes: bool,
     pub warning_box: Option<Rect>,
     items: Vec<Mark<'a>>,
@@ -212,7 +213,7 @@ impl<'a> Marks<'a> {
         {
             let anchors = if ids.is_none_or(|set| set.contains(&e.id)) {
                 &mut anchors
-            } else if causes.is_some() {
+            } else if causes.is_some() || self.selected.is_some() {
                 &mut extra
             } else {
                 continue;
@@ -233,6 +234,7 @@ impl<'a> Marks<'a> {
         }
         for c in &g.constraints {
             let cause = causes.is_some_and(|set| set.contains(&c.id));
+            let kept = self.selected.is_some_and(|d| d.visible.contains(&c.id));
             let hidden = cause && self.hide_causes;
             if hidden && !c.kind.is_dimension() {
                 continue;
@@ -240,7 +242,7 @@ impl<'a> Marks<'a> {
             let Some(&at) = c.refs.iter().find_map(|r| {
                 anchors
                     .get(r)
-                    .or_else(|| if cause { extra.get(r) } else { None })
+                    .or_else(|| if cause || kept { extra.get(r) } else { None })
             }) else {
                 continue;
             };
@@ -350,7 +352,10 @@ impl<'a> Marks<'a> {
         for d in self.dimensions.iter().filter(|d| !d.hidden) {
             let (g, c) = (d.geometry, d.constraint);
             let layout = &d.layout;
-            let color = if d.state == State::NotSatisfied {
+            let selected = self.selected.is_some_and(|s| s.id == c.id);
+            let color = if selected {
+                T.selection
+            } else if d.state == State::NotSatisfied {
                 T.danger
             } else {
                 T.constraint
@@ -358,6 +363,14 @@ impl<'a> Marks<'a> {
             let text = dimensions::text(d.sign, c, layout.value, unit);
             let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
             dimensions::paint(p, &screen, layout, text, color);
+            if selected {
+                p.rect_stroke(
+                    rect,
+                    4.,
+                    egui::Stroke::new(1.5, T.selection),
+                    egui::StrokeKind::Outside,
+                );
+            }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 let tip = dimensions::tooltip(g, c, d.state, unit);
                 response.clone().on_hover_text_at_pointer(tip);

@@ -497,13 +497,18 @@ fn a_dimension_replaces_the_symbol_and_the_automatic_label() {
 }
 
 #[test]
-fn the_text_keeps_the_selection_and_a_double_click_opens_the_field() {
+fn the_text_selects_the_dimension_and_a_double_click_opens_the_field() {
     let mut f = fix();
     f.add_length();
     f.app.tabs[0].selection = vec![f.element(f.e[0])];
     f.wait();
     f.click(40., 18.);
-    assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
+    assert!(f.app.tabs[0].selection.is_empty());
+    assert_eq!(
+        f.app.tabs[0].dimension.as_ref().unwrap().id,
+        f.dimensions()[0].id
+    );
+    assert!(copy_text(&f.app.tabs[0]).is_none());
     f.click(40., 18.);
     assert_eq!(f.field(), None);
     let at = f.screen(40., 18.);
@@ -959,10 +964,8 @@ fn the_derived_text_moves_but_its_value_has_no_edit() {
     click_at(&mut f.app, &f.ctx, at);
     click_at(&mut f.app, &f.ctx, at);
     assert_eq!(f.field(), None);
-    assert_eq!(
-        f.app.ribbon.notice.as_deref(),
-        Some(crate::dimension_marks::DERIVED)
-    );
+    assert_eq!(f.app.tabs[0].dimension.as_ref().unwrap().id, c.id);
+    assert!(f.sees("40.00 mm"));
     let before = f.g().points.clone();
     drag(&mut f, (40., 22.), (45., 26.));
     assert_ne!(f.dimensions()[1].place, c.place);
@@ -1055,5 +1058,146 @@ fn one_notice_names_two_dimensions_and_preserves_a_refusal() {
         } else {
             assert_eq!(notice.matches("is now a derived dimension.").count(), 2);
         }
+    }
+}
+
+fn dimension_menu(f: &mut Fix, at: egui::Pos2) -> egui::Pos2 {
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_events(
+            &mut f.app,
+            &f.ctx,
+            vec![egui::Event::PointerMoved(at), button],
+        );
+    }
+    f.frame();
+    let out = f.frame();
+    assert!(text_pos(&out, "Paste").is_none());
+    text_pos(&out, "Delete").unwrap()
+}
+
+#[test]
+fn the_dimension_menu_and_key_ask_before_delete() {
+    for menu in [false, true] {
+        for derived in [false, true] {
+            let mut f = fix();
+            f.add_length();
+            let y = if derived {
+                f.start(DISTANCE);
+                f.click(40., 22.);
+                f.key(egui::Key::Escape);
+                22.
+            } else {
+                18.
+            };
+            let before = f.dimensions();
+            if menu {
+                let at = f.screen(40., y);
+                let button = dimension_menu(&mut f, at);
+                click_at(&mut f.app, &f.ctx, button);
+            } else {
+                f.click(40., y);
+                f.key(egui::Key::Delete);
+            }
+            assert!(
+                matches!(f.app.modal, Some(Modal::DeleteConstraint { .. })),
+                "menu {menu} derived {derived}"
+            );
+            assert_eq!(f.dimensions(), before);
+            choose_dialog(&mut f.app, &f.ctx, "Delete");
+            f.frame();
+            assert!(f.app.tabs[0].dimension.is_none());
+            assert_eq!(f.dimensions().len() + 1, before.len());
+            f.app.undo_or_redo(false);
+            assert_eq!(f.dimensions(), before);
+        }
+    }
+}
+
+#[test]
+fn a_lock_disables_dimension_delete_and_the_key_shows_the_lock() {
+    for sketch in [false, true] {
+        let mut f = fix();
+        f.add_length();
+        if sketch {
+            f.app.tabs[0].project.pages[0]
+                .sketch_mut(f.sketch)
+                .unwrap()
+                .locked = true;
+        } else {
+            let e = f.e[0];
+            f.g_mut().element_mut(e).unwrap().locked = true;
+        }
+        let at = f.screen(40., 18.);
+        let button = dimension_menu(&mut f, at);
+        click_at(&mut f.app, &f.ctx, button);
+        assert!(f.app.modal.is_none());
+        f.key(egui::Key::Escape);
+        f.click(40., 18.);
+        f.key(egui::Key::Delete);
+        assert!(f.app.modal.is_none());
+        assert!(f.app.tabs[0].lock_flash.is_some());
+    }
+}
+
+#[test]
+fn another_selection_or_a_change_of_view_releases_the_dimension() {
+    for case in 0..8 {
+        let mut f = fix();
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        match case {
+            0 => f.click(35., 37.5),
+            1 => {
+                f.app.tabs[0].selected_nodes.insert(f.sketch);
+            }
+            2 => f.app.tabs[0].select_page(0),
+            3 => {
+                f.app.tabs[0].project.add_page();
+                f.app.tabs[0].show_page(1);
+            }
+            4 => f.app.new_project(),
+            5 => f.app.undo_or_redo(false),
+            6 => f.g_mut().constraints.clear(),
+            _ => f.click(15., 35.),
+        }
+        f.frame();
+        assert!(f.app.tabs[0].dimension.is_none(), "case {case}");
+    }
+}
+
+#[test]
+fn the_layer_tree_replaces_a_dimension_by_a_group_or_sketch() {
+    for group in [true, false] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let page = &mut project.pages[0];
+        let group_id = project.ids.fresh();
+        let children = std::mem::take(&mut page.layers);
+        page.layers
+            .push(sketchanova_doc::TreeNode::Group(sketchanova_doc::Group {
+                id: group_id,
+                name: "Assembly".into(),
+                visible: true,
+                locked: false,
+                children,
+            }));
+        f.add_length();
+        f.click(40., 18.);
+        assert!(f.app.tabs[0].dimension.is_some());
+        let at = text_pos(&f.frame(), if group { "Assembly" } else { "Sketch 1" }).unwrap();
+        click_at(&mut f.app, &f.ctx, at);
+        assert!(f.app.tabs[0].dimension.is_none());
+        assert!(
+            f.app.tabs[0]
+                .selected_nodes
+                .contains(&if group { group_id } else { f.sketch })
+        );
     }
 }

@@ -106,7 +106,14 @@ struct Shown {
     nodes: BTreeSet<Id>,
 }
 
+struct SelectedDimension {
+    sketch: Id,
+    id: Id,
+    visible: BTreeSet<Id>,
+}
+
 pub struct Tab {
+    dimension: Option<SelectedDimension>,
     pub project: Project,
     /// A copy of the project at the last save or open (research D7).
     pub saved: Project,
@@ -178,6 +185,7 @@ impl Tab {
             upgraded_from: None,
             page: 0,
             selected_page: None,
+            dimension: None,
             selection: Vec::new(),
             active_sketches: BTreeMap::new(),
             expanded_sketches: BTreeSet::new(),
@@ -210,6 +218,23 @@ impl Tab {
 
     fn page_is_selected(&self) -> bool {
         self.selected_page.is_some() && self.selected_page == self.page_id()
+    }
+
+    fn check_dimension_selection(&mut self) {
+        if let Some(d) = &self.dimension
+            && (!self.selection.is_empty()
+                || !self.selected_nodes.is_empty()
+                || self.page_is_selected()
+                || self
+                    .project
+                    .pages
+                    .get(self.page)
+                    .and_then(|p| p.sketch(d.sketch))
+                    .and_then(|s| s.geometry.constraint(d.id))
+                    .is_none_or(|c| !c.kind.is_dimension()))
+        {
+            self.dimension = None;
+        }
     }
 
     fn shown_now(&self) -> Shown {
@@ -269,6 +294,12 @@ impl Tab {
 
     /// Replaces the project and shows the page and the selection of `shown`.
     fn restore(&mut self, project: Project, shown: Shown) -> Project {
+        let removed = self.dimension.take().is_some_and(|d| {
+            !project.pages.iter().any(|page| {
+                page.sketch(d.sketch)
+                    .is_some_and(|s| s.geometry.constraint(d.id).is_some())
+            })
+        });
         let current = self.page_id();
         let old = std::mem::replace(&mut self.project, project);
         self.tree_menu = None;
@@ -290,7 +321,7 @@ impl Tab {
         } else {
             self.show_page(index);
         }
-        if page == shown.page {
+        if !removed && page == shown.page {
             self.selection = shown.selection;
             self.selected_nodes = shown.nodes;
         } else {
@@ -337,6 +368,7 @@ impl Tab {
 
     /// Shows a different page, with no selection.
     pub fn show_page(&mut self, index: usize) {
+        self.dimension = None;
         self.page = index;
         self.selected_page = None;
         self.selection.clear();
@@ -349,6 +381,7 @@ impl Tab {
     }
 
     fn select_page(&mut self, index: usize) {
+        self.dimension = None;
         if self.page != index {
             self.show_page(index);
         }
@@ -1380,6 +1413,7 @@ impl SketchApp {
             self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.selected_page = None;
+                tab.dimension = None;
                 tab.tree_menu = None;
                 tab.tree_drag = None;
                 tab.cancel_control_drag();
@@ -2206,6 +2240,7 @@ impl eframe::App for SketchApp {
             self.layers_width = cards::used_layers_width(width, screen.width());
             ctx.request_repaint();
         }
+        tab.check_dimension_selection();
         let old_hover = std::mem::take(&mut tab.constraint_hover);
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
@@ -2239,6 +2274,26 @@ impl eframe::App for SketchApp {
         });
         if old_hover != tab.constraint_hover {
             ctx.request_repaint();
+        }
+        if delete_items && let Some(d) = &tab.dimension {
+            delete_items = false;
+            let (sketch, id) = (d.sketch, d.id);
+            if let Some(page) = tab.project.pages.get(tab.page) {
+                if canvas::dimension_locked(page, sketch, id) {
+                    canvas::lock_dimension(ui, tab, sketch, id);
+                } else if let Some(g) = page.sketch(sketch).map(|s| &s.geometry)
+                    && let Some(layout) = g.constraint(id).and_then(|c| g.dimension_layout(c))
+                {
+                    ask = properties::Ask::DeleteConstraint(
+                        sketch,
+                        id,
+                        canvas::screen_pos(&tab.view, c.clear, layout.text),
+                    );
+                }
+            }
+        }
+        if let Some((sketch, id, at)) = out.delete_dimension {
+            ask = properties::Ask::DeleteConstraint(sketch, id, at);
         }
         if let properties::Ask::DeleteConstraint(sketch, id, at) = ask
             && let Some(page) = tab.page_id()
@@ -2436,6 +2491,7 @@ impl eframe::App for SketchApp {
         {
             ctx.request_repaint();
         }
+        tab.check_dimension_selection();
         // After all panels: the next frame shows the source and its projections together
         // (FR-022, SC-010).
         if refresh_all(&mut tab.project) {
