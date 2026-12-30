@@ -87,9 +87,10 @@ impl Warning {
     }
 }
 
-pub(super) type Hit<'a> = (Rect, &'a Geometry, &'a sketchanova_sketch::Constraint);
+pub(super) type Hit<'a> = (Rect, Id, &'a Geometry, &'a sketchanova_sketch::Constraint);
 
 struct Mark<'a> {
+    sketch: Id,
     at: Pos2,
     geometry: &'a Geometry,
     constraint: &'a sketchanova_sketch::Constraint,
@@ -116,6 +117,7 @@ pub(super) struct Marks<'a> {
 }
 
 pub(super) struct Dimension<'a> {
+    sketch: Id,
     pub geometry: &'a Geometry,
     pub constraint: &'a sketchanova_sketch::Constraint,
     pub state: State,
@@ -211,6 +213,7 @@ impl<'a> Marks<'a> {
     /// None selects the entire sketch. An empty set selects only refusal causes.
     pub fn add(
         &mut self,
+        sketch: Id,
         g: &'a Geometry,
         index: Option<&Index>,
         ids: Option<&BTreeSet<Id>>,
@@ -267,6 +270,7 @@ impl<'a> Marks<'a> {
                 && let Some(layout) = index.dimension_layout(c)
             {
                 self.dimensions.push(Dimension {
+                    sketch,
                     layout,
                     sign: dimensions::sign_of(c, |id| index.element(id)),
                     geometry: g,
@@ -277,6 +281,7 @@ impl<'a> Marks<'a> {
                 continue;
             }
             self.items.push(Mark {
+                sketch,
                 at,
                 geometry: g,
                 constraint: c,
@@ -392,8 +397,10 @@ impl<'a> Marks<'a> {
             if self.glow == Some(c.id) {
                 p.extend(crate::theme::glow(rect.expand(2.), false));
             }
-            if response.hover_pos().is_some_and(|at| rect.contains(at)) {
-                hit = Some((rect, g, c));
+            if response.hover_pos().is_some_and(|at| {
+                rect.contains(at) && !self.warning_box.is_some_and(|b| b.contains(at))
+            }) {
+                hit = Some((rect, d.sketch, g, c));
                 let tip = dimensions::tooltip(g, c, d.state, unit);
                 response.clone().on_hover_text_at_pointer(tip);
             }
@@ -424,7 +431,7 @@ impl<'a> Marks<'a> {
                 p.extend(crate::theme::glow(rect.expand(2.), false));
             }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
-                hit = Some((rect, mark.geometry, mark.constraint));
+                hit = Some((rect, mark.sketch, mark.geometry, mark.constraint));
                 response
                     .clone()
                     .on_hover_text_at_pointer(mark.tip(self.unit));
@@ -486,7 +493,7 @@ mod tests {
         }
         for zoom in [0.01, 1., 100.] {
             let mut marks = Marks::default();
-            marks.add(g, None, Some(&BTreeSet::from([line])), None, |p| {
+            marks.add(Id(1), g, None, Some(&BTreeSet::from([line])), None, |p| {
                 pos2(p.x as f32 * zoom, 0.)
             });
             let controls = [Pos2::ZERO, pos2(4. * zoom, 0.)];
@@ -517,13 +524,19 @@ mod tests {
         g.add_constraint(&mut ids, K::Perpendicular, lines.map(Ref::Element).to_vec())
             .unwrap();
         let mut marks = Marks::default();
-        marks.add(&g, None, Some(&lines.into_iter().collect()), None, |_| {
-            Pos2::ZERO
-        });
+        marks.add(
+            Id(1),
+            &g,
+            None,
+            Some(&lines.into_iter().collect()),
+            None,
+            |_| Pos2::ZERO,
+        );
         assert_eq!(marks.items.len(), 1);
         let mut crowded = Marks::default();
         for _ in 0..10000 {
             crowded.items.push(Mark {
+                sketch: Id(1),
                 at: Pos2::ZERO,
                 geometry: &g,
                 constraint: &g.constraints[0],
@@ -550,7 +563,9 @@ mod tests {
             .unwrap();
         g.element_mut(l).unwrap().visible = false;
         let mut marks = Marks::default();
-        marks.add(&g, None, Some(&BTreeSet::from([l])), None, |_| Pos2::ZERO);
+        marks.add(Id(1), &g, None, Some(&BTreeSet::from([l])), None, |_| {
+            Pos2::ZERO
+        });
         assert!(marks.items.is_empty());
     }
 }

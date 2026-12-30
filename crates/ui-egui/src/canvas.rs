@@ -406,7 +406,7 @@ pub enum Clip {
 /// What the canvas asks the application to do.
 #[derive(Default)]
 pub struct Out {
-    pub constraint_hit: Option<(Id, Vec<Ref>)>,
+    pub constraint_hit: Option<(Id, Vec<ElementRef>)>,
     /// Enter finishes the Project tool.
     pub finish: bool,
     pub clip: Option<Clip>,
@@ -780,6 +780,7 @@ pub fn show(
             marks.hide_causes =
                 start.is_some_and(|s| crate::layers::flash(ui.ctx(), s) == Some(false));
             marks.add(
+                a,
                 g,
                 index.as_ref(),
                 (!all).then_some(&selected),
@@ -1135,6 +1136,7 @@ pub fn show(
                 || crate::dimension_in(tab.dimension.as_ref(), geometry))
         {
             marks.add(
+                v.sketch.id,
                 geometry,
                 index.as_ref().filter(|_| active == Some(v.sketch.id)),
                 (!all).then_some(&selected),
@@ -1169,7 +1171,10 @@ pub fn show(
                 Some(T.selection)
             } else if choices[2] == chosen
                 || related.iter().any(|other| other.id == e.id)
-                || tab.constraint_hover.contains(&Ref::Element(e.id))
+                || tab.constraint_hover.contains(&ElementRef {
+                    sketch: v.sketch.id,
+                    element: e.id,
+                })
             {
                 Some(T.axis)
             } else if selected.contains(&e.id) {
@@ -1196,14 +1201,6 @@ pub fn show(
                 highlight,
                 opacity,
             );
-        }
-    }
-    for part in &tab.constraint_hover {
-        if let Ref::Point(id) = part
-            && let [r] = tab.selection.as_slice()
-            && let Some(point) = page.sketch(r.sketch).and_then(|s| s.geometry.point(*id))
-        {
-            painter.circle_stroke(cam.to_screen(point.pos), 7., Stroke::new(2., T.axis));
         }
     }
     if let Some(t) = picking
@@ -1303,12 +1300,19 @@ pub fn show(
             &response,
             displayed.iter().map(|s| cam.to_screen(s.cp.pos)),
         );
-        if allowed && let Some((rect, g, c)) = symbol.or(text) {
+        if allowed
+            && tool.is_none()
+            && !tool_input
+            && let Some((rect, sketch, g, c)) = text.or(symbol)
+        {
             painter.extend(crate::theme::glow(rect.expand(2.), false));
             let related = g
                 .elements_of_constraint(c)
                 .iter()
-                .map(|e| Ref::Element(e.id))
+                .map(|e| ElementRef {
+                    sketch,
+                    element: e.id,
+                })
                 .collect();
             constraint_hit = Some((c.id, related));
         }

@@ -44,7 +44,7 @@ pub(super) struct Hover {
     pub blocked: bool,
     pub reveal: bool,
     pub glow: Option<(Id, crate::Place)>,
-    pub related: Vec<Ref>,
+    pub related: Vec<ElementRef>,
 }
 
 pub(super) fn show(
@@ -105,6 +105,11 @@ impl Row<'_> {
         let mut pointed = None;
         // Keep the state glow and the controls above the blue bands.
         let background = ui.painter().add(egui::Shape::Noop);
+        let why = if sketch_locked {
+            "The sketch is locked."
+        } else {
+            "A locked element uses this constraint."
+        };
         let row = ui.horizontal_top(|ui| {
             ui.spacing_mut().interact_size.y = icons::TARGET;
             let (rect, response) =
@@ -128,7 +133,7 @@ impl Row<'_> {
                     ui.set_width(width);
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
                     let free = !sketch_locked && !g.constraint_locked(c);
-                    match value_field(ui, g, c, unit, free) {
+                    match value_field(ui, g, c, unit, (!free).then_some(why)) {
                         Some(Ok(stored)) => ask = Ask::SetDimension(sketch, c.id, stored),
                         Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
                         None => {}
@@ -152,11 +157,6 @@ impl Row<'_> {
                     }
                 },
             );
-            let why = if sketch_locked {
-                "The sketch is locked."
-            } else {
-                "A locked element uses this constraint."
-            };
             let button = ui
                 .add_enabled_ui(!sketch_locked && !g.constraint_locked(c), |ui| {
                     icons::icon_button(ui, icons::Role::Close, T.text_dim, "Delete constraint")
@@ -178,11 +178,15 @@ impl Row<'_> {
         if !hover.blocked && hover.glow.is_none() && ui.rect_contains_pointer(rect) {
             hover.glow = Some((c.id, crate::Place::List));
             if let Some(id) = pointed {
-                hover.related.push(Ref::Element(id));
+                hover.related.push(ElementRef {
+                    sketch,
+                    element: id,
+                });
             } else {
-                hover
-                    .related
-                    .extend(related.iter().map(|e| Ref::Element(e.id)));
+                hover.related.extend(related.iter().map(|e| ElementRef {
+                    sketch,
+                    element: e.id,
+                }));
             }
         }
         if hover.glow.is_some_and(|(id, _)| id == c.id) {
@@ -205,7 +209,7 @@ fn value_field(
     g: &Geometry,
     c: &Constraint,
     unit: Unit,
-    free: bool,
+    locked: Option<&str>,
 ) -> Option<Result<f64, &'static str>> {
     if c.derived {
         use crate::dimension_marks::{DERIVED, sign, text};
@@ -238,7 +242,13 @@ fn value_field(
         } else {
             format!(" {}", unit.suffix())
         });
-    let response = ui.add_enabled_ui(free, |ui| number(ui, field)).inner;
+    let response = ui
+        .add_enabled_ui(locked.is_none(), |ui| number(ui, field))
+        .inner;
+    if let Some(reason) = locked {
+        response.on_disabled_hover_text(reason);
+        return None;
+    }
     if let Some(text) = typed.take() {
         return match field_value(g, c, &text, &format(shown), unit) {
             // Only Enter applies the same value again, if the dimension is not satisfied.
@@ -359,7 +369,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::apply(&ctx, &T);
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            assert_eq!(value_field(ui, &g, c, Unit::Mm, true), None);
+            assert_eq!(value_field(ui, &g, c, Unit::Mm, None), None);
         });
         out.textures_delta.clear();
         assert!(

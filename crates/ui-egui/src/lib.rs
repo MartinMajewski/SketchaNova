@@ -172,7 +172,7 @@ pub struct Tab {
     pub hover_sketch: Option<Id>,
     /// The element under the pointer on the canvas, in each sketch (spec 028, FR-012).
     hover_element: Option<ElementRef>,
-    constraint_hover: Vec<sketchanova_sketch::Ref>,
+    constraint_hover: Vec<ElementRef>,
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
     /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
@@ -310,6 +310,7 @@ impl Tab {
 
     /// Replaces the project and shows the page and the selection of `shown`.
     fn restore(&mut self, project: Project, shown: Shown) -> Project {
+        self.clear_constraint_hover();
         let removed = self.dimension.take().is_some_and(|d| {
             !project.pages.iter().any(|page| {
                 page.sketch(d.sketch)
@@ -382,8 +383,14 @@ impl Tab {
         }
     }
 
+    fn clear_constraint_hover(&mut self) {
+        self.constraint_glow = None;
+        self.constraint_hover.clear();
+    }
+
     /// Shows a different page, with no selection.
     pub fn show_page(&mut self, index: usize) {
+        self.clear_constraint_hover();
         self.dimension = None;
         self.page = index;
         self.selected_page = None;
@@ -1428,6 +1435,7 @@ impl SketchApp {
             self.stop_draw(None);
             self.dismiss_show_sketch();
             if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.clear_constraint_hover();
                 tab.selected_page = None;
                 tab.dimension = None;
                 tab.tree_menu = None;
@@ -2183,6 +2191,9 @@ impl eframe::App for SketchApp {
         );
         let draw_was_active = self.draw_tool.is_some();
         let selection = tab.selection.clone();
+        if ctx.pointer_hover_pos().is_none() || canvas_blocked {
+            tab.clear_constraint_hover();
+        }
         let old_glow = tab.constraint_glow;
         let modal_before_canvas = self.modal.is_some();
         let (out, cursor) = egui::CentralPanel::no_frame()
@@ -2263,6 +2274,9 @@ impl eframe::App for SketchApp {
         tab.check_dimension_selection();
         let mut hover = constraint_list::Hover {
             blocked: canvas_blocked
+                || ctx.pointer_hover_pos().is_none()
+                || self.ribbon.search_open()
+                || egui::Popup::is_any_open(&ctx)
                 || self.dimension_field.is_some()
                 || ctx.dragged_id().is_some()
                 || ctx.input(|i| i.pointer.any_down()),
@@ -2303,6 +2317,7 @@ impl eframe::App for SketchApp {
                 properties::show(ui, tab, analyse, tool, draw, &mut hover)
             };
         });
+        let painted_glow = old_glow.is_some() || hover.glow.is_some();
         tab.constraint_glow = hover.glow;
         if old_glow != tab.constraint_glow || hover.related != tab.constraint_hover {
             tab.constraint_hover = hover.related;
@@ -2494,6 +2509,10 @@ impl eframe::App for SketchApp {
         }
         let control_open =
             egui::Popup::is_any_open(&ctx) || self.ribbon.search_open() || self.window_open();
+        // The ribbon and the panels can open a control after the canvas paint.
+        if !canvas_blocked && control_open && painted_glow {
+            ctx.request_discard("A control covers the constraint");
+        }
         if canvas_blocked && !control_open {
             ctx.request_repaint();
         }
@@ -7619,7 +7638,10 @@ mod tests {
             let output = frame_events(&mut app, &ctx, vec![]);
             let pos = text_pos(&output, "Line 2").unwrap();
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
-            assert_eq!(app.tabs[0].constraint_hover, [Ref::Element(b)]);
+            assert_eq!(
+                app.tabs[0].constraint_hover,
+                [ElementRef { sketch, element: b }]
+            );
             let highlighted = frame_events(&mut app, &ctx, vec![]);
             assert!(highlighted.shapes.iter().any(|entry|matches!(&entry.shape,egui::Shape::Path(path) if path.stroke.color == egui::epaint::ColorMode::Solid(T.axis.gamma_multiply(0.45)) && path.points.len()==2 && path.points[0].x==path.points[1].x)));
             let x = egui::pos2(1240., pos.y);
@@ -7643,8 +7665,10 @@ mod tests {
                 panic!("No keyboard focus at {target:?}");
             };
             if !locked {
+                frame_events(&mut app, &ctx, vec![egui::Event::PointerGone]);
                 focus(&mut app, pos, true);
                 focus(&mut app, x, false);
+                assert!(app.tabs[0].constraint_glow.is_none());
             }
             click_at(&mut app, &ctx, x);
             assert_eq!(app.modal.is_some(), !locked);
