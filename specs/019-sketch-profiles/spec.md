@@ -331,3 +331,7 @@ Command table. "Elements" are lines, arcs, circles and polygons that are not pro
   - the projection of a full profile as one object
   - DXF export
   - other settings than the setting of FR-040
+
+## Change from specification 042
+
+The [information area](../042-pin-constraint/contracts/properties-panel.md) explains open profiles, locked members and construction geometry without a fill.

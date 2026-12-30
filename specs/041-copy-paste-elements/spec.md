@@ -165,7 +165,7 @@ The user finds Copy and Paste in the context menus and in the Edit menu.
 - **FR-026**: If the name of the source element already ends with "-copy" and a number, the new number MUST replace the old one.
 - **FR-027**: Each pasted element, point and constraint MUST be a new object with a new identity. No other object in the project has this identity.
 - **FR-028**: References between objects MUST use only identities, not names. Equal names or changed names MUST NOT change a reference.
-- **FR-029**: Paste MUST make a new constraint for each constraint that refers only to copied parts. The new constraint MUST have the same type, value and position of its dimension, and MUST refer only to the new parts.
+- **FR-029**: Paste MUST omit pins (specification 042). Paste MUST make a new constraint for each other constraint that refers only to copied parts. The new constraint MUST have the same type, value and position of its dimension, and MUST refer only to the new parts.
 
 **Refusal**
 
