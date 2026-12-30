@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-30
 
-**Status**: Approved. The user approved this specification and its terms on 2026-12-30.
+**Status**: Implemented. The user approved this specification, its terms and the merge on 2026-12-30.
 
 **Input**: User description (2026-12-30):
 
