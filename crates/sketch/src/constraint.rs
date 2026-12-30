@@ -22,7 +22,7 @@ pub enum ConstraintKind {
 impl ConstraintKind {
     pub const fn name(&self) -> &'static str {
         match self {
-            ConstraintKind::Fixed => "Fixed",
+            ConstraintKind::Fixed => "Pin",
             ConstraintKind::Coincident => "Coincident",
             ConstraintKind::Horizontal => "Horizontal",
             ConstraintKind::Vertical => "Vertical",
@@ -114,6 +114,16 @@ pub struct Constraint {
     /// The position of a dimension, relative to its geometry (specification 039).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<[f64; 2]>,
+}
+
+impl Constraint {
+    pub fn has_effect(&self) -> bool {
+        self.kind.has_effect()
+            || matches!(
+                (&self.kind, self.refs.as_slice()),
+                (ConstraintKind::Fixed, [Ref::Point(_)])
+            )
+    }
 }
 
 /// The class of one reference, for the reference table.
@@ -316,7 +326,7 @@ pub enum ConstraintState {
 
 impl Geometry {
     pub fn constraint_state(&self, c: &Constraint) -> ConstraintState {
-        if !c.kind.has_effect() {
+        if !c.has_effect() {
             ConstraintState::NoEffect
         } else if crate::solver::satisfied(self, c) {
             ConstraintState::Satisfied

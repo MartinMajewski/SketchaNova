@@ -744,7 +744,7 @@ fn a_new_rule_holds_the_correct_part_and_can_release_it() {
     let fixed = f.rule(K::Fixed, &[P(q)]);
     assert_eq!(
         f.g.constraint_state(f.g.constraint(fixed).unwrap()),
-        ConstraintState::NoEffect
+        ConstraintState::Satisfied
     );
     let v = f.rule(K::Vertical, &[E(l)]);
     assert_eq!(
@@ -2075,4 +2075,79 @@ fn a_large_change_keeps_work_for_the_direct_solution() {
     let cost = Budget::command().0 - direct.0;
     // The steps need more work than this. The direct solution does not.
     add_dimension(&mut g, &rules, id, &mut Budget(3 * cost)).unwrap();
+}
+
+#[test]
+fn pins_hold_each_point_type_and_element_fixed_has_no_effect() {
+    let mut f = Fixture::default();
+    let center = f.point(0., 0.);
+    let start = f.point(2., 0.);
+    let end = f.point(0., 2.);
+    let line = f.line(start, end);
+    f.element(Shape::Arc { center, start, end });
+    f.element(Shape::Circle { center, radius: 2. });
+    f.element(Shape::Polygon {
+        center,
+        radius: 2.,
+        sides: 5,
+        rotation_deg: 0.,
+    });
+    f.element(Shape::Point { p: center });
+    let inert = f.rule(K::Fixed, &[E(line)]);
+    assert!(!active(&f.g).contains(&inert));
+    for p in [center, start, end] {
+        f.rule(K::Fixed, &[P(p)]);
+        let old = f.at(p);
+        let rules = active(&f.g);
+        assert!(drag(&mut f.g, &rules, &at(p, 4., 5.), &[]).is_err());
+        assert!(f.g.move_point(p, Point::new(4., 5.)).is_err());
+        assert_eq!(f.at(p), old);
+    }
+}
+
+#[test]
+fn pin_precedes_a_chain_when_a_projection_moves() {
+    let mut f = Fixture::default();
+    let [a, b, c] = std::array::from_fn(|_| f.point(0., 0.));
+    f.g.point_mut(a).unwrap().link = Some(Id(90));
+    f.rule(K::Coincident, &[P(a), P(b)]);
+    f.rule(K::Coincident, &[P(b), P(c)]);
+    f.rule(K::Fixed, &[P(c)]);
+    let before = active(&f.g);
+    let target = Point::new(4., 3.);
+    assert!(f.g.move_point(b, target).is_err());
+    f.g.point_mut(a).unwrap().pos = target;
+    follow(&mut f.g, &[(a, target)], &before);
+    assert_eq!(f.at(c), Point::new(0., 0.));
+    assert_eq!(active(&f.g).len(), 2);
+}
+
+#[test]
+fn coincident_moves_only_the_free_point_and_names_both_pins() {
+    for reverse in [false, true] {
+        let mut f = Fixture::default();
+        let a = f.point(2., 3.);
+        let b = f.point(5., 6.);
+        let c = f.point(8., 9.);
+        let pins = [f.rule(K::Fixed, &[P(a)]), f.rule(K::Fixed, &[P(c)])];
+        let mut refs = [P(a), P(b)];
+        if reverse {
+            refs.reverse();
+        }
+        f.g.constrain(&mut f.ids, crate::ConstraintCommand::Coincident, &refs)
+            .unwrap();
+        assert_eq!(f.at(a), Point::new(2., 3.));
+        assert_eq!(f.at(b), f.at(a));
+        assert!(f.g.move_point(b, Point::default()).is_err());
+        let error =
+            f.g.constrain(
+                &mut f.ids,
+                crate::ConstraintCommand::Coincident,
+                &[P(a), P(c)],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(error,SketchError::ConstraintRefused{constraints,..} if constraints==pins)
+        );
+    }
 }

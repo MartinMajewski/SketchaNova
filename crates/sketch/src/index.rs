@@ -81,7 +81,7 @@ impl<'a> Index<'a> {
     pub fn constraint_state(&self, c: &crate::Constraint) -> crate::ConstraintState {
         use crate::ConstraintState as S;
         match self.active.get() {
-            _ if !c.kind.has_effect() => S::NoEffect,
+            _ if !c.has_effect() => S::NoEffect,
             active
                 if active.map_or_else(
                     || crate::solver::satisfied(self, c),
@@ -340,10 +340,10 @@ mod tests {
                 g.constraints_of(e.id).len()
             );
         }
-        assert_eq!(counts[&line].no_effect, 5);
+        assert_eq!(counts[&line].no_effect, 4);
         assert!(counts[&line].not_satisfied > 0);
         assert!(counts[&line].satisfied > 0);
-        assert_eq!(counts[&g.elements[3].id].no_effect, 1);
+        assert_eq!(counts[&g.elements[3].id].no_effect, 0);
     }
 
     #[test]

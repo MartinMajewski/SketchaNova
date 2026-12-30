@@ -17,7 +17,8 @@ const EPS: f64 = 1e-9;
 const SAME_CENTRE: f64 = 1e-6;
 const SAME_SWEEP: f64 = 1e-6;
 
-pub(crate) const LOCKED: SketchError = SketchError::BadValue("A locked element uses this point.");
+pub(crate) const LOCKED: SketchError =
+    SketchError::BadValue("A locked element or a pin holds this point.");
 const FULL_TURN: SketchError =
     SketchError::BadValue("An arc with a full turn keeps its start and its end together.");
 const TWO_CENTRES: SketchError =
@@ -1243,6 +1244,8 @@ mod tests {
         let (x, y) = (f.ends(a)[1], f.ends(b)[0]);
         f.bind(K::Coincident, vec![Ref::Point(x), Ref::Point(y)]);
         f.bind(K::Fixed, vec![Ref::Point(y)]);
+        assert!(f.s.join(&[a, b]).is_err());
+        f.s.point_mut(x).unwrap().pos = f.s.point(y).unwrap().pos;
         assert_eq!(f.s.join(&[a, b]).unwrap(), [(y, x)]);
         assert_eq!(f.s.constraints.len(), 1);
         assert_eq!(f.s.constraints[0].refs, [Ref::Point(x)]);
