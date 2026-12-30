@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28. Tool mode and Mode menu are from 2026-12-29.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28. Tool mode and Mode menu are from 2026-12-29. Pin, Derived dimension, Acting dimension and Information area are from 2026-12-30.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -28,6 +28,10 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Constraint list** | The list in the properties panel that shows the constraints of the selected element. | — |
 | **Constraint symbol** | The small symbol on the canvas that shows a constraint. | — |
 | **Dimension** | A constraint with a value: Distance, Radius / Diameter or Angle. | — |
+| **Pin** | The constraint that keeps a point at its position on the canvas. | Earlier name: Fix. |
+| **Derived dimension** | A dimension that only shows a size, because other constraints already fix it. Its value is in parentheses. | Earlier name in the ribbon: Reference Dimension. |
+| **Acting dimension** | A dimension that controls the geometry. | — |
+| **Information area** | The place below the title in the properties panel that explains the state of the selected item. | — |
 | **Automatic label** | The label with the size of the one selected element. It does not control the geometry. | — |
 
 ### The layer tree

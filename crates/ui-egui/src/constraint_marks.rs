@@ -114,7 +114,6 @@ pub(super) fn state_text(state: State) -> &'static str {
 fn command(k: &K) -> &'static str {
     match k {
         K::Horizontal | K::Vertical => crate::constrain_tool::AXIS,
-        K::Fixed => "Fix",
         K::Radius(_) => "Radius / Diameter",
         _ => k.name(),
     }

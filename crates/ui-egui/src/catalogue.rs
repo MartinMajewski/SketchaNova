@@ -542,13 +542,13 @@ const CONSTRAIN: Category = Category {
         )
         .syn(&["centre"]),
         c(
-            "Fix",
-            icon!("phosphor/anchor"),
+            "Pin",
+            icon!("phosphor/push-pin"),
             T,
-            P,
-            "Keep an element at its current position.",
+            I,
+            "Keep a point at its position on the canvas.",
         )
-        .syn(&["lock", "anchor"]),
+        .syn(&["fix", "lock", "anchor"]),
         c(
             "Distance",
             icon!("commands/distance"),
@@ -576,8 +576,8 @@ const CONSTRAIN: Category = Category {
         )
         .head("Dimensions"),
         c(
-            "Reference Dimension",
-            icon!("commands/reference-dimension"),
+            "Derived Dimension",
+            icon!("commands/derived-dimension"),
             T,
             L,
             "Show a dimension that does not control the geometry.",

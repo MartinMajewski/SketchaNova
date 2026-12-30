@@ -78,6 +78,28 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "Dimension",
                 "A constraint with a value: Distance, Radius / Diameter or Angle.",
             ),
+            Term {
+                note: "Earlier name: Fix.",
+                ..term(
+                    "Pin",
+                    "The constraint that keeps a point at its position on the canvas.",
+                )
+            },
+            Term {
+                note: "Earlier name in the ribbon: Reference Dimension.",
+                ..term(
+                    "Derived dimension",
+                    "A dimension that only shows a size, because other constraints already fix it. Its value is in parentheses.",
+                )
+            },
+            term(
+                "Acting dimension",
+                "A dimension that controls the geometry.",
+            ),
+            term(
+                "Information area",
+                "The place below the title in the properties panel that explains the state of the selected item.",
+            ),
             term(
                 "Automatic label",
                 "The label with the size of the one selected element. It does not control the geometry.",
@@ -279,7 +301,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 31);
+        assert_eq!(count, 35);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }
@@ -310,7 +332,7 @@ mod tests {
             (texts, open)
         };
         run(egui::Vec2::ZERO, vec![]);
-        for size in [egui::vec2(1280.0, 1300.0), egui::vec2(480.0, 300.0)] {
+        for size in [egui::vec2(1280.0, 1550.0), egui::vec2(480.0, 300.0)] {
             // The window finds its size in the first frames.
             for _ in 0..30 {
                 run(size, vec![]);

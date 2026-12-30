@@ -892,6 +892,7 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
         .is_some_and(|first| selection.iter().any(|r| r.sketch != first.sketch))
     {
         for label in [
+            constrain_tool::PIN,
             constrain_tool::AXIS,
             constrain_tool::SAME,
             constrain_tool::RIGHT,
@@ -7683,9 +7684,64 @@ mod tests {
     }
 
     #[test]
+    fn pin_uses_point_elements_in_one_step_or_waits_for_a_point() {
+        use sketchanova_sketch::{Ref, Shape};
+        let ctx = egui::Context::default();
+        let mut app = SketchApp::new(&ctx, None);
+        let mut project = Project::new("Pin");
+        let page = &mut project.pages[0];
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let points = [1., 2.].map(|x| {
+            let p = g.add_point(&mut project.ids, Point::new(x, 0.)).unwrap();
+            let element = g
+                .add_element(&mut project.ids, "Point", Shape::Point { p })
+                .unwrap();
+            ElementRef { sketch, element }
+        });
+        let line = g
+            .add_line(&mut project.ids, Point::default(), Point::new(5., 0.))
+            .unwrap();
+        let end = g.element(line).unwrap().shape.ends().unwrap()[0];
+        app.tabs = vec![Tab::new(project.clone())];
+        for word in ["fix", "lock", "anchor"] {
+            assert!(
+                crate::search::search(word, app.ribbon.ws())
+                    .iter()
+                    .any(|hit| hit.command.label == "Pin")
+            );
+        }
+        app.tabs[0].selection = points.to_vec();
+        app.ribbon.start_command("Pin");
+        app_frame(&mut app, &ctx, None);
+        assert!(app.draw_tool.is_none());
+        assert_eq!(
+            app.tabs[0].project.pages[0]
+                .sketch(sketch)
+                .unwrap()
+                .geometry
+                .constraints
+                .len(),
+            2
+        );
+        app.undo_or_redo(false);
+        assert_eq!(app.tabs[0].project.pages, project.pages);
+        app.tabs[0].selection = vec![ElementRef {
+            sketch,
+            element: line,
+        }];
+        app.ribbon.start_command("Pin");
+        app_frame(&mut app, &ctx, None);
+        let tool = app.draw_tool.as_mut().unwrap();
+        assert_eq!(tool.first, None);
+        assert_eq!(tool.choose(Ref::Point(end)), Some(vec![Ref::Point(end)]));
+        assert!(tool.constraint_prompt().is_some());
+    }
+
+    #[test]
     fn each_constraint_tool_adds_one_step_and_stays_active() {
-        use crate::constrain_tool::{AXIS, RIGHT, SAME};
-        for label in [AXIS, RIGHT, SAME] {
+        use crate::constrain_tool::{AXIS, PIN, RIGHT, SAME};
+        for label in [AXIS, PIN, RIGHT, SAME] {
             let ctx = egui::Context::default();
             let mut app = SketchApp::new(&ctx, None);
             let mut project = Project::new("Test");
@@ -7706,7 +7762,7 @@ mod tests {
             let expected: Vec<_> = g
                 .elements
                 .iter()
-                .take(if label == AXIS { 1 } else { 2 })
+                .take(if matches!(label, AXIS | PIN) { 1 } else { 2 })
                 .map(|e| ElementRef {
                     sketch,
                     element: e.id,
@@ -7723,13 +7779,13 @@ mod tests {
             frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
             let p = app.tabs[0].view.cursor_mm.unwrap();
             let origin = at + egui::vec2(100. - p.x as f32, p.y as f32 - 100.) * 5.;
-            let first = if label == SAME {
+            let first = if matches!(label, SAME | PIN) {
                 origin + egui::vec2(100., 0.)
             } else {
                 origin
             };
             click_at(&mut app, &ctx, first);
-            if label != AXIS {
+            if !matches!(label, AXIS | PIN) {
                 assert!(app.tabs[0].selection.is_empty());
                 assert!(app.draw_tool.as_ref().unwrap().first.is_some());
                 let frame = frame_events(&mut app, &ctx, vec![]);

@@ -54,11 +54,11 @@
 | Constrain | — | Symmetric | Tool | P | — | — |
 | Constrain | — | Concentric | Tool | L | — | arc, circle |
 | Constrain | — | Midpoint | Tool | L | centre | — |
-| Constrain | — | Fix | Tool | P | lock, anchor | — |
+| Constrain | — | Pin | Tool | I | fix, lock, anchor | — |
 | Constrain | Dimensions | Distance | Tool | I | length | — |
 | Constrain | Dimensions | Radius / Diameter | Tool | I | — | arc, circle |
 | Constrain | Dimensions | Angle | Tool | I | — | — |
-| Constrain | Dimensions | Reference Dimension | Tool | L | driven | — |
+| Constrain | Dimensions | Derived Dimension | Tool | L | driven | — |
 | Constrain | Automatic | Auto Constrain | Action | L | infer | — |
 | Constrain | Automatic | Remove Constraints | Action | L | clear | all |
 | Arrange | — | **Move** | Tool | P | translate | all |

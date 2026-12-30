@@ -20,7 +20,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 **Test**: checks 1 to 5, 7 to 10 and 13 of [quickstart.md](quickstart.md) operate.
 
-- [ ] T009 [US1] Update `docs/glossary.md` and `crates/ui-egui/src/glossary.rs` in the same commit. Then add the Pin tool, its icon and its catalogue entry (decision 13; FR-004 to FR-007, FR-009). Give the placeholder Reference Dimension its new name in the catalogue and in the contract of specification 002.
+- [x] T009 [US1] Update `docs/glossary.md` and `crates/ui-egui/src/glossary.rs` in the same commit. Then add the Pin tool, its icon and its catalogue entry (decision 13; FR-004 to FR-007, FR-009). Give the placeholder Reference Dimension its new name in the catalogue and in the contract of specification 002.
 - [ ] T010 [US4] In `dimension_tool.rs` and `draw_tool.rs`, add the preview with parentheses and the click without a field (decision 14).
 - [ ] T011 [US4] In `dimension_marks.rs`, `constraint_marks.rs` and `constraint_list.rs`, add the parentheses, the tooltip and the disabled field (FR-015, FR-017 and FR-018).
 - [ ] T012 [US5] Show the notice when a dimension changes its state (FR-013 and FR-021).

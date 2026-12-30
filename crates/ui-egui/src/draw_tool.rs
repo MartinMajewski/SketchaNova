@@ -99,6 +99,7 @@ impl DrawKind {
     /// The kind of the ribbon tool with this label. `None`: the command is not a draw tool.
     pub fn in_mode(tool: Option<&str>, arc_mode: ArcMode) -> Option<Self> {
         match tool {
+            Some(constraint::PIN) => Some(Self::Constrain(ConstraintCommand::Pin)),
             Some(constraint::AXIS) => Some(Self::Constrain(ConstraintCommand::HorizontalVertical)),
             Some(constraint::SAME) => Some(Self::Constrain(ConstraintCommand::Coincident)),
             Some(constraint::RIGHT) => Some(Self::Constrain(ConstraintCommand::Perpendicular)),

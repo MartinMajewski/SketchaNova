@@ -826,3 +826,51 @@ fn dimensions_of_the_reference_sample_stay_after_save_and_open() {
     let dimensions = g.constraints.iter().filter(|c| c.kind.is_dimension());
     assert_eq!(dimensions.count(), 2);
 }
+
+#[test]
+fn pin_accepts_each_type_of_visible_point() {
+    let mut f = fix();
+    let project = &mut f.app.tabs[0].project;
+    let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+    let center = g.add_point(&mut project.ids, Point::new(95., 35.)).unwrap();
+    g.add_element(
+        &mut project.ids,
+        "Polygon",
+        sketchanova_sketch::Shape::Polygon {
+            center,
+            radius: 5.,
+            sides: 5,
+            rotation_deg: 0.,
+        },
+    )
+    .unwrap();
+    let p = g.add_point(&mut project.ids, Point::new(90., 15.)).unwrap();
+    g.add_element(
+        &mut project.ids,
+        "Point",
+        sketchanova_sketch::Shape::Point { p },
+    )
+    .unwrap();
+    f.start("Pin");
+    for (x, y) in [
+        (20., 10.),
+        (60., 10.),
+        (75., 40.),
+        (45., 25.),
+        (40., 30.),
+        (40., 25.),
+        (95., 35.),
+        (90., 15.),
+    ] {
+        let at = Point::new(x, y);
+        let id = f.g().points.iter().find(|p| p.pos == at).unwrap().id;
+        f.click(x, y);
+        assert!(
+            f.g()
+                .constraints
+                .iter()
+                .any(|c| c.kind == K::Fixed && c.refs == [Ref::Point(id)]),
+            "{at:?}"
+        );
+    }
+}
