@@ -2,7 +2,7 @@
 
 **Branch**: `043-constraint-hover` | **Date**: 2026-12-30 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft. The user must approve this plan.
+**Status**: Approved. The user approved this plan on 2026-12-30. Codex Astra writes the code.
 
 ## Summary
 
