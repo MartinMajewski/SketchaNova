@@ -2575,3 +2575,46 @@ fn review_sort_dimensions_skips_a_zero_length_line() {
     let kind = &f.g.constraint(id).unwrap().kind;
     assert_eq!(*kind, K::Distance(5.));
 }
+
+#[test]
+fn review_join_two_pinned_points_keeps_one_pin() {
+    use crate::ConstraintCommand as C;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(10., 0.);
+    let d = f.point(20., 0.);
+    let l1 = f.line(a, b);
+    let l2 = f.line(c, d);
+    f.g.constrain(&mut f.ids, C::Pin, &[P(a), P(b), P(c)])
+        .unwrap();
+    let dist =
+        f.g.add_dimension(&mut f.ids, K::Distance(10.), vec![P(a), P(b)], None)
+            .unwrap();
+    assert!(f.g.constraint(dist).unwrap().derived);
+    assert_eq!(f.g.fixing(dist).len(), 2);
+    f.g.join(&[l1, l2]).unwrap();
+    let pins_on_b: Vec<_> =
+        f.g.constraints
+            .iter()
+            .filter(|x| x.kind == K::Fixed && x.refs == [P(b)])
+            .collect();
+    let fixing_after = f.g.fixing(dist);
+    assert_eq!(pins_on_b.len(), 1);
+    assert_eq!(fixing_after.len(), 2);
+}
+
+#[test]
+fn review_join_removes_a_derived_distance_to_the_same_line() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(10., 0.);
+    let d = f.point(20., 0.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let id = f.rule(K::Distance(1.), &[P(c), E(l)]);
+    f.g.constraints.last_mut().unwrap().derived = true;
+    f.g.join(&[l, m]).unwrap();
+    assert!(f.g.constraint(id).is_none());
+}

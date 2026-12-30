@@ -670,6 +670,7 @@ impl Geometry {
     /// Removes the points that are gone and uses the kept points in the constraints. A Coincident
     /// constraint of two joined points goes away.
     fn finish_join(&mut self, merged: &[(Id, Id)]) {
+        let mut pins = BTreeSet::new();
         let kept: BTreeMap<Id, Id> = merged.iter().copied().collect();
         self.constraints.retain_mut(|c| {
             for r in &mut c.refs {
@@ -678,6 +679,22 @@ impl Geometry {
                 {
                     *p = keep;
                 }
+            }
+            if c.kind == ConstraintKind::Fixed
+                && let [Ref::Point(p)] = c.refs[..]
+            {
+                return pins.insert(p);
+            }
+            if c.derived
+                && matches!(c.kind, ConstraintKind::Distance(_))
+                && let [Ref::Point(p), Ref::Element(l)] | [Ref::Element(l), Ref::Point(p)] =
+                    c.refs[..]
+                && self
+                    .elements
+                    .iter()
+                    .any(|e| e.id == l && e.shape.ends().is_some_and(|ends| ends.contains(&p)))
+            {
+                return false;
             }
             let one_point = matches!(c.refs[..], [a, b] if a == b);
             !(one_point && (c.derived || c.kind == ConstraintKind::Coincident))
