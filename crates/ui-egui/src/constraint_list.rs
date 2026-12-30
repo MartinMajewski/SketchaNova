@@ -145,6 +145,16 @@ fn value_field(
     unit: Unit,
     free: bool,
 ) -> Option<Result<f64, &'static str>> {
+    if c.derived {
+        use crate::dimension_marks::{DERIVED, sign, text};
+        let mut value = g.shown_value(c)?;
+        let label = text(sign(g, c), c, value, unit);
+        let field = egui::DragValue::new(&mut value).custom_formatter(|_, _| label.clone());
+        ui.add_enabled_ui(false, |ui| number(ui, field))
+            .inner
+            .on_disabled_hover_text(DERIVED);
+        return None;
+    }
     let angle = matches!(c.kind, K::Angle(_));
     let shown = field_number(g, c, unit)?;
     let format = |v: f64| egui::emath::format_with_decimals_in_range(v, 1..=3);
@@ -214,6 +224,33 @@ mod tests {
     use super::*;
     use sketchanova_geom::Point;
     use sketchanova_sketch::{Ids, LineEnd};
+
+    #[test]
+    fn a_derived_field_shows_the_measured_diameter_without_an_edit() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let circle = g.add_circle(&mut ids, Point::default(), 8.).unwrap();
+        g.add_constraint(&mut ids, K::Radius(8.), vec![Ref::Element(circle)])
+            .unwrap();
+        let id = g
+            .add_dimension(&mut ids, K::Radius(8.), vec![Ref::Element(circle)], None)
+            .unwrap();
+        let c = g.constraint(id).unwrap();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &T);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            assert_eq!(value_field(ui, &g, c, Unit::Mm, true), None);
+        });
+        out.textures_delta.clear();
+        assert!(
+            out.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="(Ø 16.00 mm)")
+            )
+        );
+        assert_eq!(
+            marks::tooltip(&g, c, g.constraint_state(c), Unit::Mm),
+            crate::dimension_marks::DERIVED
+        );
+    }
 
     #[test]
     fn the_glow_shows_the_state_and_all_single_rows_have_equal_height() {

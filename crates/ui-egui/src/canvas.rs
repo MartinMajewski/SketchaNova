@@ -785,12 +785,8 @@ pub fn show(
                 .filter(|d| !d.hidden && !ribbon.dark_causes.contains(&d.constraint.id))
                 .find_map(|d| {
                     let layout = &d.layout;
-                    let text = dimension_marks::text(
-                        d.sign,
-                        &d.constraint.kind,
-                        layout.value,
-                        tab.project.unit,
-                    );
+                    let text =
+                        dimension_marks::text(d.sign, d.constraint, layout.value, tab.project.unit);
                     let rect =
                         dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
                     let grab = cam.model_point(h);
@@ -1169,7 +1165,7 @@ pub fn show(
         && !marks
             .dimensions
             .iter()
-            .any(|d| d.state == ConstraintState::Satisfied && same_size(d.constraint, e))
+            .any(|d| (d.constraint.derived || d.state == ConstraintState::Satisfied) && same_size(d.constraint, e))
         && !field.is_some_and(|(_, c)| c.id == Id(0) && same_size(c, e))
     {
         dimension_label(&painter, &cam, &entity, tab.project.unit);
@@ -1246,8 +1242,7 @@ pub fn show(
         && let Some(layout) = s.geometry.dimension_layout(&c)
     {
         let sign = dimension_marks::sign(&s.geometry, &c);
-        let text = dimension_marks::text(sign, &c.kind, layout.value, tab.project.unit);
-        let text = if c.derived { format!("({text})") } else { text };
+        let text = dimension_marks::text(sign, &c, layout.value, tab.project.unit);
         let screen = |p| cam.to_screen(p);
         dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
     }

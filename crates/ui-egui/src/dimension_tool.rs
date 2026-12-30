@@ -467,6 +467,15 @@ impl crate::SketchApp {
         let Some(tab) = self.tabs.get(target.tab) else {
             return;
         };
+        if let Edit::Change(id) = edit
+            && self
+                .dimension_sketch(target)
+                .and_then(|g| g.constraint(id))
+                .is_some_and(|c| c.derived)
+        {
+            self.ribbon.notice = Some(crate::dimension_marks::DERIVED.to_owned());
+            return;
+        }
         let (uid, unit) = (tab.uid, tab.project.unit);
         self.dimension_field = self
             .dimension_sketch(target)

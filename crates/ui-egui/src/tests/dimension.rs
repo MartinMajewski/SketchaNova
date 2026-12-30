@@ -933,3 +933,65 @@ fn a_changed_sketch_updates_the_preview() {
     f.frame();
     assert!(f.sees("(40.00 mm)"));
 }
+
+#[test]
+fn the_derived_text_moves_but_its_value_has_no_edit() {
+    let mut f = fix();
+    f.add_length();
+    f.start(DISTANCE);
+    f.click(40., 22.);
+    f.key(egui::Key::Escape);
+    f.wait();
+    let label = "(40.00 mm)";
+    let out = f.frame();
+    let count = out
+        .shapes
+        .iter()
+        .filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label))
+        .count();
+    assert_eq!(count, 1, "the canvas label");
+    let c = f.dimensions()[1].clone();
+    assert_eq!(
+        crate::dimension_marks::tooltip(f.g(), &c, f.g().constraint_state(&c), Unit::Mm),
+        crate::dimension_marks::DERIVED
+    );
+    let at = f.screen(40., 22.);
+    click_at(&mut f.app, &f.ctx, at);
+    click_at(&mut f.app, &f.ctx, at);
+    assert_eq!(f.field(), None);
+    assert_eq!(
+        f.app.ribbon.notice.as_deref(),
+        Some(crate::dimension_marks::DERIVED)
+    );
+    let before = f.g().points.clone();
+    drag(&mut f, (40., 22.), (45., 26.));
+    assert_ne!(f.dimensions()[1].place, c.place);
+    assert_eq!(before, f.g().points);
+}
+
+#[test]
+fn a_derived_diameter_and_supplement_use_the_shown_value() {
+    let mut f = fix();
+    for (command, picks, at, label) in [
+        (RADIUS, vec![(75., 46.)], (88., 45.), "(Ø 12.00 mm)"),
+        (ANGLE, vec![(40., 10.), (35., 37.5)], (10., 3.), "(153.4°)"),
+    ] {
+        f.app.tabs[0].selection.clear();
+        f.start(command);
+        for _ in 0..2 {
+            for &(x, y) in &picks {
+                f.click(x, y);
+            }
+            f.click(at.0, at.1);
+            if f.field().is_some() {
+                f.key(egui::Key::Enter);
+            }
+        }
+        assert!(f.dimensions().last().unwrap().derived);
+        assert!(f.sees(label), "{label}");
+        f.key(egui::Key::Escape);
+    }
+    f.app.tabs[0].project.unit = Unit::In;
+    f.app.tabs[0].selection = vec![f.element(f.e[3])];
+    assert!(f.sees("(Ø 0.47 in)"));
+}

@@ -8,6 +8,8 @@ use sketchanova_sketch::{
     Element, Geometry, Id, Ref, Shape,
 };
 
+pub(crate) const DERIVED: &str = "Derived dimension. It does not control the geometry.";
+
 const ARROW: f32 = 9.0;
 /// The part of an extension line after the dimension line.
 const OVERSHOOT: f32 = 4.0;
@@ -32,10 +34,15 @@ pub(crate) fn sign_of<'a>(
 }
 
 /// The text of a dimension: 2 decimals for lengths and 1 decimal for angles.
-pub(crate) fn text(sign: &str, kind: &K, value: f64, unit: Unit) -> String {
-    match kind {
+pub(crate) fn text(sign: &str, c: &Constraint, value: f64, unit: Unit) -> String {
+    let label = match c.kind {
         K::Angle(_) => format!("{value:.1}°"),
         _ => format!("{sign}{:.2} {}", unit.from_mm(value), unit.suffix()),
+    };
+    if c.derived {
+        format!("({label})")
+    } else {
+        label
     }
 }
 
@@ -50,7 +57,7 @@ pub(crate) fn title(g: &Geometry, c: &Constraint, unit: Unit) -> String {
     } else {
         c.kind.name()
     };
-    format!("{name} {}", text(sign, &c.kind, value, unit))
+    format!("{name} {}", text(sign, c, value, unit))
 }
 
 /// The exact value, if the text hides a part of it.
@@ -69,7 +76,9 @@ fn exact(g: &Geometry, c: &Constraint, unit: Unit) -> Option<String> {
 
 pub(crate) fn tooltip(g: &Geometry, c: &Constraint, state: State, unit: Unit) -> String {
     let mut tip = crate::constraint_marks::tooltip(g, c, state, unit);
-    if let Some(exact) = exact(g, c, unit) {
+    if !c.derived
+        && let Some(exact) = exact(g, c, unit)
+    {
         tip.push('\n');
         tip.push_str(&exact);
     }

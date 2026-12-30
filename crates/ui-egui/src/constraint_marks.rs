@@ -158,6 +158,9 @@ pub(super) fn tooltip(
     state: State,
     unit: Unit,
 ) -> String {
+    if c.derived {
+        return dimensions::DERIVED.to_owned();
+    }
     let parts = c
         .refs
         .iter()
@@ -352,7 +355,7 @@ impl<'a> Marks<'a> {
             } else {
                 T.constraint
             };
-            let text = dimensions::text(d.sign, &c.kind, layout.value, unit);
+            let text = dimensions::text(d.sign, c, layout.value, unit);
             let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
             dimensions::paint(p, &screen, layout, text, color);
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
