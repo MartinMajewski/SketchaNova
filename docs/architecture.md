@@ -67,6 +67,16 @@ The project file is `{format, app, project}`. A file of an older format goes thr
   `constraint_marks.rs` places one symbol per eligible constraint, subject to the available space.
   The pointer can show a tooltip for a visible symbol. A refusal can show causes outside the selection in the target sketch.
 
+## Constraint highlight (specification 043)
+
+Each tab keeps the constraint id and the pointer location in `constraint_glow`.
+The canvas tests only visible symbols and dimension texts. The properties panel tests the complete row.
+Both use `theme::glow`. The state colour stays above the blue glow.
+The panel reveals a hidden row once for each new canvas value.
+The canvas reads the list value in the next frame. A change requests one more frame.
+The canvas and the layer tree use `constraint_hover` for the related elements.
+Neither value enters the project or the Undo history.
+
 ## UI layout (`crates/ui-egui/src`)
 
 Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window below the project tab bar. All other parts are floating cards on the canvas (spec 002, FR-019 to FR-025).

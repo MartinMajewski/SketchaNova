@@ -1,4 +1,6 @@
 //! The interface of the dimensions (specification 039).
+#[path = "constraint_hover.rs"]
+mod constraint_hover;
 use super::*;
 use crate::dimension_tool::{ANGLE, DIMENSION, DISTANCE, RADIUS};
 use sketchanova_geom::Unit;
@@ -757,6 +759,7 @@ fn a_dimension_in_the_dark_phase_of_its_blink_takes_no_pointer_input() {
     });
     let hover = vec![egui::Event::PointerMoved(at)];
     let out = frame_events(&mut f.app, &f.ctx, hover);
+    assert_eq!(f.app.tabs[0].constraint_glow, None);
     assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Default);
     frame_events(&mut f.app, &f.ctx, click_events(at, true));
     assert!(f.app.tabs[0].control_drag.is_none());
@@ -949,12 +952,16 @@ fn the_derived_text_moves_but_its_value_has_no_edit() {
     f.wait();
     let label = "(40.00 mm)";
     let out = f.frame();
-    let count = out
-        .shapes
-        .iter()
-        .filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label))
-        .count();
-    assert_eq!(count, 1, "the canvas label");
+    // The pointer is still on the text. The list now shows the same value.
+    let mut labels = [0, 0];
+    for s in &out.shapes {
+        if let egui::Shape::Text(t) = &s.shape
+            && t.galley.text() == label
+        {
+            labels[usize::from(t.pos.x > 980.)] += 1;
+        }
+    }
+    assert_eq!(labels, [1, 1], "one canvas label and one list value");
     let c = f.dimensions()[1].clone();
     assert_eq!(
         crate::dimension_marks::tooltip(f.g(), &c, f.g().constraint_state(&c), Unit::Mm),

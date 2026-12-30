@@ -39,13 +39,21 @@ fn items<'a>(g: &'a Geometry, e: &Element) -> Vec<&'a Constraint> {
         .collect()
 }
 
+#[derive(Default)]
+pub(super) struct Hover {
+    pub blocked: bool,
+    pub reveal: bool,
+    pub glow: Option<(Id, crate::Place)>,
+    pub related: Vec<ElementRef>,
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     g: &Geometry,
     r: ElementRef,
     e: &Element,
     sketch_locked: bool,
-    hover: &mut Vec<Ref>,
+    hover: &mut Hover,
     unit: Unit,
 ) -> Ask {
     crate::heading(ui, "Constraints");
@@ -83,7 +91,7 @@ impl Row<'_> {
         ui: &mut Ui,
         c: &Constraint,
         omit: Option<Id>,
-        hover: &mut Vec<Ref>,
+        hover: &mut Hover,
     ) -> Ask {
         let Self {
             g,
@@ -95,6 +103,13 @@ impl Row<'_> {
         let related = g.elements_of_constraint(c);
         let state = g.constraint_state(c);
         let mut pointed = None;
+        // Keep the state glow and the controls above the blue bands.
+        let background = ui.painter().add(egui::Shape::Noop);
+        let why = if sketch_locked {
+            "The sketch is locked."
+        } else {
+            "A locked element uses this constraint."
+        };
         let row = ui.horizontal_top(|ui| {
             ui.spacing_mut().interact_size.y = icons::TARGET;
             let (rect, response) =
@@ -118,7 +133,7 @@ impl Row<'_> {
                     ui.set_width(width);
                     ui.spacing_mut().button_padding = theme::TEXT_SPACE;
                     let free = !sketch_locked && !g.constraint_locked(c);
-                    match value_field(ui, g, c, unit, free) {
+                    match value_field(ui, g, c, unit, (!free).then_some(why)) {
                         Some(Ok(stored)) => ask = Ask::SetDimension(sketch, c.id, stored),
                         Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
                         None => {}
@@ -142,11 +157,6 @@ impl Row<'_> {
                     }
                 },
             );
-            let why = if sketch_locked {
-                "The sketch is locked."
-            } else {
-                "A locked element uses this constraint."
-            };
             let button = ui
                 .add_enabled_ui(!sketch_locked && !g.constraint_locked(c), |ui| {
                     icons::icon_button(ui, icons::Role::Close, T.text_dim, "Delete constraint")
@@ -164,10 +174,29 @@ impl Row<'_> {
                 );
             }
         });
-        if let Some(id) = pointed {
-            hover.push(Ref::Element(id));
-        } else if row.response.contains_pointer() {
-            hover.extend(related.iter().map(|e| Ref::Element(e.id)));
+        let rect = row.response.rect;
+        if !hover.blocked && hover.glow.is_none() && ui.rect_contains_pointer(rect) {
+            hover.glow = Some((c.id, crate::Place::List));
+            if let Some(id) = pointed {
+                hover.related.push(ElementRef {
+                    sketch,
+                    element: id,
+                });
+            } else {
+                hover.related.extend(related.iter().map(|e| ElementRef {
+                    sketch,
+                    element: e.id,
+                }));
+            }
+        }
+        if hover.glow.is_some_and(|(id, _)| id == c.id) {
+            if hover.reveal && !ui.clip_rect().contains_rect(rect.expand(2.)) {
+                ui.scroll_to_rect(rect.expand(2.), None);
+            }
+            ui.painter().set(
+                background,
+                egui::Shape::Vec(theme::glow(rect.expand(2.), false)),
+            );
         }
         ask
     }
@@ -180,7 +209,7 @@ fn value_field(
     g: &Geometry,
     c: &Constraint,
     unit: Unit,
-    free: bool,
+    locked: Option<&str>,
 ) -> Option<Result<f64, &'static str>> {
     if c.derived {
         use crate::dimension_marks::{DERIVED, sign, text};
@@ -213,7 +242,13 @@ fn value_field(
         } else {
             format!(" {}", unit.suffix())
         });
-    let response = ui.add_enabled_ui(free, |ui| number(ui, field)).inner;
+    let response = ui
+        .add_enabled_ui(locked.is_none(), |ui| number(ui, field))
+        .inner;
+    if let Some(reason) = locked {
+        response.on_disabled_hover_text(reason);
+        return None;
+    }
     if let Some(text) = typed.take() {
         return match field_value(g, c, &text, &format(shown), unit) {
             // Only Enter applies the same value again, if the dimension is not satisfied.
@@ -263,6 +298,65 @@ mod tests {
     use sketchanova_sketch::{Ids, LineEnd};
 
     #[test]
+    fn the_complete_row_reacts_without_a_layout_change() {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let circle = g.add_circle(&mut ids, Point::default(), 8.).unwrap();
+        let other = g.add_circle(&mut ids, Point::default(), 8.).unwrap();
+        g.add_constraint(&mut ids, K::Radius(8.), vec![Ref::Element(circle)])
+            .unwrap();
+        g.add_constraint(
+            &mut ids,
+            K::Equal,
+            vec![Ref::Element(circle), Ref::Element(other)],
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &T);
+        for c in &g.constraints {
+            for sketch_locked in [false, true] {
+                let frame = |x| {
+                    let mut hover = Hover::default();
+                    let mut bounds = egui::Rect::NOTHING;
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            events: vec![egui::Event::PointerMoved(egui::pos2(x, 14.))],
+                            ..Default::default()
+                        },
+                        |ui| {
+                            ui.set_width(280.);
+                            Row {
+                                g: &g,
+                                sketch: Id(99),
+                                sketch_locked,
+                                unit: Unit::Mm,
+                            }
+                            .show(ui, c, Some(circle), &mut hover);
+                            bounds = ui.min_rect();
+                        },
+                    );
+                    out.textures_delta.clear();
+                    let state = out.shapes.iter().find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.stroke.color == T.candidate => Some(r.rect),
+                        _ => None,
+                    });
+                    (hover.glow, bounds, state)
+                };
+                let (off, bounds, state) = frame(350.);
+                assert_eq!(off, None);
+                if matches!(c.kind, K::Radius(_)) {
+                    assert!(state.is_some());
+                }
+                for x in (1..280).step_by(5) {
+                    assert_eq!(
+                        frame(x as f32),
+                        (Some((c.id, crate::Place::List)), bounds, state)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_derived_field_shows_the_measured_diameter_without_an_edit() {
         let (mut g, mut ids) = (Geometry::default(), Ids::default());
         let circle = g.add_circle(&mut ids, Point::default(), 8.).unwrap();
@@ -275,7 +369,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::apply(&ctx, &T);
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            assert_eq!(value_field(ui, &g, c, Unit::Mm, true), None);
+            assert_eq!(value_field(ui, &g, c, Unit::Mm, None), None);
         });
         out.textures_delta.clear();
         assert!(
@@ -318,7 +412,7 @@ mod tests {
                 r,
                 g.element(a).unwrap(),
                 false,
-                &mut Vec::new(),
+                &mut Hover::default(),
                 Unit::Mm,
             );
         });
@@ -458,7 +552,7 @@ mod tests {
                 r,
                 g.element(line).unwrap(),
                 false,
-                &mut Vec::new(),
+                &mut Hover::default(),
                 Unit::Mm,
             );
             assert!(ui.min_rect().right() <= left + 261.);

@@ -64,7 +64,7 @@ I want to see all constraints of selected sketches. Then I want to examine one e
 - **FR-005** Keep the indicators visible on selected, locked and inactive rows and on rows for hidden geometry. Preserve the row controls and the tree guides. Update both indicators after each change, Undo and Redo.
 - **FR-006** For selected sketches, show all constraints of their visible elements. Include every visible sketch below each selected group. Tree expansion and sketch activation must have no effect on this scope.
 - **FR-007** For selected elements, show only their attached constraints. Include the members of each selected composed profile. A parent highlight alone must never extend the selection.
-- **FR-008** With no selection, show no ordinary constraint symbols. Pointer movement alone must never add symbols. Keep the tooltips of visible symbols.
+- **FR-008** With no selection, show no ordinary constraint symbols. Pointer movement alone must never add symbols. Keep the tooltips of visible symbols. See [specification 043](../043-constraint-hover/spec.md) for the glow of a visible constraint.
 - **FR-009** Show each constraint once if at least one visible participant is in scope. Preserve the symbol size, separation, colours and refusal warnings from [specification 033](../033-constraint-solver/spec.md).
 - **FR-010** The indicators must leave geometry, edit permissions, project files and export output unchanged.
 

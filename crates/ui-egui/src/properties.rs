@@ -12,7 +12,7 @@ use crate::{Tab, TreeTool, cards::side_header, heading, theme::DARK as T};
 use egui::{DragValue, Grid, RichText};
 use sketchanova_doc::{ElementRef, Page};
 use sketchanova_geom::{Point, Unit};
-use sketchanova_sketch::{Entity, Id, Ref, Shape};
+use sketchanova_sketch::{Entity, Id, Shape};
 
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
@@ -196,6 +196,7 @@ pub fn show(
     analyse_tool: Option<&Command>,
     tool: Option<&mut TreeTool>,
     draw: Option<(&str, Option<&str>, &mut bool)>,
+    hover: &mut crate::constraint_list::Hover,
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
     match tool {
@@ -237,7 +238,7 @@ pub fn show(
             return;
         };
         if let Some(selected) = &mut tab.dimension {
-            ask = dimension(ui, page, selected, unit, &mut tab.constraint_hover);
+            ask = dimension(ui, page, selected, unit, hover);
             return;
         }
         let mut nodes = selected_nodes.iter();
@@ -250,7 +251,7 @@ pub fn show(
                     ui.label(format!("{} items selected", more + 1));
                 }
             },
-            [r] => ask = element(ui, page, r, unit, name_edit, &mut tab.constraint_hover),
+            [r] => ask = element(ui, page, r, unit, name_edit, hover),
             _ => {
                 heading(ui, "Selection");
                 ui.label(format!("{} elements selected", selection.len()));
@@ -293,7 +294,7 @@ fn dimension(
     page: &Page,
     selected: &mut crate::SelectedDimension,
     unit: Unit,
-    hover: &mut Vec<Ref>,
+    hover: &mut crate::constraint_list::Hover,
 ) -> Ask {
     use sketchanova_sketch::ConstraintState;
     let sketch = selected.sketch;
@@ -611,7 +612,7 @@ fn element(
     r: ElementRef,
     unit: Unit,
     edit: &mut Option<NameEdit>,
-    hover: &mut Vec<Ref>,
+    hover: &mut crate::constraint_list::Hover,
 ) -> Ask {
     let page_id = page.id;
     let mut name = |ui: &mut egui::Ui, name: &mut String| {
@@ -794,6 +795,7 @@ fn element(
 mod tests {
     use super::*;
     use sketchanova_doc::Style;
+    use sketchanova_sketch::Ref;
 
     fn props_frame(
         ctx: &egui::Context,
@@ -810,7 +812,14 @@ mod tests {
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            show(ui, tab, None, tool.as_deref_mut(), None);
+            show(
+                ui,
+                tab,
+                None,
+                tool.as_deref_mut(),
+                None,
+                &mut Default::default(),
+            );
         });
         out.textures_delta.clear();
         out
