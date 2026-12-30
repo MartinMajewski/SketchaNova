@@ -1216,3 +1216,26 @@ fn the_selected_dimension_uses_the_list_field_and_element_button() {
     assert_eq!(f.app.tabs[0].selection, [f.element(f.e[0])]);
     assert!(f.app.tabs[0].dimension.is_none());
 }
+
+#[test]
+fn review_pin_on_locked_element_shows_lock_flash() {
+    for profile in [false, true] {
+        let mut f = fix();
+        let line = f.e[1];
+        let project = &mut f.app.tabs[0].project;
+        let id = if profile {
+            project.pages[0]
+                .create_profile(&mut project.ids, f.sketch, &[line, f.e[0]])
+                .unwrap()
+        } else {
+            line
+        };
+        f.g_mut().element_mut(id).unwrap().locked = true;
+        let name = f.g().element(id).unwrap().name.clone();
+        f.start("Pin");
+        f.click(50., 45.);
+        f.frame();
+        assert!(f.app.tabs[0].lock_flash.is_some());
+        assert!(f.app.ribbon.warning.as_ref().unwrap().text.contains(&name));
+    }
+}

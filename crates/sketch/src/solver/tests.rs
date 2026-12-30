@@ -2472,3 +2472,87 @@ fn a_derived_dimension_does_not_prevent_a_join() {
     f.g.join(&[l, m]).unwrap();
     assert!(f.g.constraint(id).is_none());
 }
+
+#[test]
+fn review_constraints_take_priority_over_dimensions() {
+    use crate::ConstraintCommand as C;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(0., 10.);
+    let l1 = f.line(a, b);
+    let l2 = f.line(a, c);
+    f.g.add_dimension(&mut f.ids, K::Angle(90.), vec![E(l1), E(l2)], None)
+        .unwrap();
+    let perpendicular = f.g.constrain(&mut f.ids, C::Perpendicular, &[E(l1), E(l2)]);
+
+    let mut f2 = Fixture::default();
+    let a = f2.point(0., 0.);
+    let b = f2.point(10., 0.);
+    let c = f2.point(0., 10.);
+    let l1 = f2.line(a, b);
+    let l2 = f2.line(a, c);
+    f2.g.constrain(&mut f2.ids, C::HorizontalVertical, &[E(l1)])
+        .unwrap();
+    f2.g.add_dimension(&mut f2.ids, K::Angle(90.), vec![E(l1), E(l2)], None)
+        .unwrap();
+    let vertical = f2.g.constrain(&mut f2.ids, C::HorizontalVertical, &[E(l2)]);
+
+    let mut f3 = Fixture::default();
+    let a = f3.point(0., 0.);
+    let b = f3.point(10., 0.);
+    let p = f3.point(10., 0.);
+    let l1 = f3.line(a, b);
+    f3.element(Shape::Point { p });
+    f3.g.constrain(&mut f3.ids, C::Pin, &[P(a), P(p)]).unwrap();
+    f3.g.constrain(&mut f3.ids, C::HorizontalVertical, &[E(l1)])
+        .unwrap();
+    f3.g.add_dimension(&mut f3.ids, K::Distance(10.), vec![P(a), P(b)], None)
+        .unwrap();
+    let coincident = f3.g.constrain(&mut f3.ids, C::Coincident, &[P(b), P(p)]);
+
+    assert!(perpendicular.is_ok());
+    assert!(vertical.is_ok());
+    assert!(coincident.is_ok());
+    for g in [&mut f.g, &mut f2.g, &mut f3.g] {
+        assert_eq!(g.sort_dimensions().first().map(|x| x.1), Some(true));
+    }
+}
+
+#[test]
+fn review_a_conflict_names_the_acting_angle() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let c = f.point(10., 10.);
+    let l = f.line(a, b);
+    let m = f.line(a, c);
+    let angle =
+        f.g.add_dimension(&mut f.ids, K::Angle(45.), vec![E(l), E(m)], None)
+            .unwrap();
+    let before = f.g.clone();
+    let result = f.g.constrain(
+        &mut f.ids,
+        crate::ConstraintCommand::Perpendicular,
+        &[E(l), E(m)],
+    );
+    assert!(
+        matches!(result,Err(crate::SketchError::ConstraintRefused{constraints,..}) if constraints.contains(&angle))
+    );
+    assert_eq!(f.g, before);
+}
+
+#[test]
+fn review_pin_ignores_temporary_lock_on_coincident_point() {
+    use crate::ConstraintCommand as C;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(0., 0.);
+    f.element(Shape::Point { p: a });
+    let eb = f.element(Shape::Point { p: b });
+    f.g.constrain(&mut f.ids, C::Coincident, &[P(a), P(b)])
+        .unwrap();
+    f.g.element_mut(eb).unwrap().locked = true;
+    let res = f.g.constrain(&mut f.ids, C::Pin, &[P(a)]);
+    assert!(res.is_ok());
+}

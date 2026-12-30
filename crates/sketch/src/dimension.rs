@@ -157,7 +157,7 @@ impl Geometry {
         trial.fixed_by(&active(self), id, &mut crate::solver::Budget::command())
     }
 
-    fn without_locks(&self) -> Self {
+    pub(crate) fn without_locks(&self) -> Self {
         let mut trial = self.clone();
         for e in &mut trial.elements {
             e.locked = false;

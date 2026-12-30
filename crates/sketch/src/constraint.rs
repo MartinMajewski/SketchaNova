@@ -441,6 +441,19 @@ impl Geometry {
             let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
             return Err(self.constraint_refusal(&kind, parts, id, causes));
         }
+        // The solution obeys acting dimensions. Only other rules can make a new constraint redundant.
+        if !kind.is_dimension() {
+            for c in &next.constraints {
+                if c.kind.is_dimension() {
+                    with.remove(&c.id);
+                }
+            }
+        }
+        let mut prior = with.clone();
+        prior.remove(&id);
+        let rules = &prior;
+        let unlocked = (kind == ConstraintKind::Fixed).then(|| next.without_locks());
+        let next = unlocked.as_ref().unwrap_or(next);
         let before = crate::solver::degrees_of_freedom(next, rules, parts)?;
         let after = crate::solver::degrees_of_freedom(next, &with, parts)?;
         if after >= before && !crate::solver::separates(next, rules, id, &mut budget)? {
@@ -484,9 +497,6 @@ impl Geometry {
         let mut next_ids = ids.clone();
         let mut rules = crate::solver::active(self);
         let mut added = Vec::new();
-        if command == C::Pin {
-            rules.retain(|&id| self.constraint(id).is_some_and(|c| !c.kind.is_dimension()));
-        }
         let batch = command == C::Pin
             || command == C::HorizontalVertical && matches!(refs.first(), Some(Ref::Element(_)));
         if refs.is_empty() {
@@ -498,9 +508,6 @@ impl Geometry {
                     let [Ref::Point(p)] = parts else {
                         return Err(SketchError::WrongRefs(K::Fixed));
                     };
-                    if self.index().locked_points.contains(p) {
-                        return Err(crate::connect::LOCKED);
-                    }
                     (K::Fixed, Ref::Point(*p))
                 }
                 C::HorizontalVertical => {
@@ -552,6 +559,25 @@ impl Geometry {
                 ));
             }
             let id = next.add_constraint(&mut next_ids, kind, parts.to_vec())?;
+            if command == C::Pin
+                && let [Ref::Point(p)] = parts
+            {
+                let index = self.index();
+                if index.locked_points.contains(p) {
+                    let mut causes = std::collections::BTreeSet::from([id]);
+                    for e in self
+                        .elements
+                        .iter()
+                        .filter(|e| e.shape.points().contains(p))
+                    {
+                        if e.locked {
+                            causes.insert(e.id);
+                        }
+                        causes.extend(index.profiles_of(e.id).filter(|m| m.locked).map(|m| m.id));
+                    }
+                    return Err(self.constraint_refusal(&K::Fixed, parts, id, causes));
+                }
+            }
             let mut with = rules.clone();
             with.insert(id);
             self.enforce(&mut next, &rules, id, hold)?;
