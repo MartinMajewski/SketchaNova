@@ -1282,6 +1282,13 @@ pub fn show(
         Vec::new()
     };
     marks.unit = tab.project.unit;
+    if !menu_open
+        && !ui.input(|i| i.pointer.any_down())
+        && ui.ctx().dragged_id().is_none()
+        && let Some((id, crate::Place::List)) = tab.constraint_glow
+    {
+        marks.glow = Some(id);
+    }
     if !marks.is_empty() {
         marks.paint_dimensions(&painter, &response, tab.project.unit, |p| cam.to_screen(p));
         marks.paint(

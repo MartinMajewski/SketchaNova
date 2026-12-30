@@ -117,7 +117,13 @@ fn dimension_in(selected: Option<&SelectedDimension>, g: &Geometry) -> bool {
     selected.is_some_and(|d| g.constraints.iter().any(|c| d.visible.contains(&c.id)))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    List,
+}
+
 pub struct Tab {
+    constraint_glow: Option<(Id, Place)>,
     dimension: Option<SelectedDimension>,
     pub project: Project,
     /// A copy of the project at the last save or open (research D7).
@@ -205,6 +211,7 @@ impl Tab {
             hover_sketch: None,
             hover_element: None,
             constraint_hover: Vec::new(),
+            constraint_glow: None,
             scroll_row: None,
             lock_flash: None,
             view: View::default(),
@@ -2175,6 +2182,7 @@ impl eframe::App for SketchApp {
         );
         let draw_was_active = self.draw_tool.is_some();
         let selection = tab.selection.clone();
+        let old_glow = tab.constraint_glow;
         let modal_before_canvas = self.modal.is_some();
         let (out, cursor) = egui::CentralPanel::no_frame()
             .show(ui, |ui| {
@@ -2252,7 +2260,13 @@ impl eframe::App for SketchApp {
             tab.dimension = None;
         }
         tab.check_dimension_selection();
-        let old_hover = std::mem::take(&mut tab.constraint_hover);
+        let mut hover = constraint_list::Hover {
+            blocked: canvas_blocked
+                || self.dimension_field.is_some()
+                || ctx.dragged_id().is_some()
+                || ctx.input(|i| i.pointer.any_down()),
+            ..Default::default()
+        };
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.tree_tool {
@@ -2280,10 +2294,12 @@ impl eframe::App for SketchApp {
                         &mut self.settings.connect_points,
                     )
                 });
-                properties::show(ui, tab, analyse, tool, draw)
+                properties::show(ui, tab, analyse, tool, draw, &mut hover)
             };
         });
-        if old_hover != tab.constraint_hover {
+        tab.constraint_glow = hover.glow;
+        if old_glow != tab.constraint_glow || hover.related != tab.constraint_hover {
+            tab.constraint_hover = hover.related;
             ctx.request_repaint();
         }
         if delete_items && let Some(d) = &tab.dimension {

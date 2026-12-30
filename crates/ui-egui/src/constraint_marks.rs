@@ -104,6 +104,7 @@ impl Mark<'_> {
 pub(super) struct Marks<'a> {
     pub selected: Option<&'a crate::SelectedDimension>,
     pub hide_causes: bool,
+    pub glow: Option<Id>,
     pub warning_box: Option<Rect>,
     items: Vec<Mark<'a>>,
     /// The visible dimensions. They show in place of a symbol (specification 039, FR-013).
@@ -385,6 +386,9 @@ impl<'a> Marks<'a> {
                     egui::StrokeKind::Outside,
                 );
             }
+            if self.glow == Some(c.id) {
+                p.extend(crate::theme::glow(rect.expand(2.), false));
+            }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 let tip = dimensions::tooltip(g, c, d.state, unit);
                 response.clone().on_hover_text_at_pointer(tip);
@@ -405,6 +409,9 @@ impl<'a> Marks<'a> {
                 T.constraint
             };
             symbol(p, rect, k, 16., color);
+            if self.glow == Some(mark.constraint.id) {
+                p.extend(crate::theme::glow(rect.expand(2.), false));
+            }
             if response.hover_pos().is_some_and(|at| rect.contains(at)) {
                 response
                     .clone()

@@ -7,7 +7,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 **Test**: the three independent tests of [spec.md](spec.md) operate.
 
-- [ ] T001 [US1] In `crates/ui-egui/src/{lib,constraint_list,properties}.rs`, add the state, and make the row under the pointer glow (decisions 1, 2 and 6). In `canvas.rs` and `constraint_marks.rs`, make the same constraint glow on the canvas (decision 5). Test each part of a row, the equal positions and the visible state glow.
+- [x] T001 [US1] In `crates/ui-egui/src/{lib,constraint_list,properties}.rs`, add the state, and make the row under the pointer glow (decisions 1, 2 and 6). In `canvas.rs` and `constraint_marks.rs`, make the same constraint glow on the canvas (decision 5). Test each part of a row, the equal positions and the visible state glow.
 - [ ] T002 [US2] In `canvas.rs` and `constraint_marks.rs`, set the state from the pointer on the canvas, with the related elements (decisions 3 and 7). Test symbols, acting and derived dimensions, and each condition without a glow.
 - [ ] T003 [US2] In `constraint_list.rs`, scroll one time to a hidden row (decision 8). Test a long list in both directions.
 - [ ] T004 [US3] Test locked elements, sketches and groups, projected elements, composed profiles, a selected dimension, two selected elements, Undo and the SVG export (decisions 4 and 9).
