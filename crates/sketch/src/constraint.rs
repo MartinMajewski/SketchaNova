@@ -114,6 +114,7 @@ pub struct Constraint {
     /// The position of a dimension, relative to its geometry (specification 039).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<[f64; 2]>,
+    /// A derived dimension shows the measured size and does not control the geometry.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub derived: bool,
 }

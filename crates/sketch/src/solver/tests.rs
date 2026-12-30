@@ -2285,16 +2285,16 @@ fn pins_change_dimensions_in_order_without_a_move() {
         f.g.constrain(&mut f.ids, crate::ConstraintCommand::Pin, &[P(a), P(b)])
             .unwrap();
     let before = f.g.points.clone();
-    assert_eq!(f.g.sort_dimensions().unwrap().len(), 1);
+    assert_eq!(f.g.sort_dimensions().len(), 1);
     assert_eq!(f.g.fixing(second), pins);
     assert!(f.g.constraint(first).unwrap().derived);
     assert!(!f.g.constraint(inactive).unwrap().derived);
     f.g.delete_constraint(pins[0]).unwrap();
-    assert_eq!(f.g.sort_dimensions().unwrap().len(), 1);
+    assert_eq!(f.g.sort_dimensions().len(), 1);
     assert!(!f.g.constraint(first).unwrap().derived);
     assert_eq!(f.g.fixing(second), [first]);
     f.g.delete_constraint(first).unwrap();
-    f.g.sort_dimensions().unwrap();
+    f.g.sort_dimensions();
     assert!(!f.g.constraint(second).unwrap().derived);
     assert_eq!(f.g.points, before);
 }
@@ -2333,7 +2333,7 @@ fn deletion_of_a_projection_or_element_frees_a_size() {
         } else {
             f.g.delete_elements(&Set::from([key])).unwrap();
         }
-        f.g.sort_dimensions().unwrap();
+        f.g.sort_dimensions();
         assert!(!f.g.constraint(id).unwrap().derived);
     }
 }
@@ -2354,7 +2354,7 @@ fn separate_frees_an_angle_and_keeps_the_pin_on_the_common_point() {
             .unwrap();
     assert!(f.g.constraint(id).unwrap().derived);
     f.g.separate(&mut f.ids, &[m]).unwrap();
-    f.g.sort_dimensions().unwrap();
+    f.g.sort_dimensions();
     assert!(!f.g.constraint(id).unwrap().derived);
     assert!(f.g.move_point(a, Point::new(1., 1.)).is_err());
 }
@@ -2426,7 +2426,7 @@ fn sc_008_drag_with_pins_and_derived_dimensions() {
             .unwrap();
     }
     let start = Instant::now();
-    assert!(f.g.sort_dimensions().unwrap().is_empty());
+    assert!(f.g.sort_dimensions().is_empty());
     println!("SC-008 sort_dimensions: {:?}", start.elapsed());
     assert_eq!(f.g.constraints.iter().filter(|c| c.derived).count(), 10);
     let p = points[50];

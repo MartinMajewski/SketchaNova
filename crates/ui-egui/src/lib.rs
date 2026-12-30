@@ -227,15 +227,12 @@ impl Tab {
         let name = self.step_name.take();
         let now = self.shown_now();
         let before = std::mem::replace(&mut self.shown, now.clone());
-        if self.history.is_open(&self.project)
-            && let Err(why) = self.project.validate().and_then(|()| {
-                self.project
-                    .sort_dimensions(self.history.current())
-                    .map_err(|e| e.to_string())
-            })
-        {
-            self.restore(self.history.current().clone(), before);
-            return Some(validation_notice(&why));
+        if self.history.is_open(&self.project) {
+            if let Err(why) = self.project.validate() {
+                self.restore(self.history.current().clone(), before);
+                return Some(validation_notice(&why));
+            }
+            self.project.sort_dimensions(self.history.current());
         }
         self.history.record(&self.project, name, before, now);
         None

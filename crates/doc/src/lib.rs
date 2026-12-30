@@ -842,7 +842,7 @@ pub struct Project {
 impl Project {
     /// Sort only sketches with a change to the rules, connections or projections.
     /// Keep all changes in the same history step.
-    pub fn sort_dimensions(&mut self, before: &Self) -> Result<Vec<(String, bool)>, SketchError> {
+    pub fn sort_dimensions(&mut self, before: &Self) -> Vec<(String, bool)> {
         fn changed(g: &Geometry, old: &Geometry) -> bool {
             g.constraints != old.constraints
                 || g.projections != old.projections
@@ -872,17 +872,15 @@ impl Project {
                 {
                     continue;
                 }
-                let mut next = g.clone();
-                changes.extend(next.sort_dimensions()?);
-                updates.push((index, sketch.id, next.constraints));
+                updates.push((index, sketch.id));
             }
         }
-        for (index, id, constraints) in updates {
+        for (index, id) in updates {
             if let Some(sketch) = self.pages[index].sketch_mut(id) {
-                sketch.geometry.constraints = constraints;
+                changes.extend(sketch.geometry.sort_dimensions());
             }
         }
-        Ok(changes)
+        changes
     }
 
     pub fn new(name: impl Into<String>) -> Self {
@@ -940,9 +938,9 @@ mod tests {
             .unwrap();
         let mut renamed = project.clone();
         renamed.name = "Other".into();
-        assert!(renamed.sort_dimensions(&project).unwrap().is_empty());
+        assert!(renamed.sort_dimensions(&project).is_empty());
         assert_eq!(renamed.pages, project.pages);
-        let changes = project.sort_dimensions(&before).unwrap();
+        let changes = project.sort_dimensions(&before);
         assert_eq!(changes.len(), 1);
         assert!(changes[0].0.starts_with("Distance"));
         assert!(changes[0].1);

@@ -285,7 +285,7 @@ mod tests {
             .unwrap();
         assert_eq!(target.constraints.len() + 2, source.constraints.len());
         assert!(target.constraints[0].derived);
-        target.sort_dimensions().unwrap();
+        target.sort_dimensions();
         assert!(!target.constraints[0].derived);
     }
 

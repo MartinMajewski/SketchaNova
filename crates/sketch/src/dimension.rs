@@ -182,7 +182,11 @@ impl Geometry {
     }
 
     /// Give acting dimensions priority. Return each changed name and its new derived state.
-    pub fn sort_dimensions(&mut self) -> Result<Vec<(String, bool)>, SketchError> {
+    pub fn sort_dimensions(&mut self) -> Vec<(String, bool)> {
+        self.sort_with_budget(&mut crate::solver::Budget::command())
+    }
+
+    fn sort_with_budget(&mut self, budget: &mut crate::solver::Budget) -> Vec<(String, bool)> {
         let mut trial = self.without_locks();
         let mut rules = std::collections::BTreeSet::new();
         let mut order = Vec::new();
@@ -211,7 +215,10 @@ impl Geometry {
                 }
                 c.derived = false;
             }
-            let fixed = trial.fixed_by(&rules, old.id, &mut crate::solver::Budget::command())?;
+            // A failed check must preserve the edit and the previous rule.
+            let fixed = trial
+                .fixed_by(&rules, old.id, budget)
+                .unwrap_or(old.derived);
             let c = &mut trial.constraints[i];
             c.derived = fixed;
             if fixed {
@@ -226,7 +233,7 @@ impl Geometry {
             }
         }
         self.constraints = trial.constraints;
-        Ok(changes)
+        changes
     }
 
     /// The constraint and projection IDs whose removal would free this size.
@@ -524,7 +531,6 @@ fn convert(g: &impl Lookup, c: &Constraint, value: f64, diameter: f64) -> f64 {
     }
 }
 
-/// The drawing of a dimension. `c` can be a preview that is not in the sketch.
 fn current_value(g: &impl Lookup, c: &Constraint) -> Option<f64> {
     if c.derived {
         measure(g, &c.kind, &c.refs)
@@ -533,6 +539,7 @@ fn current_value(g: &impl Lookup, c: &Constraint) -> Option<f64> {
     }
 }
 
+/// The drawing of a dimension. `c` can be a preview that is not in the sketch.
 fn layout(g: &impl Lookup, c: &Constraint) -> Option<DimensionLayout> {
     let (origin, x, y) = frame(g, c)?;
     let [p, q] = place_of(g, c)?;
@@ -842,6 +849,31 @@ mod tests {
             e.name = format!("Side {}", i + 1);
         }
         (g, ids, p, e)
+    }
+
+    #[test]
+    fn a_failed_check_keeps_the_rule_and_checks_the_next_dimension() {
+        let (mut g, mut ids, [a, b, c, d], _) = rectangle();
+        let width = g
+            .add_constraint(&mut ids, K::Distance(4.), vec![a, b])
+            .unwrap();
+        let opposite = g
+            .add_constraint(&mut ids, K::Distance(4.), vec![d, c])
+            .unwrap();
+        let height = g
+            .add_constraint(&mut ids, K::Distance(3.), vec![b, c])
+            .unwrap();
+        g.constraints.last_mut().unwrap().derived = true;
+        let mut budget = crate::solver::Budget::command();
+        budget.charge(10_000_000_000).unwrap();
+        let mut rules = active(&g);
+        rules.remove(&opposite);
+        assert_eq!(
+            g.fixed_by(&rules, opposite, &mut budget),
+            Err(crate::solver::WORK_LIMIT)
+        );
+        assert_eq!(g.sort_with_budget(&mut budget).len(), 1);
+        assert!(active(&g).is_superset(&[width, opposite, height].into()));
     }
 
     #[test]
