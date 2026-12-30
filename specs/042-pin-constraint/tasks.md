@@ -36,5 +36,5 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 ## Phase 4 — Verification
 
-- [ ] T017 Run all checks and the quickstart. Write the results, the screenshots and the limits in `specs/042-pin-constraint/verification.md`.
-- [ ] T018 Get the independent review from a different model family. Correct the accepted findings.
+- [x] T017 Run all checks and the quickstart. Write the results, the screenshots and the limits in `specs/042-pin-constraint/verification.md`.
+- [x] T018 Get the independent review from a different model family. Correct the accepted findings.
