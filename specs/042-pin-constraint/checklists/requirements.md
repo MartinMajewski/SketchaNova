@@ -1,10 +1,10 @@
-# Specification Quality Checklist: Pin constraint and reference dimensions
+# Specification Quality Checklist: Pin constraint and derived dimensions
 
 **Purpose** — Check the requirements before the plan.
 
 **Created** — 2026-12-30
 
-**Feature** — [Pin constraint and reference dimensions](../spec.md)
+**Feature** — [Pin constraint and derived dimensions](../spec.md)
 
 ## Content Quality
 
