@@ -2151,3 +2151,29 @@ fn coincident_moves_only_the_free_point_and_names_both_pins() {
         );
     }
 }
+
+#[test]
+fn pin_command_ignores_dimensions_but_respects_other_rules() {
+    use crate::ConstraintCommand::Pin;
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(6., 0.);
+    let c = f.point(3., 4.);
+    let d = f.point(3., 4.);
+    let e = f.point(9., 0.);
+    let locked = f.element(Shape::Point { p: e });
+    f.g.element_mut(locked).unwrap().locked = true;
+    f.g.constrain(&mut f.ids, Pin, &[P(a), P(b)]).unwrap();
+    for p in [a, b] {
+        f.rule(K::Distance(5.), &[P(p), P(c)]);
+    }
+    f.g.constrain(&mut f.ids, Pin, &[P(c)]).unwrap();
+    f.rule(K::Coincident, &[P(c), P(d)]);
+    let projected = f.point(2., 2.);
+    f.g.point_mut(projected).unwrap().link = Some(Id(90));
+    for r in [P(a), P(d), P(e), P(projected), E(locked)] {
+        let before = f.g.clone();
+        assert!(f.g.constrain(&mut f.ids, Pin, &[r]).is_err());
+        assert_eq!(f.g, before);
+    }
+}

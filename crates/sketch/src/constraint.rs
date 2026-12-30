@@ -312,6 +312,7 @@ mod tests {
 /// Commands of specification 033. The direction depends on the geometry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConstraintCommand {
+    Pin,
     HorizontalVertical,
     Coincident,
     Perpendicular,
@@ -420,7 +421,9 @@ impl Geometry {
         let mut with = rules.clone();
         with.insert(id);
         let mut budget = crate::solver::Budget::command();
-        let result = if kind.is_dimension() {
+        let result = if kind == ConstraintKind::Fixed {
+            Ok(())
+        } else if kind.is_dimension() {
             crate::solver::add_dimension(next, &with, id, &mut budget)
         } else {
             crate::solver::add_rule(next, &with, parts, hold, &mut budget)
@@ -475,13 +478,25 @@ impl Geometry {
         let mut next_ids = ids.clone();
         let mut rules = crate::solver::active(self);
         let mut added = Vec::new();
-        let batch =
-            command == C::HorizontalVertical && matches!(refs.first(), Some(Ref::Element(_)));
+        if command == C::Pin {
+            rules.retain(|&id| self.constraint(id).is_some_and(|c| !c.kind.is_dimension()));
+        }
+        let batch = command == C::Pin
+            || command == C::HorizontalVertical && matches!(refs.first(), Some(Ref::Element(_)));
         if refs.is_empty() {
             return Err(SketchError::BadValue("Select geometry for the constraint."));
         }
         for parts in refs.chunks(if batch { 1 } else { refs.len() }) {
             let (kind, hold) = match command {
+                C::Pin => {
+                    let [Ref::Point(p)] = parts else {
+                        return Err(SketchError::WrongRefs(K::Fixed));
+                    };
+                    if self.index().locked_points.contains(p) {
+                        return Err(crate::connect::LOCKED);
+                    }
+                    (K::Fixed, Ref::Point(*p))
+                }
                 C::HorizontalVertical => {
                     check_refs(&K::Horizontal, parts, self)?;
                     let [a, b] = match parts {
