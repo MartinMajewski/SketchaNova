@@ -995,3 +995,64 @@ fn a_derived_diameter_and_supplement_use_the_shown_value() {
     f.app.tabs[0].selection = vec![f.element(f.e[3])];
     assert!(f.sees("(Ø 0.47 in)"));
 }
+
+#[test]
+fn pin_and_deletion_show_the_dimension_name_and_state() {
+    let mut f = fix();
+    f.add_length();
+    f.start("Pin");
+    f.click(20., 10.);
+    f.click(60., 10.);
+    let notice = f.app.ribbon.notice.as_deref().unwrap();
+    assert!(
+        notice.starts_with("Distance (Line 1") && notice.ends_with("is now a derived dimension."),
+        "{notice}"
+    );
+    let id = f.g().constraints.last().unwrap().id;
+    f.app.tabs[0].project.pages[0]
+        .delete_constraint(f.sketch, id)
+        .unwrap();
+    f.app.ribbon.notice = None;
+    f.frame();
+    let notice = f.app.ribbon.notice.as_deref().unwrap();
+    assert!(
+        notice.starts_with("Distance (Line 1") && notice.ends_with("is now an acting dimension."),
+        "{notice}"
+    );
+}
+
+#[test]
+fn one_notice_names_two_dimensions_and_preserves_a_refusal() {
+    for refusal in [false, true] {
+        let mut f = fix();
+        let project = &mut f.app.tabs[0].project;
+        let g = &mut project.pages[0].sketch_mut(f.sketch).unwrap().geometry;
+        let mut pins = Vec::new();
+        for e in f.e[..2].iter() {
+            let d = g.dimension_of(&[Ref::Element(*e)]).unwrap();
+            pins.extend_from_slice(&d.refs);
+            g.add_dimension(&mut project.ids, d.kind, d.refs, None)
+                .unwrap();
+        }
+        f.frame();
+        let project = &mut f.app.tabs[0].project;
+        project.pages[0]
+            .constrain(
+                &mut project.ids,
+                f.sketch,
+                sketchanova_doc::ConstraintCommand::Pin,
+                &pins,
+            )
+            .unwrap();
+        if refusal {
+            f.app.ribbon.notice = Some("The point cannot move.".into());
+        }
+        f.frame();
+        let notice = f.app.ribbon.notice.as_deref().unwrap();
+        if refusal {
+            assert_eq!(notice, "The point cannot move.");
+        } else {
+            assert_eq!(notice.matches("is now a derived dimension.").count(), 2);
+        }
+    }
+}

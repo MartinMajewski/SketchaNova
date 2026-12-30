@@ -222,7 +222,8 @@ impl Tab {
 
     /// Makes a step of the changes since the last one. If the result breaks a rule of the project
     /// file, the change goes away and the result is the reason.
-    fn record(&mut self) -> Option<String> {
+    fn record(&mut self) -> Result<Option<String>, String> {
+        let mut notice = None;
         self.edit_ended = false;
         let name = self.step_name.take();
         let now = self.shown_now();
@@ -230,18 +231,33 @@ impl Tab {
         if self.history.is_open(&self.project) {
             if let Err(why) = self.project.validate() {
                 self.restore(self.history.current().clone(), before);
-                return Some(validation_notice(&why));
+                return Err(validation_notice(&why));
             }
-            self.project.sort_dimensions(self.history.current());
+            let changes = self.project.sort_dimensions(self.history.current());
+            if !changes.is_empty() {
+                notice = Some(
+                    changes
+                        .into_iter()
+                        .map(|(name, derived)| {
+                            if derived {
+                                format!("{name} is now a derived dimension.")
+                            } else {
+                                format!("{name} is now an acting dimension.")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
         }
         self.history.record(&self.project, name, before, now);
-        None
+        Ok(notice)
     }
 
     /// Goes one step back, or forward with `redo`. The result is the project from before.
     fn step(&mut self, redo: bool) -> Option<Project> {
         self.end_name_edit();
-        self.record();
+        let _ = self.record();
         let (project, shown) = if redo {
             self.history.redo()
         } else {
@@ -1563,22 +1579,36 @@ impl SketchApp {
             // During a press, `shown` stays as it was before it: a drag can clear the selection.
             if tab.edit_ended || (!down && focus.is_none()) {
                 let open = tab.history.is_open(&tab.project);
-                if open && self.ribbon.warning.is_some() {
+                let result = tab.record();
+                if open && self.ribbon.warning.is_some() && !matches!(result, Ok(Some(_))) {
                     self.ribbon.warning = None;
                     tab.lock_flash = None;
                 }
-                let refused = tab.record();
-                // The notice about a refused change is old after the next step, but not after the
-                // step of the same click.
-                let notice = self.ribbon.notice.as_ref();
-                let old = notice.is_some_and(|n| n.starts_with(REFUSED));
-                if refused.is_some() {
-                    self.new_notice = down;
-                    self.ribbon.notice = refused;
-                    ctx.request_repaint();
-                } else if open && old && !std::mem::take(&mut self.new_notice) {
-                    self.ribbon.notice = None;
-                    ctx.request_repaint();
+                // A refusal from the same click has priority over the dimension notice.
+                let old = self
+                    .ribbon
+                    .notice
+                    .as_ref()
+                    .is_some_and(|n| n.starts_with(REFUSED));
+                match result {
+                    Err(why) => {
+                        self.new_notice = down;
+                        self.ribbon.notice = Some(why);
+                        ctx.request_repaint();
+                    }
+                    Ok(change) => {
+                        if open && old && !std::mem::take(&mut self.new_notice) {
+                            self.ribbon.notice = None;
+                            ctx.request_repaint();
+                        }
+                        if change.is_some()
+                            && self.ribbon.warning.is_none()
+                            && self.ribbon.notice.is_none()
+                        {
+                            self.ribbon.notice = change;
+                            ctx.request_repaint();
+                        }
+                    }
                 }
             } else if !down && !tab.history.is_open(&tab.project) {
                 tab.shown = tab.shown_now();
@@ -1770,8 +1800,9 @@ impl SketchApp {
         };
         // The file gets the open text edit, so the edit is a step. Esc cannot remove it later.
         tab.end_name_edit();
-        if let Some(why) = tab.record() {
-            return Err(sketchanova_io::FileError::Invalid(why));
+        let change = tab.record().map_err(sketchanova_io::FileError::Invalid)?;
+        if self.ribbon.warning.is_none() && self.ribbon.notice.is_none() {
+            self.ribbon.notice = change;
         }
         let Some(path) = new_path.or_else(|| tab.path.clone()) else {
             return Ok(false);
@@ -5220,7 +5251,12 @@ mod tests {
         tab.project.pages[0]
             .constrain(&mut tab.project.ids, sketch, ConstraintCommand::Pin, &[b])
             .unwrap();
-        assert_eq!(tab.record(), None);
+        assert!(
+            tab.record()
+                .unwrap()
+                .unwrap()
+                .contains("is now a derived dimension.")
+        );
         let after = tab.project.clone();
         assert!(after.pages[0].sketch(sketch).unwrap().geometry.constraints[1].derived);
         tab.step(false).unwrap();
@@ -7261,7 +7297,7 @@ mod tests {
             ["Circle 1-copy1", "Circle 1-copy2", "Circle 2-copy1"]
         );
         let mut seed = 37u32;
-        assert!(tab.record().is_none());
+        assert!(tab.record().is_ok());
         for _ in 0..1000 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
@@ -7279,7 +7315,7 @@ mod tests {
                 }
                 _ => paste_into(&mut tab, &copy).unwrap(),
             }
-            assert!(tab.record().is_none());
+            assert!(tab.record().is_ok());
             let g = geometry(&tab);
             let names: std::collections::BTreeSet<_> = g.elements.iter().map(|e| &e.name).collect();
             assert_eq!(names.len(), g.elements.len());
@@ -7312,7 +7348,7 @@ mod tests {
             )
             .unwrap();
         tab.step_name = Some("Horizontal");
-        tab.record();
+        tab.record().unwrap();
         let before = tab.project.clone();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.));
         for (i, at) in [
@@ -10021,7 +10057,7 @@ mod tests {
             .unwrap()
             .place = Some([12., 34.]);
         tab.selection = vec![ElementRef { sketch, element }];
-        assert!(tab.record().is_none());
+        assert!(tab.record().is_ok());
         let before = tab.project.clone();
         let copy = sketchanova_io::geometry_from_text(&copy_text(&tab).unwrap())
             .unwrap()
@@ -10029,7 +10065,7 @@ mod tests {
         paste_into(&mut tab, &copy).unwrap();
         assert_eq!(tab.selection.len(), 1);
         let pasted = tab.selection[0].element;
-        assert!(tab.record().is_none());
+        assert!(tab.record().is_ok());
         assert_eq!(tab.history.undo_name(), Some("Paste"));
         tab.project.validate().unwrap();
         let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
