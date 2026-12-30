@@ -1162,6 +1162,12 @@ impl Geometry {
             next.check_arc(&e.shape)?;
         }
         for c in &copy.constraints {
+            if c.derived && !c.kind.is_dimension() {
+                return Err(DAMAGED);
+            }
+            if c.kind == ConstraintKind::Fixed && matches!(c.refs.as_slice(), [Ref::Point(_)]) {
+                continue;
+            }
             let refs = c
                 .refs
                 .iter()
@@ -1173,6 +1179,7 @@ impl Geometry {
             next.add_constraint(&mut new_ids, c.kind.clone(), refs)?;
             if let Some(added) = next.constraints.last_mut() {
                 added.place = c.place;
+                added.derived = c.derived;
             }
         }
         let profiles = next.elements.iter().filter(|e| made.contains(&e.id));

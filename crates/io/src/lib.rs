@@ -181,7 +181,7 @@ mod tests {
             .unwrap();
         let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 5);
+        assert_eq!(FORMAT_VERSION, 6);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -372,7 +372,7 @@ mod tests {
         let directory = dir("reordered-tree");
         let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 5);
+        assert_eq!(FORMAT_VERSION, 6);
         let mut reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -822,6 +822,29 @@ mod tests {
     }
 
     #[test]
+    fn format_6_keeps_pins_and_derived_dimensions() {
+        let text = include_str!("../tests/fixtures/format-6-sample.json");
+        let project = from_json(text).unwrap().project;
+        let g = &project.pages[0].sketches()[0].sketch.geometry;
+        assert!(g.constraints[0].derived);
+        assert_eq!(g.fixing(g.constraints[0].id).len(), 2);
+        let file: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(written(&project), file["project"]);
+        assert_eq!(
+            from_json(&to_json(&project).unwrap()).unwrap().project,
+            project
+        );
+        let mut old = file;
+        old["format"] = 5.into();
+        old["project"]["pages"][0]["layers"][0]["Sketch"]["geometry"]["constraints"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("derived");
+        let opened = from_json(&old.to_string()).unwrap();
+        assert_eq!(written(&opened.project), old["project"]);
+    }
+
+    #[test]
     fn save_then_open_keeps_positions() {
         let fixture = include_str!("../tests/fixtures/format-5-sample.json");
         let project = from_json(fixture).unwrap().project;
@@ -1020,7 +1043,7 @@ mod tests {
         project.validate().unwrap();
         let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 5);
+        assert_eq!(FORMAT_VERSION, 6);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);

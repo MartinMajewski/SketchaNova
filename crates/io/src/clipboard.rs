@@ -8,7 +8,7 @@ use sketchanova_sketch::{Geometry, Ref};
 use std::collections::BTreeSet;
 
 /// The version of the clipboard text.
-pub const GEOMETRY_VERSION: u32 = 4;
+pub const GEOMETRY_VERSION: u32 = 5;
 /// Version 4 adds the position of a dimension (spec 039). Version 3 needs no conversion.
 const NO_POSITIONS: u64 = 3;
 
@@ -61,7 +61,7 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
     };
     Some(match version.as_u64() {
         Some(from @ (1 | 2)) => upgrade(&mut value, from).and_then(|()| read(value)),
-        Some(v) if v == NO_POSITIONS || v == u64::from(GEOMETRY_VERSION) => read(value),
+        Some(v) if (NO_POSITIONS..=u64::from(GEOMETRY_VERSION)).contains(&v) => read(value),
         Some(v) if v > u64::from(GEOMETRY_VERSION) => Err(FileError::Newer {
             file: u32::try_from(v).unwrap_or(u32::MAX),
             supported: GEOMETRY_VERSION,
@@ -77,9 +77,9 @@ fn read(value: serde_json::Value) -> Result<Geometry, FileError> {
         serde_json::from_value::<Clip>(value).map_err(|e| FileError::Damaged(e.to_string()))?;
     // A paste must not make a project that does not open again.
     let mut list = clip.geometry.constraints.iter();
-    if list.any(|c| c.place.is_some() && !c.kind.is_dimension()) {
+    if list.any(|c| (c.derived || c.place.is_some()) && !c.kind.is_dimension()) {
         return Err(FileError::Damaged(
-            "A constraint without a value has a position.".into(),
+            "Only a dimension can have a position or a derived mark.".into(),
         ));
     }
     Ok(clip.geometry)
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn the_output_has_only_the_new_key() {
         let text = geometry_to_text(&outline());
-        assert!(text.contains("\"sketchanova_geometry\":4"));
+        assert!(text.contains("\"sketchanova_geometry\":5"));
         assert!(!text.contains(OLD_KEY));
     }
 
@@ -198,7 +198,7 @@ mod tests {
     fn the_old_key_is_accepted() {
         let s = outline();
         let text = geometry_to_text(&s).replace(KEY, OLD_KEY);
-        assert!(text.contains("\"sketchcraft_geometry\":4"));
+        assert!(text.contains("\"sketchcraft_geometry\":5"));
         assert_eq!(geometry_from_text(&text), Some(Ok(s)));
     }
 
@@ -221,11 +221,11 @@ mod tests {
     fn a_different_version_is_refused_for_each_key() {
         for key in [KEY, OLD_KEY] {
             let good = geometry_to_text(&outline()).replace(KEY, key);
-            let from = format!("\"{key}\":4");
-            let text = good.replace(&from, &format!("\"{key}\":5"));
+            let from = format!("\"{key}\":5");
+            let text = good.replace(&from, &format!("\"{key}\":6"));
             assert!(matches!(
                 geometry_from_text(&text),
-                Some(Err(FileError::Newer { file: 5, .. }))
+                Some(Err(FileError::Newer { file: 6, .. }))
             ));
             let text = good.replace(&from, &format!("\"{key}\":0"));
             assert!(matches!(
@@ -263,8 +263,30 @@ mod tests {
     fn version_3_text_is_read_without_a_conversion() {
         let mut geometry = dimensions();
         geometry.constraints.iter_mut().for_each(|c| c.place = None);
-        let text = geometry_to_text(&geometry).replace("geometry\":4", "geometry\":3");
+        let text = geometry_to_text(&geometry).replace("geometry\":5", "geometry\":3");
         assert_eq!(geometry_from_text(&text), Some(Ok(geometry)));
+    }
+
+    #[test]
+    fn version_4_keeps_positions_and_version_5_omits_pins_on_insert() {
+        let g = dimensions();
+        let old = geometry_to_text(&g).replace("geometry\":5", "geometry\":4");
+        assert_eq!(geometry_from_text(&old), Some(Ok(g)));
+        let file = include_str!("../tests/fixtures/format-6-sample.json");
+        let project = crate::from_json(file).unwrap().project;
+        let source = &project.pages[0].sketches()[0].sketch.geometry;
+        let copy = geometry_from_text(&geometry_to_text(source))
+            .unwrap()
+            .unwrap();
+        assert_eq!(&copy, source);
+        let mut target = Geometry::default();
+        target
+            .insert(&mut sketchanova_sketch::Ids::default(), &copy)
+            .unwrap();
+        assert_eq!(target.constraints.len() + 2, source.constraints.len());
+        assert!(target.constraints[0].derived);
+        target.sort_dimensions().unwrap();
+        assert!(!target.constraints[0].derived);
     }
 
     #[test]

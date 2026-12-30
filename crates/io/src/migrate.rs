@@ -16,10 +16,16 @@ pub const MIGRATIONS: &[Step] = &[
     sketches::layers_to_sketches,
     natural::natural_profiles,
     dimension_positions,
+    derived_dimensions,
 ];
 
 /// Format 5 adds the optional position of a dimension (spec 039). The data does not change.
 fn dimension_positions(_: &mut Value) -> Result<(), String> {
+    Ok(())
+}
+
+/// Format 6 adds the optional derived mark. No conversion is necessary.
+fn derived_dimensions(_: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
