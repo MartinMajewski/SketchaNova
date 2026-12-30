@@ -846,6 +846,8 @@ impl Project {
         fn changed(g: &Geometry, old: &Geometry) -> bool {
             g.constraints != old.constraints
                 || g.projections != old.projections
+                || ((g.points != old.points || g.elements != old.elements)
+                    && g.active_constraints() != old.active_constraints())
                 || g.elements.len() != old.elements.len()
                 || g.elements.iter().zip(&old.elements).any(|(a, b)| {
                     a.id != b.id
@@ -2114,5 +2116,70 @@ mod tests {
         let geometry = &mut page.sketch_mut(sketch).unwrap().geometry;
         geometry.element_mut(profile).unwrap().locked = true;
         assert_eq!(page.pick_fill(inside, sketch), None);
+    }
+
+    #[test]
+    fn review_sort_dimensions_detects_newly_satisfied_constraint_after_drag() {
+        use sketchanova_sketch::{ConstraintCommand as C, ConstraintKind as K, Ref, Shape};
+        let mut project = Project::new("Drag");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let p = g.add_point(&mut project.ids, Point::new(0., 0.)).unwrap();
+        let r = g.add_point(&mut project.ids, Point::new(10., 0.)).unwrap();
+        let q = g.add_point(&mut project.ids, Point::new(20., 0.)).unwrap();
+        g.add_element(&mut project.ids, "P", Shape::Point { p })
+            .unwrap();
+        let line = g
+            .add_element(&mut project.ids, "L", Shape::Line { a: r, b: q })
+            .unwrap();
+        g.constrain(&mut project.ids, C::Pin, &[Ref::Point(p), Ref::Point(r)])
+            .unwrap();
+        let dist = g
+            .add_dimension(
+                &mut project.ids,
+                K::Distance(10.),
+                vec![Ref::Point(r), Ref::Point(q)],
+                None,
+            )
+            .unwrap();
+        // Add an initially NotSatisfied Coincident(p, q)
+        let coinc = g
+            .add_constraint(
+                &mut project.ids,
+                K::Coincident,
+                vec![Ref::Point(p), Ref::Point(q)],
+            )
+            .unwrap();
+        assert_eq!(
+            g.constraint_state(g.constraint(coinc).unwrap()),
+            sketchanova_sketch::ConstraintState::NotSatisfied
+        );
+        let before = project.clone();
+        // Drag q around r (radius 10) to (0, 0), satisfying Coincident(p, q)!
+        project.pages[0]
+            .drag_control(
+                ElementRef {
+                    sketch,
+                    element: line,
+                },
+                ControlKey::Point(q),
+                Point::new(0., 0.),
+            )
+            .unwrap();
+        let g = &project.pages[0].sketch(sketch).unwrap().geometry;
+        assert_eq!(
+            g.constraint_state(g.constraint(coinc).unwrap()),
+            sketchanova_sketch::ConstraintState::Satisfied
+        );
+        let changes = project.sort_dimensions(&before);
+        let derived = project.pages[0]
+            .sketch(sketch)
+            .unwrap()
+            .geometry
+            .constraint(dist)
+            .unwrap()
+            .derived;
+        assert_eq!(changes.len(), 1);
+        assert!(derived);
     }
 }
