@@ -1533,6 +1533,12 @@ pub fn show(
         T.text_dim,
     );
     if let Some(layout) = warning {
+        // The card takes its own input, so that the press that closes it does not reach the canvas.
+        ui.interact(
+            layout.0,
+            ui.scope_id().with("warning card"),
+            Sense::click_and_drag(),
+        );
         crate::constraint_marks::Warning::paint(&painter, layout);
     }
     let draw_point = spot.filter(|_| place_line && !is_picking);
