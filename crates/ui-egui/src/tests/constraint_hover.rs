@@ -402,6 +402,76 @@ fn the_warning_covers_the_dimension() {
     assert!(f.app.tabs[0].constraint_glow.is_none() && row(&out).is_none());
 }
 
+/// Defect record warning-card-press.
+#[test]
+fn a_press_on_the_warning_only_closes_it() {
+    let at = egui::pos2(630., 287.);
+    let button = |pos, button, pressed| egui::Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for covered in [true, false] {
+        // A drag of the dimension text.
+        let mut f = fix();
+        f.add_length();
+        f.app.tabs[0].selection = vec![f.element(f.e[0])];
+        place_text(&mut f, at);
+        f.wait();
+        point(&mut f, at);
+        if covered {
+            warning(&mut f, vec![]);
+        }
+        point(&mut f, at);
+        let before = f.app.tabs[0].project.clone();
+        let events = vec![button(at, egui::PointerButton::Primary, true)];
+        frame_events(&mut f.app, &f.ctx, events);
+        assert!(f.app.ribbon.warning.is_none());
+        for x in [20., 60.] {
+            point(&mut f, at + vec2(x, 30.));
+        }
+        let end = at + vec2(60., 30.);
+        let events = vec![button(end, egui::PointerButton::Primary, false)];
+        frame_events(&mut f.app, &f.ctx, events);
+        f.wait();
+        assert_eq!(f.app.tabs[0].project == before, covered);
+        assert!(!f.app.tabs[0].control_press);
+        // The next press operates again.
+        point(&mut f, at);
+        for pressed in [true, false] {
+            let events = vec![button(at, egui::PointerButton::Primary, pressed)];
+            frame_events(&mut f.app, &f.ctx, events);
+        }
+        assert!(!covered || f.app.tabs[0].dimension.is_some());
+    }
+    // A tool and the context menu.
+    for secondary in [false, true] {
+        let mut f = fix();
+        if !secondary {
+            f.app.ribbon.start_command("Line");
+        }
+        f.wait();
+        warning(&mut f, vec![]);
+        point(&mut f, at);
+        assert!(f.app.ribbon.warning.is_some());
+        let kind = if secondary {
+            egui::PointerButton::Secondary
+        } else {
+            egui::PointerButton::Primary
+        };
+        for pressed in [true, false] {
+            frame_events(&mut f.app, &f.ctx, vec![button(at, kind, pressed)]);
+        }
+        f.frame();
+        assert!(f.app.ribbon.warning.is_none());
+        assert!(!egui::Popup::is_any_open(&f.ctx));
+        if !secondary {
+            assert!(!f.app.draw_tool.as_mut().unwrap().end_series());
+        }
+    }
+}
+
 #[test]
 fn navigation_clears_the_glow() {
     for mode in 0..3 {
