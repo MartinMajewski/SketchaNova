@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Draft
+**Status**: Draft. It waits for specification 045.
 
 **Input**: User description (2026-12-31):
 
@@ -14,6 +14,10 @@
 
 > (Answer) free, with a lock and a tooltip when the user tries to change the diameter indirectly but the polygon is locked. The lock feature should become a standard tool in the properties panel that can be activated into view or completely hidden depending if this lock feature is of value for that tool.
 
+> (Answer) The inner/outer circle get a dimension constraint, that is normal when the polygon is not locked and shows a lock icon if it is locked. Clicking on the lock icon brings the user to the polygon's properties panel (selecting the polygon element) and flashes the lock button we talked earlier. The user can then lock/unlock the dimension constraint. The dimension constraint switches between normal and with lock icon. Moreover, deleting the constraint puts all publicly available constraints necessary to hold the polygon satisfied. The user can then manually delete constraint. Perhaps the tangential constraint is necessary for this feature after all?
+
+**Depends on**: specification 045 (Equal and Tangent). Its merge comes before the plan of this feature.
+
 ## Clarifications
 
 ### Session 2026-12-31
@@ -22,7 +26,9 @@
 - Q: What does the tool create? → A: Connected lines with a polygon constraint that only this tool creates.
 - Q: How does the user draw? → A: In two tool modes. The second click gives a corner or the middle of a side.
 - Q: Where does the user set the number of sides? → A: In the properties panel and with the arrow keys.
-- Q: When do we build the constraint Tangent? → A: After this feature, as specification 045.
+- Q: When do we build the constraint Tangent? → A: Before this feature, together with Equal, as specification 045. This replaces an earlier answer. The constraints that replace the polygon constraint need both.
+- Q: What happens after the deletion of the polygon constraint? → A: Normal constraints replace it and hold the polygon. The user can delete them separately. This replaces the earlier answer "simple lines".
+- Q: What does the dimension of the circle do without a lock? → A: It follows the size. A new value sets the size, but only the lock holds it.
 - Q: Does the diameter hold the size? → A: No. It is free, but the user can lock it. A tooltip explains the lock if the user tries to change the size indirectly.
 - Q: What does the canvas show of the circle? → A: A real construction circle.
 
@@ -35,6 +41,7 @@ This feature adds these terms to the [glossary](../../docs/glossary.md) after th
 | **Polygon constraint** | The constraint that keeps connected lines a regular polygon around a circle or in a circle. Only the Polygon tool creates it. |
 | **Outer circle** | The circle through all corners of a regular polygon. |
 | **Inner circle** | The circle that touches the middle of each side of a regular polygon. |
+| **Polygon dimension** | The dimension on the canvas that shows the diameter of a polygon circle. It belongs to the polygon constraint. |
 | **Value lock** | The button beside a value in the properties panel. It holds the value, so that no other change can change it. |
 
 The two tool modes have the names **To Corner** and **To Side**. The **polygon circle** is the construction circle of one polygon. It is its outer circle or its inner circle.
@@ -45,7 +52,7 @@ The two tool modes have the names **To Corner** and **To Side**. The **polygon c
 
 The ribbon shows Polygon, but the command is a placeholder. The app already has an older type of polygon: one element with a centre, a radius, a number of sides and a rotation. No tool creates it, but old projects can contain it. Its corners and sides do not accept constraints.
 
-The command Tangent is a placeholder. The polygon constraint does not need it, because this constraint itself keeps the relation between the sides and the circle.
+The commands Equal and Tangent are placeholders until specification 045 is complete. The polygon constraint itself does not need them. The constraints that replace it after its deletion need them.
 
 ## User Scenarios & Testing
 
@@ -114,21 +121,26 @@ The user holds the diameter with the value lock.
 2. **Given** a locked diameter, **When** the user drags a corner, **Then** the polygon only turns. If the pointer goes away from the circle, a tooltip at the pointer tells the user that the diameter is locked and where to unlock it.
 3. **Given** a locked diameter, **When** the user adds a constraint that needs a different size, **Then** the app refuses it. The warning names the locked diameter.
 4. **Given** a locked diameter, **When** the user types a new value in the field Diameter, **Then** the polygon gets this size, and the lock holds the new value.
-5. **Given** a field without a value lock, **When** the user looks at it, **Then** it shows no lock and no empty space for a lock.
+5. **Given** a polygon without a lock, **When** the user drags a corner, **Then** the polygon dimension on the canvas shows the new diameter during the drag. A new value in this dimension sets the size.
+6. **Given** a locked diameter, **When** the user looks at the polygon dimension, **Then** it shows a lock icon beside its value.
+7. **Given** this lock icon, **When** the user clicks it, **Then** the app selects the polygon, the properties panel shows its values, and the value lock beside Diameter flashes. The click does not change the lock.
+8. **Given** a field without a value lock, **When** the user looks at it, **Then** it shows no lock and no empty space for a lock.
 
 ### User Story 5 - Remove the polygon constraint (Priority: P1)
 
-The user deletes the polygon constraint to change the sides separately.
+The user deletes the polygon constraint. Normal constraints then hold the polygon, and the user can delete each of them.
 
-**Why this priority**: The user requested the conversion to simple lines.
+**Why this priority**: The user requested this conversion.
 
-**Independent Test**: Delete the polygon constraint of a hexagon. Drag one corner. Only its two sides change.
+**Independent Test**: Delete the polygon constraint of a hexagon with an outer circle. The hexagon does not move, and a drag of a corner keeps it regular. Delete one Equal constraint. The polygon can then become irregular.
 
 **Acceptance Scenarios**:
 
 1. **Given** a polygon, **When** the user selects one of its parts, **Then** the constraint list shows the polygon constraint with its lines and its circle. The highlight rules of specification 043 apply.
-2. **Given** the polygon constraint, **When** the user deletes it, **Then** no geometry moves. The lines stay connected at their common end points, and the construction circle stays as an independent circle.
-3. **Given** the ribbon and the command search, **When** the user looks for the polygon constraint, **Then** no command creates it.
+2. **Given** the polygon constraint, **When** the user deletes it, **Then** no geometry moves. The constraints of FR-018 replace it, and the polygon is still regular after a drag.
+3. **Given** these constraints, **When** the user deletes some of them, **Then** the related parts become free. The lines stay connected at their common end points.
+4. **Given** a locked diameter, **When** the user deletes the polygon constraint, **Then** a normal dimension with the same value holds the circle.
+5. **Given** the ribbon and the command search, **When** the user looks for the polygon constraint, **Then** no command creates it.
 
 ### User Story 6 - Precise positions, connections and correction (Priority: P1)
 
@@ -153,11 +165,13 @@ The user puts the polygon on existing geometry, or cancels it.
 - **An arrow key while a text field has the focus**: The key belongs to the field. The number of sides does not change twice.
 - **A second click on an existing point in the mode To Side**: Only the position applies.
 - **An existing point is projected geometry**: The centre gets the Coincident constraint, as for Circle. A corner uses only the position, as for Line.
-- **The user deletes one side or the polygon circle**: The polygon constraint also goes away. All other parts stay.
+- **The user deletes one side or the polygon circle**: The polygon constraint also goes away. All other parts stay. The constraints of FR-018 that refer only to these parts replace it.
+- **The user deletes the polygon dimension**: This is not possible separately, because it belongs to the polygon constraint. A message gives the reason.
+- **An existing constraint already has the effect of a new one, after the deletion of the polygon constraint**: The app does not add the constraint a second time.
 - **The user deletes the polygon row**: The lines, the circle and the constraints go away.
 - **The user dissolves the profile or removes a side from it**: The lines and the polygon constraint stay.
-- **The user copies the polygon row or moves it into a different sketch**: The circle goes with it, and the polygon constraint stays in effect. If the user copies or moves only some of the parts, the new parts are simple lines or a simple circle. The parts that stay lose the polygon constraint after a move, and a notice tells the user.
-- **Separate, or Join of two corners of one polygon**: Separate removes the polygon constraint of the selected sides. The app refuses a Join that makes the polygon impossible.
+- **The user copies the polygon row or moves it into a different sketch**: The circle goes with it, and the polygon constraint stays in effect. If the user copies or moves only some of the parts, the new parts have no polygon constraint. After a move, the parts that stay also lose it, and a notice tells the user. The rule for a deleted side applies to them.
+- **Separate, or Join of two corners of one polygon**: Separate of a side removes the polygon constraint, as for a deleted side. The app refuses a Join that makes the polygon impossible.
 - **Two pinned parts fix the size**: The diameter is fixed by other constraints. A new value is refused with the reason.
 - **A dimension Radius / Diameter of the polygon circle and a locked diameter**: The rules of specification 042 apply. The dimension that is not necessary becomes a derived dimension.
 - **More sides are impossible because of other constraints**: The app changes nothing and gives the reason.
@@ -190,8 +204,12 @@ The user puts the polygon on existing geometry, or cancels it.
 - **FR-015**: The corners, the sides, the centre and the circle MUST accept each constraint that is available for points, lines and circles. The rules for refused constraints of specification 033 and for derived dimensions of specification 042 MUST apply.
 - **FR-016**: Only the Polygon tool MUST create the constraint. Copy, Paste, Undo and the reader of project files can also produce it. The ribbon, the command search and the context menus MUST NOT have a command for it.
 - **FR-017**: The constraint list and the canvas MUST show the constraint with its own icon. The user MUST be able to select and to delete it as each other constraint.
-- **FR-018**: The deletion of the constraint MUST NOT move geometry. All lines, common end points, other constraints and the circle MUST stay.
-- **FR-019**: If a part of the constraint goes away, the constraint MUST also go away. A change of Sides is the only exception.
+- **FR-018**: The deletion of the constraint MUST NOT move geometry. All lines, common end points, other constraints and the circle MUST stay. In the same step, the app MUST add these normal constraints:
+  - Outer circle: each corner is Coincident with the circle, and all sides are Equal.
+  - Inner circle: each side is Tangent to the circle, and all sides are Equal. With an even number of sides, one Angle between two adjacent sides is also necessary, because equal tangent sides can otherwise make a rhombus.
+  - Locked diameter: one acting dimension with the same value.
+- **FR-019**: If a part of the constraint goes away, the constraint MUST also go away. A change of Sides is the only exception. The constraints of FR-018 between the remaining parts MUST replace it.
+- **FR-037**: The replacement MUST keep the polygon regular and MUST NOT contain a constraint without an effect. The user MUST be able to select and delete each of these constraints.
 
 **Properties panel**
 
@@ -209,6 +227,10 @@ The user puts the polygon on existing geometry, or cancels it.
 - **FR-028**: A locked value MUST NOT change through a drag, a constraint or a change of other geometry. An input in its own field MUST change it, and the lock MUST stay on.
 - **FR-029**: If a drag tries to change a locked diameter, the app MUST show a tooltip at the pointer during the drag. The tooltip MUST give the locked value and the location of the lock.
 - **FR-030**: If a locked diameter prevents a constraint, the warning of specification 033 MUST name the locked diameter.
+- **FR-038**: Each polygon circle MUST have a polygon dimension on the canvas. The rules of specification 039 for its position, its visibility and the input of its value MUST apply.
+- **FR-039**: Without a lock, the polygon dimension MUST show the present diameter and MUST NOT hold it. It MUST look like a normal dimension, without parentheses. With a lock, it MUST show a lock icon.
+- **FR-040**: A click on this lock icon MUST select the polygon row and MUST flash the value lock beside Diameter. It MUST NOT change the lock or the value.
+- **FR-041**: The field Diameter, the polygon dimension and the value lock MUST always show the same value and the same state.
 - **FR-031**: The value lock MUST have a tooltip, a state that does not depend only on the colour, and an operation with the keyboard. Its symbol and its text MUST make it different from the lock of the layer tree.
 - **FR-032**: The project file MUST contain the state of the value lock. A change of the lock MUST be one step.
 
@@ -238,6 +260,7 @@ The user puts the polygon on existing geometry, or cancels it.
 - **SC-003**: After 1,000 random drags of corners and centres, each polygon is still regular with the same tolerance.
 - **SC-004**: A drag of a polygon with 64 sides shows each new position in less than 16 milliseconds on the reference computer of the user.
 - **SC-005**: With a locked diameter, no drag and no added constraint changes the diameter by more than 0.001 mm.
+- **SC-008**: For each number of sides from 3 to 64 and for both circles, the polygon is still regular after the deletion of its constraint and a drag of a corner, with a tolerance of 0.001 mm.
 - **SC-006**: After each cancellation, the project has no new point, element or constraint.
 - **SC-007**: After save and open, each polygon has the same geometry, constraints and lock state.
 
@@ -247,4 +270,4 @@ The user puts the polygon on existing geometry, or cancels it.
 - The export does not contain the polygon circle if the option "Construction geometry" is off. This is the present default.
 - A dimension on a side is available through the present commands. The field group does not show the side length.
 - The feature needs new original icons for the two modes and the polygon constraint. `LICENSE-BRAND` already covers the folder `assets/icons/commands/`. The user examines the icons with the plan.
-- These items are not in this feature: the constraint Tangent (specification 045), Equal, star polygons, round corners, a polygon from one side, and value locks for other fields.
+- These items are not in this feature: star polygons, round corners, a polygon from one side, and value locks for other fields.
