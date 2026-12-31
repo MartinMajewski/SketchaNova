@@ -144,9 +144,6 @@ pub(crate) struct NativeMenu {
     items: HashMap<String, MenuAction>,
     generation: u64,
     pub pending: Queue,
-    commands: VecDeque<MenuAction>,
-    /// The command that ended the edit precedes later window input.
-    pub after_edit: bool,
     /// The window had the focus in the last frame.
     focused: bool,
     /// A failure that waits for its message.
@@ -172,8 +169,6 @@ impl NativeMenu {
             items: HashMap::new(),
             generation: 0,
             pending,
-            commands: VecDeque::new(),
-            after_edit: false,
             focused: false,
             error: None,
             failed: false,
@@ -194,7 +189,6 @@ impl NativeMenu {
             }
         } else {
             // A menu that fails also uses its ids up, so that no later menu has them.
-            self.collect_commands();
             self.generation += 1;
             let generation = self.generation;
             self.host.install(&model, generation)?;
@@ -223,30 +217,17 @@ impl NativeMenu {
         self.focused = focused;
     }
 
-    /// Resolve all selected items before a change of focus replaces the menu ids.
-    pub fn collect_commands(&mut self) -> bool {
-        if let Ok(mut pending) = self.pending.lock() {
-            self.commands.extend(
-                pending
-                    .drain(..)
-                    .filter_map(|id| self.items.get(&id).copied()),
-            );
-        }
-        self.commands.front().is_some_and(|a| !a.edits_text())
-    }
-
+    /// Resolve each selected item before the interface can replace the menu.
     pub fn next(&mut self) -> Option<MenuAction> {
-        self.collect_commands();
-        self.commands.pop_front()
+        let mut pending = self.pending.lock().ok()?;
+        std::iter::from_fn(|| pending.pop_front()).find_map(|id| self.items.get(&id).copied())
     }
 
     pub fn has_pending(&self) -> bool {
-        !self.commands.is_empty() || self.pending.lock().is_ok_and(|p| !p.is_empty())
+        self.pending.lock().is_ok_and(|p| !p.is_empty())
     }
 
     pub fn discard(&mut self) {
-        self.commands.clear();
-        self.after_edit = false;
         if let Ok(mut pending) = self.pending.lock() {
             pending.clear();
         }
@@ -501,34 +482,14 @@ impl crate::SketchApp {
 
     /// Runs one command from the system menu, if the current state permits it. A command that the
     /// state does not permit goes away.
-    pub(crate) fn run_menu_command(&mut self, ctx: &egui::Context, busy: bool, editing: bool) {
-        let Some(menu) = &mut self.active_menu else {
-            return;
-        };
-        // A command that ended a number edit already waited for its turn.
-        if !std::mem::take(&mut menu.after_edit)
-            && (!self.input.is_empty()
-                || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))))
-        {
-            ctx.request_repaint();
-            return;
-        }
-        let Some(action) = menu.next() else {
-            return;
-        };
-        ctx.request_repaint();
+    pub(crate) fn run_menu_command(&mut self, ctx: &egui::Context, action: MenuAction) {
         let history = matches!(action, MenuAction::Undo | MenuAction::Redo);
         let dragging = self
             .tabs
             .get(self.active)
             .is_some_and(|t| t.tree_drag.is_some() || t.control_drag.is_some());
         let window = crate::window_at_standard(ctx);
-        if busy
-            || dragging
-            || editing && action.edits_text()
-            || self.menu_blocked(action)
-            || self.why_disabled(action, window).is_some()
-        {
+        if dragging || self.menu_blocked(action) || self.why_disabled(action, window).is_some() {
             return;
         }
         // As a click in the window menu, the command ends the edit of a name.

@@ -161,6 +161,7 @@ fn motion_does_not_block_close() {
         }
         assert!(f.app.modal.is_none());
         close(&mut f, event(0));
+        frame_tall(&mut f, vec![]);
         assert!(matches!(f.app.modal, Some(Modal::ConfirmQuit)));
     }
 }
@@ -268,8 +269,7 @@ fn a_hidden_field_does_not_own_the_press() {
         events: click_events(pos2(755.5, 182.), true),
         ..Default::default()
     };
-    f.app.input.divide(&mut raw);
-    f.app.input.finish_number(&mut raw, &field, false);
+    f.app.input.divide(&mut raw, [], false, Some(&field));
     assert!(raw.events.is_empty());
 }
 #[test]
@@ -348,7 +348,6 @@ fn each_system_item_keeps_its_action() {
             queue(&f, action);
         }
         let menu = f.app.active_menu.as_mut().unwrap();
-        menu.collect_commands();
         for action in actions {
             assert_eq!(menu.next(), Some(action));
         }
@@ -407,3 +406,4 @@ fn the_lock_command_follows_the_diameter_step() {
     f.app.tabs[0].step(false);
     assert_eq!(f.app.tabs[0].project.pages, before.pages);
 }
+mod sequence;

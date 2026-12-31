@@ -147,13 +147,14 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `ribbon.rs` includes each class mark in the category button width. See the [interface contract](../specs/014-element-class-colours/contracts/interface.md).
 - `layers.rs`: the layer tree. A click on a parent row selects and opens the parent, and a second click closes it. Each open group, sketch and profile has a guide line in its class colour. A row outside the visible area does not draw its contents, but it keeps its height (spec 024). The drop depth follows the horizontal movement of the drag (spec 020). `pick` applies a click with its modifier to the selection, and the context menu has Rename, Group Sketches and Delete (spec 021).
 - `controls.rs`: `name_field` is the one text field for the name of an item, in the tree and in the properties panel (spec 021). The file also has the controls that the egui style cannot draw: checkbox, main button, danger button, value group, number field, text field and colour (spec 017).
-- `input.rs`: a queue that gives each action (click, command key, Enter, Paste) its own frame, so that the sequence of fast input stays correct (spec 022, research R9).
-  The raw input hook checks for a press outside the visible field, a project shortcut, a system menu command or a window close request.
-  The queue keeps the events in order and gives the number field a frame without events.
-  The field loses focus in that frame. The next frame runs the action in its original sequence.
-  Enter and Tab use the focus rules of egui. Escape discards the text.
-  The macOS menu resolves the selected ids before a change of focus can replace the menu.
-  A refusal stays visible through the command or the complete click that ended the edit. See [length-field-input](defects/length-field-input.md).
+- `input.rs` gives each action its own frame (specification 022, research R9).
+  The input hook puts window events, resolved macOS menu commands and the close request in one queue, in that order.
+  Text commands stay with the field that had focus when they arrived. A clipboard reply completes the Paste command.
+  Before an outside press, project command or close request, the queue gives the number field a frame without events.
+  The field loses focus and applies the text. Enter and Tab use the focus rules of egui. Escape discards the text.
+  During a drag, the first menu command waits for release. Pointer events can complete the drag. A close request can proceed.
+  The queue requests another frame only if it can process an item.
+  Only a refusal from the end of the edit stays visible through the next action. See [length-field-input](defects/length-field-input.md).
 - `interface_size.rs`: the size of the full interface, 80 % to 200 %. A small window limits the used size. The selected size is an application preference (spec 017).
 - `scene_tree_icons.rs`: SVG icons rasterized to textures, one for each size and density. The sources are the Phosphor files in `assets/icons/phosphor/`, the own drawings in `assets/icons/commands/` and `assets/icons/scene-tree/arc.svg`. The macro `icon!` in `catalogue.rs` puts the SVG of each command into the catalogue. `ribbon.rs` gives the icons their class colour.
 - `export.rs`: the SVG export panel, its options and the worker thread that writes the file (spec 016). `SketchApp.export` holds its state. The panel shows while SVG is the active ribbon tool.

@@ -29,3 +29,17 @@ The tests in `tests/polygon/second_review/third/lengths.rs` reproduce the nine f
 | A hidden field could take a press. | The test included the hidden part of the field. | Test only the visible area. | `a_hidden_field_does_not_own_the_press` |
 | A locked circle accepted a new stroke width. | The disabled field supplied a value after loss of focus. | Check access when the field applies its value. | `a_lock_protects_the_stroke_and_lengths`, `the_projected_circle_keeps_its_lengths_and_stroke` |
 | A click could miss the diameter lock. | The field hid its unit during the edit. The lock moved when the unit appeared again. | Keep the space for the unit. | `the_lock_command_follows_the_diameter_step` |
+
+## Second review
+
+The regression tests are in `tests/polygon/second_review/third/lengths/sequence.rs`.
+
+| Finding | Observed behaviour | Correction | Regression test |
+|---|---|---|---|
+| 10 and 11 | A system command or close request could precede the last digit, Paste or Escape in the same frame. | Put window events first in the common queue. End the edit only when the next action requires it. | `the_last_event_precedes_close`, `the_last_event_precedes_the_system_save` |
+| 12 | A press could discard Save or New. | Keep the menu command until the button release. A close request can proceed during a drag. | `add_page_precedes_the_menu_and_text_undo_stays_in_the_field`, `the_menu_waits_for_release_but_close_does_not` |
+| 13 | A text Undo could undo a project step after a focus change. | Check the focus when the menu command arrives. | `add_page_precedes_the_menu_and_text_undo_stays_in_the_field` |
+| 14 | An old Width refusal hid the reason for a disabled Line command. | Keep only a new refusal from the end of the edit. Show the lock reason on a press. | `an_unchanged_edit_does_not_restore_an_old_refusal` |
+
+The test `five_hundred_frame_sequences_match_single_events` uses a fixed seed.
+It compares the project, the saved file and each Undo step for different groups of the same events.

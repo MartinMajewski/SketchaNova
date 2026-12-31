@@ -775,6 +775,12 @@ impl RibbonState {
             .add_enabled(locked.is_none(), button.min_size(size))
             .on_hover_text(tooltip(cmd))
             .on_disabled_hover_text(format!("{}\n{}", tooltip(cmd), locked.unwrap_or_default()));
+        if let Some(reason) = locked
+            && response.contains_pointer()
+            && ui.input(|i| i.pointer.primary_pressed())
+        {
+            self.notice = Some(reason.to_owned());
+        }
         // The painted text is not in the accessibility data.
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, cmd.label)
