@@ -315,3 +315,4 @@ fn shared_parts_show_one_group_and_each_row_selects_its_polygon() {
         assert_eq!(out.shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.pos.x>850. && t.galley.text()=="Sides")).count(),1);
     }
 }
+mod third;

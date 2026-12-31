@@ -1,0 +1,216 @@
+use super::*;
+fn frame_tall(f: &mut Fixture, evs: Vec<Event>) -> egui::FullOutput {
+    use eframe::App;
+    let mut events = Some(evs);
+    loop {
+        let mut inp = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(1280., 1100.),
+            )),
+            events: events.take().unwrap_or_default(),
+            ..Default::default()
+        };
+        f.app.raw_input_hook(&f.ctx, &mut inp);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut out = f.ctx.run_ui(inp, |ui| f.app.ui(ui, &mut frame));
+        out.textures_delta.clear();
+        if f.app.input.is_empty() {
+            return out;
+        }
+    }
+}
+
+#[test]
+fn finding_6_keep_refusal() {
+    let (mut f, s, _, _) = hex();
+    let project = &mut f.app.tabs[0].project;
+    let g = &mut project.pages[0].sketch_mut(s).unwrap().geometry;
+    let E(side0) = g.constraints[0].refs[1] else {
+        unreachable!()
+    };
+    let Shape::Line { a, .. } = g.element(side0).unwrap().shape else {
+        unreachable!()
+    };
+    let q = g.add_point(&mut project.ids, Point::new(70., 30.)).unwrap();
+    g.constrain(&mut project.ids, C::Pin, &[P(q)]).unwrap();
+    g.add_dimension(&mut project.ids, K::Distance(10.), vec![P(a), P(q)], None)
+        .unwrap();
+    f.app.tabs[0].record().unwrap();
+    let out = frame_tall(&mut f, vec![]);
+    let diam_pos = field(&out, "20.0").unwrap();
+    let circle_btn = field(&out, "Circle 1").unwrap();
+    frame_tall(&mut f, click_events(diam_pos, true));
+    frame_tall(&mut f, click_events(diam_pos, false));
+    frame_tall(&mut f, vec![command_key(Key::A, false)]);
+    frame_tall(&mut f, vec![Event::Text("3".into())]);
+    use eframe::App;
+    let mut run_raw = |evs: Vec<Event>| {
+        let inp = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(1280., 1100.),
+            )),
+            events: evs,
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut out = f.ctx.run_ui(inp, |ui| f.app.ui(ui, &mut frame));
+        out.textures_delta.clear();
+        out
+    };
+    let mut evs = click_events(circle_btn, true);
+    evs.extend(click_events(circle_btn, false));
+    run_raw(evs);
+    assert!(f.app.ribbon.notice.is_some());
+}
+#[test]
+fn finding_1_cancel() {
+    for (name, input) in [("6", "12"), ("20.0", "30"), ("10.0", "15"), ("8.0", "9")] {
+        for switch in [false, true] {
+            let (mut f, s, _, circle) = hex();
+            let tab = &mut f.app.tabs[0];
+            if name == "10.0" {
+                tab.selection[0].element = circle;
+            }
+            if name == "8.0" {
+                let project = &mut tab.project;
+                let g = &mut project.pages[0].sketch_mut(s).unwrap().geometry;
+                let E(side) = g.constraints[0].refs[1] else {
+                    unreachable!()
+                };
+                let Shape::Line { a, .. } = g.element(side).unwrap().shape else {
+                    unreachable!()
+                };
+                let q = g.add_point(&mut project.ids, Point::new(68., 30.)).unwrap();
+                g.add_dimension(&mut project.ids, K::Distance(8.), vec![P(a), P(q)], None)
+                    .unwrap();
+                tab.record().unwrap();
+            }
+            let selection = tab.selection.clone();
+            let before = tab.project.clone();
+            for key in [Key::Escape, Key::Enter] {
+                let at = field(&frame_tall(&mut f, vec![]), name).unwrap();
+                for events in [
+                    click_events(at, true),
+                    click_events(at, false),
+                    vec![command_key(Key::A, false)],
+                    vec![Event::Text(input.into())],
+                    vec![key_event(key, true)],
+                ] {
+                    frame_tall(&mut f, events);
+                }
+                if switch {
+                    f.app.tabs[0].selection.clear();
+                }
+                frame_tall(&mut f, vec![key_event(key, false)]);
+                f.app.tabs[0].selection = selection.clone();
+                for _ in 0..3 {
+                    frame_tall(&mut f, vec![]);
+                }
+                assert_eq!(
+                    f.app.tabs[0].project == before,
+                    key == Key::Escape,
+                    "{name} {switch}"
+                );
+            }
+            f.app.tabs[0].step(false);
+            assert_eq!(f.app.tabs[0].project.pages, before.pages);
+        }
+    }
+}
+#[test]
+fn finding_2_valid_step() {
+    let (mut f, _, _, _) = hex();
+    for text in ["0", "30"] {
+        let at = field(&f.frame(vec![]), "20.0").unwrap();
+        click_at(&mut f.app, &f.ctx, at);
+        f.frame(vec![command_key(Key::A, false)]);
+        type_text(&mut f.app, &f.ctx, text);
+        f.frame(vec![key_event(Key::Enter, true)]);
+        f.frame(vec![key_event(Key::Enter, false)]);
+        assert_eq!(f.app.ribbon.notice.is_some(), text == "0");
+    }
+}
+fn tip(case: u8) -> bool {
+    let (mut f, s, _, circle) = hex();
+    let tab = &mut f.app.tabs[0];
+    let project = &mut tab.project;
+    let sketch = project.pages[0].sketch_mut(s).unwrap();
+    sketch.locked = case == 5;
+    let g = &mut sketch.geometry;
+    g.element_mut(circle).unwrap().locked = case == 15;
+    if case == 3 {
+        let E(side) = g.constraints[0].refs[1] else {
+            unreachable!()
+        };
+        let Shape::Line { a, .. } = g.element(side).unwrap().shape else {
+            unreachable!()
+        };
+        g.add_polygon(
+            &mut project.ids,
+            Point::new(72., 30.),
+            sketchanova_sketch::LineEnd::Shared(a),
+            6,
+            PolygonCircle::Outer,
+        )
+        .unwrap();
+        for i in 0..2 {
+            let E(id) = g.constraints[i].refs[0] else {
+                unreachable!()
+            };
+            let Shape::Circle { center, .. } = g.element(id).unwrap().shape else {
+                unreachable!()
+            };
+            g.constrain(&mut project.ids, C::Pin, &[P(center)]).unwrap();
+        }
+        g.set_polygon_lock(g.constraints[1].id, true).unwrap();
+    } else {
+        tab.selection[0].element = circle;
+    }
+    g.element_mut(circle).unwrap().locked = false;
+    g.set_polygon_lock(g.constraints[0].id, true).unwrap();
+    g.element_mut(circle).unwrap().locked = case == 15;
+    tab.record().unwrap();
+    f.frame(vec![]);
+    let from = f.screen(60., 30.);
+    let end = if case == 3 {
+        f.screen(50., 40.)
+    } else {
+        f.screen(75., 30.)
+    };
+    f.frame(click_events(from, true));
+    f.frame(vec![Event::PointerMoved(end)]);
+    let msg = if case == 3 {
+        "The diameter is locked at 24.00 mm. Unlock it in the properties panel."
+    } else {
+        "The diameter is locked at 20.00 mm. Unlock it in the properties panel."
+    };
+    if case == 4 {
+        assert!(text_pos(&f.frame(vec![]), msg).is_some());
+        f.frame(vec![key_event(Key::Escape, true)]);
+        f.frame(vec![key_event(Key::Escape, false)]);
+    }
+    text_pos(&f.frame(vec![]), msg).is_some()
+}
+#[test]
+fn finding_3_second_lock() {
+    assert!(tip(3));
+}
+#[test]
+fn finding_4_escape() {
+    assert!(!tip(4));
+}
+#[test]
+fn finding_5_layer_lock() {
+    assert!(!tip(5));
+    assert!(!tip(15));
+}
+#[test]
+fn finding_7_paste() {
+    let (mut f, _, _, circle) = hex();
+    let copy = f.geometry().extract(&[circle]);
+    let text = sketchanova_io::selection_to_text(&copy, [circle].into());
+    f.frame(vec![Event::Paste(text)]);
+    assert_eq!(f.app.tabs[0].selection.len(), 1);
+}
