@@ -454,3 +454,88 @@ fn the_lock_icon_selects_the_row_and_the_diameter_text_selects_the_constraint() 
         .is_some()
     );
 }
+
+#[test]
+fn the_row_names_the_circle_and_profile_and_a_release_gives_a_notice() {
+    for remove_side in [false, true] {
+        let mut f = Fixture::new(TO_CORNER);
+        f.click(50., 30.);
+        f.click(60., 30.);
+        f.app.ribbon.stop_tool();
+        let sketch = f.app.tabs[0].active_sketch().unwrap();
+        let g = f.geometry();
+        let c = &g.constraints[0];
+        let id = c.id;
+        let sketchanova_sketch::Ref::Element(side) = c.refs[1] else {
+            unreachable!()
+        };
+        let row = crate::polygon::profile(g, c).unwrap();
+        let mut visible = BTreeSet::new();
+        visible.insert(id);
+        f.app.tabs[0].selection.clear();
+        f.app.tabs[0].dimension = Some(SelectedDimension {
+            sketch,
+            id,
+            visible,
+            fixing: None,
+        });
+        f.frame(vec![]);
+        let out = f.frame(vec![]);
+        for text in ["Circle 1", "Polygon 1"] {
+            assert!(out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==text && t.pos.x>900.)),"{text}");
+        }
+        let tab = &mut f.app.tabs[0];
+        let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        if remove_side {
+            g.delete_element(&mut tab.project.ids, side).unwrap();
+        } else {
+            g.release_polygon(&mut tab.project.ids, id).unwrap();
+        }
+        assert!(g.element(row).is_some());
+        assert!(
+            tab.record()
+                .unwrap()
+                .unwrap()
+                .contains("Normal constraints")
+        );
+    }
+}
+
+#[test]
+fn the_lock_explains_a_blocked_rim_and_a_shared_corner_but_not_the_centre() {
+    use sketchanova_sketch::{ControlKey::*, Ref, Shape};
+    let mut f = Fixture::new(TO_CORNER);
+    f.click(50., 30.);
+    f.click(60., 30.);
+    let mut g = f.geometry().clone();
+    let c = &g.constraints[0];
+    let Ref::Element(circle) = c.refs[0] else {
+        unreachable!()
+    };
+    let Ref::Element(side) = c.refs[1] else {
+        unreachable!()
+    };
+    let Shape::Line { a, .. } = g.element(side).unwrap().shape else {
+        unreachable!()
+    };
+    let Shape::Circle { center, .. } = g.element(circle).unwrap().shape else {
+        unreachable!()
+    };
+    assert_eq!(
+        crate::polygon::drag_diameter(&g, circle, Circumference),
+        None
+    );
+    g.set_polygon_lock(c.id, true).unwrap();
+    assert_eq!(
+        crate::polygon::drag_diameter(&g, circle, Circumference),
+        Some(20.)
+    );
+    assert_eq!(
+        crate::polygon::drag_diameter(&g, circle, Point(center)),
+        None
+    );
+    assert_eq!(
+        crate::polygon::drag_diameter(&g, Id(999), Point(a)),
+        Some(20.)
+    );
+}

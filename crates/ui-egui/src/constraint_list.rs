@@ -101,6 +101,24 @@ impl Row<'_> {
         } = self;
         let mut ask = Ask::Nothing;
         let related = g.elements_of_constraint(c);
+        let polygon = matches!(c.kind, K::Polygon { .. });
+        let buttons = if polygon {
+            c.refs
+                .first()
+                .and_then(|r| match r {
+                    Ref::Element(id) => g.element(*id),
+                    _ => None,
+                })
+                .into_iter()
+                .chain(crate::polygon::profile(g, c).and_then(|id| g.element(id)))
+                .collect::<Vec<_>>()
+        } else {
+            related
+                .iter()
+                .copied()
+                .filter(|e| Some(e.id) != omit)
+                .collect()
+        };
         let state = g.constraint_state(c);
         let mut pointed = None;
         // Keep the state glow and the controls above the blue bands.
@@ -138,14 +156,14 @@ impl Row<'_> {
                         Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
                         None => {}
                     }
-                    for other in related.iter().filter(|other| Some(other.id) != omit) {
+                    for other in buttons {
                         let name = g.ref_name(Ref::Element(other.id));
                         let button = ui
                             .add(egui::Button::new(RichText::new(&name).small()).truncate())
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(&name);
                         theme::decorate(ui, &button, false);
-                        if button.hovered() {
+                        if button.hovered() && !polygon {
                             pointed = Some(other.id);
                         }
                         if button.clicked() {

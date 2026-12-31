@@ -293,6 +293,10 @@ impl Tab {
                         .join(" "),
                 );
             }
+            if polygon::replaced(self.history.current(), &self.project) {
+                let text = "Normal constraints replaced the polygon constraint.";
+                notice = Some(notice.map_or_else(|| text.into(), |n| format!("{text} {n}")));
+            }
         }
         self.history.record(&self.project, name, before, now);
         Ok(notice)

@@ -72,7 +72,12 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                 .spacing([12., 8.])
                 .show(ui, |ui| {
                     ui.label("Sides");
-                    number(ui, egui::DragValue::new(&mut sides).range(3..=64));
+                    number(
+                        ui,
+                        egui::DragValue::new(&mut sides)
+                            .range(3..=64)
+                            .update_while_editing(false),
+                    );
                     ui.end_row();
                     ui.label("Circle");
                     ui.horizontal(|ui| {
@@ -140,13 +145,47 @@ pub fn drag_diameter(
     key: sketchanova_sketch::ControlKey,
 ) -> Option<f64> {
     use sketchanova_sketch::ControlKey;
-    g.constraints.iter().filter(|c|crate::dimension_marks::locked(c)).find_map(|c|{
- let (circle,sides)=c.refs.split_first()?;
- let applies=match key{
- ControlKey::Point(id)=>sides.iter().any(|r|matches!(r,Ref::Element(side) if g.element(*side).is_some_and(|e|e.shape.points().contains(&id)))),
- ControlKey::Circumference=>*circle==Ref::Element(element),
- _=>false,
- };
- applies.then(||g.shown_value(c)).flatten()
- })
+    for c in g
+        .constraints
+        .iter()
+        .filter(|c| crate::dimension_marks::locked(c))
+    {
+        let (circle, sides) = c.refs.split_first()?;
+        let applies = match key {
+            ControlKey::Point(id) => sides.iter().any(|r| {
+                let Ref::Element(side) = r else { return false };
+                g.element(*side)
+                    .is_some_and(|e| e.shape.points().contains(&id))
+            }),
+            ControlKey::Circumference => *circle == Ref::Element(element),
+            _ => false,
+        };
+        if applies {
+            return g.shown_value(c);
+        }
+    }
+    None
+}
+
+/// Check the completed step. This includes a change that removes only one side.
+pub fn replaced(before: &sketchanova_doc::Project, after: &sketchanova_doc::Project) -> bool {
+    before.pages.iter().any(|page| {
+        page.sketches().iter().any(|v| {
+            v.sketch.geometry.constraints.iter().any(|c| {
+                matches!(c.kind, ConstraintKind::Polygon { .. })
+                    && after
+                        .pages
+                        .iter()
+                        .find(|p| p.id == page.id)
+                        .and_then(|p| p.sketch(v.sketch.id))
+                        .is_some_and(|s| {
+                            let g = &s.geometry;
+                            g.constraint(c.id).is_none()
+                                && c.refs.iter().any(
+                                    |r| matches!(r,Ref::Element(id) if g.element(*id).is_some()),
+                                )
+                        })
+            })
+        })
+    })
 }

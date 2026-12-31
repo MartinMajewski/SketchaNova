@@ -248,6 +248,24 @@ pub fn show(
         }
         if let Some(action) = crate::polygon::show(ui, tab) {
             ask = action;
+            if ask == Ask::Nothing
+                && let Some(d) = &tab.dimension
+                && let Some(page) = tab.project.pages.get(tab.page)
+                && let Some(v) = page
+                    .sketches()
+                    .into_iter()
+                    .find(|v| v.sketch.id == d.sketch)
+                && let Some(c) = v.sketch.geometry.constraint(d.id)
+            {
+                heading(ui, "Constraints");
+                ask = crate::constraint_list::Row {
+                    g: &v.sketch.geometry,
+                    sketch: d.sketch,
+                    sketch_locked: v.locked,
+                    unit,
+                }
+                .show(ui, c, None, hover);
+            }
             return;
         }
         let Tab {
