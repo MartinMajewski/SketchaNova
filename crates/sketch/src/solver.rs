@@ -19,11 +19,15 @@ use Var::*;
 
 /// The solver reads geometry directly. Bulk display queries use the sketch index.
 pub(crate) trait Lookup {
+    fn constraints(&self) -> &[Constraint];
     fn element(&self, id: Id) -> Option<&crate::Element>;
     fn point(&self, id: Id) -> Option<&crate::SketchPoint>;
 }
 
 impl Lookup for Geometry {
+    fn constraints(&self) -> &[Constraint] {
+        &self.constraints
+    }
     fn element(&self, id: Id) -> Option<&crate::Element> {
         self.element(id)
     }
@@ -33,6 +37,9 @@ impl Lookup for Geometry {
 }
 
 impl Lookup for crate::Index<'_> {
+    fn constraints(&self) -> &[Constraint] {
+        &self.geometry.constraints
+    }
     fn element(&self, id: Id) -> Option<&crate::Element> {
         self.element(id)
     }
@@ -58,6 +65,41 @@ impl Var {
             },
         }
     }
+}
+
+fn common_end(g: &impl Lookup, a: Id, b: Id) -> Option<[Id; 2]> {
+    let first = g.element(a)?.shape.ends()?;
+    let second = g.element(b)?.shape.ends()?;
+    for p in first {
+        for q in second {
+            if p == q {
+                return Some([p, q]);
+            }
+            if g.point(p)?.pos.distance(g.point(q)?.pos) > ACCEPT {
+                continue;
+            }
+            let mut edges = Map::<Id, Vec<Id>>::new();
+            for c in g.constraints() {
+                if let (K::Coincident, [Ref::Point(u), Ref::Point(v)]) =
+                    (&c.kind, c.refs.as_slice())
+                    && satisfied(g, c)
+                {
+                    edges.entry(*u).or_default().push(*v);
+                    edges.entry(*v).or_default().push(*u);
+                }
+            }
+            let mut stack = vec![p];
+            while let Some(id) = stack.pop() {
+                if id == q {
+                    return Some([p, q]);
+                }
+                if let Some(next) = edges.remove(&id) {
+                    stack.extend(next)
+                }
+            }
+        }
+    }
+    None
 }
 
 fn line(g: &impl Lookup, id: Id) -> Option<[Id; 2]> {
@@ -164,6 +206,7 @@ enum Rule {
     TangentLine(f64, bool),
     TangentCurves(Contact, bool, bool),
     EqualLength,
+    ParallelRadii,
     Perpendicular,
     Line,
     Circle,
@@ -197,6 +240,10 @@ impl Rule {
                 let i = if first_arc { 6 } else { 5 };
                 let s = if second_arc { b.distance(p(i)) } else { v[i] };
                 a.distance(b) - contact.distance(r, s)
+            }
+            Self::ParallelRadii => {
+                let d = p(6);
+                (x * (d.y - c.y) - y * (d.x - c.x)) / (a.distance(b) * c.distance(d))
             }
             Self::EqualLength => a.distance(b) - c.distance(p(6)),
             Self::Perpendicular => {
@@ -239,30 +286,21 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
         _ if !c.has_effect() => None,
         (K::Tangent, [Element(a), Element(b)]) => {
             let contact = contact(g, &c.refs)?;
-            if let Contact::Line(sign) = contact {
-                let (l, e) = if line(g, *a).is_some() {
-                    (*a, *b)
-                } else {
-                    (*b, *a)
-                };
-                let u = curve(g, e)?;
-                let mut vars = line(g, l)?
+            if let Some([p, q]) = common_end(g, *a, *b) {
+                let direction = |id, end| line(g, id).or_else(|| Some([curve(g, id)?.center, end]));
+                let vars = direction(*a, p)?
                     .into_iter()
-                    .chain([u.center])
+                    .chain(direction(*b, q)?)
                     .flat_map(pair)
                     .collect();
-                u.append_radius(e, &mut vars);
-                Some((Rule::TangentLine(sign, u.start.is_some()), vars))
-            } else {
-                let (u, v) = (curve(g, *a)?, curve(g, *b)?);
-                let mut vars = [u.center, v.center].into_iter().flat_map(pair).collect();
-                u.append_radius(*a, &mut vars);
-                v.append_radius(*b, &mut vars);
-                Some((
-                    Rule::TangentCurves(contact, u.start.is_some(), v.start.is_some()),
-                    vars,
-                ))
+                let rule = if matches!(contact, Contact::Line(_)) {
+                    Rule::Perpendicular
+                } else {
+                    Rule::ParallelRadii
+                };
+                return Some((rule, vars));
             }
+            tangent_distance(g, a, b, contact)
         }
         (K::Equal, [Element(a), Element(b)]) => {
             let segment = |id| match g.element(id)?.shape {
@@ -350,7 +388,7 @@ pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
                 .is_some_and(|(x, y)| (x - y).abs() <= ACCEPT)
         });
     }
-    equation(g, c).is_some_and(|(rule, vars)| {
+    let accepts = |(rule, vars): (Rule, Vec<Var>)| {
         let mut values = [0.; 8];
         for (slot, v) in values.iter_mut().zip(vars) {
             let Some(value) = v.value(g) else {
@@ -359,7 +397,19 @@ pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
             *slot = value;
         }
         rule.error(&values).abs() <= ACCEPT
-    })
+    };
+    let Some(eq) = equation(g, c) else {
+        return false;
+    };
+    if let (K::Tangent, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice())
+        && matches!(eq.0, Rule::Perpendicular | Rule::ParallelRadii)
+        && !contact(g, &c.refs)
+            .and_then(|mode| tangent_distance(g, a, b, mode))
+            .is_some_and(accepts)
+    {
+        return false;
+    }
+    accepts(eq)
 }
 
 pub(crate) fn active(g: &Geometry) -> Set<Id> {
@@ -1513,12 +1563,90 @@ fn equal_target(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<Target> 
     Some((held, exact))
 }
 
+fn tangent_distance(g: &impl Lookup, a: &Id, b: &Id, contact: Contact) -> Option<(Rule, Vec<Var>)> {
+    let pair = |p| [X(p), Y(p)];
+    if let Contact::Line(sign) = contact {
+        let (l, e) = if line(g, *a).is_some() {
+            (*a, *b)
+        } else {
+            (*b, *a)
+        };
+        let u = curve(g, e)?;
+        let mut vars = line(g, l)?
+            .into_iter()
+            .chain([u.center])
+            .flat_map(pair)
+            .collect();
+        u.append_radius(e, &mut vars);
+        Some((Rule::TangentLine(sign, u.start.is_some()), vars))
+    } else {
+        let (u, v) = (curve(g, *a)?, curve(g, *b)?);
+        let mut vars = [u.center, v.center].into_iter().flat_map(pair).collect();
+        u.append_radius(*a, &mut vars);
+        v.append_radius(*b, &mut vars);
+        Some((
+            Rule::TangentCurves(contact, u.start.is_some(), v.start.is_some()),
+            vars,
+        ))
+    }
+}
+
+// Turn the second element about the common end. Keep its size and its sweep.
+fn joint_target(g: &Geometry, a: Id, b: Id, [p, q]: [Id; 2], contact: Contact) -> Option<Target> {
+    let pos = |id| Some(g.point(id)?.pos);
+    let pivot = pos(q)?;
+    let dir = |s, t| {
+        let (u, v) = (pos(s)?, pos(t)?);
+        Some(((v.x - u.x) / u.distance(v), (v.y - u.y) / u.distance(v)))
+    };
+    let (to, tip) = if let Some([s, t]) = line(g, a) {
+        let Contact::Line(sign) = contact else {
+            return None;
+        };
+        let (x, y) = dir(s, t)?;
+        ((-sign * y, sign * x), curve(g, b)?.center)
+    } else {
+        let (x, y) = dir(p, curve(g, a)?.center)?;
+        if let Some([s, t]) = line(g, b) {
+            let Contact::Line(sign) = contact else {
+                return None;
+            };
+            if q == s {
+                ((sign * y, -sign * x), t)
+            } else {
+                ((-sign * y, sign * x), s)
+            }
+        } else {
+            let sign = if contact == Contact::Outside { -1. } else { 1. };
+            ((sign * x, sign * y), curve(g, b)?.center)
+        }
+    };
+    let (x, y) = dir(q, tip)?;
+    let (cos, sin) = (x * to.0 + y * to.1, x * to.1 - y * to.0);
+    let mut exact = vec![];
+    for id in g.element(b)?.shape.points() {
+        if id == q {
+            continue;
+        }
+        let at = pos(id)?;
+        let (x, y) = (at.x - pivot.x, at.y - pivot.y);
+        exact.extend([
+            (X(id), pivot.x + cos * x - sin * y),
+            (Y(id), pivot.y + sin * x + cos * y),
+        ]);
+    }
+    Some((vec![Ref::Element(a), Ref::Point(q)], exact))
+}
+
 fn tangent_target(g: &Geometry, seeds: &[Ref]) -> Option<Target> {
     let [Ref::Element(a), Ref::Element(b)] = *seeds else {
         return None;
     };
     let pos = |id| Some(g.point(id)?.pos);
     let contact = contact(g, seeds)?;
+    if let Some(ends) = common_end(g, a, b) {
+        return joint_target(g, a, b, ends, contact);
+    }
     let (dx, dy) = if let Contact::Line(sign) = contact {
         let [s, t] = line(g, a).or_else(|| line(g, b))?;
         let u = curve(g, a).or_else(|| curve(g, b))?;

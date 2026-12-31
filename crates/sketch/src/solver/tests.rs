@@ -2810,3 +2810,95 @@ fn tangent_refuses_identical_circles_and_an_exact_change_of_contact() {
     .unwrap();
     assert!(sys.result(&f.g, &part, &sys.initial).is_err());
 }
+
+#[test]
+fn tangent_at_a_joint_uses_only_active_connections() {
+    for links in 0..=2 {
+        for reverse in [false, true] {
+            let mut f = Fixture::default();
+            let a = f.point(-10., 0.);
+            let p = f.point(0., 0.);
+            let l = f.line(a, p);
+            let mut q = p;
+            for _ in 0..links {
+                let next = f.point(0., 0.);
+                f.rule(K::Coincident, &[P(q), P(next)]);
+                q = next;
+            }
+            let center = f.point(3., 4.);
+            let end = f.point(7., 1.);
+            let arc = f.element(Shape::Arc {
+                center,
+                start: q,
+                end,
+            });
+            assert_eq!(common_end(&f.g.index(), l, arc), Some([p, q]));
+            let pair = if reverse { [arc, l] } else { [l, arc] };
+            f.g.constrain(&mut f.ids, Command::Tangent, &pair.map(E))
+                .unwrap();
+            assert_eq!(f.at(p), Point::new(0., 0.));
+            assert_eq!(f.at(q), f.at(p));
+            if reverse {
+                assert_eq!(f.at(a), Point::new(-8., 6.));
+            } else {
+                assert!(f.at(center).distance(Point::new(0., 5.)) < 1e-12);
+            }
+            assert_eq!(active(&f.g).len(), links + 1);
+            if links == 2 {
+                let mid = match f.g.constraints[0].refs[1] {
+                    P(id) => id,
+                    _ => unreachable!(),
+                };
+                f.g.point_mut(mid).unwrap().pos.x = 1.;
+                assert!(common_end(&f.g, l, arc).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn join_and_separate_change_the_tangent_equation() {
+    let mut f = Fixture::default();
+    let a = f.point(-8., 0.);
+    let p = f.point(0., 0.);
+    let l = f.line(a, p);
+    let center = f.point(0., 5.);
+    let start = f.point(0., 0.);
+    let end = f.point(5., 5.);
+    let arc = f.element(Shape::Arc { center, start, end });
+    let id =
+        f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(arc)])
+            .unwrap()[0];
+    let rule = |g: &Geometry| equation(g, g.constraint(id).unwrap()).unwrap().0;
+    assert!(matches!(rule(&f.g), Rule::TangentLine(..)));
+    f.g.join(&[l, arc]).unwrap();
+    assert!(matches!(rule(&f.g), Rule::Perpendicular));
+    f.g.separate(&mut f.ids, &[arc]).unwrap();
+    assert!(matches!(rule(&f.g), Rule::TangentLine(..)));
+    assert!(active(&f.g).contains(&id));
+}
+
+#[test]
+fn tangent_arcs_turn_about_the_joint_and_keep_the_contact_type() {
+    for side in [-1., 1.] {
+        let mut f = Fixture::default();
+        let a = f.curve(-10., 0., 10., true);
+        let p = f.g.element(a).unwrap().shape.ends().unwrap()[0];
+        let center = f.point(side * 4., 3.);
+        let end = f.point(side * 4. + 3., 3. - side * 4.);
+        let b = f.element(Shape::Arc {
+            center,
+            start: p,
+            end,
+        });
+        let refs = [E(a), E(b)];
+        let mode = contact(&f.g, &refs);
+        f.g.constrain(&mut f.ids, Command::Tangent, &refs).unwrap();
+        assert!(f.at(center).distance(Point::new(side * 5., 0.)) < 1e-12);
+        assert_eq!(contact(&f.g, &refs), mode);
+        let part = Part::new(&f.g, &active(&f.g), &refs);
+        let exact = [at(center, -side * 5., 0.), at(end, -side * 5., side * 5.)].concat();
+        let sys = System::new(&f.g, &part, &exact, &[E(a)], Freedom::FreeSweep, &[]).unwrap();
+        assert!(sys.result(&f.g, &part, &sys.initial).is_err());
+    }
+}
