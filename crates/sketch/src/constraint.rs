@@ -83,6 +83,7 @@ impl ConstraintKind {
             ConstraintKind::Horizontal
             | ConstraintKind::Vertical
             | ConstraintKind::Coincident
+            | ConstraintKind::Equal
             | ConstraintKind::Perpendicular => true,
             _ => false,
         }
@@ -322,6 +323,7 @@ pub enum ConstraintCommand {
     HorizontalVertical,
     Coincident,
     Perpendicular,
+    Equal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,7 +434,7 @@ impl Geometry {
         } else if kind.is_dimension() {
             crate::solver::add_dimension(next, &with, id, &mut budget)
         } else {
-            crate::solver::add_rule(next, &with, parts, hold, &mut budget)
+            crate::solver::add_rule(next, &with, &kind, parts, hold, &mut budget)
         };
         if let Err(reason) = result {
             if reason == crate::solver::LIMIT || reason == crate::solver::WORK_LIMIT {
@@ -502,7 +504,16 @@ impl Geometry {
         if refs.is_empty() {
             return Err(SketchError::BadValue("Select geometry for the constraint."));
         }
-        for parts in refs.chunks(if batch { 1 } else { refs.len() }) {
+        let multiple = command == C::Equal && refs.len() > 2;
+        let groups = if multiple { &refs[1..] } else { refs };
+        for group in groups.chunks(if batch || multiple { 1 } else { refs.len() }) {
+            let pair;
+            let parts = if multiple {
+                pair = [refs[0], group[0]];
+                &pair[..]
+            } else {
+                group
+            };
             let (kind, hold) = match command {
                 C::Pin => {
                     let [Ref::Point(p)] = parts else {
@@ -547,6 +558,10 @@ impl Geometry {
                         ));
                     }
                     (K::Coincident, parts[1])
+                }
+                C::Equal => {
+                    check_refs(&K::Equal, parts, self)?;
+                    (K::Equal, parts[0])
                 }
                 C::Perpendicular => {
                     check_refs(&K::Perpendicular, parts, self)?;

@@ -69,6 +69,11 @@ fn line(g: &impl Lookup, id: Id) -> Option<[Id; 2]> {
 }
 
 fn equal(g: &impl Lookup, c: &Constraint) -> Option<Vec<(Var, Var)>> {
+    if let (K::Equal, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice()) {
+        Radius(*a).value(g)?;
+        Radius(*b).value(g)?;
+        return Some(vec![(Radius(*a), Radius(*b))]);
+    }
     let [a, b] = match c.refs.as_slice() {
         [Ref::Point(a), Ref::Point(b)] => [*a, *b],
         [Ref::Element(e)] => line(g, *e)?,
@@ -84,6 +89,7 @@ fn equal(g: &impl Lookup, c: &Constraint) -> Option<Vec<(Var, Var)>> {
 
 #[derive(Clone, Copy)]
 enum Rule {
+    EqualLength,
     Perpendicular,
     Line,
     Circle,
@@ -108,6 +114,7 @@ impl Rule {
         let c = p(4);
         let (x, y) = (b.x - a.x, b.y - a.y);
         match self {
+            Self::EqualLength => a.distance(b) - c.distance(p(6)),
             Self::Perpendicular => {
                 let d = p(6);
                 (x * (d.x - c.x) + y * (d.y - c.y)) / (a.distance(b) * c.distance(d))
@@ -146,6 +153,29 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     };
     match (&c.kind, c.refs.as_slice()) {
         _ if !c.has_effect() => None,
+        (K::Equal, [Element(a), Element(b)]) => {
+            let segment = |id| match g.element(id)?.shape {
+                Shape::Arc { center, start, .. } => Some([center, start]),
+                _ => line(g, id),
+            };
+            match (segment(*a), segment(*b)) {
+                (Some(u), Some(v)) => Some((
+                    Rule::EqualLength,
+                    u.into_iter().chain(v).flat_map(pair).collect(),
+                )),
+                (Some(u), None) | (None, Some(u)) => {
+                    let circle = if segment(*a).is_none() { *a } else { *b };
+                    Some((
+                        Rule::Circle,
+                        u.into_iter()
+                            .flat_map(pair)
+                            .chain([Radius(circle)])
+                            .collect(),
+                    ))
+                }
+                _ => None,
+            }
+        }
         (K::Distance(value), [Point(a), Point(b)]) => Some((
             Rule::Distance(*value),
             [*a, *b].into_iter().flat_map(pair).collect(),
@@ -525,7 +555,10 @@ impl System {
             .constraints
             .iter()
             .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
-            .flat_map(|c| c.refs.iter().copied())
+            .filter_map(|c| match c.refs.as_slice() {
+                [Ref::Element(e)] => Some(classes.root(Radius(*e))),
+                _ => None,
+            })
             .collect();
         let mut vars = Set::new();
         let mut equations = Vec::new();
@@ -542,9 +575,10 @@ impl System {
                             let v = Radius(id);
                             vars.insert(v);
                             if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
-                                && !sized.contains(&r)
-                                && !targets.contains(&v)
-                                && !exact.iter().any(|&(target, _)| target == v)
+                                && !sized.contains(&classes.root(v))
+                                && !targets.iter().any(|&t| classes.root(t) == classes.root(v))
+                                && !given.contains_key(&classes.root(v))
+                                && !classes.constant(v)
                             {
                                 classes.pin(v, radius)?;
                             }
@@ -1336,10 +1370,38 @@ pub(crate) fn add_dimension(
     })
 }
 
+fn equal_target(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<Target> {
+    let [Ref::Element(a), Ref::Element(b)] = *seeds else {
+        return None;
+    };
+    if let Some(t) = turn(g, rules, seeds) {
+        let scale = t.first.0.hypot(t.first.1) / t.at.distance(t.far);
+        return Some((
+            vec![seeds[0], Ref::Point(t.pivot)],
+            vec![
+                (X(t.tip), t.at.x + scale * (t.far.x - t.at.x)),
+                (Y(t.tip), t.at.y + scale * (t.far.y - t.at.y)),
+            ],
+        ));
+    }
+    let radius = measure(g, &K::Radius(1.), &[Ref::Element(a)])?;
+    let probe = Constraint {
+        id: Id(0),
+        kind: K::Radius(radius),
+        refs: vec![Ref::Element(b)],
+        place: None,
+        derived: false,
+    };
+    let (mut held, exact) = dimension_target(g, rules, &probe)?;
+    held.push(seeds[0]);
+    Some((held, exact))
+}
+
 /// Release the preferred hold before a change of radius.
 pub(crate) fn add_rule(
     g: &mut Geometry,
     rules: &Set<Id>,
+    kind: &K,
     seeds: &[Ref],
     hold: Ref,
     budget: &mut Budget,
@@ -1356,7 +1418,26 @@ pub(crate) fn add_rule(
         }
         return Err(CONFLICT);
     }
-    if let Some((pivot, tip, targets)) = turn_targets(g, rules, seeds) {
+    if *kind == K::Equal
+        && let Some((held, exact)) = equal_target(g, rules, seeds)
+    {
+        match attempts(
+            g,
+            rules,
+            seeds,
+            &exact,
+            &[(&held, FixedSweep), (&held, FreeSweep)],
+            budget,
+            false,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+            Err(_) => {}
+        }
+    }
+    if *kind == K::Perpendicular
+        && let Some((pivot, tip, targets)) = turn_targets(g, rules, seeds)
+    {
         let fixed = &[hold, Ref::Point(pivot)][..];
         for p in targets {
             let exact = [(X(tip), p.x), (Y(tip), p.y)];

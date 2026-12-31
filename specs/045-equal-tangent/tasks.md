@@ -7,7 +7,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 **Test**: the independent tests of stories 1 to 4 in [spec.md](spec.md) operate through `Geometry::constrain` and the drag functions.
 
-- [ ] T001 [US1] In `crates/sketch/src/{constraint,solver}.rs`, add the equations and the command for Equal (decisions 1, 2, 8 and 9). Test each pair of elements in both sequences, a drag of each part, equal circles with each type of radius change, and more than two elements.
+- [X] T001 [US1] In `crates/sketch/src/{constraint,solver}.rs`, add the equations and the command for Equal (decisions 1, 2, 8 and 9). Test each pair of elements in both sequences, a drag of each part, equal circles with each type of radius change, and more than two elements.
 - [ ] T002 [US2, US3] In `crates/sketch/src/{constraint,solver}.rs`, add the equations and the command for Tangent without a common end (decisions 3, 4, 7, 8 and 9). Test each pair, the side of the line, the contact from outside and from inside, and the edge cases.
 - [ ] T003 [US2, US3] In `crates/sketch/src/{solver,index}.rs`, add Tangent at a common end (decisions 5 and 6). Test one common point, Coincident, a chain of Coincident, Join and Separate.
 - [ ] T004 [US4] Test refusals with causes, rules without an effect, locked and projected elements, and derived dimensions (decision 10).

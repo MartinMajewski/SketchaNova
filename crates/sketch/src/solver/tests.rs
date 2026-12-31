@@ -2618,3 +2618,128 @@ fn review_join_removes_a_derived_distance_to_the_same_line() {
     f.g.join(&[l, m]).unwrap();
     assert!(f.g.constraint(id).is_none());
 }
+
+impl Fixture {
+    fn curve(&mut self, x: f64, y: f64, radius: f64, arc: bool) -> Id {
+        let center = self.point(x, y);
+        if arc {
+            let start = self.point(x + radius, y);
+            let end = self.point(x, y + radius);
+            self.element(Shape::Arc { center, start, end })
+        } else {
+            self.element(Shape::Circle { center, radius })
+        }
+    }
+    fn radius(&self, id: Id) -> f64 {
+        measure(&self.g, &K::Radius(1.), &[E(id)]).unwrap()
+    }
+    fn check_drags(&self, pair: [Id; 2]) {
+        for e in pair {
+            for p in self.g.control_points(e) {
+                let mut g = self.g.clone();
+                g.drag_control(e, p.key, Point::new(p.pos.x + 0.2, p.pos.y + 0.1))
+                    .unwrap();
+                assert_ne!(g, self.g);
+                assert_eq!(active(&g).len(), g.constraints.len());
+            }
+        }
+    }
+}
+
+#[test]
+fn equal_curves_keep_the_first_radius_and_both_centres() {
+    for arc in [false, true] {
+        for other in [false, true] {
+            let mut f = Fixture::default();
+            let a = f.curve(0., 0., 5., arc);
+            let b = f.curve(12., 2., 3., other);
+            f.g.constrain(&mut f.ids, Command::Equal, &[E(a), E(b)])
+                .unwrap();
+            assert_eq!([f.radius(a), f.radius(b)], [5., 5.]);
+            assert_eq!(
+                f.at(f.g.element(b).unwrap().shape.points()[0]),
+                Point::new(12., 2.)
+            );
+            f.check_drags([a, b]);
+        }
+    }
+}
+
+#[test]
+fn equal_circles_share_each_radius_change() {
+    for arc in [false, true] {
+        for reverse in [false, true] {
+            let mut f = Fixture::default();
+            let a = f.curve(0., 0., 5., arc);
+            let b = f.curve(12., 2., 3., false);
+            let pair = if reverse { [b, a] } else { [a, b] };
+            f.g.constrain(&mut f.ids, Command::Equal, &pair.map(E))
+                .unwrap();
+            let e = if arc { b } else { pair[0] };
+            let center = f.g.element(e).unwrap().shape.points()[0];
+            let p = f.at(center);
+            f.g.drag_control(
+                e,
+                crate::ControlKey::Circumference,
+                Point::new(p.x + 7., p.y),
+            )
+            .unwrap();
+            assert!((f.radius(a) - 7.).abs() < ACCEPT && (f.radius(b) - 7.).abs() < ACCEPT);
+            f.g.set_shape(e, Shape::Circle { center, radius: 9. })
+                .unwrap();
+            assert!((f.radius(a) - 9.).abs() < ACCEPT && (f.radius(b) - 9.).abs() < ACCEPT);
+            let id =
+                f.g.add_dimension(&mut f.ids, K::Radius(11.), vec![E(e)], None)
+                    .unwrap();
+            f.g.set_dimension(id, 12.).unwrap();
+            assert!((f.radius(a) - 12.).abs() < ACCEPT && (f.radius(b) - 12.).abs() < ACCEPT);
+        }
+    }
+}
+
+#[test]
+fn equal_keeps_the_common_end_and_the_line_direction() {
+    for reverse in [false, true] {
+        let mut f = Fixture::default();
+        let a = f.point(0., 0.);
+        let b = f.point(20., 0.);
+        let c = f.point(41., 28.);
+        let first = f.line(a, b);
+        let second = if reverse { f.line(c, b) } else { f.line(b, c) };
+        f.g.constrain(&mut f.ids, Command::Equal, &[E(first), E(second)])
+            .unwrap();
+        assert_eq!(f.at(b), Point::new(20., 0.));
+        assert_eq!(f.at(c), Point::new(32., 16.));
+        f.check_drags([first, second]);
+    }
+}
+
+#[test]
+fn equal_batch_uses_the_first_element_and_preserves_ids_on_failure() {
+    for curves in [false, true] {
+        let mut f = Fixture::default();
+        let mut refs = vec![];
+        for i in 1..=5 {
+            let x = f64::from(i);
+            let e = if curves {
+                f.curve(x, 0., x, i % 2 == 0)
+            } else {
+                let a = f.point(x, 0.);
+                let b = f.point(x, x);
+                f.line(a, b)
+            };
+            refs.push(E(e));
+        }
+        let before = (f.g.clone(), f.ids.next);
+        let mut bad = refs.clone();
+        bad.push(refs[1]);
+        assert!(f.g.constrain(&mut f.ids, Command::Equal, &bad).is_err());
+        assert_eq!((&f.g, f.ids.next), (&before.0, before.1));
+        let ids = f.g.constrain(&mut f.ids, Command::Equal, &refs).unwrap();
+        assert_eq!(ids.len(), 4);
+        for (id, r) in ids.into_iter().zip(&refs[1..]) {
+            assert_eq!(f.g.constraint(id).unwrap().refs, [refs[0], *r]);
+        }
+        assert_eq!(active(&f.g).len(), 4);
+    }
+}

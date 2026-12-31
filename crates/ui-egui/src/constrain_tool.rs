@@ -14,6 +14,7 @@ pub const fn label(command: Command) -> &'static str {
         Command::HorizontalVertical => AXIS,
         Command::Coincident => SAME,
         Command::Pin => PIN,
+        Command::Equal => "Equal",
         Command::Perpendicular => RIGHT,
     }
 }
@@ -41,6 +42,7 @@ impl DrawTool {
             (Command::Coincident, Some(Ref::Point(_))) => {
                 "Click another point, a line, a circle or an arc. Press Escape to remove the first point."
             }
+            (Command::Equal, _) => return None,
             (Command::Pin, _) => "Click a point to pin it. Press Escape to stop.",
             (Command::Perpendicular, None) => "Click the first line. Press Escape to stop.",
             (Command::Perpendicular, Some(_)) => {
@@ -90,7 +92,7 @@ impl DrawTool {
                             Shape::Line { .. } | Shape::Circle { .. } | Shape::Arc { .. }
                         )
                 }
-                Command::Pin => false,
+                Command::Equal | Command::Pin => false,
                 Command::Perpendicular => matches!(e.shape, Shape::Line { .. }),
             };
             if allowed
