@@ -398,3 +398,59 @@ fn the_parts_show_the_same_polygon_fields() {
         }
     ));
 }
+
+#[test]
+fn the_lock_icon_selects_the_row_and_the_diameter_text_selects_the_constraint() {
+    let mut f = Fixture::new(TO_CORNER);
+    f.click(50., 30.);
+    f.click(60., 30.);
+    f.app.ribbon.stop_tool();
+    let tab = &mut f.app.tabs[0];
+    let sketch = tab.active_sketch().unwrap();
+    let g = &mut tab.project.pages[0].sketch_mut(sketch).unwrap().geometry;
+    let id = g.constraints[0].id;
+    let row = crate::polygon::profile(g, &g.constraints[0]).unwrap();
+    g.set_polygon_lock(id, true).unwrap();
+    let r = ElementRef {
+        sketch,
+        element: row,
+    };
+    tab.selection = vec![r];
+    f.frame(vec![]);
+    let out = f.frame(vec![]);
+    let pos = text_pos(&out, "Ø 20.00 mm").unwrap();
+    let icon = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Ø 20.00 mm" => {
+                Some(pos + egui::vec2(t.galley.size().x / 2. + 12., 0.))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let out = click_at(&mut f.app, &f.ctx, pos);
+    assert_eq!(f.app.tabs[0].dimension.as_ref().unwrap().id, id);
+    assert!(text_pos(&out, "Sides").is_some());
+    f.frame(vec![key_event(Key::Delete, true)]);
+    assert_eq!(
+        f.app.ribbon.notice.as_deref(),
+        Some(crate::dimension_marks::KEEP)
+    );
+    click_at(&mut f.app, &f.ctx, icon);
+    assert_eq!(f.app.tabs[0].selection, [r]);
+    assert!(f.app.tabs[0].value_flash.is_some());
+    assert!(crate::dimension_marks::locked(&f.geometry().constraints[0]));
+    let corner = f.screen(60., 30.);
+    f.frame(click_events(corner, true));
+    let far = f.screen(70., 30.);
+    f.frame(vec![Event::PointerMoved(far)]);
+    let out = f.frame(vec![]);
+    assert!(
+        text_pos(
+            &out,
+            "The diameter is locked at 20.00 mm. Unlock it in the properties panel."
+        )
+        .is_some()
+    );
+}

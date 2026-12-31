@@ -177,6 +177,7 @@ pub struct Tab {
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
     /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
+    value_flash: Option<(Id, Id, f64, bool)>,
     lock_flash: Option<(Vec<Id>, f64)>,
     pub view: View,
 }
@@ -215,6 +216,7 @@ impl Tab {
             constraint_hover: Vec::new(),
             constraint_glow: None,
             scroll_row: None,
+            value_flash: None,
             lock_flash: None,
             view: View::default(),
         }
@@ -311,6 +313,7 @@ impl Tab {
 
     /// Replaces the project and shows the page and the selection of `shown`.
     fn restore(&mut self, project: Project, shown: Shown) -> Project {
+        self.value_flash = None;
         self.clear_constraint_hover();
         let removed = self.dimension.take().is_some_and(|d| {
             !project.pages.iter().any(|page| {
@@ -2290,6 +2293,20 @@ impl eframe::App for SketchApp {
             hover.reveal = old_glow != hover.glow;
             hover.related = related;
         }
+        if let Some((page, row, start, _)) = tab.value_flash
+            && (tab.page_id() != Some(page)
+                || !matches!(tab.selection.as_slice(),[r] if r.element==row)
+                || layers::flash(&ctx, start).is_none()
+                || tab
+                    .project
+                    .pages
+                    .get(tab.page)
+                    .and_then(|p| p.element(tab.selection[0]))
+                    .and_then(|(s, _)| polygon::of(&s.geometry, row))
+                    .is_none())
+        {
+            tab.value_flash = None;
+        }
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.tree_tool {
@@ -2332,7 +2349,15 @@ impl eframe::App for SketchApp {
             delete_items = false;
             let (sketch, id) = (d.sketch, d.id);
             if let Some(page) = tab.project.pages.get(tab.page) {
-                if canvas::dimension_locked(page, sketch, id) {
+                if page
+                    .sketch(sketch)
+                    .and_then(|s| s.geometry.constraint(id))
+                    .is_some_and(|c| {
+                        matches!(c.kind, sketchanova_sketch::ConstraintKind::Polygon { .. })
+                    })
+                {
+                    self.ribbon.notice = Some(dimension_marks::KEEP.into());
+                } else if canvas::dimension_locked(page, sketch, id) {
                     canvas::lock_dimension(ui, tab, sketch, id);
                 } else if let Some(g) = page.sketch(sketch).map(|s| &s.geometry)
                     && let Some(layout) = g.constraint(id).and_then(|c| g.dimension_layout(c))

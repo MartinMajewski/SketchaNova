@@ -17,7 +17,7 @@ fn visible_elements(g: &Geometry) -> impl Iterator<Item = &sketchanova_sketch::E
 }
 
 pub(super) fn dimension_visible(g: &Geometry, id: Id) -> bool {
-    let Some(c) = g.constraint(id).filter(|c| c.kind.is_dimension()) else {
+    let Some(c) = g.constraint(id).filter(|c| c.kind.accepts_place()) else {
         return false;
     };
     visible_elements(g).any(|e| {
@@ -268,7 +268,7 @@ impl<'a> Marks<'a> {
             }) else {
                 continue;
             };
-            if c.kind.is_dimension()
+            if c.kind.accepts_place()
                 && let Some(layout) = index.dimension_layout(c)
             {
                 self.dimensions.push(Dimension {
@@ -280,7 +280,9 @@ impl<'a> Marks<'a> {
                     state: index.constraint_state(c),
                     hidden,
                 });
-                continue;
+                if c.kind.is_dimension() {
+                    continue;
+                }
             }
             self.items.push(Mark {
                 sketch,
@@ -386,8 +388,9 @@ impl<'a> Marks<'a> {
                 T.constraint
             };
             let text = dimensions::text(d.sign, c, layout.value, unit);
-            let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
-            dimensions::paint(p, &screen, layout, text, color);
+            let rect =
+                dimensions::text_rect(p, screen(layout.text), text.clone(), dimensions::locked(c));
+            dimensions::paint(p, &screen, layout, text, color, dimensions::locked(c));
             if selected {
                 p.rect_stroke(
                     rect,

@@ -41,7 +41,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
         .find(|v| v.sketch.id == sketch)?;
     let g = &view.sketch.geometry;
     let c = of(g, id)?;
-    let ConstraintKind::Polygon { circle, .. } = c.kind else {
+    let ConstraintKind::Polygon { circle, locked } = c.kind else {
         return None;
     };
     let Ref::Element(round) = *c.refs.first()? else {
@@ -54,6 +54,16 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
     let mut sides = c.refs.len() - 1;
     let mut mode = circle;
     let mut diameter = 2. * radius;
+    let mut new_lock = locked;
+    let (flash, reveal) =
+        tab.value_flash
+            .as_mut()
+            .map_or((false, false), |(_, _, start, reveal)| {
+                (
+                    crate::layers::flash(ui.ctx(), *start) == Some(true),
+                    std::mem::take(reveal),
+                )
+            });
     heading(ui, "Polygon");
     ui.add_enabled_ui(
         view.visible && !view.locked && !g.constraint_locked(c),
@@ -71,12 +81,23 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                     });
                     ui.end_row();
                     ui.label("Diameter");
-                    length(ui, &mut diameter, tab.project.unit);
+                    crate::controls::value_row(
+                        ui,
+                        Some(crate::controls::ValueLock {
+                            locked: &mut new_lock,
+                            flash,
+                            reveal,
+                            name: "diameter",
+                        }),
+                        |ui| length(ui, &mut diameter, tab.project.unit),
+                    );
                     ui.end_row();
                 });
         },
     );
-    let result = if sides != c.refs.len() - 1 {
+    let result = if new_lock != locked {
+        page.set_polygon_lock(sketch, cid, new_lock).map(|_| 0)
+    } else if sides != c.refs.len() - 1 {
         page.set_polygon_sides(&mut tab.project.ids, sketch, cid, sides)
     } else if mode != circle {
         page.set_polygon_circle(sketch, cid, mode).map(|_| 0)
@@ -110,4 +131,22 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
             }
         }
     })
+}
+
+/// The lock applies to a corner even when a different element owns the point.
+pub fn drag_diameter(
+    g: &Geometry,
+    element: Id,
+    key: sketchanova_sketch::ControlKey,
+) -> Option<f64> {
+    use sketchanova_sketch::ControlKey;
+    g.constraints.iter().filter(|c|crate::dimension_marks::locked(c)).find_map(|c|{
+ let (circle,sides)=c.refs.split_first()?;
+ let applies=match key{
+ ControlKey::Point(id)=>sides.iter().any(|r|matches!(r,Ref::Element(side) if g.element(*side).is_some_and(|e|e.shape.points().contains(&id)))),
+ ControlKey::Circumference=>*circle==Ref::Element(element),
+ _=>false,
+ };
+ applies.then(||g.shown_value(c)).flatten()
+ })
 }

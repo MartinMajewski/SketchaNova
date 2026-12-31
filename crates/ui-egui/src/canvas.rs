@@ -295,6 +295,7 @@ fn dimension_label(
 fn same_size(c: &Constraint, e: &Element) -> bool {
     use sketchanova_sketch::Shape as S;
     match (&c.kind, c.refs.as_slice(), &e.shape) {
+        (K::Polygon { .. }, [Ref::Element(id), ..], S::Circle { .. }) => *id == e.id,
         (K::Radius(_), [Ref::Element(id)], S::Circle { .. } | S::Arc { .. }) => *id == e.id,
         (K::Distance(_), [Ref::Point(p), Ref::Point(q)], S::Line { a, b }) => {
             (p, q) == (a, b) || (p, q) == (b, a)
@@ -620,6 +621,36 @@ fn drag_step(ui: &egui::Ui, tab: &mut Tab, clear: Rect) -> Option<Point> {
     if moved && let Some(page) = tab.project.pages.get_mut(drag.page) {
         *page = next;
     }
+    if let control::Grab::Point(target, key) = drag.grab
+        && ui.input(|i| i.pointer.primary_down())
+        && let Some(s) = tab
+            .project
+            .pages
+            .get(drag.page)
+            .and_then(|p| p.sketch(target.sketch))
+        && let Some(diameter) = crate::polygon::drag_diameter(&s.geometry, target.element, key)
+        && let Some(point) = s
+            .geometry
+            .control_points(target.element)
+            .iter()
+            .find(|p| p.key == key)
+        && cam.to_screen(point.pos).distance(pointer) > control::PICK
+    {
+        let unit = tab.project.unit;
+        egui::Area::new(egui::Id::unique("diameter lock"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .fixed_pos(pointer + vec2(12., 16.))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(format!(
+                        "The diameter is locked at {:.2} {}. Unlock it in the properties panel.",
+                        unit.from_mm(diameter),
+                        unit.suffix()
+                    ));
+                });
+            });
+    }
     Some(to)
 }
 
@@ -806,7 +837,7 @@ pub fn show(
         .and_then(|(a, h)| {
             let v = page.sketches().into_iter().find(|v| v.sketch.id == a)?;
             let g = &v.sketch.geometry;
-            if !v.visible || !g.constraints.iter().any(|c| c.kind.is_dimension()) {
+            if !v.visible || !g.constraints.iter().any(|c| c.kind.accepts_place()) {
                 return None;
             }
             let all = selected_sketches(page, &tab.selected_nodes, &tab.selection).contains(&a);
@@ -846,16 +877,23 @@ pub fn show(
                     let layout = &d.layout;
                     let text =
                         dimension_marks::text(d.sign, d.constraint, layout.value, tab.project.unit);
-                    let rect =
-                        dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
+                    let rect = dimension_marks::text_rect(
+                        &painter,
+                        cam.to_screen(layout.text),
+                        text,
+                        dimension_marks::locked(d.constraint),
+                    );
+                    let lock = dimension_marks::locked(d.constraint)
+                        && dimension_marks::lock_rect(rect).contains(h);
                     let grab = cam.model_point(h);
                     let offset = (layout.text.x - grab.x, layout.text.y - grab.y);
-                    rect.contains(h).then_some((a, d.constraint.id, offset, h))
+                    rect.contains(h)
+                        .then_some((a, d.constraint.id, offset, h, lock))
                 })
         });
     let mut edit_dimension = None;
     let mut select_dimension = None;
-    if let Some((sketch, id, offset, press)) = text_hit {
+    if let Some((sketch, id, offset, press, lock)) = text_hit {
         if !was_press && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
             tab.control_press = true;
             tab.control_drag = Some(control::ControlDrag {
@@ -877,7 +915,8 @@ pub fn show(
         {
             select_dimension = Some((sketch, id));
         }
-        if response.double_clicked()
+        if !lock
+            && response.double_clicked()
             && page
                 .sketch(sketch)
                 .and_then(|s| s.geometry.constraint(id))
@@ -1071,6 +1110,12 @@ pub fn show(
             {
                 crate::controls::menu_buttons(ui);
                 let why = if page
+                    .sketch(sketch)
+                    .and_then(|s| s.geometry.constraint(id))
+                    .is_some_and(|c| matches!(c.kind, K::Polygon { .. }))
+                {
+                    Some(dimension_marks::KEEP)
+                } else if page
                     .sketches()
                     .iter()
                     .any(|v| v.sketch.id == sketch && v.locked)
@@ -1388,7 +1433,7 @@ pub fn show(
         let sign = dimension_marks::sign(&s.geometry, &c);
         let text = dimension_marks::text(sign, &c, layout.value, tab.project.unit);
         let screen = |p| cam.to_screen(p);
-        dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
+        dimension_marks::paint(&painter, screen, &layout, text, T.constraint, false);
     }
     control::draw(&painter, |p| cam.to_screen(p), &displayed, hot);
     // The hand cursor: open over an editable control point, closed during a press (FR-012, FR-013).
@@ -1633,7 +1678,29 @@ pub fn show(
     // shortcut: a drag back to the start can differ in the last bit for a polygon or an arc, compare with a tolerance when this shows as a false change.
     // A release commits the drag. The page keeps its last state: one project change, or no
     // change if the geometry is back at its start (FR-021).
-    if let Some((sketch, id)) = select_dimension {
+    if let Some((sketch, id, _, _, true)) = text_hit
+        && response.clicked()
+        && let Some(g) = page.sketch(sketch).map(|s| &s.geometry)
+        && let Some(c) = g.constraint(id)
+        && let Some(row) = crate::polygon::profile(g, c).or_else(|| match c.refs.first()? {
+            Ref::Element(id) => Some(*id),
+            _ => None,
+        })
+    {
+        tab.dimension = None;
+        tab.selected_nodes.clear();
+        tab.selected_page = None;
+        tab.anchor = None;
+        tab.selection = vec![ElementRef {
+            sketch,
+            element: row,
+        }];
+        crate::project_tool::parents(page, sketch, row)
+            .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
+        tab.scroll_row = Some(row);
+        tab.value_flash = Some((page.id, row, ui.input(|i| i.time), true));
+        ui.ctx().request_repaint();
+    } else if let Some((sketch, id)) = select_dimension {
         let visible = marks
             .dimensions
             .iter()

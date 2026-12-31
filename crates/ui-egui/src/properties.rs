@@ -21,7 +21,7 @@ pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Respo
         .speed(0.1)
         .max_decimals(3)
         .suffix(format!(" {}", unit.suffix()));
-    let response = number(ui, field);
+    let response = crate::controls::value_row(ui, None, |ui| number(ui, field));
     if response.changed() {
         *mm = unit.to_mm(v);
     }

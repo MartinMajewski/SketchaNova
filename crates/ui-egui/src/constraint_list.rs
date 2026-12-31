@@ -211,6 +211,9 @@ fn value_field(
     unit: Unit,
     locked: Option<&str>,
 ) -> Option<Result<f64, &'static str>> {
+    if !c.kind.is_dimension() {
+        return None;
+    }
     if c.derived {
         use crate::dimension_marks::{DERIVED, sign, text};
         let mut value = g.shown_value(c)?;
@@ -270,6 +273,9 @@ fn value_field(
 }
 
 pub(super) fn warning(g: &Geometry, c: &Constraint, unit: Unit) -> String {
+    if matches!(c.kind, sketchanova_sketch::ConstraintKind::Polygon { .. }) {
+        return "Delete the polygon constraint? Normal constraints will replace it.".into();
+    }
     let related = g.elements_of_constraint(c);
     let mut names = related
         .iter()

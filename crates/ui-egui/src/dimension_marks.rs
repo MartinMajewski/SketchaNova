@@ -25,10 +25,12 @@ pub(crate) fn sign_of<'a>(
     element: impl Fn(Id) -> Option<&'a Element>,
 ) -> &'static str {
     match (&c.kind, c.refs.first()) {
-        (K::Radius(_), Some(&Ref::Element(id))) => match element(id).map(|e| &e.shape) {
-            Some(Shape::Circle { .. }) => "Ø ",
-            _ => "R ",
-        },
+        (K::Radius(_) | K::Polygon { .. }, Some(&Ref::Element(id))) => {
+            match element(id).map(|e| &e.shape) {
+                Some(Shape::Circle { .. }) => "Ø ",
+                _ => "R ",
+            }
+        }
         _ => "",
     }
 }
@@ -90,8 +92,8 @@ fn galley(p: &Painter, text: String, color: Color32) -> std::sync::Arc<egui::Gal
 }
 
 /// The rectangle of the text. A click or a drag in it belongs to the dimension.
-pub(crate) fn text_rect(p: &Painter, center: Pos2, text: String) -> Rect {
-    let size = galley(p, text, T.constraint).size() + vec2(10.0, 4.0);
+pub(crate) fn text_rect(p: &Painter, center: Pos2, text: String, locked: bool) -> Rect {
+    let size = galley(p, text, T.constraint).size() + vec2(if locked { 28. } else { 10. }, 4.0);
     Rect::from_center_size(center, size)
 }
 
@@ -102,6 +104,7 @@ pub(crate) fn paint(
     layout: &DimensionLayout,
     text: String,
     color: Color32,
+    locked: bool,
 ) {
     let stroke = Stroke::new(1.0, color);
     for [a, b] in &layout.extensions {
@@ -142,12 +145,23 @@ pub(crate) fn paint(
         ));
     }
     let center = screen(layout.text);
-    let rect = text_rect(p, center, text.clone());
+    let rect = text_rect(p, center, text.clone(), locked);
     // The sheet colour keeps the text readable on the sheet and on the dark canvas.
     p.rect_filled(rect, 4, T.sheet);
+    if locked && let Some(icon) = crate::scene_tree_icons::Role::ValueLock.texture(p.ctx()) {
+        crate::scene_tree_icons::paint(p, lock_rect(rect), &icon, color);
+    }
     p.galley(rect.min + vec2(5.0, 2.0), galley(p, text, color), color);
 }
 
+pub fn lock_rect(rect: Rect) -> Rect {
+    Rect::from_center_size(rect.right_center() - vec2(11., 0.), vec2(16., 16.))
+}
+pub fn locked(c: &Constraint) -> bool {
+    matches!(c.kind, K::Polygon { locked: true, .. })
+}
+pub const KEEP: &str =
+    "Delete the polygon constraint in the constraint list to remove this dimension.";
 #[cfg(test)]
 mod tests {
     use super::*;
