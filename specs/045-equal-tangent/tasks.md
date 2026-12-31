@@ -14,6 +14,8 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [X] T005 Test that all samples and all earlier file formats open with equal geometry (decision 14).
 - [X] T006 Add the long release tests for SC-001 to SC-004. Record the times.
 
+- [X] T012 Correct the contact for equal radii. Test mixed commands and drags in 10,000 sketches. Check that free drags move geometry.
+
 ### SC-004 release measurements
 
 Each run used 101 pictures after one initial picture. The drag target was 1 mm to the right and 0.5 mm up.

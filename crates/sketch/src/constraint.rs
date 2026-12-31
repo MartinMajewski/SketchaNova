@@ -564,6 +564,7 @@ impl Geometry {
                 }
                 C::Tangent => {
                     check_refs(&K::Tangent, parts, self)?;
+                    crate::solver::check_contact(self, parts)?;
                     (K::Tangent, parts[0])
                 }
                 C::Equal => {

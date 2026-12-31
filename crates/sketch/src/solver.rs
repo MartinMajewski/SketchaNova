@@ -192,13 +192,22 @@ fn contact(g: &impl Lookup, refs: &[Ref]) -> Option<Contact> {
     }
     let (u, v) = (curve(g, a)?, curve(g, b)?);
     let d = pos(u.center)?.distance(pos(v.center)?);
-    if d >= u.radius.max(v.radius) {
+    if (u.radius - v.radius).abs() <= ACCEPT {
+        (d > 0.).then_some(Contact::Outside)
+    } else if d >= u.radius.max(v.radius) {
         Some(Contact::Outside)
-    } else if u.radius == v.radius {
-        None
     } else {
         Some(Contact::Inside((u.radius - v.radius).signum()))
     }
+}
+
+pub(crate) fn check_contact(g: &Geometry, refs: &[Ref]) -> Result<(), SketchError> {
+    if contact(g, refs).is_none() {
+        return Err(SketchError::BadValue(
+            "Two curves with the same centre and equal radii cannot have one point of contact.",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

@@ -3139,7 +3139,15 @@ fn tangent_random_drags() {
         let controls = f.g.control_points(e);
         let key = controls[(i / 8) % controls.len()].key;
         let target = Point::new(random(&mut seed), random(&mut seed));
+        let before = controls.iter().find(|c| c.key == key).unwrap().pos;
         f.g.drag_control(e, key, target).unwrap();
+        let after =
+            f.g.control_points(e)
+                .into_iter()
+                .find(|c| c.key == key)
+                .unwrap()
+                .pos;
+        assert!(before.distance(after) > ACCEPT, "{i} {key:?} {target:?}");
         assert_eq!(active(&f.g).len(), 1);
         assert_eq!(contact(&f.g, &refs), mode);
     }
@@ -3252,4 +3260,157 @@ fn tangent_polygon_drag_time() {
             times[50], times[100]
         );
     }
+}
+
+#[test]
+fn tangent_uses_outside_contact_for_equal_radii_except_at_one_centre() {
+    for arc in [false, true] {
+        for delta in [0., 0.9 * ACCEPT] {
+            for x in [0., 0.1 * ACCEPT, 5.] {
+                let mut f = Fixture::default();
+                let a = f.curve(0., 0., 10., false);
+                let b = f.curve(x, 0., 10. + delta, arc);
+                let refs = [E(a), E(b)];
+                let before = (f.g.clone(), f.ids.next);
+                let result = f.g.constrain(&mut f.ids, Command::Tangent, &refs);
+                if x == 0. {
+                    assert!(
+                        result
+                            .unwrap_err()
+                            .to_string()
+                            .contains("same centre and equal radii")
+                    );
+                    assert_eq!((f.g, f.ids.next), before);
+                } else {
+                    result.unwrap();
+                    assert_eq!(contact(&f.g, &refs), Some(Contact::Outside));
+                    assert!((f.at(curve(&f.g, b).unwrap().center).x - 20. - delta).abs() < ACCEPT);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "Run 10,000 mixed sketches for SC-001 and SC-002 of specification 045."]
+fn mixed_equal_tangent_commands_and_drags() {
+    let mut seed = 4512;
+    let (mut accepted, mut refused, mut moved) = (0, 0, 0);
+    for i in 0..10_000 {
+        let mut f = Fixture::default();
+        let x = random(&mut seed);
+        let y = random(&mut seed);
+        let w = 5. + random(&mut seed).abs();
+        let h = 5. + random(&mut seed).abs();
+        let p = f.point(x, y);
+        let q = f.point(x + w, y);
+        let r = f.point(x + w, y + h);
+        let a = f.line(p, q);
+        let b = f.line(q, r);
+        let radius = 1. + random(&mut seed).abs();
+        let center = f.point(x + w + radius, y + h);
+        let end = f.point(x + w + radius, y + h - radius);
+        let arc = f.element(Shape::Arc {
+            center,
+            start: r,
+            end,
+        });
+        let circle = f.curve(x + 2. * w, y - h, 1. + random(&mut seed).abs(), false);
+        let mut extras = vec![];
+        for _ in 0..i % 5 {
+            let other = f.curve(
+                random(&mut seed),
+                random(&mut seed),
+                1. + random(&mut seed).abs(),
+                false,
+            );
+            extras.push(other);
+        }
+        let mut commands = vec![
+            (Command::HorizontalVertical, vec![E(a)]),
+            (Command::HorizontalVertical, vec![E(b)]),
+            (Command::Perpendicular, vec![E(a), E(b)]),
+            (Command::Tangent, vec![E(b), E(arc)]),
+            (Command::Equal, vec![E(arc), E(circle)]),
+            (Command::Pin, vec![P(p)]),
+            (Command::Equal, vec![E(a), E(b)]),
+            (Command::Coincident, vec![P(p), P(q)]),
+            (Command::Tangent, vec![E(a), E(circle)]),
+        ];
+        if let Some(&e) = extras.first() {
+            commands.push((
+                Command::Coincident,
+                vec![P(curve(&f.g, e).unwrap().center), P(end)],
+            ));
+        }
+        for e in extras {
+            commands.push((
+                if i % 2 == 0 {
+                    Command::Equal
+                } else {
+                    Command::Tangent
+                },
+                vec![E(circle), E(e)],
+            ));
+        }
+        for k in (1..commands.len()).rev() {
+            let j = ((random(&mut seed) + 20.) / 40. * (k + 1) as f64) as usize;
+            commands.swap(j, k);
+        }
+        let dimension_at = i % commands.len();
+        let mut apply =
+            |f: &mut Fixture,
+             command: bool,
+             op: &mut dyn FnMut(&mut Fixture) -> Result<(), SketchError>| {
+                let old = (f.g.clone(), f.ids.next);
+                let result = op(f);
+                if result.is_err() {
+                    refused += usize::from(command);
+                    assert_eq!((&f.g, f.ids.next), (&old.0, old.1));
+                } else {
+                    accepted += usize::from(command);
+                    for c in &old.0.constraints {
+                        if satisfied(&old.0, c) {
+                            assert!(satisfied(&f.g, c), "{i} {c:?}");
+                            if c.kind == K::Tangent {
+                                assert_eq!(contact(&f.g, &c.refs), contact(&old.0, &c.refs), "{i}");
+                            }
+                        }
+                    }
+                }
+            };
+        for (k, (cmd, refs)) in commands.into_iter().enumerate() {
+            if k == dimension_at {
+                let (kind, parts) = if i % 2 == 0 {
+                    (K::Distance(w), vec![P(p), P(q)])
+                } else {
+                    (K::Radius(radius), vec![E(arc)])
+                };
+                apply(&mut f, true, &mut |f| {
+                    f.g.add_dimension(&mut f.ids, kind.clone(), parts.clone(), None)
+                        .map(|_| ())
+                });
+            }
+            apply(&mut f, true, &mut |f| {
+                f.g.constrain(&mut f.ids, cmd, &refs).map(|_| ())
+            });
+        }
+        for (element, k) in [([a, b, arc, circle][i % 4], i / 4), (circle, 0)] {
+            let controls = f.g.control_points(element);
+            let control = controls[k % controls.len()];
+            let target = Point::new(
+                control.pos.x + random(&mut seed) * 0.1,
+                control.pos.y + random(&mut seed) * 0.1,
+            );
+            let before = f.g.clone();
+            apply(&mut f, false, &mut |f| {
+                f.g.drag_control(element, control.key, target)
+            });
+            moved += usize::from(before != f.g);
+        }
+    }
+    println!(
+        "Mixed sketches, {accepted} accepted, {refused} refused, {moved} drags moved geometry."
+    );
+    assert!(accepted > 70_000 && refused > 10_000 && moved > 5000);
 }
