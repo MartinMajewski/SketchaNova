@@ -82,6 +82,13 @@ SC-004 at `56d846a`, three separate runs of the coordinator. The criterion is sa
 | Centre | 5.5 to 5.6 ms | 6.6 ms |
 | Circumference | 7.8 ms | 9.6 ms |
 
+## Last review
+
+Gemini `gemini-4-neon` examined `f598e32` and `56d846a`. The faster calculation has no finding: the results are identical bit by bit.
+The circle outline had two findings for extreme radii (1 medium, 1 low). Both are corrected with a regression test, checked by the coordinator only. One low finding is an older limit and is listed below.
+
+After this correction, 921 workspace tests and 23 long tests pass.
+
 ## Pictures
 
 - [Equal after the first click](evidence/equal-first.png)
@@ -93,5 +100,7 @@ SC-004 at `56d846a`, three separate runs of the coordinator. The criterion is sa
 
 - A Tangent that cannot follow a projection does not try again. A stored side would be necessary for this.
 - The time of SC-004 is higher if the computer has other work at the same time.
+- The fill of a profile uses 96 segments for a circle. With a very large zoom and a thin line, a small gap can show between the fill and the outline. This limit is older than this feature.
+- The app does not draw a circle with a radius of more than 10,000,000 screen points.
 - Nobody tested Windows and Linux builds.
 - The random tests use one deterministic structure of the sketches with random sizes. They do not contain each possible structure.

@@ -187,8 +187,13 @@ fn outline(cam: &Camera, entity: &Entity) -> Vec<Pos2> {
 }
 
 /// The outline of a circle. `Painter::circle_stroke` draws the line outside the radius, but the
-/// middle of the line must be on it, as for lines and arcs.
+/// middle of the line must be on it, as for lines and arcs. A file can contain each positive
+/// radius: a smaller one than 0.01 points gives equal points, and a very large one overflows.
 fn circle_points(center: Pos2, radius: f32) -> Vec<Pos2> {
+    if radius > 1e7 {
+        return Vec::new();
+    }
+    let radius = radius.max(0.01);
     let n = turn_segments(radius);
     (0..n)
         .map(|i| {
@@ -2152,6 +2157,37 @@ pub(crate) mod tests {
                 let middle = p.lerp(next, 0.5).distance(cam.screen_center);
                 assert!((p.distance(cam.screen_center) - r).abs() < 0.01);
                 assert!((r - middle).abs() < 0.06, "{middle}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_extreme_circle_gives_only_finite_vertices() {
+        for radius in [1e-12, 1e-6, 1e5, 1e30, 1e38, f64::MAX] {
+            for construction in [false, true] {
+                let ctx = egui::Context::default();
+                let cam = Camera {
+                    screen_center: pos2(400.0, 300.0),
+                    center: Pos2::ZERO,
+                    zoom: 4.0,
+                };
+                let style = Style {
+                    construction,
+                    ..Style::default()
+                };
+                let circle = Entity::Circle {
+                    center: Point::default(),
+                    radius,
+                };
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    draw_item(ui.painter(), &cam, &circle, &style, None, 1.0);
+                });
+                output.textures_delta.clear();
+                for shape in ctx.tessellate(output.shapes, 1.0) {
+                    if let egui::epaint::Primitive::Mesh(mesh) = shape.primitive {
+                        assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()), "{radius}");
+                    }
+                }
             }
         }
     }
