@@ -63,7 +63,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                     ui.label("Sides");
                     let saved = sides;
                     let key = ui.scope_id().with("side drag");
-                    let mut cancelled = ui.input(|i| i.key_down(egui::Key::Escape));
+                    let mut cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
                     if let Some((number, stop)) =
                         ui.data_mut(|d| d.remove_temp::<(usize, bool)>(key))
                     {

@@ -241,6 +241,15 @@ pub(crate) fn value_row(
     let Some(lock) = lock else { return field(ui) };
     ui.horizontal(|ui| {
         let response = field(ui);
+        // The text field hides the unit. Keep the lock at its position during the edit.
+        let key = response.id.with("width with unit");
+        if response.has_focus() {
+            if let Some(width) = ui.data(|d| d.get_temp::<f32>(key)) {
+                ui.add_space((width - response.rect.width()).max(0.));
+            }
+        } else {
+            ui.data_mut(|d| d.insert_temp(key, response.rect.width()));
+        }
         use crate::scene_tree_icons::{self, Role};
         let (icon, action, detail) = if *lock.locked {
             (Role::ValueLock, "Unlock", "A drag can change the value.")

@@ -28,7 +28,7 @@ pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Respo
         cancelled = escape;
         response
     });
-    if response.changed() && !cancelled {
+    if ui.is_enabled() && response.changed() && !cancelled {
         *mm = unit.to_mm(v);
     }
     response
@@ -845,7 +845,9 @@ fn element(
                     checkbox(ui, &mut style.construction, "");
                 });
             });
-        if let Some(el) = geometry.element_mut(e.id) {
+        if ui.is_enabled()
+            && let Some(el) = geometry.element_mut(e.id)
+        {
             (el.style, el.fill) = (style, fill);
         }
     });

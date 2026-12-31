@@ -15,3 +15,17 @@ The review of specification 044 found these defects in the number fields.
 - Escape discards the text. After a refusal, the app shows the reason and continues the command. Save writes the previous value.
 - The tests use Radius, Diameter and a dimension value. They include both menus, a project tab, a page, a tool and window close.
 - The page name still changes with each character. Width now waits for the end of the edit. See `esc_restores_the_page_name_and_the_width`.
+
+## Review of the first correction
+
+The tests in `tests/polygon/second_review/third/lengths.rs` reproduce the nine findings.
+
+| Observed behaviour | Cause | Correction | Regression test |
+|---|---|---|---|
+| System menu commands disappeared. | A change of focus replaced the menu item ids. | Keep the commands in sequence before the menu changes. | `system_commands_survive_a_new_menu`, `each_system_item_keeps_its_action` |
+| Window close and Settings could wait forever. | Each pointer or wheel event prevented an empty frame. | Give the edit its own frame in the input queue. | `motion_does_not_block_close`, `motion_does_not_block_settings` |
+| A refusal disappeared too early or stayed after a later edit. | A command removed the warning. Only a project change reset the notice mark. | Keep the reason until the end of one action. If the page changes, show the reason without the constraint marks. | `the_triangle_refusal_survives_one_action`, `a_canvas_click_uses_up_the_notice_mark` |
+| Escape cancelled a later change of Sides or closed Export. | Sides checked the key state. The tool also received Escape. | Check the key press. Give the open edit the first Escape. | `held_escape_permits_eight_sides`, `escape_in_margin_keeps_export` |
+| A hidden field could take a press. | The test included the hidden part of the field. | Test only the visible area. | `a_hidden_field_does_not_own_the_press` |
+| A locked circle accepted a new stroke width. | The disabled field supplied a value after loss of focus. | Check access when the field applies its value. | `a_lock_protects_the_stroke_and_lengths`, `the_projected_circle_keeps_its_lengths_and_stroke` |
+| A click could miss the diameter lock. | The field hid its unit during the edit. The lock moved when the unit appeared again. | Keep the space for the unit. | `the_lock_command_follows_the_diameter_step` |

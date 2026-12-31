@@ -71,11 +71,11 @@ impl InputQueue {
     }
 
     /// Leave the action in the queue. The field reads its text on loss of focus.
-    pub fn finish_number(&mut self, raw: &mut RawInput, field: &egui::Response) {
+    pub fn finish_number(&mut self, raw: &mut RawInput, field: &egui::Response, external: bool) {
         let leave = raw.events.iter().any(|event| match event {
             Event::PointerButton {
                 pos, pressed: true, ..
-            } => !field.rect.contains(*pos),
+            } => !field.interact_rect.contains(*pos),
             Event::Key {
                 key,
                 modifiers,
@@ -84,7 +84,7 @@ impl InputQueue {
             } => modifiers.command && crate::menu_bar::ends_edit(*key, *modifiers),
             _ => false,
         });
-        if leave {
+        if leave || external {
             for event in self.given.drain(..).rev() {
                 self.waiting.push_front(event);
             }
@@ -94,19 +94,13 @@ impl InputQueue {
     }
 
     /// The user interface read the events of this frame.
-    pub fn read(&mut self, ctx: &egui::Context) {
+    pub fn read(&mut self, ctx: &egui::Context) -> bool {
+        let finishing = self.finish.is_some();
         if let Some(id) = self.finish.take() {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
         self.given.clear();
-    }
-
-    /// The press that ends the edit can also start a project step.
-    pub fn press_waits(&self) -> bool {
-        self.waiting
-            .iter()
-            .find(|(_, e)| is_action(e))
-            .is_some_and(|(_, e)| matches!(e, Event::PointerButton { pressed: true, .. }))
+        finishing
     }
 
     pub fn is_empty(&self) -> bool {

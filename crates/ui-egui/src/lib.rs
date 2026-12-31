@@ -1276,8 +1276,8 @@ pub struct SketchApp {
     close_pending: bool,
     /// The last refusal from the properties panel. Other notices can replace it.
     panel_refusal: Option<String>,
-    /// The press of a click refused a change. The release must not remove the notice.
-    new_notice: bool,
+    /// Keep a refusal through the command or the complete click that ended the edit.
+    edit_refusal: Option<String>,
     previous_notice: Option<String>,
     /// The text field with the focus at the end of the last frame.
     text_focus: Option<egui::Id>,
@@ -1363,7 +1363,7 @@ impl SketchApp {
             input: input::InputQueue::default(),
             close_pending: false,
             panel_refusal: None,
-            new_notice: false,
+            edit_refusal: None,
             previous_notice: None,
             text_focus: None,
             text_view: None,
@@ -1691,12 +1691,11 @@ impl SketchApp {
                 });
                 match result {
                     Err(why) => {
-                        self.new_notice = down || self.input.press_waits();
                         self.ribbon.notice = Some(why);
                         ctx.request_repaint();
                     }
                     Ok(change) => {
-                        if open && old && !std::mem::take(&mut self.new_notice) {
+                        if open && old && self.edit_refusal.is_none() {
                             self.panel_refusal = None;
                             self.ribbon.notice = None;
                             ctx.request_repaint();
@@ -1959,17 +1958,6 @@ impl SketchApp {
         if self.quit_confirmed || !(close || self.close_pending) {
             return;
         }
-        if let Some(field) = controls::focused_number(ctx) {
-            if close {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
-            self.close_pending = true;
-            if self.input.is_empty() && ctx.input(|i| i.events.is_empty()) {
-                field.surrender_focus();
-            }
-            ctx.request_repaint();
-            return;
-        }
         let deferred = std::mem::take(&mut self.close_pending);
         self.stop_tool();
         // A name that the user typed is a change too.
@@ -1994,7 +1982,15 @@ impl eframe::App for SketchApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.input.divide(raw_input);
         if let Some(field) = controls::focused_number(ctx) {
-            self.input.finish_number(raw_input, &field);
+            #[cfg(target_os = "macos")]
+            let menu = self.active_menu.as_mut().is_some_and(|m| {
+                m.after_edit = m.collect_commands();
+                m.after_edit
+            });
+            #[cfg(not(target_os = "macos"))]
+            let menu = false;
+            let close = raw_input.viewport().close_requested();
+            self.input.finish_number(raw_input, &field, close || menu);
         }
     }
 
@@ -2030,6 +2026,12 @@ impl eframe::App for SketchApp {
             })
             .map(|w| w.constraints.clone())
             .unwrap_or_default();
+        if self.edit_refusal.is_none()
+            && self.panel_refusal.is_some()
+            && ctx.input(|i| i.pointer.any_pressed())
+        {
+            self.dismiss_warning();
+        }
         if let Some(w) = &self.ribbon.warning
             && (self.draw_target() != Some(w.target)
                 || self
@@ -2053,8 +2055,16 @@ impl eframe::App for SketchApp {
         }
         // The lock of a tool that started at the end of the last frame applies to the shortcuts.
         self.sync_tree_tool();
-        self.check_quit(&ctx);
-        self.input.read(&ctx);
+        let finishing = self.input.read(&ctx);
+        if finishing {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.close_pending = true;
+            }
+            ctx.request_repaint();
+        } else {
+            self.check_quit(&ctx);
+        }
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
         let menu_open = egui::Popup::is_any_open(&ctx) || self.window_open();
@@ -2076,7 +2086,9 @@ impl eframe::App for SketchApp {
             self.apply(action, &ctx);
         }
         #[cfg(target_os = "macos")]
-        self.run_menu_command(&ctx, busy, editing);
+        if !finishing {
+            self.run_menu_command(&ctx, busy, editing);
+        }
         let search_open = self.ribbon.search_open();
         // Esc cancels only the drag, not also the active tool (FR-010).
         let dragging = ctx.input(|i| i.pointer.primary_down());
@@ -2102,6 +2114,7 @@ impl eframe::App for SketchApp {
         if !drag_cancelled
             && !menu_open
             && !search_open
+            && self.text_focus.is_none()
             && self.ribbon.draw_kind().is_none()
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
@@ -2472,7 +2485,6 @@ impl eframe::App for SketchApp {
         }
         if let properties::Ask::Refused(why) | properties::Ask::Notice(why) = &ask {
             self.panel_refusal = matches!(ask, properties::Ask::Refused(_)).then(|| why.clone());
-            self.new_notice = self.panel_refusal.is_some() && self.input.press_waits();
             self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {
@@ -2555,7 +2567,9 @@ impl eframe::App for SketchApp {
             ctx.request_repaint();
         }
         self.sync_draw_tool();
-        if out.cancel_draw {
+        if out.cancel_draw
+            && !(self.text_focus.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        {
             // The first Escape ends the series, the second one stops the tool (spec 029, FR-003).
             if !self.draw_tool.as_mut().is_some_and(DrawTool::end_series) {
                 self.stop_draw(None);
@@ -2638,6 +2652,35 @@ impl eframe::App for SketchApp {
             ctx.request_repaint();
         }
         self.record_steps(&ctx);
+        if finishing {
+            self.edit_refusal = self
+                .ribbon
+                .warning
+                .as_ref()
+                .map(|w| w.text.clone())
+                .or_else(|| {
+                    self.ribbon.notice.clone().filter(|n| {
+                        n.starts_with(REFUSED) || self.panel_refusal.as_ref() == Some(n)
+                    })
+                });
+        } else if let Some(reason) = &self.edit_refusal {
+            // The new page cannot show the constraint marks of the old page.
+            if self
+                .ribbon
+                .warning
+                .as_ref()
+                .is_some_and(|w| Some(w.target) != self.draw_target())
+            {
+                self.ribbon.warning = None;
+            }
+            if self.ribbon.warning.is_none() {
+                self.ribbon.notice = Some(reason.clone());
+                self.panel_refusal = Some(reason.clone());
+            }
+            if !ctx.input(|i| i.pointer.any_down()) {
+                self.edit_refusal = None;
+            }
+        }
         self.previous_notice.clone_from(&self.ribbon.notice);
         #[cfg(target_os = "macos")]
         self.sync_menu(&ctx);
@@ -3021,6 +3064,13 @@ impl SketchApp {
     }
 
     fn dismiss_warning(&mut self) {
+        if self.edit_refusal.is_some() {
+            return;
+        }
+        if self.panel_refusal.is_some() && self.panel_refusal == self.ribbon.notice {
+            self.panel_refusal = None;
+            self.ribbon.notice = None;
+        }
         if let Some(w) = self.ribbon.warning.take()
             && !w.locked.is_empty()
             && let Some(tab) = self.tabs.get_mut(w.target.tab)
