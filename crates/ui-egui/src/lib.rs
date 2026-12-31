@@ -1274,6 +1274,7 @@ pub struct SketchApp {
     /// The events for the next frames.
     input: input::InputQueue,
     /// The press of a click refused a change. The release must not remove the notice.
+    panel_refusal: Option<String>,
     new_notice: bool,
     previous_notice: Option<String>,
     /// The text field with the focus at the end of the last frame.
@@ -1358,6 +1359,7 @@ impl SketchApp {
             draw_tool: None,
             dimension_field: None,
             input: input::InputQueue::default(),
+            panel_refusal: None,
             new_notice: false,
             previous_notice: None,
             text_focus: None,
@@ -1681,11 +1683,9 @@ impl SketchApp {
                     tab.lock_flash = None;
                 }
                 // A refusal from the same click has priority over the dimension notice.
-                let old = self
-                    .ribbon
-                    .notice
-                    .as_ref()
-                    .is_some_and(|n| n.starts_with(REFUSED));
+                let old = self.ribbon.notice.as_ref().is_some_and(|n| {
+                    n.starts_with(REFUSED) || self.panel_refusal.as_ref() == Some(n)
+                });
                 match result {
                     Err(why) => {
                         self.new_notice = down;
@@ -1694,6 +1694,7 @@ impl SketchApp {
                     }
                     Ok(change) => {
                         if open && old && !std::mem::take(&mut self.new_notice) {
+                            self.panel_refusal = None;
                             self.ribbon.notice = None;
                             ctx.request_repaint();
                         }
@@ -2449,6 +2450,7 @@ impl eframe::App for SketchApp {
             delete_items = true;
         }
         if let properties::Ask::Refused(why) | properties::Ask::Notice(why) = &ask {
+            self.panel_refusal = matches!(ask, properties::Ask::Refused(_)).then(|| why.clone());
             self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {

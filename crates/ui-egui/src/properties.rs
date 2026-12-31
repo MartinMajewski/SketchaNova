@@ -83,6 +83,17 @@ pub enum Ask {
     Refused(String),
 }
 
+impl Ask {
+    fn combine(&mut self, next: Self) {
+        match (&*self, &next) {
+            (Self::Refused(_), _) | (_, Self::Nothing) => (),
+            (_, Self::Refused(_)) => *self = next,
+            (Self::Notice(_), _) => (),
+            _ => *self = next,
+        }
+    }
+}
+
 /// The content of the Insert from Sketch tool (contracts/ui-changes.md, Properties panel;
 /// FR-034).
 fn insert_tool(ui: &mut egui::Ui, tab: &Tab, tool: &mut InsertTool) -> Ask {
@@ -281,9 +292,7 @@ pub fn show(
                     unit,
                 }
                 .show(ui, c, None, hover);
-                if row != Ask::Nothing {
-                    ask = row;
-                }
+                ask.combine(row);
                 return;
             }
         }
@@ -314,9 +323,7 @@ pub fn show(
             },
             [r] => {
                 let action = element(ui, page, r, unit, name_edit, hover);
-                if action != Ask::Nothing {
-                    ask = action;
-                }
+                ask.combine(action);
             }
             _ => {
                 heading(ui, "Selection");
