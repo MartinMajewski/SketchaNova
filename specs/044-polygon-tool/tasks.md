@@ -36,6 +36,6 @@ Do the tasks in sequence. Each file has one writer at a time.
 ## Phase 4 — Verification
 
 - [X] T016 Run all checks and take pictures of the app. Write `specs/044-polygon-tool/verification.md`.
-- [ ] T017 Get the independent review from a different model family. Correct the accepted findings.
+- [x] T017 Get the independent review from a different model family. Correct the accepted findings.
 - [x] T018 Correct the findings of the second review, with a regression test for each one.
-- [ ] T019 Correct the findings of the third review. Add a regression test for each correction.
+- [x] T019 Correct the findings of the third review. Add a regression test for each correction.
