@@ -17,6 +17,7 @@ pub const MIGRATIONS: &[Step] = &[
     natural::natural_profiles,
     dimension_positions,
     derived_dimensions,
+    polygon_constraints,
 ];
 
 /// Format 5 adds the optional position of a dimension (spec 039). The data does not change.
@@ -26,6 +27,11 @@ fn dimension_positions(_: &mut Value) -> Result<(), String> {
 
 /// Format 6 adds the optional derived mark. No conversion is necessary.
 fn derived_dimensions(_: &mut Value) -> Result<(), String> {
+    Ok(())
+}
+
+/// Format 7 adds the polygon constraint. Earlier geometry stays the same.
+fn polygon_constraints(_: &mut Value) -> Result<(), String> {
     Ok(())
 }
 

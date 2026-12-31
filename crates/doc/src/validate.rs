@@ -178,7 +178,7 @@ fn check_page(page: &Page) -> Result<(), String> {
                 ));
             }
             if let Some(place) = c.place {
-                if !c.kind.is_dimension() {
+                if !c.kind.accepts_place() {
                     return Err(at(
                         4,
                         format!("the constraint {} cannot have a position.", c.id.0),

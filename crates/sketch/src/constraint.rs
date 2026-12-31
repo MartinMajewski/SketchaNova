@@ -59,6 +59,10 @@ impl ConstraintKind {
         )
     }
 
+    pub const fn accepts_place(&self) -> bool {
+        self.is_dimension() || matches!(self, Self::Polygon { .. })
+    }
+
     /// The value of a dimension, in millimetres or degrees.
     pub const fn value(&self) -> Option<f64> {
         match *self {

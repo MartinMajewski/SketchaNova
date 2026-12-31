@@ -1,0 +1,305 @@
+{
+  "format": 7,
+  "app": "SketchaNova",
+  "project": {
+    "name": "Polygon",
+    "unit": "Mm",
+    "ids": {
+      "next": 19
+    },
+    "pages": [
+      {
+        "id": 1,
+        "name": "Page 1",
+        "width_mm": 297.0,
+        "height_mm": 210.0,
+        "layers": [
+          {
+            "Sketch": {
+              "id": 2,
+              "name": "Sketch 1",
+              "visible": true,
+              "locked": false,
+              "geometry": {
+                "points": [
+                  {
+                    "id": 3,
+                    "pos": {
+                      "x": 50.0,
+                      "y": 50.0
+                    }
+                  },
+                  {
+                    "id": 5,
+                    "pos": {
+                      "x": 60.0,
+                      "y": 44.226497308103745
+                    }
+                  },
+                  {
+                    "id": 6,
+                    "pos": {
+                      "x": 60.0,
+                      "y": 55.773502691896255
+                    }
+                  },
+                  {
+                    "id": 7,
+                    "pos": {
+                      "x": 50.0,
+                      "y": 61.547005383792516
+                    }
+                  },
+                  {
+                    "id": 8,
+                    "pos": {
+                      "x": 40.0,
+                      "y": 55.773502691896255
+                    }
+                  },
+                  {
+                    "id": 9,
+                    "pos": {
+                      "x": 40.0,
+                      "y": 44.226497308103745
+                    }
+                  },
+                  {
+                    "id": 10,
+                    "pos": {
+                      "x": 49.999999999999986,
+                      "y": 38.452994616207484
+                    }
+                  }
+                ],
+                "elements": [
+                  {
+                    "id": 4,
+                    "name": "Circle 1",
+                    "shape": {
+                      "Circle": {
+                        "center": 3,
+                        "radius": 10.0
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": true
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 11,
+                    "name": "Line 1",
+                    "shape": {
+                      "Line": {
+                        "a": 5,
+                        "b": 6
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 12,
+                    "name": "Line 2",
+                    "shape": {
+                      "Line": {
+                        "a": 6,
+                        "b": 7
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 13,
+                    "name": "Line 3",
+                    "shape": {
+                      "Line": {
+                        "a": 7,
+                        "b": 8
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 14,
+                    "name": "Line 4",
+                    "shape": {
+                      "Line": {
+                        "a": 8,
+                        "b": 9
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 15,
+                    "name": "Line 5",
+                    "shape": {
+                      "Line": {
+                        "a": 9,
+                        "b": 10
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 16,
+                    "name": "Line 6",
+                    "shape": {
+                      "Line": {
+                        "a": 10,
+                        "b": 5
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  },
+                  {
+                    "id": 17,
+                    "name": "Polygon 1",
+                    "shape": {
+                      "Profile": {
+                        "elements": [
+                          11,
+                          12,
+                          13,
+                          14,
+                          15,
+                          16
+                        ]
+                      }
+                    },
+                    "style": {
+                      "stroke_mm": 0.35,
+                      "stroke": [
+                        30,
+                        34,
+                        40,
+                        255
+                      ],
+                      "construction": false
+                    },
+                    "visible": true,
+                    "locked": false
+                  }
+                ],
+                "constraints": [
+                  {
+                    "id": 18,
+                    "kind": {
+                      "Polygon": {
+                        "circle": "Inner",
+                        "locked": true
+                      }
+                    },
+                    "refs": [
+                      {
+                        "Element": 4
+                      },
+                      {
+                        "Element": 11
+                      },
+                      {
+                        "Element": 12
+                      },
+                      {
+                        "Element": 13
+                      },
+                      {
+                        "Element": 14
+                      },
+                      {
+                        "Element": 15
+                      },
+                      {
+                        "Element": 16
+                      }
+                    ],
+                    "place": [
+                      12.0,
+                      8.0
+                    ]
+                  }
+                ],
+                "projections": []
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
