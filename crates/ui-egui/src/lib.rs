@@ -8552,10 +8552,10 @@ mod tests {
         let to = at + egui::vec2(60.0, 0.0);
         let output = frame_events(&mut app, &ctx, vec![egui::Event::PointerMoved(to)]);
         assert!(has(&output, "Ø "));
-        let stroke = egui::Stroke::new(1.5, theme::DARK.accent);
+        let stroke = egui::epaint::PathStroke::new(1.5, theme::DARK.accent);
         assert!(output.shapes.iter().any(|s| {
-            matches!(&s.shape, egui::Shape::Circle(c) if c.stroke == stroke
-                && c.center.distance(at) < 0.1)
+            matches!(&s.shape, egui::Shape::Path(p) if p.closed && p.stroke == stroke
+                && p.points.iter().all(|q| (q.distance(at) - 60.0).abs() < 0.1))
         }));
         assert_eq!(app.tabs[0].project, before);
         for tool in [Some(CIRCLE), None] {
