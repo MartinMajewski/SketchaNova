@@ -259,6 +259,9 @@ pub(crate) fn check_contact(g: &Geometry, refs: &[Ref]) -> Result<(), SketchErro
 
 #[derive(Clone, Copy)]
 enum Rule {
+    RotateX(f64, f64),
+    RotateY(f64, f64),
+    PolygonRadius(f64),
     TangentLine(f64, bool),
     TangentCurves(Contact, bool, bool),
     EqualLength,
@@ -307,6 +310,9 @@ impl Rule {
                 (x * (d.x - c.x) + y * (d.y - c.y)) / (a.distance(b) * c.distance(d))
             }
             Self::Line => (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b),
+            Self::RotateX(cos, sin) => a.x + x * cos - y * sin - c.x,
+            Self::RotateY(cos, sin) => a.y + x * sin + y * cos - c.y,
+            Self::PolygonRadius(factor) => a.distance(b) * factor - v[4],
             Self::Circle => a.distance(b) - v[4],
             Self::Arc => a.distance(b) - a.distance(c),
             Self::Direction(dx, dy) => dx * y - dy * x,
@@ -325,8 +331,35 @@ impl Rule {
     }
 }
 
-fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
-    equation_for(g, c, None, None)
+type Equation = (Rule, Vec<Var>);
+fn equation(g: &impl Lookup, c: &Constraint) -> Option<Vec<Equation>> {
+    constraint_equations(g, c, None, None)
+}
+fn constraint_equations(
+    g: &impl Lookup,
+    c: &Constraint,
+    joints: Option<&Joints>,
+    part: Option<&Part>,
+) -> Option<Vec<Equation>> {
+    let K::Polygon { circle, .. } = c.kind else {
+        return equation_for(g, c, joints, part).map(|eq| vec![eq]);
+    };
+    let p = crate::polygon::Parts::read(g, &c.refs)?;
+    let turn = p.turn(g)?;
+    let first = p.corners[0];
+    let mut rows = Vec::with_capacity(2 * p.corners.len() - 1);
+    let base = [X(p.center), Y(p.center), X(first), Y(first)];
+    for (i, &id) in p.corners.iter().enumerate().skip(1) {
+        let (sin, cos) = (turn * i as f64).sin_cos();
+        let mut vars = base.to_vec();
+        vars.extend([X(id), Y(id)]);
+        rows.push((Rule::RotateX(cos, sin), vars.clone()));
+        rows.push((Rule::RotateY(cos, sin), vars));
+    }
+    let mut vars = base.to_vec();
+    vars.push(Radius(p.circle));
+    rows.push((Rule::PolygonRadius(circle.factor(p.corners.len())), vars));
+    Some(rows)
 }
 fn equation_for(
     g: &impl Lookup,
@@ -482,14 +515,17 @@ pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
         return false;
     };
     if let (K::Tangent, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice())
-        && matches!(eq.0, Rule::Perpendicular | Rule::ParallelRadii)
+        && matches!(
+            eq.first(),
+            Some((Rule::Perpendicular | Rule::ParallelRadii, _))
+        )
         && !contact(g, &c.refs)
             .and_then(|mode| tangent_distance(g, a, b, mode))
             .is_some_and(accepts)
     {
         return false;
     }
-    accepts(eq)
+    eq.into_iter().all(accepts)
 }
 
 pub(crate) fn active(g: &Geometry) -> Set<Id> {
@@ -975,13 +1011,13 @@ impl System {
             }
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-            if let Some((rule, v)) = equation_for(g, c, Some(&classes.joints), Some(part)) {
+            if let Some(rows) = constraint_equations(g, c, Some(&classes.joints), Some(part)) {
                 if c.kind == K::Coincident
                     && let Some(Ref::Point(p)) = c.refs.first()
                 {
                     slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
                 }
-                equations.push((rule, v));
+                equations.extend(rows);
             } else if c.kind != K::Fixed && equal(g, c).is_none() {
                 return Err(SketchError::WrongRefs(c.kind.clone()));
             }
@@ -1334,6 +1370,9 @@ impl System {
         if out.constraints.iter().any(|c| {
             part.rules.contains(&c.id)
                 && (!satisfied(&out, c)
+                    || matches!(c.kind, K::Polygon { .. })
+                        && crate::polygon::Parts::read(g, &c.refs)
+                            .is_none_or(|p| p.turn(g) != p.turn(&out))
                     || c.kind == K::Tangent && part.contact(g, c) != contact(&out, &c.refs))
         }) {
             return Err(CONFLICT);
@@ -1467,7 +1506,7 @@ pub(crate) fn measure(g: &impl Lookup, kind: &K, refs: &[Ref]) -> Option<f64> {
         refs: refs.to_vec(),
         place: None,
     };
-    let (rule, vars) = equation(g, &probe)?;
+    let (rule, vars) = equation(g, &probe)?.pop()?;
     let mut values = [0.; 8];
     for (slot, v) in values.iter_mut().zip(vars) {
         *slot = v.value(g)?;
@@ -1502,7 +1541,7 @@ fn dimension_target(g: &Geometry, rules: &Set<Id>, c: &Constraint) -> Option<Tar
     let at = |p, to: Point| [(X(p), to.x), (Y(p), to.y)];
     let first = vec![*c.refs.first()?];
     // The equation has the side of a signed value.
-    let (rule, _) = equation(g, c)?;
+    let (rule, _) = equation(g, c)?.pop()?;
     Some(match (&c.kind, c.refs.as_slice()) {
         (K::Distance(d), [P(a), P(b)]) => {
             let (from, to) = (pos(*a)?, pos(*b)?);

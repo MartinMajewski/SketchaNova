@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 /// What a constraint does. Values are millimetres (Distance, Radius) or degrees (Angle).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ConstraintKind {
+    Polygon {
+        circle: crate::PolygonCircle,
+        locked: bool,
+    },
     Fixed,
     Coincident,
     Horizontal,
@@ -22,6 +26,7 @@ pub enum ConstraintKind {
 impl ConstraintKind {
     pub const fn name(&self) -> &'static str {
         match self {
+            ConstraintKind::Polygon { .. } => "Polygon",
             ConstraintKind::Fixed => "Pin",
             ConstraintKind::Coincident => "Coincident",
             ConstraintKind::Horizontal => "Horizontal",
@@ -83,6 +88,7 @@ impl ConstraintKind {
             ConstraintKind::Horizontal
             | ConstraintKind::Vertical
             | ConstraintKind::Coincident
+            | ConstraintKind::Polygon { .. }
             | ConstraintKind::Tangent
             | ConstraintKind::Equal
             | ConstraintKind::Perpendicular => true,
@@ -154,6 +160,11 @@ pub fn check_refs(
     refs: &[Ref],
     geometry: &Geometry,
 ) -> Result<(), SketchError> {
+    if matches!(kind, ConstraintKind::Polygon { .. }) {
+        return crate::polygon::Parts::read(geometry, refs)
+            .map(|_| ())
+            .ok_or_else(|| SketchError::WrongRefs(kind.clone()));
+    }
     let mut classes = Vec::with_capacity(refs.len());
     for (i, r) in refs.iter().enumerate() {
         if refs[..i].contains(r) {

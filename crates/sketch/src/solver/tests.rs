@@ -1788,7 +1788,7 @@ fn random_sketch(seed: &mut u64, i: usize) -> (Fixture, Vec<Vec<Ref>>) {
 
 /// The side of a distance to a line or of an angle, if it is clear.
 fn side_of(g: &Geometry, c: &Constraint) -> Option<bool> {
-    let value = match equation(g, c)?.0 {
+    let value = match equation(g, c)?.first()?.0 {
         Rule::Offset(v) | Rule::Angle(v) => v,
         _ => return None,
     };
@@ -2880,7 +2880,7 @@ fn join_and_separate_change_the_tangent_equation() {
     let id =
         f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(arc)])
             .unwrap()[0];
-    let rule = |g: &Geometry| equation(g, g.constraint(id).unwrap()).unwrap().0;
+    let rule = |g: &Geometry| equation(g, g.constraint(id).unwrap()).unwrap()[0].0;
     assert!(matches!(rule(&f.g), Rule::TangentLine(..)));
     f.g.join(&[l, arc]).unwrap();
     assert!(matches!(rule(&f.g), Rule::Perpendicular));

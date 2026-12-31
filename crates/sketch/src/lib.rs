@@ -26,3 +26,5 @@ pub use model::{
     Element, Geometry, Id, Ids, Projection, Ref, Rgba, Shape, SketchPoint, Style, arc_through,
 };
 pub use profile::{Drawn, Edge, Loops, ProfileChanges, contains};
+mod polygon;
+pub use polygon::PolygonCircle;

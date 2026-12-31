@@ -371,7 +371,7 @@ impl Geometry {
         Ok(id)
     }
 
-    fn line_position(&self, end: LineEnd) -> Result<Point, SketchError> {
+    pub(crate) fn line_position(&self, end: LineEnd) -> Result<Point, SketchError> {
         let p = match end {
             LineEnd::New(p) => p,
             LineEnd::Shared(id) => self.point(id).ok_or(SketchError::NotFound(id))?.pos,
