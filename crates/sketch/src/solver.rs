@@ -722,7 +722,7 @@ impl System {
             classes.fixed.insert(root, value);
         }
         // A circle with a Radius dimension has a free radius with one equation.
-        let sized: Set<_> = g
+        let mut sized: Set<_> = g
             .constraints
             .iter()
             .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
@@ -731,6 +731,51 @@ impl System {
                 _ => None,
             })
             .collect();
+        // A radius can pass through several arcs before it reaches a circle.
+        let mut links = Map::<Var, Vec<Var>>::new();
+        for c in g
+            .constraints
+            .iter()
+            .filter(|c| part.rules.contains(&c.id) && c.kind == K::Equal)
+        {
+            let [Ref::Element(a), Ref::Element(b)] = c.refs[..] else {
+                continue;
+            };
+            if line(g, a).is_some() {
+                continue;
+            }
+            let [u, v] = [a, b].map(|id| classes.root(Radius(id)));
+            links.entry(u).or_default().push(v);
+            links.entry(v).or_default().push(u);
+            for id in [a, b] {
+                if let Some(Shape::Arc { start, end, .. }) = g.element(id).map(|e| &e.shape)
+                    && [X(*start), Y(*start), X(*end), Y(*end)]
+                        .into_iter()
+                        .any(|v| {
+                            let root = classes.root(v);
+                            given.contains_key(&root)
+                                || targets.iter().any(|&t| classes.root(t) == root)
+                        })
+                {
+                    sized.insert(Radius(id));
+                }
+            }
+        }
+        sized.extend(
+            targets
+                .iter()
+                .map(|&v| classes.root(v))
+                .chain(given.keys().copied())
+                .filter(|v| matches!(v, Radius(_))),
+        );
+        let mut stack: Vec<_> = sized.iter().copied().collect();
+        while let Some(v) = stack.pop() {
+            for &next in links.get(&v).into_iter().flatten() {
+                if sized.insert(next) {
+                    stack.push(next)
+                }
+            }
+        }
         let mut vars = Set::new();
         let mut equations = Vec::new();
         let mut slide = Set::new();
@@ -747,20 +792,20 @@ impl System {
                             vars.insert(v);
                             if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
                                 && !sized.contains(&classes.root(v))
-                                && !targets.iter().any(|&t| classes.root(t) == classes.root(v))
-                                && !given.contains_key(&classes.root(v))
                                 && !classes.constant(v)
                             {
                                 classes.pin(v, radius)?;
                             }
                         }
-                        Shape::Arc { .. } if full_turn(g, e) => {}
                         Shape::Arc { center, start, end } => {
                             let coords =
                                 vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
                             if matches!(freedom, Freedom::KeepRadii) {
                                 let radius = curve(g, id).ok_or(CONFLICT)?.radius;
                                 equations.push((Rule::Distance(radius), coords[..4].to_vec()));
+                            }
+                            if full_turn(g, e) {
+                                continue;
                             }
                             if freedom.keeps(id) {
                                 let Some(crate::Entity::Arc { sweep_deg, .. }) = g.resolve(e)

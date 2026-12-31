@@ -183,6 +183,16 @@ impl Geometry {
         if index.is_locked(e) {
             return Err(SketchError::BadValue("A locked element uses this point."));
         }
+        if moves.is_empty()
+            && matches!(e.shape, Shape::Circle { .. })
+            && index
+                .active()
+                .classes
+                .as_ref()
+                .is_ok_and(|c| c.constant(Radius(e.id)))
+        {
+            return Err(crate::connect::LOCKED);
+        }
         if let Some(&(p, _)) = moves
             .iter()
             .find(|(p, _)| index.active().refs.contains(&Ref::Point(*p)))
