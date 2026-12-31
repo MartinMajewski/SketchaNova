@@ -468,16 +468,19 @@ impl Geometry {
             }
             let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
             let mut error = self.constraint_refusal(&kind, parts, id, causes.clone());
-            for polygon in next.constraints.iter().filter(|c| {
-                causes.contains(&c.id)
-                    && matches!(c.kind, ConstraintKind::Polygon { locked: true, .. })
-            }) {
-                let mut trial = next.clone();
-                if let Some(c) = trial.constraints.iter_mut().find(|c| c.id == polygon.id)
+            let mut trial = next.clone();
+            let mut circles = Vec::new();
+            for c in &mut trial.constraints {
+                if causes.contains(&c.id)
                     && let ConstraintKind::Polygon { locked, .. } = &mut c.kind
+                    && *locked
+                    && let Some(&circle) = c.refs.first()
                 {
                     *locked = false;
+                    circles.push(circle);
                 }
+            }
+            if !circles.is_empty() {
                 let mut budget = crate::solver::Budget::command();
                 let result = if kind.is_dimension() {
                     crate::solver::add_dimension(&mut trial, &with, id, &mut budget)
@@ -487,8 +490,13 @@ impl Geometry {
                 if result.is_ok()
                     && let SketchError::ConstraintRefused { text, .. } = &mut error
                 {
-                    text.push_str(" The locked diameter prevents this change. Unlock Diameter in the polygon properties.");
-                    break;
+                    for circle in circles {
+                        text.push_str(&format!(
+                            " The locked diameter of {} prevents this change.",
+                            next.ref_name(circle)
+                        ));
+                    }
+                    text.push_str(" Unlock Diameter in the polygon properties.");
                 }
             }
             return Err(error);

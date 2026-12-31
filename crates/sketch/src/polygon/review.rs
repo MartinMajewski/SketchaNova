@@ -305,3 +305,24 @@ fn finding_12_insert_checks_the_position() {
         assert_eq!((dest, ids.next), (Geometry::default(), before));
     }
 }
+
+#[test]
+fn finding_11_name_both_locked_diameters() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    g.add_polygon(&mut ids, Point::new(51., 2.), Point::new(61., 2.), 6, Outer)
+        .unwrap();
+    let q = Parts::read(&g, &g.constraints[1].refs).unwrap();
+    for center in [p.center, q.center] {
+        g.constrain(&mut ids, C::Pin, &[P(center)]).unwrap();
+    }
+    g.constrain(&mut ids, C::Equal, &[E(p.circle), E(q.circle)])
+        .unwrap();
+    for i in 0..2 {
+        g.set_polygon_lock(g.constraints[i].id, true).unwrap();
+    }
+    let text = g
+        .constrain(&mut ids, C::Coincident, &[P(p.corners[0]), P(q.corners[0])])
+        .unwrap_err()
+        .to_string();
+    assert_eq!(text.matches("locked diameter").count(), 2, "{text}");
+}
