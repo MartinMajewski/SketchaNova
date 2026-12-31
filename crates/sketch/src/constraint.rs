@@ -83,6 +83,7 @@ impl ConstraintKind {
             ConstraintKind::Horizontal
             | ConstraintKind::Vertical
             | ConstraintKind::Coincident
+            | ConstraintKind::Tangent
             | ConstraintKind::Equal
             | ConstraintKind::Perpendicular => true,
             _ => false,
@@ -177,7 +178,7 @@ pub fn check_refs(
             | (K::Coincident, [P, P] | [P, L | R])
             | (K::Horizontal | K::Vertical, [L] | [P, P])
             | (K::Parallel | K::Perpendicular | K::Angle(_), [L, L])
-            | (K::Tangent, [L, R] | [R, R])
+            | (K::Tangent, [L, R] | [R, L | R])
             | (K::Equal, [L, L] | [R, R])
             | (K::Symmetric, [P, P, L])
             | (K::Distance(_), [P, P] | [P, L] | [L, P])
@@ -261,7 +262,8 @@ mod tests {
             (K::Parallel, vec![f.line, f.line2], vec![f.line, f.circle]),
             (K::Perpendicular, vec![f.line, f.line2], vec![f.line]),
             (K::Angle(30.0), vec![f.line, f.line2], vec![f.arc, f.line]),
-            (K::Tangent, vec![f.line, f.arc], vec![f.arc, f.line]),
+            (K::Tangent, vec![f.line, f.arc], vec![f.line, f.line2]),
+            (K::Tangent, vec![f.arc, f.line], vec![f.arc, f.point]),
             (K::Tangent, vec![f.circle, f.arc], vec![f.polygon, f.circle]),
             (K::Equal, vec![f.line, f.line2], vec![f.line, f.circle]),
             (K::Equal, vec![f.circle, f.arc], vec![f.point, f.circle]),
@@ -324,6 +326,7 @@ pub enum ConstraintCommand {
     Coincident,
     Perpendicular,
     Equal,
+    Tangent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -558,6 +561,10 @@ impl Geometry {
                         ));
                     }
                     (K::Coincident, parts[1])
+                }
+                C::Tangent => {
+                    check_refs(&K::Tangent, parts, self)?;
+                    (K::Tangent, parts[0])
                 }
                 C::Equal => {
                     check_refs(&K::Equal, parts, self)?;

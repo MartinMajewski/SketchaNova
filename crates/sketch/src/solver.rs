@@ -88,7 +88,81 @@ fn equal(g: &impl Lookup, c: &Constraint) -> Option<Vec<(Var, Var)>> {
 }
 
 #[derive(Clone, Copy)]
+struct Curve {
+    center: Id,
+    start: Option<Id>,
+    radius: f64,
+}
+
+fn curve(g: &impl Lookup, id: Id) -> Option<Curve> {
+    match g.element(id)?.shape {
+        Shape::Circle { center, radius } => Some(Curve {
+            center,
+            start: None,
+            radius,
+        }),
+        Shape::Arc { center, start, .. } => Some(Curve {
+            center,
+            start: Some(start),
+            radius: g.point(center)?.pos.distance(g.point(start)?.pos),
+        }),
+        _ => None,
+    }
+}
+
+impl Curve {
+    fn append_radius(self, id: Id, vars: &mut Vec<Var>) {
+        if let Some(p) = self.start {
+            vars.extend([X(p), Y(p)])
+        } else {
+            vars.push(Radius(id))
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Contact {
+    Line(f64),
+    Outside,
+    Inside(f64),
+}
+
+impl Contact {
+    fn distance(self, a: f64, b: f64) -> f64 {
+        match self {
+            Self::Line(sign) => sign * b,
+            Self::Outside => a + b,
+            Self::Inside(sign) => sign * (a - b),
+        }
+    }
+}
+
+fn contact(g: &impl Lookup, refs: &[Ref]) -> Option<Contact> {
+    let [Ref::Element(a), Ref::Element(b)] = *refs else {
+        return None;
+    };
+    let pos = |id| Some(g.point(id)?.pos);
+    if let Some([s, t]) = line(g, a).or_else(|| line(g, b)) {
+        let c = pos(curve(g, a).or_else(|| curve(g, b))?.center)?;
+        let (p, q) = (pos(s)?, pos(t)?);
+        let cross = (q.x - p.x) * (c.y - p.y) - (q.y - p.y) * (c.x - p.x);
+        return Some(Contact::Line(if cross < 0. { -1. } else { 1. }));
+    }
+    let (u, v) = (curve(g, a)?, curve(g, b)?);
+    let d = pos(u.center)?.distance(pos(v.center)?);
+    if d >= u.radius.max(v.radius) {
+        Some(Contact::Outside)
+    } else if u.radius == v.radius {
+        None
+    } else {
+        Some(Contact::Inside((u.radius - v.radius).signum()))
+    }
+}
+
+#[derive(Clone, Copy)]
 enum Rule {
+    TangentLine(f64, bool),
+    TangentCurves(Contact, bool, bool),
     EqualLength,
     Perpendicular,
     Line,
@@ -114,6 +188,16 @@ impl Rule {
         let c = p(4);
         let (x, y) = (b.x - a.x, b.y - a.y);
         match self {
+            Self::TangentLine(sign, arc) => {
+                let r = if arc { c.distance(p(6)) } else { v[6] };
+                (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b) - sign * r
+            }
+            Self::TangentCurves(contact, first_arc, second_arc) => {
+                let r = if first_arc { a.distance(c) } else { v[4] };
+                let i = if first_arc { 6 } else { 5 };
+                let s = if second_arc { b.distance(p(i)) } else { v[i] };
+                a.distance(b) - contact.distance(r, s)
+            }
             Self::EqualLength => a.distance(b) - c.distance(p(6)),
             Self::Perpendicular => {
                 let d = p(6);
@@ -153,6 +237,33 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     };
     match (&c.kind, c.refs.as_slice()) {
         _ if !c.has_effect() => None,
+        (K::Tangent, [Element(a), Element(b)]) => {
+            let contact = contact(g, &c.refs)?;
+            if let Contact::Line(sign) = contact {
+                let (l, e) = if line(g, *a).is_some() {
+                    (*a, *b)
+                } else {
+                    (*b, *a)
+                };
+                let u = curve(g, e)?;
+                let mut vars = line(g, l)?
+                    .into_iter()
+                    .chain([u.center])
+                    .flat_map(pair)
+                    .collect();
+                u.append_radius(e, &mut vars);
+                Some((Rule::TangentLine(sign, u.start.is_some()), vars))
+            } else {
+                let (u, v) = (curve(g, *a)?, curve(g, *b)?);
+                let mut vars = [u.center, v.center].into_iter().flat_map(pair).collect();
+                u.append_radius(*a, &mut vars);
+                v.append_radius(*b, &mut vars);
+                Some((
+                    Rule::TangentCurves(contact, u.start.is_some(), v.start.is_some()),
+                    vars,
+                ))
+            }
+        }
         (K::Equal, [Element(a), Element(b)]) => {
             let segment = |id| match g.element(id)?.shape {
                 Shape::Arc { center, start, .. } => Some([center, start]),
@@ -482,6 +593,7 @@ impl Row {
 #[derive(Clone, Copy)]
 enum Freedom {
     FixedSweep,
+    KeepRadii,
     FreeEnd(Id),
     FreeSweep,
     FreeRadii,
@@ -587,6 +699,10 @@ impl System {
                         Shape::Arc { center, start, end } => {
                             let coords =
                                 vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
+                            if matches!(freedom, Freedom::KeepRadii) {
+                                let radius = curve(g, id).ok_or(CONFLICT)?.radius;
+                                equations.push((Rule::Distance(radius), coords[..4].to_vec()));
+                            }
                             if freedom.keeps(id) {
                                 let Some(crate::Entity::Arc { sweep_deg, .. }) = g.resolve(e)
                                 else {
@@ -753,7 +869,7 @@ impl System {
                         }
                     }
                 }
-                Rule::Circle | Rule::Arc | Rule::Distance(_)
+                Rule::Circle | Rule::Arc | Rule::Distance(_) | Rule::TangentCurves(..)
                     if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] =>
                 {
                     for i in [2, 3, 0, 1] {
@@ -927,11 +1043,11 @@ impl System {
                 }
             }
         }
-        if out
-            .constraints
-            .iter()
-            .any(|c| part.rules.contains(&c.id) && !satisfied(&out, c))
-        {
+        if out.constraints.iter().any(|c| {
+            part.rules.contains(&c.id)
+                && (!satisfied(&out, c)
+                    || c.kind == K::Tangent && contact(g, &c.refs) != contact(&out, &c.refs))
+        }) {
             return Err(CONFLICT);
         }
         Ok(out)
@@ -1397,6 +1513,39 @@ fn equal_target(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<Target> 
     Some((held, exact))
 }
 
+fn tangent_target(g: &Geometry, seeds: &[Ref]) -> Option<Target> {
+    let [Ref::Element(a), Ref::Element(b)] = *seeds else {
+        return None;
+    };
+    let pos = |id| Some(g.point(id)?.pos);
+    let contact = contact(g, seeds)?;
+    let (dx, dy) = if let Contact::Line(sign) = contact {
+        let [s, t] = line(g, a).or_else(|| line(g, b))?;
+        let u = curve(g, a).or_else(|| curve(g, b))?;
+        let (p, q, c) = (pos(s)?, pos(t)?, pos(u.center)?);
+        let (nx, ny) = ((p.y - q.y) / p.distance(q), (q.x - p.x) / p.distance(q));
+        let by = sign * u.radius - nx * (c.x - p.x) - ny * (c.y - p.y);
+        let by = if line(g, b).is_some() { -by } else { by };
+        (nx * by, ny * by)
+    } else {
+        let (u, v) = (curve(g, a)?, curve(g, b)?);
+        let (p, q) = (pos(u.center)?, pos(v.center)?);
+        let d = p.distance(q);
+        let by = contact.distance(u.radius, v.radius) - d;
+        if d == 0. {
+            (by, 0.)
+        } else {
+            ((q.x - p.x) * by / d, (q.y - p.y) * by / d)
+        }
+    };
+    let mut exact = vec![];
+    for id in g.element(b)?.shape.points() {
+        let p = pos(id)?;
+        exact.extend([(X(id), p.x + dx), (Y(id), p.y + dy)]);
+    }
+    Some((vec![seeds[0]], exact))
+}
+
 /// Release the preferred hold before a change of radius.
 pub(crate) fn add_rule(
     g: &mut Geometry,
@@ -1417,6 +1566,44 @@ pub(crate) fn add_rule(
             return Err(LIMIT);
         }
         return Err(CONFLICT);
+    }
+    if *kind == K::Tangent {
+        let reverse = [seeds[1], seeds[0]];
+        for pair in [seeds, &reverse] {
+            if let Some((held, exact)) = tangent_target(g, pair) {
+                match attempts(
+                    g,
+                    rules,
+                    seeds,
+                    &exact,
+                    &[(&held, FixedSweep), (&held, KeepRadii)],
+                    budget,
+                    false,
+                ) {
+                    Ok(()) => return Ok(()),
+                    Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+                    Err(_) => {}
+                }
+            }
+            match attempts(
+                g,
+                rules,
+                seeds,
+                &[],
+                &[(&pair[..1], KeepRadii)],
+                budget,
+                false,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+                Err(_) => {}
+            }
+        }
+        match attempts(g, rules, seeds, &[], &[(&[], KeepRadii)], budget, false) {
+            Ok(()) => return Ok(()),
+            Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+            Err(_) => {}
+        }
     }
     if *kind == K::Equal
         && let Some((held, exact)) = equal_target(g, rules, seeds)

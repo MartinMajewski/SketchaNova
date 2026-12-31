@@ -2743,3 +2743,70 @@ fn equal_batch_uses_the_first_element_and_preserves_ids_on_failure() {
         assert_eq!(active(&f.g).len(), 4);
     }
 }
+
+#[test]
+fn tangent_translates_the_second_element_and_keeps_each_radius() {
+    for arc in [false, true] {
+        for reverse in [false, true] {
+            for y in [-7., 0., 7.] {
+                let mut f = Fixture::default();
+                let a = f.point(0., 0.);
+                let b = f.point(4., 0.);
+                let l = f.line(a, b);
+                let e = f.curve(10., y, 3., arc);
+                let pair = if reverse { [e, l] } else { [l, e] };
+                let center = f.g.element(e).unwrap().shape.points()[0];
+                f.g.constrain(&mut f.ids, Command::Tangent, &pair.map(E))
+                    .unwrap();
+                let d = if y < 0. { -3. } else { 3. };
+                assert_eq!(f.at(center).y, if reverse { y } else { d });
+                assert_eq!(f.at(a).y, if reverse { y - d } else { 0. });
+                assert_eq!(f.at(a).y, f.at(b).y);
+                assert_eq!(f.radius(e), 3.);
+                f.check_drags(pair);
+            }
+            for d in [0., 1., 10.] {
+                let mut f = Fixture::default();
+                let a = f.curve(0., 0., 5., arc);
+                let b = f.curve(d, 0., 2., reverse);
+                let p = f.g.element(a).unwrap().shape.points()[0];
+                let q = f.g.element(b).unwrap().shape.points()[0];
+                f.g.constrain(&mut f.ids, Command::Tangent, &[E(a), E(b)])
+                    .unwrap();
+                assert_eq!(f.at(p), Point::new(0., 0.));
+                assert_eq!(f.at(q), Point::new(if d < 5. { 3. } else { 7. }, 0.));
+                assert_eq!([f.radius(a), f.radius(b)], [5., 2.]);
+                f.check_drags([a, b]);
+            }
+        }
+    }
+}
+
+#[test]
+fn tangent_refuses_identical_circles_and_an_exact_change_of_contact() {
+    let mut f = Fixture::default();
+    let a = f.curve(0., 0., 3., false);
+    let b = f.curve(0., 0., 3., false);
+    let before = f.g.clone();
+    assert!(
+        f.g.constrain(&mut f.ids, Command::Tangent, &[E(a), E(b)])
+            .is_err()
+    );
+    assert_eq!(before, f.g);
+    let c = f.curve(4., 0., 1., false);
+    let q = f.g.element(c).unwrap().shape.points()[0];
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(a), E(c)])
+        .unwrap();
+    let rules = active(&f.g);
+    let part = Part::new(&f.g, &rules, &[E(c)]);
+    let sys = System::new(
+        &f.g,
+        &part,
+        &at(q, 2., 0.),
+        &[E(a)],
+        Freedom::FixedSweep,
+        &[],
+    )
+    .unwrap();
+    assert!(sys.result(&f.g, &part, &sys.initial).is_err());
+}
