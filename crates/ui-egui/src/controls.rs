@@ -289,6 +289,19 @@ pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
     response
 }
 
+/// After Escape, egui can submit the text again on the next frame.
+/// Ignore both results, also for a field with its own parser.
+pub(crate) fn edit_number(ui: &mut Ui, value: egui::DragValue<'_>) -> (Response, bool) {
+    let response = number(ui, value.update_while_editing(false));
+    let key = response.id.with("cancel number");
+    let frame = ui.ctx().cumulative_frame_nr();
+    if response.lost_focus() && ui.input(|i| i.key_down(egui::Key::Escape)) {
+        ui.data_mut(|d| d.insert_temp(key, frame));
+    }
+    let cancelled = ui.data(|d| d.get_temp::<u64>(key).is_some_and(|f| frame <= f + 1));
+    (response, cancelled)
+}
+
 /// Gives all entries of a context menu the frame of a button (spec 025, FR-005d). The menu style
 /// of egui has no frame at rest, so an entry looks like a label.
 pub(crate) fn menu_buttons(ui: &mut Ui) {

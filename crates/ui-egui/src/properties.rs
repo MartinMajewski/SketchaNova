@@ -27,12 +27,19 @@ pub(crate) fn length_input(
 ) -> egui::Response {
     let mut v = unit.from_mm(*mm);
     let field = DragValue::new(&mut v)
-        .update_while_editing(live)
         .speed(0.1)
         .max_decimals(3)
         .suffix(format!(" {}", unit.suffix()));
-    let response = crate::controls::value_row(ui, None, |ui| number(ui, field));
-    if response.changed() {
+    let mut cancelled = false;
+    let response = crate::controls::value_row(ui, None, |ui| {
+        if live {
+            return number(ui, field);
+        }
+        let (response, escape) = crate::controls::edit_number(ui, field);
+        cancelled = escape;
+        response
+    });
+    if response.changed() && !cancelled {
         *mm = unit.to_mm(v);
     }
     response

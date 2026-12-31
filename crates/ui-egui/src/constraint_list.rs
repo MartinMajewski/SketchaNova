@@ -256,16 +256,20 @@ fn value_field(
         })
         .speed(if angle { 0.5 } else { 0.1 })
         .max_decimals(3)
-        .update_while_editing(false)
         .prefix(crate::dimension_marks::sign(g, c))
         .suffix(if angle {
             "°".to_owned()
         } else {
             format!(" {}", unit.suffix())
         });
-    let response = ui
-        .add_enabled_ui(locked.is_none(), |ui| number(ui, field))
+    let (response, cancelled) = ui
+        .add_enabled_ui(locked.is_none(), |ui| {
+            crate::controls::edit_number(ui, field)
+        })
         .inner;
+    if cancelled {
+        return None;
+    }
     if let Some(reason) = locked {
         response.on_disabled_hover_text(reason);
         return None;

@@ -1,5 +1,5 @@
 //! The properties of a polygon constraint and its parts.
-use crate::{Tab, controls::number, heading, properties::length_input};
+use crate::{Tab, controls::edit_number, heading, properties::length_input};
 use sketchanova_doc::ElementRef;
 use sketchanova_sketch::{Constraint, ConstraintKind, Geometry, Id, PolygonCircle, Ref, Shape};
 
@@ -70,12 +70,9 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                         sides = number;
                         cancelled |= stop;
                     }
-                    let field = number(
-                        ui,
-                        egui::DragValue::new(&mut sides)
-                            .range(3..=64)
-                            .update_while_editing(false),
-                    );
+                    let (field, escape) =
+                        edit_number(ui, egui::DragValue::new(&mut sides).range(3..=64));
+                    cancelled |= escape;
                     if field.dragged() {
                         cancelled |= ui.input(|i| i.key_pressed(egui::Key::Escape));
                         if let Some(delta) = ui.input(|i| {
