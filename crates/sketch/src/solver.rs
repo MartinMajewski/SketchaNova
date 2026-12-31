@@ -2340,6 +2340,17 @@ pub(crate) fn drag_with_arc(
     held: &[Ref],
     free: Option<(Id, [(Var, f64); 2])>,
 ) -> Result<(), SketchError> {
+    drag_attempts(g, rules, target, held, free, true)
+}
+
+pub(crate) fn drag_attempts(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    target: &[(Var, f64)],
+    held: &[Ref],
+    free: Option<(Id, [(Var, f64); 2])>,
+    direct: bool,
+) -> Result<(), SketchError> {
     let freedom = free.map_or(Freedom::FixedSweep, |(id, _)| Freedom::FreeEnd(id));
     if target.is_empty() || target.len() > 2 || target.iter().any(|(_, v)| !v.is_finite()) {
         return Err(CONFLICT);
@@ -2353,7 +2364,7 @@ pub(crate) fn drag_with_arc(
     let mut centers = vec![];
     let mut own_circles = Set::new();
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-        if let K::Polygon { circle, locked } = c.kind {
+        if let K::Polygon { .. } = c.kind {
             let p = crate::polygon::Parts::read(g, &c.refs).ok_or(CONFLICT)?;
             if let Some(Ref::Point(q)) = seeds.first()
                 && p.corners.iter().any(|&v| {
@@ -2364,28 +2375,58 @@ pub(crate) fn drag_with_arc(
                 centers.push(Ref::Point(p.center));
                 own_circles.insert(p.circle);
             }
-            if part.rules.len() == 1
-                && free.is_none()
-                && let Some(values) = p.drag_values(g, circle, locked, target)
-            {
-                let sys = System::new(g, &part, &[], held, freedom, &vars)?;
-                let mut x = sys.initial.clone();
-                for (v, t) in values {
-                    let i = *sys.slots.get(&v).ok_or(CONFLICT)?;
-                    if i < sys.weight.len() {
-                        x[i] = t;
-                    }
-                }
-                if let Ok(out) = sys.result(g, &part, &x) {
-                    *g = out;
-                    return Ok(());
-                }
-            }
         }
     }
     let mut required = held.to_vec();
     required.extend(&centers);
     let held = required.as_slice();
+    if direct && free.is_none() {
+        for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+            let K::Polygon { circle, locked } = c.kind else {
+                continue;
+            };
+            let p = crate::polygon::Parts::read(g, &c.refs).ok_or(CONFLICT)?;
+            let corner = matches!(seeds.first(),Some(Ref::Point(q)) if p.corners.contains(q));
+            if !corner
+                && !matches!(seeds.first(),Some(Ref::Point(q)) if *q==p.center)
+                && part.rules.len() != 1
+            {
+                continue;
+            }
+            let Some(values) = p.drag_values(g, circle, locked, target) else {
+                continue;
+            };
+            let sys = System::new(g, &part, &[], held, freedom, &vars)?;
+            let attempt = |values: Vec<(Var, f64)>| -> Option<Geometry> {
+                let mut x = sys.initial.clone();
+                for &(v, t) in &values {
+                    let i = *sys.slots.get(&v)?;
+                    if i < sys.weight.len() {
+                        x[i] = t;
+                    }
+                }
+                let out = sys.result(g, &part, &x).ok()?;
+                values
+                    .iter()
+                    .all(|&(v, t)| v.value(&out).is_some_and(|a| (a - t).abs() < 1e-8))
+                    .then_some(out)
+            };
+            if let Some(out) = attempt(values) {
+                *g = out;
+                return Ok(());
+            }
+            // The nearest point on a fixed circle has the direction of the pointer.
+            if corner
+                && !locked
+                && let Some(values) = p.drag_values(g, circle, true, target)
+                && let Some(out) = attempt(values)
+                && radius_fixed(g, &part, held, p.circle)?
+            {
+                *g = out;
+                return Ok(());
+            }
+        }
+    }
     let mut fixed = held.to_vec();
     let mut goal = free.map_or_else(|| target.to_vec(), |(_, values)| values.to_vec());
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
@@ -2677,6 +2718,20 @@ fn drag_solution(
         }
     }
     Ok(best)
+}
+
+/// The corner drag already holds the centre. Check whether the radius removes another degree of freedom.
+fn radius_fixed(g: &Geometry, part: &Part, held: &[Ref], circle: Id) -> Result<bool, SketchError> {
+    let sys = System::new(g, part, &[], held, Freedom::Rank, &[])?;
+    let col = *sys.slots.get(&Radius(circle)).ok_or(CONFLICT)?;
+    if col >= sys.weight.len() {
+        return Ok(true);
+    }
+    let mut fixed = held.to_vec();
+    fixed.push(Ref::Element(circle));
+    let restricted = System::new(g, part, &[], &fixed, Freedom::Rank, &[])?;
+    let free = |sys: &System| sys.weight.len() - reduced(sys).1.len();
+    Ok(free(&sys) == free(&restricted))
 }
 
 /// Use the same seeds and the same solution for both rank checks.

@@ -252,3 +252,78 @@ fn constrained_polygon_drag_times() {
         }
     }
 }
+
+#[test]
+#[ignore = "Compare the direct and numerical drags in release mode"]
+fn compare_constrained_polygon_drags() {
+    use solver::Var::*;
+    let mut seed = 4408;
+    let mut max_loss = 0_f64;
+    let mut compared = 0;
+    for i in 0..500 {
+        let mode = if i % 2 == 0 { Inner } else { Outer };
+        let n = 3 + (random(&mut seed) * 13.) as usize;
+        let (mut g, mut ids, p) = sample(mode, n);
+        let a = p.corners[0];
+        let side = g.constraints[0].refs[1];
+        let at = g.point(a).unwrap().pos;
+        let line = g
+            .add_line(&mut ids, LineEnd::Shared(a), Point::new(at.x, at.y + 10.))
+            .unwrap();
+        match (i / 2) % 5 {
+            0 => {}
+            1 => {
+                let e = g.add_circle(&mut ids, Point::new(31., 2.), 10.).unwrap();
+                g.add_constraint(
+                    &mut ids,
+                    K::Equal,
+                    vec![Ref::Element(e), Ref::Element(p.circle)],
+                )
+                .unwrap();
+            }
+            2 => {
+                let e = g
+                    .add_circle(&mut ids, Point::new(at.x + 3., at.y + 5.), 3.)
+                    .unwrap();
+                g.add_constraint(
+                    &mut ids,
+                    K::Tangent,
+                    vec![Ref::Element(line), Ref::Element(e)],
+                )
+                .unwrap();
+            }
+            3 => {
+                let d = g.dimension_of(&[side]).unwrap();
+                g.add_dimension(&mut ids, d.kind, d.refs, None).unwrap();
+            }
+            _ => {
+                g.set_polygon_lock(g.constraints[0].id, true).unwrap();
+                g.add_constraint(&mut ids, K::Fixed, vec![Ref::Point(p.center)])
+                    .unwrap();
+            }
+        }
+        let rules = solver::active(&g);
+        for q in [a, p.center] {
+            let pos = g.point(q).unwrap().pos;
+            let to = Point::new(
+                pos.x + random(&mut seed) * 6. - 3.,
+                pos.y + random(&mut seed) * 6. - 3.,
+            );
+            let target = [(X(q), to.x), (Y(q), to.y)];
+            let mut trial = g.clone();
+            let mut numerical = g.clone();
+            let first = solver::drag_attempts(&mut trial, &rules, &target, &[], None, true);
+            let second = solver::drag_attempts(&mut numerical, &rules, &target, &[], None, false);
+            if second.is_ok() {
+                first.unwrap();
+                let loss = trial.point(q).unwrap().pos.distance(to)
+                    - numerical.point(q).unwrap().pos.distance(to);
+                max_loss = max_loss.max(loss);
+                compared += 1;
+                assert!(loss <= 1e-6, "{i} {q:?} {loss}");
+            }
+        }
+    }
+    println!("{compared} successful numerical drags, maximum extra distance {max_loss} mm");
+    assert!(compared >= 900);
+}

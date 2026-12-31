@@ -337,3 +337,52 @@ fn finding_13_a_corner_on_its_own_circle_can_resize_it() {
         .unwrap();
     assert!(g.point(p.corners[0]).unwrap().pos.distance(to) < 1e-6);
 }
+
+#[test]
+#[ignore = "Run alone in release mode"]
+fn finding_8_polygon_drag_times() {
+    for mode in [Outer, Inner] {
+        for case in [
+            "free",
+            "pin and lock",
+            "distance",
+            "horizontal",
+            "horizontal arc",
+            "locked arc",
+        ] {
+            let (mut g, mut ids, p) = sample(mode, 64);
+            let s = side(&g, 0);
+            match case {
+                "pin and lock" | "locked arc" => {
+                    g.constrain(&mut ids, C::Pin, &[P(p.center)]).unwrap();
+                    g.set_polygon_lock(g.constraints[0].id, true).unwrap();
+                }
+                "distance" => {
+                    let d = g.dimension_of(&[E(s)]).unwrap();
+                    g.add_dimension(&mut ids, d.kind, d.refs, None).unwrap();
+                }
+                "horizontal" | "horizontal arc" => {
+                    g.constrain(&mut ids, C::HorizontalVertical, &[E(side(&g, 16))])
+                        .unwrap();
+                }
+                _ => {}
+            }
+            let mut times = vec![];
+            for i in 0..101 {
+                let t = i as f64 / 100.;
+                let r = if case == "locked arc" { 30. } else { 20. };
+                let to = if case.ends_with("arc") {
+                    Point::new(1. + r * (2. * t).cos(), 2. + r * (2. * t).sin())
+                } else {
+                    Point::new(12. + 7. * t, 5. + 2. * t)
+                };
+                let start = std::time::Instant::now();
+                g.drag_control(s, ControlKey::Point(p.corners[0]), to)
+                    .unwrap();
+                times.push(start.elapsed());
+            }
+            times.sort();
+            println!("{mode:?} {case}: {:?} {:?}", times[50], times[100]);
+        }
+    }
+}
