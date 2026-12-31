@@ -214,7 +214,7 @@ The user puts the polygon on existing geometry, or cancels it.
 **Properties panel**
 
 - **FR-020**: For the polygon row, a side, the polygon circle and the polygon constraint, the properties panel MUST show the same group "Polygon" with the fields Sides, Circle (Outer or Inner) and Diameter.
-- **FR-021**: A change of Sides MUST keep the centre and the circle. With an outer circle, it MUST keep the first corner. With an inner circle, it MUST keep the direction of the first corner from the centre, because its distance depends on the number of sides. It MUST keep the sides that remain, with their identities, styles and constraints. A removed side MUST take its constraints with it, and a notice MUST give their number.
+- **FR-021**: A change of Sides MUST keep the centre and the circle. With an outer circle, it MUST keep the first corner. With an inner circle, it MUST keep the direction of the first corner from the centre, because its distance depends on the number of sides. If another constraint prevents this, the polygon MUST turn around its centre by the smallest possible angle. It MUST keep the sides that remain, with their identities, styles and constraints. A removed side MUST take its constraints with it, and a notice MUST give their number.
 - **FR-022**: A new side MUST have the style of the last side and MUST be a part of the same profile.
 - **FR-023**: A change of Circle MUST NOT move a corner. A locked diameter MUST then hold the diameter of the new circle.
 - **FR-024**: A change of Diameter MUST keep the centre. It MUST keep the rotation if no other constraint prevents it.
