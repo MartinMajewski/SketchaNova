@@ -28,7 +28,7 @@ impl Geometry {
                 || !c
                     .refs
                     .iter()
-                    .any(|r| matches!(r,Ref::Element(id) if gone.contains(id)))
+                    .any(|r| matches!(r,Ref::Element(id) if gone.contains(id) || before.element(*id).is_some_and(|e|e.shape.points().iter().any(|q|gone.contains(q)))))
             {
                 continue;
             }
@@ -245,5 +245,32 @@ mod tests {
             assert_eq!(copy, g);
             assert_eq!(bad.next, u64::MAX);
         }
+    }
+
+    #[test]
+    fn join_and_profile_edits() {
+        let (mut g, mut ids, p) = sample(Outer, 6);
+        let Ref::Element(first) = g.constraints[0].refs[1] else {
+            unreachable!()
+        };
+        let Ref::Element(other) = g.constraints[0].refs[3] else {
+            unreachable!()
+        };
+        let profile = g.profiles_of(first).next().unwrap().id;
+        let before = (g.clone(), ids.next);
+        assert!(g.join(&mut ids, &[first, other]).is_err());
+        assert_eq!((g.clone(), ids.next), before);
+        g.remove_from_profile(profile, &[first]).unwrap();
+        assert_eq!(g.constraints, before.0.constraints);
+        let line = g
+            .add_line(
+                &mut ids,
+                g.point(p.corners[0]).unwrap().pos,
+                Point::new(60., 9.),
+            )
+            .unwrap();
+        g.join(&mut ids, &[line, first]).unwrap();
+        assert!(g.point(p.corners[0]).is_none());
+        assert_eq!(solver::active(&g).len(), 11);
     }
 }

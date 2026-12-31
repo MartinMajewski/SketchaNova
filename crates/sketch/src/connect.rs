@@ -450,7 +450,7 @@ impl Geometry {
     /// Connects the ends of the elements `ids` (FR-004). If two elements have no ends at the same
     /// position, the nearest end of the second one moves to the first one (FR-005). Returns each
     /// removed point with the point that replaces it.
-    pub fn join(&mut self, _allocator: &mut Ids, ids: &[Id]) -> Result<Vec<(Id, Id)>, SketchError> {
+    pub fn join(&mut self, allocator: &mut Ids, ids: &[Id]) -> Result<Vec<(Id, Id)>, SketchError> {
         let ends: Vec<[Id; 2]> = self
             .editable(ids)?
             .iter()
@@ -488,6 +488,9 @@ impl Geometry {
             ));
         }
         next.check_joined(self, &merged)?;
+        let mut new_ids = allocator.clone();
+        next.release_parts(&mut new_ids, self, &merged.iter().map(|m| m.0).collect())?;
+        *allocator = new_ids;
         *self = next;
         Ok(merged)
     }

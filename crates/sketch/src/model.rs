@@ -645,6 +645,16 @@ impl Geometry {
     /// rules. Projected elements are refused.
     pub fn set_shape(&mut self, id: Id, shape: Shape) -> Result<(), SketchError> {
         self.check_shape(&shape)?;
+        if self.constraints.iter().any(|c| {
+            matches!(c.kind, ConstraintKind::Polygon { .. }) && c.refs.contains(&Ref::Element(id))
+        }) && self
+            .element(id)
+            .is_some_and(|e| e.shape.points() != shape.points())
+        {
+            return Err(SketchError::BadValue(
+                "Use Separate to change a polygon connection.",
+            ));
+        }
         let e = self.element_mut(id).ok_or(SketchError::NotFound(id))?;
         if e.link.is_some() {
             return Err(SketchError::ReadOnly(id));
