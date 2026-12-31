@@ -412,3 +412,86 @@ mod tests {
 }
 mod edit;
 mod release;
+
+impl Geometry {
+    /// A selection of all sides includes the construction circle.
+    pub fn include_polygon_circles(&self, ids: &mut std::collections::BTreeSet<Id>) {
+        for c in &self.constraints {
+            if matches!(c.kind, K::Polygon { .. })
+                && let [Ref::Element(circle), sides @ ..] = c.refs.as_slice()
+                && sides.len() >= 3
+                && sides
+                    .iter()
+                    .all(|r| matches!(r,Ref::Element(id) if ids.contains(id)))
+            {
+                ids.insert(*circle);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod full {
+    use super::tests::sample;
+    use super::*;
+    use crate::ConstraintCommand;
+    #[test]
+    fn copy_and_transfer() {
+        let (mut g, mut ids, p) = sample(PolygonCircle::Outer, 5);
+        let profile = g
+            .profiles_of(match g.constraints[0].refs[1] {
+                Ref::Element(i) => i,
+                _ => unreachable!(),
+            })
+            .next()
+            .unwrap()
+            .id;
+        g.set_polygon_lock(g.constraints[0].id, true).unwrap();
+        g.add_constraint(&mut ids, K::Fixed, vec![Ref::Point(p.center)])
+            .unwrap();
+        let mut deleted = g.clone();
+        let before = ids.next;
+        deleted
+            .delete_elements(
+                &mut ids,
+                &g.element(profile)
+                    .unwrap()
+                    .members()
+                    .iter()
+                    .copied()
+                    .collect(),
+            )
+            .unwrap();
+        assert_eq!(deleted, Geometry::default());
+        assert_eq!(ids.next, before);
+        let copy = g.extract(&[profile]);
+        assert_eq!(copy, g);
+        let mut out = Geometry::default();
+        out.insert(&mut ids, &copy).unwrap();
+        assert_eq!(out.constraints.len(), 1);
+        assert_eq!(out.constraints[0].kind, g.constraints[0].kind);
+        assert!(crate::solver::satisfied(&out, &out.constraints[0]));
+        assert!(out.element(p.circle).is_none());
+        let t = g.transfer(&mut ids, &[profile]).unwrap();
+        assert_eq!(t.geometry, copy);
+        assert_eq!(g, Geometry::default());
+    }
+    #[test]
+    fn refusal_names_the_lock() {
+        let (mut g, mut ids, p) = sample(PolygonCircle::Outer, 5);
+        g.set_polygon_lock(g.constraints[0].id, true).unwrap();
+        let q = g.add_point(&mut ids, Point::new(21., 2.)).unwrap();
+        for i in [p.center, q] {
+            g.add_constraint(&mut ids, K::Fixed, vec![Ref::Point(i)])
+                .unwrap();
+        }
+        let err = g
+            .constrain(
+                &mut ids,
+                ConstraintCommand::Coincident,
+                &[Ref::Point(p.corners[0]), Ref::Point(q)],
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("locked diameter"), "{err}");
+    }
+}

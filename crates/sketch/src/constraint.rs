@@ -455,7 +455,31 @@ impl Geometry {
                 return Err(reason);
             }
             let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
-            return Err(self.constraint_refusal(&kind, parts, id, causes));
+            let mut error = self.constraint_refusal(&kind, parts, id, causes.clone());
+            for polygon in next.constraints.iter().filter(|c| {
+                causes.contains(&c.id)
+                    && matches!(c.kind, ConstraintKind::Polygon { locked: true, .. })
+            }) {
+                let mut trial = next.clone();
+                if let Some(c) = trial.constraints.iter_mut().find(|c| c.id == polygon.id)
+                    && let ConstraintKind::Polygon { locked, .. } = &mut c.kind
+                {
+                    *locked = false;
+                }
+                let mut budget = crate::solver::Budget::command();
+                let result = if kind.is_dimension() {
+                    crate::solver::add_dimension(&mut trial, &with, id, &mut budget)
+                } else {
+                    crate::solver::add_rule(&mut trial, &with, &kind, parts, hold, &mut budget)
+                };
+                if result.is_ok()
+                    && let SketchError::ConstraintRefused { text, .. } = &mut error
+                {
+                    text.push_str(" The locked diameter prevents this change. Unlock Diameter in the polygon properties.");
+                    break;
+                }
+            }
+            return Err(error);
         }
         // The solution obeys acting dimensions. Only other rules can make a new constraint redundant.
         if !kind.is_dimension() {

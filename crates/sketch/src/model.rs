@@ -725,10 +725,12 @@ impl Geometry {
         ids: &BTreeSet<Id>,
     ) -> Result<(), SketchError> {
         let mut next = self.clone();
-        next.delete_in(ids)?;
+        let mut gone = ids.clone();
+        self.include_polygon_circles(&mut gone);
+        next.delete_in(&gone)?;
         next.release_last_shapes()?;
         let mut new_ids = allocator.clone();
-        next.release_parts(&mut new_ids, self, ids)?;
+        next.release_parts(&mut new_ids, self, &gone)?;
         *allocator = new_ids;
         *self = next;
         Ok(())
@@ -1082,6 +1084,7 @@ impl Geometry {
         for id in ids {
             wanted.extend(self.element(*id).into_iter().flat_map(Element::members));
         }
+        self.include_polygon_circles(&mut wanted);
         let elements: Vec<Element> = self
             .elements
             .iter()

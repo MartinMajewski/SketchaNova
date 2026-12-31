@@ -174,6 +174,7 @@ impl Page {
             let used: BTreeSet<Id> = stay.iter().flat_map(|p| p.members()).copied().collect();
             let members = gone.iter().flat_map(|p| p.members()).copied();
             ids.extend(members.filter(|m| !used.contains(m)));
+            geometry.include_polygon_circles(ids);
             // A lock protects an element, and a profile protects its elements.
             for profile in &stay {
                 if profile.locked && profile.members().iter().any(|m| ids.contains(m)) {
