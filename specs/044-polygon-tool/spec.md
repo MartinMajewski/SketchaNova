@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Draft. It waits for specification 045.
+**Status**: Approved by the user on 2026-12-31. The plan waits for the merge of specification 045.
 
 **Input**: User description (2026-12-31):
 
