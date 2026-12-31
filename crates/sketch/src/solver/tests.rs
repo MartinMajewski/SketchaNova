@@ -2902,3 +2902,119 @@ fn tangent_arcs_turn_about_the_joint_and_keep_the_contact_type() {
         assert!(sys.result(&f.g, &part, &sys.initial).is_err());
     }
 }
+
+#[test]
+fn unequal_dimensions_refuse_equal_and_name_both_causes() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(20., 0.);
+    let c = f.point(0., 5.);
+    let d = f.point(35., 5.);
+    let l = f.line(a, b);
+    let m = f.line(c, d);
+    let first = f.rule(K::Distance(20.), &[P(a), P(b)]);
+    let second = f.rule(K::Distance(35.), &[P(c), P(d)]);
+    let before = (f.g.clone(), f.ids.next);
+    let err =
+        f.g.constrain(&mut f.ids, Command::Equal, &[E(l), E(m)])
+            .unwrap_err();
+    assert!(
+        matches!(&err,SketchError::ConstraintRefused{constraints,..} if constraints==&[first,second]),
+        "{err:?}"
+    );
+    assert_eq!((f.g.clone(), f.ids.next), before);
+    f.g.set_dimension(second, 20.).unwrap();
+    let id =
+        f.g.constrain(&mut f.ids, Command::Equal, &[E(l), E(m)])
+            .unwrap()[0];
+    f.g.sort_dimensions();
+    assert!(f.g.constraint(second).unwrap().derived);
+    f.g.set_dimension(first, 24.).unwrap();
+    assert!((f.at(c).distance(f.at(d)) - 24.).abs() < ACCEPT);
+    f.g.delete_constraint(id).unwrap();
+    f.g.sort_dimensions();
+    assert!(!f.g.constraint(second).unwrap().derived);
+}
+
+#[test]
+fn tangent_makes_the_offset_derived_until_deletion() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 0.);
+    let b = f.point(10., 0.);
+    let l = f.line(a, b);
+    let e = f.curve(5., 3., 3., false);
+    let p = f.g.element(e).unwrap().shape.points()[0];
+    f.rule(K::Radius(3.), &[E(e)]);
+    let offset = f.rule(K::Distance(3.), &[E(l), P(p)]);
+    let id =
+        f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(e)])
+            .unwrap()[0];
+    f.g.sort_dimensions();
+    assert!(f.g.constraint(offset).unwrap().derived);
+    f.g.delete_constraint(id).unwrap();
+    f.g.sort_dimensions();
+    assert!(!f.g.constraint(offset).unwrap().derived);
+}
+
+#[test]
+fn locked_and_projected_curves_stay_and_duplicate_rules_fail() {
+    for command in [Command::Equal, Command::Tangent] {
+        for projected in [false, true] {
+            let mut f = Fixture::default();
+            let a = f.curve(0., 0., 5., false);
+            let b = f.curve(10., 0., 2., false);
+            let p = f.g.element(b).unwrap().shape.points()[0];
+            if projected {
+                f.g.element_mut(b).unwrap().link = Some(Id(90));
+                f.g.point_mut(p).unwrap().link = Some(Id(90));
+            } else {
+                f.g.element_mut(b).unwrap().locked = true;
+            }
+            let mut blocked = f.g.clone();
+            blocked.element_mut(a).unwrap().locked = true;
+            let err = blocked
+                .constrain(&mut f.ids, command, &[E(a), E(b)])
+                .unwrap_err();
+            assert!(
+                matches!(&err,SketchError::ConstraintRefused{locked,projected:links,..} if locked.contains(&a) && if projected {links==&[b]} else {locked.contains(&b)}),
+                "{err:?}"
+            );
+            f.g.constrain(&mut f.ids, command, &[E(a), E(b)]).unwrap();
+            assert_eq!(f.at(p), Point::new(10., 0.));
+            assert_eq!(f.radius(b), 2.);
+            if command == Command::Tangent {
+                assert_eq!(f.radius(a), 5.);
+                assert_eq!(
+                    f.at(f.g.element(a).unwrap().shape.points()[0]),
+                    Point::new(3., 0.)
+                );
+            } else {
+                assert_eq!(f.radius(a), 2.);
+            }
+            let before = f.g.clone();
+            let err =
+                f.g.constrain(&mut f.ids, command, &[E(b), E(a)])
+                    .unwrap_err();
+            assert!(
+                matches!(&err,SketchError::ConstraintRefused{text,..} if text.contains("adds no new rule")),
+                "{err:?}"
+            );
+            assert_eq!(f.g, before);
+        }
+    }
+}
+
+#[test]
+fn tangent_changes_a_radius_only_if_both_centres_must_stay() {
+    let mut f = Fixture::default();
+    let a = f.curve(0., 0., 5., false);
+    let b = f.curve(10., 0., 2., false);
+    for id in [a, b] {
+        let p = f.g.element(id).unwrap().shape.points()[0];
+        f.rule(K::Fixed, &[P(p)]);
+    }
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(a), E(b)])
+        .unwrap();
+    assert_eq!(f.radius(a), 5.);
+    assert!((f.radius(b) - 5.).abs() < ACCEPT);
+}
