@@ -126,6 +126,7 @@ impl Geometry {
         for (kind, refs) in candidates {
             if self.constraints.iter().any(|old| {
                 std::mem::discriminant(&old.kind) == std::mem::discriminant(&kind)
+                    && (!kind.is_dimension() || old.derived || solver::satisfied(self, old))
                     && old.refs.len() == refs.len()
                     && refs.iter().all(|r| old.refs.contains(r))
             }) {
