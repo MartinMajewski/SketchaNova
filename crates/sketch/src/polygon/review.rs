@@ -117,13 +117,16 @@ fn finding_9_large_axis_square() {
 #[test]
 fn suspicion_1_the_held_corner_names_the_conflict() {
     let (mut g, mut ids, p) = sample(Outer, 6);
-    g.constrain(&mut ids, C::Pin, &[P(p.center)]).unwrap();
+    g.constrain(&mut ids, C::Pin, &[P(p.corners[0])]).unwrap();
     g.add_constraint(&mut ids, K::Coincident, vec![P(p.corners[0]), E(p.circle)])
         .unwrap();
     let err = g
         .set_polygon_circle(g.constraints[0].id, Inner)
         .unwrap_err();
-    assert!(err.to_string().contains("Coincident"), "{err}");
+    assert!(
+        err.to_string().contains("Coincident") && !err.to_string().contains("Pin"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -385,4 +388,23 @@ fn finding_8_polygon_drag_times() {
             println!("{mode:?} {case}: {:?} {:?}", times[50], times[100]);
         }
     }
+}
+
+#[test]
+fn finding_2_a_removed_side_loses_its_rule_with_a_locked_line() {
+    let (mut g, mut ids, _) = sample(Outer, 6);
+    let l = g
+        .add_line(&mut ids, Point::new(0., 0.), Point::new(10., 0.))
+        .unwrap();
+    let s = side(&g, 5);
+    let rule = g
+        .add_constraint(&mut ids, K::Equal, vec![E(s), E(l)])
+        .unwrap();
+    g.element_mut(l).unwrap().locked = true;
+    let mut deletion = g.clone();
+    deletion.delete_element(&mut ids.clone(), s).unwrap();
+    assert!(deletion.constraint(rule).is_none());
+    assert_eq!(g.set_polygon_sides(&mut ids, g.constraints[0].id, 4), Ok(1));
+    assert!(g.constraint(rule).is_none());
+    assert_eq!(g.element(l), deletion.element(l));
 }

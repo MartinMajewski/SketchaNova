@@ -3,7 +3,7 @@ use crate::{ControlKey, solver};
 use PolygonCircle::*;
 use std::time::Instant;
 
-fn random(seed: &mut u64) -> f64 {
+pub(super) fn random(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     (*seed >> 32) as f64 / u32::MAX as f64
 }
