@@ -3461,7 +3461,8 @@ fn review_1_arc_dimension_frees_only_equal_radii() {
 
 #[test]
 fn review_2_coincident_connects_tangent_ends() {
-    for arcs in [false, true] {
+    for mode in 0..3 {
+        let arcs = mode != 0;
         let mut f = Fixture::default();
         let (a, b) = if arcs {
             let center = f.point(0., 0.);
@@ -3469,7 +3470,14 @@ fn review_2_coincident_connects_tangent_ends() {
             let end = f.point(-10., 0.);
             (
                 f.element(Shape::Arc { center, start, end }),
-                f.curve(15., 0., 5., true),
+                if mode == 1 {
+                    f.curve(15., 0., 5., true)
+                } else {
+                    let center = f.point(15., 0.);
+                    let start = f.point(15., 5.);
+                    let end = f.point(20., 0.);
+                    f.element(Shape::Arc { center, start, end })
+                },
             )
         } else {
             let p = f.point(0., 0.);

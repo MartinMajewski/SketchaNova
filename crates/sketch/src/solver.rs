@@ -67,39 +67,74 @@ impl Var {
     }
 }
 
-fn common_end(g: &impl Lookup, a: Id, b: Id) -> Option<[Id; 2]> {
-    let first = g.element(a)?.shape.ends()?;
-    let second = g.element(b)?.shape.ends()?;
-    for p in first {
-        for q in second {
-            if p == q {
-                return Some([p, q]);
-            }
-            if g.point(p)?.pos.distance(g.point(q)?.pos) > ACCEPT {
-                continue;
-            }
-            let mut edges = Map::<Id, Vec<Id>>::new();
-            for c in g.constraints() {
-                if let (K::Coincident, [Ref::Point(u), Ref::Point(v)]) =
-                    (&c.kind, c.refs.as_slice())
-                    && satisfied(g, c)
-                {
-                    edges.entry(*u).or_default().push(*v);
-                    edges.entry(*v).or_default().push(*u);
-                }
-            }
-            let mut stack = vec![p];
-            while let Some(id) = stack.pop() {
-                if id == q {
+#[derive(Default)]
+struct Joints(Map<Id, Id>);
+impl Joints {
+    fn root(&self, mut p: Id) -> Id {
+        while let Some(&next) = self.0.get(&p) {
+            p = next
+        }
+        p
+    }
+    fn connect(&mut self, a: Id, b: Id) {
+        let (u, v) = (self.root(a), self.root(b));
+        if u != v {
+            self.0.insert(u.max(v), u.min(v));
+        }
+    }
+    fn add(&mut self, c: &Constraint) {
+        if let (K::Coincident, [Ref::Point(a), Ref::Point(b)]) = (&c.kind, c.refs.as_slice()) {
+            self.connect(*a, *b)
+        }
+    }
+    fn shared(&self, first: [Id; 2], second: [Id; 2]) -> Option<[Id; 2]> {
+        for p in first {
+            for q in second {
+                if self.root(p) == self.root(q) {
                     return Some([p, q]);
-                }
-                if let Some(next) = edges.remove(&id) {
-                    stack.extend(next)
                 }
             }
         }
+        None
     }
-    None
+    fn chord(&self, g: &impl Lookup, a: Id, b: Id) -> bool {
+        let Some([p, q]) = line(g, a).or_else(|| line(g, b)) else {
+            return false;
+        };
+        let Some([s, t]) = g
+            .element(if line(g, a).is_some() { b } else { a })
+            .and_then(|e| e.shape.ends())
+        else {
+            return false;
+        };
+        let [p, q, s, t] = [p, q, s, t].map(|p| self.root(p));
+        (p == s && q == t) || (p == t && q == s)
+    }
+}
+fn present_joints(g: &impl Lookup, first: [Id; 2], second: [Id; 2]) -> Joints {
+    let mut joints = Joints::default();
+    if first.iter().any(|&a| {
+        second.iter().any(|&b| {
+            a != b
+                && g.point(a)
+                    .zip(g.point(b))
+                    .is_some_and(|(p, q)| p.pos.distance(q.pos) <= ACCEPT)
+        })
+    }) {
+        for c in g.constraints().iter().filter(|c| {
+            c.kind == K::Coincident
+                && matches!(c.refs.as_slice(), [Ref::Point(_), Ref::Point(_)])
+                && satisfied(g, c)
+        }) {
+            joints.add(c)
+        }
+    }
+    joints
+}
+fn common_end(g: &impl Lookup, a: Id, b: Id) -> Option<[Id; 2]> {
+    let first = g.element(a)?.shape.ends()?;
+    let second = g.element(b)?.shape.ends()?;
+    present_joints(g, first, second).shared(first, second)
 }
 
 fn line(g: &impl Lookup, id: Id) -> Option<[Id; 2]> {
@@ -202,6 +237,15 @@ fn contact(g: &impl Lookup, refs: &[Ref]) -> Option<Contact> {
 }
 
 pub(crate) fn check_contact(g: &Geometry, refs: &[Ref]) -> Result<(), SketchError> {
+    if let [Ref::Element(a), Ref::Element(b)] = *refs
+        && let Some(first) = g.element(a).and_then(|e| e.shape.ends())
+        && let Some(second) = g.element(b).and_then(|e| e.shape.ends())
+        && present_joints(g, first, second).chord(g, a, b)
+    {
+        return Err(SketchError::BadValue(
+            "A line and an arc with both ends in common cannot be tangent.",
+        ));
+    }
     if contact(g, refs).is_none() {
         return Err(SketchError::BadValue(
             "Two curves with the same centre and equal radii cannot have one point of contact.",
@@ -279,6 +323,14 @@ impl Rule {
 }
 
 fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
+    equation_for(g, c, None, None)
+}
+fn equation_for(
+    g: &impl Lookup,
+    c: &Constraint,
+    joints: Option<&Joints>,
+    prior: Option<Contact>,
+) -> Option<(Rule, Vec<Var>)> {
     use Ref::{Element, Point};
     let pair = |p| [X(p), Y(p)];
     // The sign of a side comes from the present geometry. Thus `satisfied` tests the value
@@ -294,8 +346,24 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     match (&c.kind, c.refs.as_slice()) {
         _ if !c.has_effect() => None,
         (K::Tangent, [Element(a), Element(b)]) => {
-            let contact = contact(g, &c.refs)?;
-            if let Some([p, q]) = common_end(g, *a, *b) {
+            let contact = prior.or_else(|| contact(g, &c.refs))?;
+            let mut shared = None;
+            if let (Some(first), Some(second)) =
+                (g.element(*a)?.shape.ends(), g.element(*b)?.shape.ends())
+            {
+                let present;
+                let joints = if let Some(joints) = joints {
+                    joints
+                } else {
+                    present = present_joints(g, first, second);
+                    &present
+                };
+                if joints.chord(g, *a, *b) {
+                    return None;
+                }
+                shared = joints.shared(first, second);
+            }
+            if let Some([p, q]) = shared {
                 let direction = |id, end| line(g, id).or_else(|| Some([curve(g, id)?.center, end]));
                 let vars = direction(*a, p)?
                     .into_iter()
@@ -431,6 +499,7 @@ pub(crate) fn active(g: &Geometry) -> Set<Id> {
 
 #[derive(Default)]
 pub(crate) struct Classes {
+    joints: Joints,
     parent: Map<Var, Var>,
     fixed: Map<Var, f64>,
     upper: Map<Var, f64>,
@@ -452,6 +521,7 @@ impl Classes {
         let contains = |r| refs.is_none_or(|set| set.contains(&r));
         let mut classes = Self::default();
         for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            classes.joints.add(c);
             for (a, b) in equal(g, c).unwrap_or_default() {
                 let (a, b) = (classes.root(a), classes.root(b));
                 if a != b {
@@ -554,6 +624,7 @@ impl Active {
 }
 
 pub(crate) struct Part {
+    join: Option<(Id, Id)>,
     pub(crate) refs: Set<Ref>,
     pub(crate) rules: Set<Id>,
 }
@@ -590,7 +661,11 @@ impl Part {
             .filter(|c| rules.contains(&c.id) && c.refs.iter().any(|r| refs.contains(r)))
             .map(|c| c.id)
             .collect();
-        Self { refs, rules }
+        Self {
+            refs,
+            rules,
+            join: None,
+        }
     }
 }
 
@@ -690,6 +765,9 @@ impl System {
         targets: &[Var],
     ) -> Result<Self, SketchError> {
         let mut classes = Classes::local(g, part)?;
+        if let Some((a, b)) = part.join {
+            classes.joints.connect(a, b);
+        }
         for &r in held {
             for v in variables(g, r)? {
                 classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
@@ -840,7 +918,7 @@ impl System {
             }
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-            if let Some((rule, v)) = equation(g, c) {
+            if let Some((rule, v)) = equation_for(g, c, Some(&classes.joints), None) {
                 if c.kind == K::Coincident
                     && let Some(Ref::Point(p)) = c.refs.first()
                 {
@@ -897,6 +975,55 @@ impl System {
                             initial[i] = v.value(g).ok_or(CONFLICT)? + delta;
                         }
                     }
+                }
+            }
+        }
+        // A new connection can put both radii on the wrong side of the joint.
+        // Start the free arc at the required angle before the first correction.
+        for c in g
+            .constraints
+            .iter()
+            .filter(|c| c.kind == K::Tangent && part.rules.contains(&c.id))
+        {
+            let [Ref::Element(a), Ref::Element(b)] = c.refs[..] else {
+                continue;
+            };
+            let ends = |id| g.element(id)?.shape.ends();
+            let (Some(u), Some(v)) = (ends(a), ends(b)) else {
+                continue;
+            };
+            let Some([p, q]) = classes.joints.shared(u, v) else {
+                continue;
+            };
+            if p == q
+                || g.point(p)
+                    .ok_or(CONFLICT)?
+                    .pos
+                    .distance(g.point(q).ok_or(CONFLICT)?.pos)
+                    <= ACCEPT
+            {
+                continue;
+            }
+            for (fixed, free, s, t) in [(a, b, p, q), (b, a, q, p)] {
+                if line(g, free).is_some() {
+                    continue;
+                }
+                let at = g.point(t).ok_or(CONFLICT)?.pos;
+                let dx = initial[slots[&X(t)]] - at.x;
+                let dy = initial[slots[&Y(t)]] - at.y;
+                if dx == 0. && dy == 0. {
+                    continue;
+                }
+                if let Some((_, target)) =
+                    joint_target(g, fixed, free, [s, t], contact(g, &c.refs).ok_or(CONFLICT)?)
+                {
+                    for (v, value) in target {
+                        let slot = slots[&v];
+                        if slot < weight.len() {
+                            initial[slot] = value + if matches!(v, X(_)) { dx } else { dy };
+                        }
+                    }
+                    break;
                 }
             }
         }
@@ -1856,6 +1983,38 @@ fn attempts(
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
     let part = Part::new(g, rules, &refs);
+    attempts_in(g, &part, exact, options, budget, bend)
+}
+
+pub(crate) fn join_points(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    keep: Id,
+    gone: Id,
+    at: Point,
+) -> Result<(), SketchError> {
+    use Freedom::*;
+    let held = &[Ref::Point(keep)][..];
+    let mut part = Part::new(g, rules, &[Ref::Point(gone), Ref::Point(keep)]);
+    part.join = Some((keep, gone));
+    attempts_in(
+        g,
+        &part,
+        &[(X(gone), at.x), (Y(gone), at.y)],
+        &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+        &mut Budget(u64::MAX),
+        false,
+    )
+}
+
+fn attempts_in(
+    g: &mut Geometry,
+    part: &Part,
+    exact: &[(Var, f64)],
+    options: &[(&[Ref], Freedom)],
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
     let mut arc = false;
     let mut circle = false;
     for e in g
@@ -1874,7 +2033,7 @@ fn attempts(
             continue;
         }
 
-        let sys = match System::new(g, &part, exact, held, freedom, &[]) {
+        let sys = match System::new(g, part, exact, held, freedom, &[]) {
             Ok(sys) => sys,
             Err(error) => {
                 reason = error;
@@ -1886,7 +2045,7 @@ fn attempts(
             sys.bend(&mut x);
         }
         if sys.correct_with(&mut x, 64, budget)? {
-            match sys.result(g, &part, &x) {
+            match sys.result(g, part, &x) {
                 Ok(out) => {
                     *g = out;
                     return Ok(());

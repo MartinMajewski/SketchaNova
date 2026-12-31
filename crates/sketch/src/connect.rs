@@ -599,13 +599,12 @@ impl Geometry {
                 })
             });
             if changes_rule {
-                self.solve_moves(net, &[(gone, at)], &[Ref::Point(keep)])
-                    .map_err(|e| match e {
-                        solver::LIMIT => e,
-                        _ => self
-                            .blocking_dimension(net, (keep, gone, at))
-                            .unwrap_or(TWO_PLACES),
-                    })?
+                solver::join_points(self, &net.active, keep, gone, at).map_err(|e| match e {
+                    solver::LIMIT => e,
+                    _ => self
+                        .blocking_dimension(net, (keep, gone, at))
+                        .unwrap_or(TWO_PLACES),
+                })?
             } else {
                 self.move_plain(net, &[(gone, at)], None)?
             }
