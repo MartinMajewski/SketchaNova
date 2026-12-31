@@ -93,7 +93,8 @@ The user gets the same reactions as for the other constraints.
 
 - **A contact beyond the end of a line or outside the angle of an arc**: It is permitted. Tangent uses the infinite line and the full circle, as Coincident does.
 - **Two circles with the same centre**: Tangent moves the second circle to the contact from inside. With equal radii, the app refuses the constraint, because the two circles would be identical.
-- **A line through the centre of the circle**: The app uses the side of the start point of the line. If the start point is also on this position, it uses the left side of the line.
+- **A line through the centre of the circle**: The centre goes to the left side of the line, seen from the start to the end of the line.
+- **A line that connects the two ends of the arc**: Such a line cannot be tangent to this arc. The app refuses the constraint with this reason.
 - **A line and a curve, or two lines, for the wrong command**: Equal does not accept a line together with a curve. Tangent does not accept two lines. The prompt gives the accepted elements.
 - **A solution would give a line without length or a curve without a radius**: The app refuses the change.
 - **Locked or projected elements**: The other element moves. If it cannot, the app refuses the constraint with the reason.
