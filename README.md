@@ -2,7 +2,13 @@
 
 Precise, constraint-driven 2D vector sketching in Rust. Technical drawings and precise artwork with real measurements and constraints, exported as SVG/DXF/DWG for laser cutters and other tools.
 
-Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line, Rectangle, Circle and Arc tools, connected ends, profiles with a fill, control points, project files and the SVG export. The solver applies Pin, Horizontal, Vertical, Coincident and Perpendicular constraints, and the dimensions Distance, Radius / Diameter and Angle. Pin holds a point in position. If constraints or projections already fix a size, the dimension shows its value in parentheses. Click the text to see the dimension and its causes in the properties panel. The other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
+Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line, Rectangle, Circle and Arc tools, connected ends, profiles with a fill, control points, project files and the SVG export. The solver applies Pin, Horizontal, Vertical, Coincident, Perpendicular, Equal and Tangent. The dimensions are Distance, Radius / Diameter and Angle. Pin holds a point in position. If constraints or projections already fix a size, the dimension shows its value in parentheses. Click the text to see the dimension and its causes in the properties panel. The other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
+
+Use **Equal** for two or more lines or for two or more circles and arcs.
+Use **Tangent** for a line and a circle or arc, or for two circles or arcs.
+If possible, the first element stays in position.
+At a common end, Tangent makes a smooth transition.
+Elsewhere, the contact can be beyond a line end or outside the arc.
 
 To select an [Arc tool mode](specs/040-arc-tool/spec.md), click the chevron or hold the Arc button for half a second.
 For Three Points, click the start, the end and a point on the arc.

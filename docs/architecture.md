@@ -27,6 +27,15 @@ Geometry ─┬─ points:      [SketchPoint]   shared by elements and constrain
           └─ projections: [Projection]    own read-only points and elements of this sketch
 ```
 
+### Equal and Tangent (specification 045)
+
+- Equal uses one radius variable for a group of equal circles. A drag, an exact value or a Radius dimension applies to the group.
+- Equal compares line lengths or the distances from arc centres to start points. For a circle and an arc, it compares the circle radius with the arc radius.
+- Tangent uses the infinite line and the full circle of an arc. The solver gets the side or contact type from the geometry before each solution.
+- A common end can be one point or two points that active Coincident constraints connect. At this end, the solver uses an angle equation.
+- The solver checks the distance and the contact type after each solution. A common end also requires the correct angle.
+- The file format stays the same. When a project opens, only satisfied Equal and Tangent constraints control the geometry.
+
 ### Pins and dimensions (specification 042)
 
 - A pin holds a point at its present position. The solver checks pins first when geometry follows a change.

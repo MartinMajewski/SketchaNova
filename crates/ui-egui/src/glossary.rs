@@ -67,6 +67,14 @@ const GLOSSARY: &[(&str, &[Term])] = &[
                 "The constraint that keeps two lines at an angle of 90 degrees.",
             ),
             term(
+                "Equal",
+                "The constraint that keeps the lengths of two lines equal, or the radii of two circles or arcs.",
+            ),
+            term(
+                "Tangent",
+                "The constraint that keeps a line and a curve, or two curves, in contact at one point with the same direction.",
+            ),
+            term(
                 "Constraint list",
                 "The list in the properties panel that shows the constraints of the selected element.",
             ),
@@ -301,7 +309,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 35);
+        assert_eq!(count, 37);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }
