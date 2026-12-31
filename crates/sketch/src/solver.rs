@@ -2073,11 +2073,18 @@ fn attempts_in(
 // Project only the cursor axes onto the null space. A full basis costs more
 // when the sketch has many free coordinates.
 fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
-    let mut basis: Vec<Vec<f64>> = vec![];
-    let remove = |v: &mut [f64], q: &[f64]| {
-        let d: f64 = v.iter().zip(q).map(|(a, b)| a * b).sum();
+    // Skip the longest run of zeros. Keep the order of the other products.
+    let mut basis: Vec<(Vec<f64>, usize, usize)> = vec![];
+    let remove = |v: &mut [f64], (q, start, end): &(Vec<f64>, usize, usize)| {
+        let mut d: f64 = v.iter().zip(&q[..*start]).map(|(a, b)| a * b).sum();
+        for (a, b) in v[*end..].iter().zip(&q[*end..]) {
+            d += a * b;
+        }
         if d != 0. {
-            for (a, b) in v.iter_mut().zip(q) {
+            for (a, b) in v.iter_mut().zip(&q[..*start]) {
+                *a -= d * b;
+            }
+            for (a, b) in v[*end..].iter_mut().zip(&q[*end..]) {
                 *a -= d * b;
             }
         }
@@ -2095,7 +2102,16 @@ fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
             for a in &mut v {
                 *a /= len;
             }
-            basis.push(v);
+            let (mut start, mut end, mut next) = (0, 0, 0);
+            for (i, &a) in v.iter().enumerate() {
+                if a != 0. {
+                    next = i + 1;
+                } else if i + 1 - next > end - start {
+                    start = next;
+                    end = i + 1;
+                }
+            }
+            basis.push((v, start, end));
         }
     }
     std::array::from_fn(|i| {

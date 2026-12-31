@@ -3630,3 +3630,16 @@ fn review_4_a_failed_update_does_not_choose_the_opposite_side() {
         f.g.element_mut(circle).unwrap().locked = false;
     }
 }
+
+#[test]
+fn review_8_directions_skip_zeros_between_active_columns() {
+    let j = Mat {
+        rows: 2,
+        cols: 5,
+        data: vec![3., 0., 0., 0., 4., 0., 0., 1., 0., 0.],
+    };
+    let [x, y] = directions(j, &[(0, 1.), (2, 1.)]);
+    assert_eq!(x, [1. - 0.6 * 0.6, 0., 0., 0., -0.6 * 0.8]);
+    assert_eq!(y, [0.; 5]);
+    assert_eq!(directions(Mat::zeros(0, 0), &[]), [vec![], vec![]]);
+}
