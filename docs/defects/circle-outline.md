@@ -12,3 +12,5 @@ The user found this defect in the test of specification 045. The code is from sp
 - The calculation was correct. The error of the contact in the project is less than 0.000001 mm.
 - The defect was only on the canvas. The SVG export and the project file did not have it.
 - The number of segments of a circle and an arc now follows the zoom. The deviation from the exact curve is not more than 0.05 screen points up to 4096 segments. Before, large circles and arcs showed corners.
+
+The user tested the correction and confirmed it on 2026-12-31 (test build `0.1.0-20261231140601`).

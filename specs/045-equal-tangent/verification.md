@@ -66,6 +66,22 @@ SC-004 at `843ac60`, three separate runs of the coordinator:
 | Centre | 9.6 to 9.7 ms | 12.3 ms |
 | Circumference | 13.8 to 13.9 ms | 17.0 ms |
 
+## After the user test
+
+- The user found that a tangent line seems to cross the circle. The canvas drew circles too large. See [the defect record](../../docs/defects/circle-outline.md). The user confirmed the correction (`f598e32`).
+- The user did not accept the time of the circumference. `56d846a` makes the calculation faster. 9,619 drags give identical results before and after this change.
+- The user accepted the limit for projections on 2026-12-31.
+
+At `56d846a`: 920 workspace tests and 23 long tests pass. Clippy and the format check pass. Test build `0.1.0-20261231141258`.
+
+SC-004 at `56d846a`, three separate runs of the coordinator. The criterion is satisfied for each picture.
+
+| Target | Median | Maximum |
+|---|---|---|
+| Corner | 3.8 ms | 4.0 ms |
+| Centre | 5.5 to 5.6 ms | 6.6 ms |
+| Circumference | 7.8 ms | 9.6 ms |
+
 ## Pictures
 
 - [Equal after the first click](evidence/equal-first.png)
@@ -76,6 +92,6 @@ SC-004 at `843ac60`, three separate runs of the coordinator:
 ## Limits
 
 - A Tangent that cannot follow a projection does not try again. A stored side would be necessary for this.
-- A drag of the circumference with 64 connected sides can need up to approximately 17 ms for a picture.
+- The time of SC-004 is higher if the computer has other work at the same time.
 - Nobody tested Windows and Linux builds.
 - The random tests use one deterministic structure of the sketches with random sizes. They do not contain each possible structure.
