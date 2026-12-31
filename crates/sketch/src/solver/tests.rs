@@ -3857,7 +3857,7 @@ fn second_two_tangent_arcs_second_connection_lens() {
         .unwrap();
     let mut g_join = f.g.clone();
     let res_join = g_join.join(&[a1, a2]);
-    assert_eq!(g_join,f.g);
+    assert_eq!(g_join, f.g);
     let before = (f.g.clone(), f.ids.next);
     let res_coinc =
         f.g.constrain(&mut f.ids, Command::Coincident, &[P(e1), P(e2)]);
@@ -3927,4 +3927,18 @@ fn second_lens_unequal_radii_direct_tangent() {
         "Direct Tangent on unequal-radii lens succeeded!"
     );
     assert_eq!((f.g.clone(), f.ids.next), before);
+}
+
+#[test]
+fn full_turn_arcs_can_touch_at_one_position() {
+    let mut f = Fixture::default();
+    let start = f.point(5., 0.);
+    let end = f.point(5., 0.);
+    let [a, b] = [0., 10.].map(|x| {
+        let center = f.point(x, 0.);
+        f.element(Shape::Arc { center, start, end })
+    });
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(a), E(b)])
+        .unwrap();
+    assert_eq!(active(&f.g).len(), 1);
 }

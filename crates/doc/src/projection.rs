@@ -890,7 +890,7 @@ fn second_projected_arc_coincident_tangent_arc_update() {
     let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
     let c2_pos = g2.point(c2).unwrap().pos;
     let q_pos = g2.point(q).unwrap().pos;
-    assert!(q_pos.distance(Point::new(22.,0.))<1e-6);
+    assert!(q_pos.distance(Point::new(22., 0.)) < 1e-6);
     assert_eq!(
         g2.active_constraints().len(),
         2,

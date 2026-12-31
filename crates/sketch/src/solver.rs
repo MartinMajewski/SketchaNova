@@ -98,15 +98,18 @@ impl Joints {
         None
     }
     fn chord(&self, g: &impl Lookup, a: Id, b: Id) -> bool {
-        let Some([p, q]) = line(g, a).or_else(|| line(g, b)) else {
+        let ends = |id| g.element(id).and_then(|e| e.shape.ends());
+        let (Some([p, q]), Some([s, t])) = (ends(a), ends(b)) else {
             return false;
         };
-        let Some([s, t]) = g
-            .element(if line(g, a).is_some() { b } else { a })
-            .and_then(|e| e.shape.ends())
-        else {
-            return false;
+        let separate = |x, y| {
+            g.point(x)
+                .zip(g.point(y))
+                .is_some_and(|(x, y)| x.pos.distance(y.pos) > ACCEPT)
         };
+        if !separate(p, q) || !separate(s, t) {
+            return false;
+        }
         let [p, q, s, t] = [p, q, s, t].map(|p| self.root(p));
         (p == s && q == t) || (p == t && q == s)
     }
@@ -243,7 +246,7 @@ pub(crate) fn check_contact(g: &Geometry, refs: &[Ref]) -> Result<(), SketchErro
         && present_joints(g, first, second).chord(g, a, b)
     {
         return Err(SketchError::BadValue(
-            "A line and an arc with both ends in common cannot be tangent.",
+            "Two elements with both ends in common cannot be tangent.",
         ));
     }
     if contact(g, refs).is_none() {
@@ -329,7 +332,7 @@ fn equation_for(
     g: &impl Lookup,
     c: &Constraint,
     joints: Option<&Joints>,
-    prior: Option<Contact>,
+    part: Option<&Part>,
 ) -> Option<(Rule, Vec<Var>)> {
     use Ref::{Element, Point};
     let pair = |p| [X(p), Y(p)];
@@ -346,7 +349,7 @@ fn equation_for(
     match (&c.kind, c.refs.as_slice()) {
         _ if !c.has_effect() => None,
         (K::Tangent, [Element(a), Element(b)]) => {
-            let contact = prior.or_else(|| contact(g, &c.refs))?;
+            let contact = part.map_or_else(|| contact(g, &c.refs), |p| p.contact(g, c))?;
             let mut shared = None;
             if let (Some(first), Some(second)) =
                 (g.element(*a)?.shape.ends(), g.element(*b)?.shape.ends())
@@ -631,6 +634,13 @@ pub(crate) struct Part {
 }
 
 impl Part {
+    fn contact(&self, g: &impl Lookup, c: &Constraint) -> Option<Contact> {
+        self.contacts
+            .get(&c.id)
+            .copied()
+            .or_else(|| contact(g, &c.refs))
+    }
+
     pub(crate) fn new(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Self {
         let mut edges = Map::<Ref, Vec<Ref>>::new();
         let mut connect = |a, b| {
@@ -920,12 +930,7 @@ impl System {
             }
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-            if let Some((rule, v)) = equation_for(
-                g,
-                c,
-                Some(&classes.joints),
-                part.contacts.get(&c.id).copied(),
-            ) {
+            if let Some((rule, v)) = equation_for(g, c, Some(&classes.joints), Some(part)) {
                 if c.kind == K::Coincident
                     && let Some(Ref::Point(p)) = c.refs.first()
                 {
@@ -1022,7 +1027,7 @@ impl System {
                     continue;
                 }
                 if let Some((_, target)) =
-                    joint_target(g, fixed, free, [s, t], contact(g, &c.refs).ok_or(CONFLICT)?)
+                    joint_target(g, fixed, free, [s, t], part.contact(g, c).ok_or(CONFLICT)?)
                 {
                     for (v, value) in target {
                         let slot = slots[&v];
@@ -1284,13 +1289,7 @@ impl System {
         if out.constraints.iter().any(|c| {
             part.rules.contains(&c.id)
                 && (!satisfied(&out, c)
-                    || c.kind == K::Tangent
-                        && part
-                            .contacts
-                            .get(&c.id)
-                            .copied()
-                            .or_else(|| contact(g, &c.refs))
-                            != contact(&out, &c.refs))
+                    || c.kind == K::Tangent && part.contact(g, c) != contact(&out, &c.refs))
         }) {
             return Err(CONFLICT);
         }
