@@ -62,6 +62,7 @@ pub enum Ask {
     /// Stop the active tool with no change.
     StopTool,
     /// Tell the user why the sketch refused a value.
+    Notice(String),
     Refused(String),
 }
 
@@ -244,6 +245,10 @@ pub fn show(
                         Off: the new element uses only its position.";
             ui.label(RichText::new(text).small().color(T.text_dim));
             ui.add_space(8.0);
+        }
+        if let Some(action) = crate::polygon::show(ui, tab) {
+            ask = action;
+            return;
         }
         let Tab {
             project,
@@ -769,7 +774,12 @@ fn element(
                     _ => {}
                 }
                 if shape != e.shape
-                    && let Err(error) = geometry.set_shape(e.id, shape)
+                    && let Err(error) = match (&shape, crate::polygon::of(geometry, e.id)) {
+                        (Shape::Circle { radius, .. }, Some(c)) => {
+                            geometry.set_polygon_diameter(c.id, 2. * radius)
+                        }
+                        _ => geometry.set_shape(e.id, shape),
+                    }
                 {
                     ask = Ask::Refused(error.to_string());
                 }

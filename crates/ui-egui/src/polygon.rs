@@ -1,0 +1,113 @@
+//! The properties of a polygon constraint and its parts.
+use crate::{Tab, controls::number, heading, properties::length};
+use sketchanova_doc::ElementRef;
+use sketchanova_sketch::{Constraint, ConstraintKind, Geometry, Id, PolygonCircle, Ref, Shape};
+
+pub fn profile(g: &Geometry, c: &Constraint) -> Option<Id> {
+    let (_, sides) = c.refs.split_first()?;
+    let Ref::Element(first) = *sides.first()? else {
+        return None;
+    };
+    g.profiles_of(first)
+        .find(|e| {
+            e.members().len() == sides.len()
+                && e.members()
+                    .iter()
+                    .all(|&id| sides.contains(&Ref::Element(id)))
+        })
+        .map(|e| e.id)
+}
+
+pub fn of(g: &Geometry, id: Id) -> Option<&Constraint> {
+    g.constraints.iter().find(|c| {
+        matches!(c.kind, ConstraintKind::Polygon { .. })
+            && (c.id == id || c.refs.contains(&Ref::Element(id)) || profile(g, c) == Some(id))
+    })
+}
+
+pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> {
+    use crate::properties::Ask;
+    let (sketch, id) = if let Some(d) = &tab.dimension {
+        (d.sketch, d.id)
+    } else if let [r] = tab.selection[..] {
+        (r.sketch, r.element)
+    } else {
+        return None;
+    };
+    let page = tab.project.pages.get_mut(tab.page)?;
+    let view = page
+        .sketches()
+        .into_iter()
+        .find(|v| v.sketch.id == sketch)?;
+    let g = &view.sketch.geometry;
+    let c = of(g, id)?;
+    let ConstraintKind::Polygon { circle, .. } = c.kind else {
+        return None;
+    };
+    let Ref::Element(round) = *c.refs.first()? else {
+        return None;
+    };
+    let Shape::Circle { radius, .. } = g.element(round)?.shape else {
+        return None;
+    };
+    let (cid, row) = (c.id, profile(g, c).unwrap_or(round));
+    let mut sides = c.refs.len() - 1;
+    let mut mode = circle;
+    let mut diameter = 2. * radius;
+    heading(ui, "Polygon");
+    ui.add_enabled_ui(
+        view.visible && !view.locked && !g.constraint_locked(c),
+        |ui| {
+            egui::Grid::new(("polygon", cid))
+                .spacing([12., 8.])
+                .show(ui, |ui| {
+                    ui.label("Sides");
+                    number(ui, egui::DragValue::new(&mut sides).range(3..=64));
+                    ui.end_row();
+                    ui.label("Circle");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut mode, PolygonCircle::Outer, "Outer");
+                        ui.selectable_value(&mut mode, PolygonCircle::Inner, "Inner");
+                    });
+                    ui.end_row();
+                    ui.label("Diameter");
+                    length(ui, &mut diameter, tab.project.unit);
+                    ui.end_row();
+                });
+        },
+    );
+    let result = if sides != c.refs.len() - 1 {
+        page.set_polygon_sides(&mut tab.project.ids, sketch, cid, sides)
+    } else if mode != circle {
+        page.set_polygon_circle(sketch, cid, mode).map(|_| 0)
+    } else if diameter != 2. * radius {
+        page.set_polygon_diameter(sketch, cid, diameter).map(|_| 0)
+    } else {
+        return tab.dimension.as_ref().map(|_| Ask::Nothing);
+    };
+    ui.ctx().request_repaint();
+    Some(match result {
+        Err(e) => Ask::Refused(e.to_string()),
+        Ok(count) => {
+            tab.step_name = Some("Polygon");
+            if tab.dimension.is_none()
+                && page
+                    .element(ElementRef {
+                        sketch,
+                        element: id,
+                    })
+                    .is_none()
+            {
+                tab.selection = vec![ElementRef {
+                    sketch,
+                    element: row,
+                }];
+            }
+            if count > 0 {
+                Ask::Notice(format!("Number of constraints removed: {count}."))
+            } else {
+                Ask::Nothing
+            }
+        }
+    })
+}

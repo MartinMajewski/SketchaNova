@@ -24,6 +24,7 @@ mod layers;
 mod macos_menu;
 mod menu_bar;
 mod page_tabs;
+mod polygon;
 mod project_tool;
 mod properties;
 mod ribbon;
@@ -2391,7 +2392,7 @@ impl eframe::App for SketchApp {
         if ask == properties::Ask::RemoveProjection {
             delete_items = true;
         }
-        if let properties::Ask::Refused(why) = &ask {
+        if let properties::Ask::Refused(why) | properties::Ask::Notice(why) = &ask {
             self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {

@@ -360,3 +360,41 @@ fn a_menu_keeps_the_arrow_keys() {
     f.frame(vec![key_event(Key::ArrowUp, true)]);
     assert_eq!(f.sides(), 6);
 }
+
+#[test]
+fn the_parts_show_the_same_polygon_fields() {
+    let mut f = Fixture::new(TO_CORNER);
+    f.click(50., 30.);
+    f.click(60., 30.);
+    f.app.ribbon.stop_tool();
+    let g = f.geometry();
+    let c = &g.constraints[0];
+    let row = crate::polygon::profile(g, c).unwrap();
+    let sketch = f.app.tabs[0].project.pages[0].sketches()[0].sketch.id;
+    let id = c.id;
+    let parts = c.refs.clone();
+    for part in parts
+        .into_iter()
+        .chain([sketchanova_sketch::Ref::Element(row)])
+    {
+        let sketchanova_sketch::Ref::Element(element) = part else {
+            unreachable!()
+        };
+        f.app.tabs[0].selection = vec![ElementRef { sketch, element }];
+        let out = f.frame(vec![]);
+        for text in ["Sides", "Outer", "Inner", "Diameter"] {
+            assert!(text_pos(&out, text).is_some(), "{text}");
+        }
+    }
+    let out = f.frame(vec![]);
+    assert!(text_pos(&out, "Sides").is_some());
+    let inner = text_pos(&out, "Inner").unwrap();
+    click_at(&mut f.app, &f.ctx, inner);
+    assert!(matches!(
+        f.geometry().constraint(id).unwrap().kind,
+        sketchanova_sketch::ConstraintKind::Polygon {
+            circle: PolygonCircle::Inner,
+            ..
+        }
+    ));
+}
