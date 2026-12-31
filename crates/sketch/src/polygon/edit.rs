@@ -234,7 +234,7 @@ impl Geometry {
         ids.next
             .checked_add(2 * n.saturating_sub(old) as u64)
             .ok_or(INVALID)?;
-        let gone: BTreeSet<_> = refs
+        let mut gone: BTreeSet<_> = refs
             .iter()
             .skip(n + 1)
             .copied()
@@ -264,7 +264,12 @@ impl Geometry {
             .retain(|e| !gone.contains(&Ref::Element(e.id)));
         for e in &mut self.elements {
             if let Shape::Profile { elements, .. } = &mut e.shape {
-                if let Some(i) = elements.iter().position(|&s| s == last) {
+                if n > old
+                    && refs[1..=old]
+                        .iter()
+                        .all(|r| matches!(r,Ref::Element(s) if elements.contains(s)))
+                    && let Some(i) = elements.iter().position(|&s| s == last)
+                {
                     elements.splice(i + 1..i + 1, added.iter().copied());
                 }
                 elements.retain(|s| !gone.contains(&Ref::Element(*s)));
@@ -272,6 +277,9 @@ impl Geometry {
         }
         self.elements
             .retain(|e| !e.is_composed() || !e.members().is_empty());
+        if n < old {
+            self.release_last_shapes()?;
+        }
         for e in self.elements.iter().filter(|e| e.is_composed()) {
             self.check_members(e.members())?;
         }
@@ -280,8 +288,8 @@ impl Geometry {
             .iter()
             .flat_map(|e| e.shape.points())
             .collect();
-        self.points
-            .retain(|q| !gone.contains(&Ref::Point(q.id)) || used.contains(&q.id));
+        gone.retain(|r| !matches!(r,Ref::Point(q) if used.contains(q)));
+        self.points.retain(|q| !gone.contains(&Ref::Point(q.id)));
         self.constraints
             .iter_mut()
             .find(|c| c.id == id)

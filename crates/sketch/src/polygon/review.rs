@@ -158,3 +158,41 @@ fn polygon_refusal_time() {
     println!("64 sides, refusal: {:?}, {err}", now.elapsed());
     assert!(err.to_string().contains("Radius"));
 }
+
+#[test]
+fn finding_2_keep_rules_of_a_shared_corner() {
+    for locked in [false, true] {
+        let (mut g, mut ids, p) = sample(Outer, 6);
+        let q = p.corners[5];
+        let line = g
+            .add_line(&mut ids, LineEnd::Shared(q), Point::new(30., -10.))
+            .unwrap();
+        let Shape::Line { b, .. } = g.element(line).unwrap().shape else {
+            unreachable!()
+        };
+        let pin = g.constrain(&mut ids, C::Pin, &[P(q)]).unwrap()[0];
+        let d = g.point(q).unwrap().pos.distance(g.point(b).unwrap().pos);
+        let dist = g
+            .add_dimension(&mut ids, K::Distance(d), vec![P(q), P(b)], None)
+            .unwrap();
+        g.element_mut(line).unwrap().locked = locked;
+        assert_eq!(g.set_polygon_sides(&mut ids, g.constraints[0].id, 4), Ok(0));
+        assert!(g.constraint(pin).is_some() && g.constraint(dist).is_some());
+    }
+}
+
+#[test]
+fn finding_5_only_the_polygon_profile_gets_the_new_sides() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    let s = side(&g, 5);
+    let id = g.constraints[0].id;
+    let (q, _) = g.create_profile(&mut ids, &[s, p.circle]).unwrap();
+    let mut more = g.clone();
+    more.set_polygon_sides(&mut ids.clone(), id, 8).unwrap();
+    assert_eq!(
+        more.element(q).unwrap().members(),
+        g.element(q).unwrap().members()
+    );
+    g.set_polygon_sides(&mut ids, id, 4).unwrap();
+    assert!(g.element(q).is_none());
+}
