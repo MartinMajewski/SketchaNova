@@ -184,7 +184,24 @@ fn finding_9_dissolved() {
     tab.project.pages[0].dissolve_profile(s, row).unwrap();
     tab.selection[0].element = circle;
     f.frame(vec![]);
-    assert!(field(&f.frame(vec![]), "Line 1").is_some());
+    let out = f.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let g = f.geometry();
+        crate::constraint_list::show(
+            ui,
+            g,
+            ElementRef {
+                sketch: s,
+                element: circle,
+            },
+            g.element(circle).unwrap(),
+            false,
+            &mut Default::default(),
+            sketchanova_geom::Unit::Mm,
+        );
+    });
+    for i in 1..=6 {
+        assert!(text_pos(&out, &format!("Line {i}")).is_some());
+    }
 }
 #[test]
 fn suspicion_1_paste() {

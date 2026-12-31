@@ -225,7 +225,9 @@ impl Geometry {
         positions: &[Point],
     ) -> Result<(), SketchError> {
         let n = positions.len();
-        let mut refs = self.constraint(id).ok_or(INVALID)?.refs.clone();
+        let constraint = self.constraint(id).ok_or(INVALID)?;
+        let row = self.polygon_profile(constraint);
+        let mut refs = constraint.refs.clone();
         let Some(&Ref::Element(last)) = refs.last() else {
             return Err(INVALID);
         };
@@ -265,9 +267,7 @@ impl Geometry {
         for e in &mut self.elements {
             if let Shape::Profile { elements, .. } = &mut e.shape {
                 if n > old
-                    && refs[1..=old]
-                        .iter()
-                        .all(|r| matches!(r,Ref::Element(s) if elements.contains(s)))
+                    && Some(e.id) == row
                     && let Some(i) = elements.iter().position(|&s| s == last)
                 {
                     elements.splice(i + 1..i + 1, added.iter().copied());

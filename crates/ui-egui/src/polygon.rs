@@ -4,18 +4,7 @@ use sketchanova_doc::ElementRef;
 use sketchanova_sketch::{Constraint, ConstraintKind, Geometry, Id, PolygonCircle, Ref, Shape};
 
 pub fn profile(g: &Geometry, c: &Constraint) -> Option<Id> {
-    let (_, sides) = c.refs.split_first()?;
-    let Ref::Element(first) = *sides.first()? else {
-        return None;
-    };
-    g.profiles_of(first)
-        .find(|e| {
-            e.members().len() == sides.len()
-                && e.members()
-                    .iter()
-                    .all(|&id| sides.contains(&Ref::Element(id)))
-        })
-        .map(|e| e.id)
+    g.polygon_profile(c)
 }
 
 pub fn of(g: &Geometry, id: Id) -> Option<&Constraint> {

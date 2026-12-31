@@ -116,6 +116,22 @@ const INVALID: SketchError =
     SketchError::BadValue("Use 3 to 64 sides. The radius and each side must exceed 0.001 mm.");
 
 impl Geometry {
+    /// Prefer the profile with only the sides. A profile can also contain holes.
+    pub fn polygon_profile(&self, c: &crate::Constraint) -> Option<Id> {
+        let (_, sides) = c.refs.split_first()?;
+        let Ref::Element(first) = *sides.first()? else {
+            return None;
+        };
+        self.profiles_of(first)
+            .filter(|e| {
+                sides
+                    .iter()
+                    .all(|r| matches!(r,Ref::Element(id) if e.members().contains(id)))
+            })
+            .min_by_key(|e| e.members().len() != sides.len())
+            .map(|e| e.id)
+    }
+
     /// The second point sets the first corner or the middle of the first side.
     /// The result is the profile ID.
     pub fn add_polygon(

@@ -102,7 +102,7 @@ impl Row<'_> {
         let mut ask = Ask::Nothing;
         let related = g.elements_of_constraint(c);
         let polygon = matches!(c.kind, K::Polygon { .. });
-        let buttons = if polygon {
+        let buttons = if polygon && let Some(row) = crate::polygon::profile(g, c) {
             c.refs
                 .first()
                 .and_then(|r| match r {
@@ -110,13 +110,13 @@ impl Row<'_> {
                     _ => None,
                 })
                 .into_iter()
-                .chain(crate::polygon::profile(g, c).and_then(|id| g.element(id)))
+                .chain(g.element(row))
                 .collect::<Vec<_>>()
         } else {
             related
                 .iter()
                 .copied()
-                .filter(|e| Some(e.id) != omit)
+                .filter(|e| polygon || Some(e.id) != omit)
                 .collect()
         };
         let state = g.constraint_state(c);
