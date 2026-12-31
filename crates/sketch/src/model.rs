@@ -711,12 +711,15 @@ impl Geometry {
     /// As [`Geometry::delete_element`] for many elements. On an error, the sketch stays the same.
     pub fn delete_elements(
         &mut self,
-        _allocator: &mut Ids,
+        allocator: &mut Ids,
         ids: &BTreeSet<Id>,
     ) -> Result<(), SketchError> {
         let mut next = self.clone();
         next.delete_in(ids)?;
         next.release_last_shapes()?;
+        let mut new_ids = allocator.clone();
+        next.release_parts(&mut new_ids, self, ids)?;
+        *allocator = new_ids;
         *self = next;
         Ok(())
     }
@@ -951,7 +954,7 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn delete_constraint(&mut self, _allocator: &mut Ids, id: Id) -> Result<(), SketchError> {
+    pub fn delete_constraint(&mut self, allocator: &mut Ids, id: Id) -> Result<(), SketchError> {
         if self
             .constraint(id)
             .is_some_and(|c| self.constraint_locked(c))
@@ -959,6 +962,12 @@ impl Geometry {
             return Err(SketchError::BadValue(
                 "A locked element uses this constraint.",
             ));
+        }
+        if self
+            .constraint(id)
+            .is_some_and(|c| matches!(c.kind, ConstraintKind::Polygon { .. }))
+        {
+            return self.release_polygon(allocator, id);
         }
         let before = self.constraints.len();
         self.constraints.retain(|c| c.id != id);

@@ -82,16 +82,19 @@ impl Geometry {
                 }
             }
         }
+        let mut source = self.clone();
         let mut removed = 0;
-        self.constraints.retain(|c| {
+        source.constraints.retain(|c| {
             let keep = stays(c);
             if !keep && !transferred.contains(&c.id) {
                 removed += 1;
             }
             keep
         });
-        self.elements.retain(|e| !moved.contains(&e.id));
-        self.points.retain(|p| !moved.contains(&p.id));
+        source.elements.retain(|e| !moved.contains(&e.id));
+        source.points.retain(|p| !moved.contains(&p.id));
+        source.release_parts(&mut next, self, &moved)?;
+        *self = source;
         *ids = next;
         Ok(Transfer {
             geometry,

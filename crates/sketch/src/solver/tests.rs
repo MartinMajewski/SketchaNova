@@ -694,8 +694,7 @@ fn the_nearer_axis_keeps_the_start_and_the_list_is_atomic() {
     assert_eq!(f.at(a), Point::default());
     assert_eq!(f.at(b), Point::new(3., 0.));
     let points = f.g.points.clone();
-    f.g.delete_constraint(&mut f.ids, ids[0])
-        .unwrap();
+    f.g.delete_constraint(&mut f.ids, ids[0]).unwrap();
     assert_eq!(f.g.points, points);
 }
 
@@ -1431,8 +1430,7 @@ fn refusal_names_only_necessary_locks_and_rules() {
         } else {
             "locked: Line 2."
         }));
-        f.g.delete_constraint(&mut f.ids, rule)
-            .unwrap();
+        f.g.delete_constraint(&mut f.ids, rule).unwrap();
         f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
             .unwrap();
     }
@@ -2291,13 +2289,11 @@ fn pins_change_dimensions_in_order_without_a_move() {
     assert_eq!(f.g.fixing(second), pins);
     assert!(f.g.constraint(first).unwrap().derived);
     assert!(!f.g.constraint(inactive).unwrap().derived);
-    f.g.delete_constraint(&mut f.ids, pins[0])
-        .unwrap();
+    f.g.delete_constraint(&mut f.ids, pins[0]).unwrap();
     assert_eq!(f.g.sort_dimensions().len(), 1);
     assert!(!f.g.constraint(first).unwrap().derived);
     assert_eq!(f.g.fixing(second), [first]);
-    f.g.delete_constraint(&mut f.ids, first)
-        .unwrap();
+    f.g.delete_constraint(&mut f.ids, first).unwrap();
     f.g.sort_dimensions();
     assert!(!f.g.constraint(second).unwrap().derived);
     assert_eq!(f.g.points, before);
@@ -2335,8 +2331,7 @@ fn deletion_of_a_projection_or_element_frees_a_size() {
             assert!(f.g.fixing(id).contains(&key));
             f.g.remove_projection(key).unwrap();
         } else {
-            f.g.delete_elements(&mut f.ids, &Set::from([key]))
-                .unwrap();
+            f.g.delete_elements(&mut f.ids, &Set::from([key])).unwrap();
         }
         f.g.sort_dimensions();
         assert!(!f.g.constraint(id).unwrap().derived);
@@ -2947,8 +2942,7 @@ fn unequal_dimensions_refuse_equal_and_name_both_causes() {
     assert!(f.g.constraint(second).unwrap().derived);
     f.g.set_dimension(first, 24.).unwrap();
     assert!((f.at(c).distance(f.at(d)) - 24.).abs() < ACCEPT);
-    f.g.delete_constraint(&mut f.ids, id)
-        .unwrap();
+    f.g.delete_constraint(&mut f.ids, id).unwrap();
     f.g.sort_dimensions();
     assert!(!f.g.constraint(second).unwrap().derived);
 }
@@ -2968,8 +2962,7 @@ fn tangent_makes_the_offset_derived_until_deletion() {
             .unwrap()[0];
     f.g.sort_dimensions();
     assert!(f.g.constraint(offset).unwrap().derived);
-    f.g.delete_constraint(&mut f.ids, id)
-        .unwrap();
+    f.g.delete_constraint(&mut f.ids, id).unwrap();
     f.g.sort_dimensions();
     assert!(!f.g.constraint(offset).unwrap().derived);
 }

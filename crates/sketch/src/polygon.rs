@@ -411,3 +411,4 @@ mod tests {
     }
 }
 mod edit;
+mod release;

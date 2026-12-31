@@ -813,6 +813,7 @@ impl Geometry {
                 }
             }
         }
+        next.release_parts(&mut new_ids, self, &elements.iter().copied().collect())?;
         *self = next;
         *ids = new_ids;
         Ok(())
