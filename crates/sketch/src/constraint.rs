@@ -132,6 +132,14 @@ pub struct Constraint {
 }
 
 impl Constraint {
+    /// Check the optional data before a paste or an insert.
+    pub fn valid_options(&self) -> bool {
+        (!self.derived || self.kind.is_dimension())
+            && self
+                .place
+                .is_none_or(|p| self.kind.accepts_place() && p.iter().all(|v| v.is_finite()))
+    }
+
     pub fn has_effect(&self) -> bool {
         if self.derived {
             return false;

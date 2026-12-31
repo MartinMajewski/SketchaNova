@@ -83,9 +83,7 @@ fn read(value: serde_json::Value) -> Result<Geometry, FileError> {
         }
     }
     let mut list = clip.geometry.constraints.iter();
-    if list.any(|c| {
-        (c.derived && !c.kind.is_dimension()) || (c.place.is_some() && !c.kind.accepts_place())
-    }) {
+    if list.any(|c| !c.valid_options()) {
         return Err(FileError::Damaged(
             "The constraint cannot have this position or derived mark.".into(),
         ));

@@ -291,3 +291,17 @@ fn finding_10_keep_the_existing_angle() {
     );
     assert!(!g.constraint(angle).unwrap().derived);
 }
+
+#[test]
+fn finding_12_insert_checks_the_position() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    g.constrain(&mut ids, C::Pin, &[P(p.center)]).unwrap();
+    for (i, x) in [(0, f64::INFINITY), (0, f64::NAN), (1, 0.)] {
+        let mut bad = g.clone();
+        bad.constraints[i].place = Some([x, 0.]);
+        let mut dest = Geometry::default();
+        let before = ids.next;
+        assert!(dest.insert(&mut ids, &bad).is_err());
+        assert_eq!((dest, ids.next), (Geometry::default(), before));
+    }
+}

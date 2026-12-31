@@ -1195,7 +1195,7 @@ impl Geometry {
             next.check_arc(&e.shape)?;
         }
         for c in &copy.constraints {
-            if c.derived && !c.kind.is_dimension() {
+            if !c.valid_options() {
                 return Err(DAMAGED);
             }
             if c.kind == ConstraintKind::Fixed && matches!(c.refs.as_slice(), [Ref::Point(_)]) {
