@@ -1,5 +1,7 @@
 # Feature Specification: Circle tool and connection to existing points
 
+See [specification 044](../044-polygon-tool/spec.md) for the connection rules for the two clicks of the Polygon tool.
+
 **Feature Branch**: `030-circle-tool`
 
 **Created**: 2026-12-27

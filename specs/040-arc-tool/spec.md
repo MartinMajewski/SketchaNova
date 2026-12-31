@@ -1,5 +1,7 @@
 # Feature Specification: Arc tool and tool modes
 
+See [specification 044](../044-polygon-tool/spec.md) for the To Corner and To Side modes of the Polygon tool.
+
 **Feature Branch**: `040-arc-tool`
 
 **Created**: 2026-12-29

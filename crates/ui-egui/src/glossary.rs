@@ -224,6 +224,31 @@ const GLOSSARY: &[(&str, &[Term])] = &[
             ),
         ],
     ),
+    (
+        "Polygons",
+        &[
+            term(
+                "Polygon constraint",
+                "The constraint that keeps connected lines a regular polygon around a circle or in a circle. Only the Polygon tool creates it.",
+            ),
+            term(
+                "Outer circle",
+                "The circle through all corners of a regular polygon.",
+            ),
+            term(
+                "Inner circle",
+                "The circle that touches the middle of each side of a regular polygon.",
+            ),
+            term(
+                "Polygon dimension",
+                "The dimension on the canvas that shows the diameter of a polygon circle. It belongs to the polygon constraint.",
+            ),
+            term(
+                "Value lock",
+                "The button beside a value in the properties panel. It holds the value, so that no other change can change it.",
+            ),
+        ],
+    ),
 ];
 
 const WIDTH: f32 = 600.0;
@@ -309,7 +334,7 @@ mod tests {
             // The empty line shows that the file has no more rows.
             assert!(file.contains(&format!("{table}\n")), "{table}");
         }
-        assert_eq!(count, 37);
+        assert_eq!(count, 42);
         assert_eq!(file.matches("\n| **").count(), count);
         assert_eq!(file.matches("\n### ").count(), GLOSSARY.len());
     }
@@ -340,7 +365,11 @@ mod tests {
             (texts, open)
         };
         run(egui::Vec2::ZERO, vec![]);
-        for size in [egui::vec2(1280.0, 1550.0), egui::vec2(480.0, 300.0)] {
+        for size in [
+            egui::vec2(1280., 2100.),
+            egui::vec2(1280.0, 1550.0),
+            egui::vec2(480.0, 300.0),
+        ] {
             // The window finds its size in the first frames.
             for _ in 0..30 {
                 run(size, vec![]);
@@ -350,6 +379,9 @@ mod tests {
             let close = find("Close").expect("the button is visible");
             assert!(close.bottom() < size.y && close.right() < size.x);
             assert!(find("Project").is_some());
+            if size.y > 2000. {
+                assert!(find("Value lock").unwrap().bottom() < close.top());
+            }
             if size.y > 1000.0 {
                 assert!(find("Step").unwrap().bottom() < close.top());
             }

@@ -2,9 +2,16 @@
 
 Precise, constraint-driven 2D vector sketching in Rust. Technical drawings and precise artwork with real measurements and constraints, exported as SVG/DXF/DWG for laser cutters and other tools.
 
-Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line, Rectangle, Circle and Arc tools, connected ends, profiles with a fill, control points, project files and the SVG export. The solver applies Pin, Horizontal, Vertical, Coincident, Perpendicular, Equal and Tangent. The dimensions are Distance, Radius / Diameter and Angle. Pin holds a point in position. If constraints or projections already fix a size, the dimension shows its value in parentheses. Click the text to see the dimension and its causes in the properties panel. The other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
+Status: **early development**. These functions operate: projects with pages, sketches and groups, the Line, Rectangle, Circle, Arc and Polygon tools, connected ends, profiles with a fill, control points, project files and the SVG export. The solver applies Pin, Horizontal, Vertical, Coincident, Perpendicular, Equal, Tangent and the polygon constraint. The dimensions are Distance, Radius / Diameter and Angle. Pin holds a point in position. If constraints or projections already fix a size, the dimension shows its value in parentheses. Click the text to see the dimension and its causes in the properties panel. The other drawing tools and the DXF and DWG export do not exist yet. The ribbon shows them as "Coming later".
 
 Use **Equal** for two or more lines or for two or more circles and arcs.
+
+Use **Polygon** to draw a regular polygon. Click the centre, then a corner (**To Corner**) or the middle of a side (**To Side**).
+Use the up and down arrow keys on the canvas to change the number of sides from 3 to 64.
+Select the polygon, a side, the construction circle or the diameter to change its properties.
+Use the key lock beside Diameter to keep the size during a drag.
+To replace the polygon constraint with normal constraints, delete it in the constraint list.
+
 Use **Tangent** for a line and a circle or arc, or for two circles or arcs.
 If possible, the first element stays in position.
 At a common end, Tangent makes a smooth transition.

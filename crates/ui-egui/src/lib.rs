@@ -176,8 +176,9 @@ pub struct Tab {
     constraint_hover: Vec<ElementRef>,
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
-    /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
+    /// The page, the polygon row, the start time and a request to scroll to the value lock.
     value_flash: Option<(Id, Id, f64, bool)>,
+    /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
     lock_flash: Option<(Vec<Id>, f64)>,
     pub view: View,
 }

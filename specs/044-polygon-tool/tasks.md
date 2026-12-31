@@ -31,7 +31,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [x] T012 [US3] Add the group Polygon for the four selections (decision 13).
 - [x] T013 [US4] Add the value lock control, the polygon dimension with its key lock, the flash and the tooltip (decisions 14 to 16).
 - [x] T014 [US5] Add the symbol and the list row, and the notices for removed and replaced constraints (decision 17).
-- [ ] T015 Update the glossary, the architecture, `README.md`, `ATTRIBUTION.md` and the references in the earlier specifications.
+- [x] T015 Update the glossary, the architecture, `README.md`, `ATTRIBUTION.md` and the references in the earlier specifications.
 
 ## Phase 4 — Verification
 
