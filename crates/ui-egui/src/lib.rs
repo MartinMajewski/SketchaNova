@@ -968,6 +968,8 @@ pub(crate) fn actions(page: &sketchanova_doc::Page, selection: &[ElementRef]) ->
             constrain_tool::AXIS,
             constrain_tool::SAME,
             constrain_tool::RIGHT,
+            constrain_tool::EQUAL,
+            constrain_tool::TANGENT,
         ] {
             out.refused.push((label, "Select geometry in one sketch."));
         }
@@ -7917,8 +7919,8 @@ mod tests {
 
     #[test]
     fn each_constraint_tool_adds_one_step_and_stays_active() {
-        use crate::constrain_tool::{AXIS, PIN, RIGHT, SAME};
-        for label in [AXIS, PIN, RIGHT, SAME] {
+        use crate::constrain_tool::{AXIS, EQUAL, PIN, RIGHT, SAME, TANGENT};
+        for label in [AXIS, PIN, RIGHT, SAME, EQUAL, TANGENT] {
             let ctx = egui::Context::default();
             let mut app = SketchApp::new(&ctx, None);
             let mut project = Project::new("Test");
@@ -7930,12 +7932,17 @@ mod tests {
                 Point::new(120., 100.),
             )
             .unwrap();
-            g.add_line(
-                &mut project.ids,
-                Point::new(130., 90.),
-                Point::new(130., 110.),
-            )
-            .unwrap();
+            if label == TANGENT {
+                g.add_circle(&mut project.ids, Point::new(130., 110.), 10.)
+                    .unwrap();
+            } else {
+                g.add_line(
+                    &mut project.ids,
+                    Point::new(130., 90.),
+                    Point::new(130., 110.),
+                )
+                .unwrap();
+            }
             let expected: Vec<_> = g
                 .elements
                 .iter()
@@ -8008,7 +8015,7 @@ mod tests {
     /// docs/defects/constraint-first-element.md
     #[test]
     fn one_selected_element_is_the_first_choice_of_a_constraint_tool() {
-        use crate::constrain_tool::{AXIS, RIGHT, SAME};
+        use crate::constrain_tool::{AXIS, EQUAL, RIGHT, SAME, TANGENT};
         use sketchanova_sketch::{ConstraintKind, Ref, Shape};
         let ctx = egui::Context::default();
         let mut project = Project::new("Test");
@@ -8038,6 +8045,10 @@ mod tests {
             app
         };
         for (label, element, first) in [
+            (EQUAL, line, Some(Ref::Element(line))),
+            (EQUAL, circle, Some(Ref::Element(circle))),
+            (TANGENT, line, Some(Ref::Element(line))),
+            (TANGENT, circle, Some(Ref::Element(circle))),
             (RIGHT, line, Some(Ref::Element(line))),
             (SAME, circle, Some(Ref::Element(circle))),
             (SAME, line, Some(Ref::Element(line))),
@@ -8112,17 +8123,19 @@ mod tests {
         assert_eq!(g.element(circle), geometry.element(circle));
 
         // The first Escape removes the choice, and the second one stops the tool.
-        let mut app = start(RIGHT, line, true);
-        tap_key(&mut app, &ctx, egui::Key::Escape);
-        assert_eq!(app.draw_tool.as_ref().unwrap().first, None);
-        tap_key(&mut app, &ctx, egui::Key::Escape);
-        assert!(app.draw_tool.is_none());
+        for label in [RIGHT, EQUAL, TANGENT] {
+            let mut app = start(label, line, true);
+            tap_key(&mut app, &ctx, egui::Key::Escape);
+            assert_eq!(app.draw_tool.as_ref().unwrap().first, None);
+            tap_key(&mut app, &ctx, egui::Key::Escape);
+            assert!(app.draw_tool.is_none());
+        }
     }
 
     #[test]
     fn constraint_search_uses_the_selection_and_one_named_step() {
-        use crate::constrain_tool::{AXIS, RIGHT, SAME};
-        for label in [AXIS, SAME, RIGHT] {
+        use crate::constrain_tool::{AXIS, EQUAL, RIGHT, SAME, TANGENT};
+        for label in [AXIS, SAME, RIGHT, EQUAL, TANGENT] {
             let ctx = egui::Context::default();
             let mut app = SketchApp::new(&ctx, None);
             let mut project = Project::new("Test");
@@ -8132,7 +8145,10 @@ mod tests {
             let a = g
                 .add_line(&mut project.ids, Point::default(), Point::new(5., 1.))
                 .unwrap();
-            let b = if label == SAME {
+            let b = if label == TANGENT {
+                g.add_circle(&mut project.ids, Point::new(2., 6.), 2.)
+                    .unwrap()
+            } else if label == SAME {
                 let p = g.add_point(&mut project.ids, Point::new(2., 2.)).unwrap();
                 g.add_element(
                     &mut project.ids,

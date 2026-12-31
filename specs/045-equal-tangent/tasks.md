@@ -32,7 +32,7 @@ The separate run met the limit of 16 ms for each picture. Both parallel runs exc
 
 **Test**: the independent tests of [spec.md](spec.md) operate in the app.
 
-- [ ] T007 In `crates/ui-egui/src/{constrain_tool,draw_tool,lib}.rs`, add both tools (decision 11). Test prompts, matching elements, selection first, Escape and search.
+- [X] T007 In `crates/ui-egui/src/{constrain_tool,draw_tool,lib}.rs`, add both tools (decision 11). Test prompts, matching elements, selection first, Escape and search.
 - [ ] T008 In `crates/ui-egui/src/{constraint_marks,catalogue}.rs` and the contract of specification 002, add the reasons, the status and the context menu (decisions 12 and 13).
 - [ ] T009 Update `docs/glossary.md` with `crates/ui-egui/src/glossary.rs`, `docs/architecture.md`, `README.md` and the reference in specification 033.
 

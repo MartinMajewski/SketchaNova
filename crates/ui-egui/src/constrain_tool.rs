@@ -4,6 +4,8 @@ use sketchanova_doc::{ConstraintCommand as Command, Geometry};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Ref, Shape};
 
+pub const EQUAL: &str = "Equal";
+pub const TANGENT: &str = "Tangent";
 pub const PIN: &str = "Pin";
 pub const AXIS: &str = "Horizontal / Vertical";
 pub const SAME: &str = "Coincident";
@@ -14,13 +16,48 @@ pub const fn label(command: Command) -> &'static str {
         Command::HorizontalVertical => AXIS,
         Command::Coincident => SAME,
         Command::Pin => PIN,
-        Command::Equal => "Equal",
-        Command::Tangent => "Tangent",
+        Command::Equal => EQUAL,
+        Command::Tangent => TANGENT,
         Command::Perpendicular => RIGHT,
     }
 }
 
+fn accepts(command: Command, first: Option<&Shape>, next: &Shape) -> bool {
+    let line = matches!(next, Shape::Line { .. });
+    if !line && !matches!(next, Shape::Arc { .. } | Shape::Circle { .. }) {
+        return false;
+    }
+    let Some(first) = first else { return true };
+    let first_line = matches!(first, Shape::Line { .. });
+    match command {
+        Command::Equal => line == first_line,
+        Command::Tangent => !line || !first_line,
+        _ => false,
+    }
+}
+
 impl DrawTool {
+    fn first_shape<'a>(&self, g: &'a Geometry) -> Option<&'a Shape> {
+        let Ref::Element(id) = self.first? else {
+            return None;
+        };
+        Some(&g.element(id)?.shape)
+    }
+
+    pub fn second_prompt(&self, g: &Geometry) -> Option<&'static str> {
+        let line = matches!(self.first_shape(g)?, Shape::Line { .. });
+        Some(match (self.command()?, line) {
+            (Command::Equal, true) => "Click another line. Press Escape to remove the first line.",
+            (Command::Equal, false) | (Command::Tangent, true) => {
+                "Click a circle or an arc. Press Escape to remove the first element."
+            }
+            (Command::Tangent, false) => {
+                "Click a line, a circle or an arc. Press Escape to remove the first element."
+            }
+            _ => return None,
+        })
+    }
+
     pub fn command(&self) -> Option<Command> {
         if let DrawKind::Constrain(c) = self.kind {
             Some(c)
@@ -43,7 +80,9 @@ impl DrawTool {
             (Command::Coincident, Some(Ref::Point(_))) => {
                 "Click another point, a line, a circle or an arc. Press Escape to remove the first point."
             }
-            (Command::Equal | Command::Tangent, _) => return None,
+            (Command::Equal | Command::Tangent, _) => {
+                "Click the line, circle or arc that stays in position. Press Escape to stop."
+            }
             (Command::Pin, _) => "Click a point to pin it. Press Escape to stop.",
             (Command::Perpendicular, None) => "Click the first line. Press Escape to stop.",
             (Command::Perpendicular, Some(_)) => {
@@ -62,13 +101,17 @@ impl DrawTool {
             _ => None,
         }
         .unwrap_or_default();
+        let first = self.first_shape(g);
         let mut point = None;
         let mut curve = None;
         let mut dp = tolerance;
         let mut dc = tolerance;
         for item in g.drawing().into_iter().filter(|item| item.visible) {
             let e = item.element;
-            if command != Command::Perpendicular {
+            if !matches!(
+                command,
+                Command::Perpendicular | Command::Equal | Command::Tangent
+            ) {
                 for id in e.shape.points() {
                     if self.first != Some(Ref::Point(id))
                         && !own.contains(&id)
@@ -93,7 +136,8 @@ impl DrawTool {
                             Shape::Line { .. } | Shape::Circle { .. } | Shape::Arc { .. }
                         )
                 }
-                Command::Equal | Command::Tangent | Command::Pin => false,
+                Command::Equal | Command::Tangent => accepts(command, first, &e.shape),
+                Command::Pin => false,
                 Command::Perpendicular => matches!(e.shape, Shape::Line { .. }),
             };
             if allowed
@@ -188,7 +232,10 @@ fn selected_parts(
             ) => Ref::Point(*p),
             (_, Command::Pin) => return None,
             (Shape::Line { .. }, _)
-            | (Shape::Circle { .. } | Shape::Arc { .. }, Command::Coincident) => Ref::Element(e.id),
+            | (
+                Shape::Circle { .. } | Shape::Arc { .. },
+                Command::Coincident | Command::Equal | Command::Tangent,
+            ) => Ref::Element(e.id),
             _ => return None,
         });
     }
@@ -219,6 +266,23 @@ pub fn selection(
     sketch: sketchanova_doc::Id,
 ) -> Option<Vec<Ref>> {
     let mut parts = selected_parts(command, tab, sketch)?;
+    if matches!(command, Command::Equal | Command::Tangent) {
+        let [Ref::Element(first), rest @ ..] = parts.as_slice() else {
+            return None;
+        };
+        if rest.is_empty() || command == Command::Tangent && rest.len() != 1 {
+            return None;
+        }
+        let g = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
+        let shape = &g.element(*first)?.shape;
+        for &part in rest {
+            let Ref::Element(id) = part else { return None };
+            if id == *first || !accepts(command, Some(shape), &g.element(id)?.shape) {
+                return None;
+            }
+        }
+        return Some(parts);
+    }
     let lines = parts.iter().all(|p| matches!(p, Ref::Element(_)));
     match (command, parts.as_slice()) {
         (Command::Pin, [_, ..]) => Some(parts),
@@ -374,6 +438,77 @@ mod tests {
                     .unwrap()
                     .contains("first element")
             );
+        }
+    }
+
+    #[test]
+    fn equal_and_tangent_filter_each_pick_and_keep_the_selection_order() {
+        use Ref::Element as E;
+        use sketchanova_doc::ElementRef;
+        let mut project = Project::new("Test");
+        let sketch = project.pages[0].sketches()[0].sketch.id;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let ids = &mut project.ids;
+        let a = g
+            .add_line(ids, Point::default(), Point::new(4., 0.))
+            .unwrap();
+        let b = g
+            .add_line(ids, Point::new(10., 0.), Point::new(16., 0.))
+            .unwrap();
+        let circle = g.add_circle(ids, Point::new(20., 0.), 2.).unwrap();
+        let center = g.add_point(ids, Point::new(30., 0.)).unwrap();
+        let start = g.add_point(ids, Point::new(32., 0.)).unwrap();
+        let end = g.add_point(ids, Point::new(30., 2.)).unwrap();
+        let arc = g
+            .add_element(ids, "Arc", Shape::Arc { center, start, end })
+            .unwrap();
+        let third = g.add_circle(ids, Point::new(40., 0.), 4.).unwrap();
+        let mut tab = Tab::new(project);
+        let target = DrawTarget::active(0, &tab).unwrap();
+        let g = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
+        for command in [Command::Equal, Command::Tangent] {
+            for first in [a, circle, arc] {
+                let mut tool = DrawTool::new(DrawKind::Constrain(command), target);
+                assert!(tool.prompt().contains("Escape to stop"));
+                tool.choose(E(first));
+                let prompt = tool.second_prompt(g).unwrap();
+                assert!(prompt.contains("Escape to remove"));
+                let only_lines = command == Command::Equal && first == a;
+                let only_curves = command == Command::Tangent && first == a
+                    || command == Command::Equal && first != a;
+                assert_eq!(prompt.contains("circle or an arc"), !only_lines);
+                assert_eq!(prompt.contains("line"), !only_curves);
+                for (id, x) in [(a, 0.), (b, 10.), (circle, 22.), (arc, 32.)] {
+                    let allowed = if [a, b].contains(&id) {
+                        !only_curves
+                    } else {
+                        !only_lines
+                    };
+                    assert_eq!(
+                        tool.pick(g, Point::new(x, 0.), 0.1),
+                        (allowed && first != id).then_some(E(id))
+                    );
+                }
+            }
+        }
+        for (ids, equal, tangent) in [
+            (vec![arc, circle, third], true, false),
+            (vec![circle, arc], true, true),
+            (vec![circle, a], false, true),
+            (vec![a, arc], false, true),
+            (vec![b, a], true, false),
+            (vec![b, a, arc], false, false),
+        ] {
+            tab.selection = ids
+                .iter()
+                .map(|&element| ElementRef { sketch, element })
+                .collect();
+            for (cmd, ok) in [(Command::Equal, equal), (Command::Tangent, tangent)] {
+                assert_eq!(
+                    selection(cmd, &tab, sketch),
+                    ok.then(|| ids.iter().copied().map(E).collect())
+                );
+            }
         }
     }
 }

@@ -1508,7 +1508,11 @@ pub fn show(
     }
 
     let hint = match (tool, project.as_deref(), line.as_deref()) {
-        (_, _, Some(line)) => line.prompt().to_owned(),
+        (_, _, Some(line)) => page
+            .sketch(line.target.sketch_id)
+            .and_then(|s| line.second_prompt(&s.geometry))
+            .unwrap_or_else(|| line.prompt())
+            .to_owned(),
         (_, Some(_), None) => {
             "Project: click geometry in the layer tree or on the canvas, then press Enter. Esc \
              cancels."
