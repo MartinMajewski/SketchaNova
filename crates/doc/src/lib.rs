@@ -575,8 +575,8 @@ impl Page {
 
     /// Connects the ends of `elements` ([`Geometry::join`]). A projection of a removed point
     /// continues with the point that replaces it.
-    pub fn join(&mut self, sketch: Id, elements: &[Id]) -> Result<(), SketchError> {
-        let merged = self.open_sketch(sketch)?.join(elements)?;
+    pub fn join(&mut self, ids: &mut Ids, sketch: Id, elements: &[Id]) -> Result<(), SketchError> {
+        let merged = self.open_sketch(sketch)?.join(ids, elements)?;
         projection::retarget(&mut self.layers, sketch, &merged);
         self.refresh_projections();
         Ok(())

@@ -2764,7 +2764,7 @@ impl SketchApp {
         let result = match action {
             catalogue::JOIN => {
                 let before = page.sketch(sketch).map(|l| l.geometry.clone());
-                page.join(sketch, &elements).inspect(|()| {
+                page.join(ids, sketch, &elements).inspect(|()| {
                     if let Some(before) = before {
                         questions = page.auto_profiles(ids, sketch, &before, &elements, auto);
                     }
@@ -4031,7 +4031,8 @@ mod tests {
             g.add_line(&mut project.ids, corners[i], corners[i + 1])
                 .unwrap()
         });
-        g.join(&edges).unwrap();
+        g.join(&mut sketchanova_sketch::Ids::default(), &edges)
+            .unwrap();
         app.tabs[0] = Tab::new(project);
         app.tabs[0].selection = edges.map(|element| ElementRef { sketch, element }).to_vec();
         act(&mut app, ctx, catalogue::CREATE_PROFILE);

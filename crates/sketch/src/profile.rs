@@ -1227,7 +1227,10 @@ mod tests {
         s.create_profile(&mut ids, &edges).unwrap();
         let before = s.clone();
         // The nearest ends of these edges are corners of the two squares.
-        assert_eq!(s.join(&[edges[1], edges[7]]), Err(BRANCH));
+        assert_eq!(
+            s.join(&mut crate::Ids::default(), &[edges[1], edges[7]]),
+            Err(BRANCH)
+        );
         assert_eq!(s, before);
     }
 
@@ -1382,7 +1385,7 @@ mod tests {
         let mut all = edges.clone();
         all.extend(square(&mut s, &mut ids, (50.0, 0.0), 10.0));
         let before = s.clone();
-        s.join(&all).unwrap();
+        s.join(&mut crate::Ids::default(), &all).unwrap();
         let joined = s.clone();
         s.auto_profiles(&mut ids, &before, &all, true);
         assert_eq!(count(&s), 2);
@@ -1448,7 +1451,7 @@ mod tests {
         let (back, _) = g.create_profile(&mut ids, &edges[..2]).unwrap();
         let (front, _) = g.create_profile(&mut ids, &edges[2..]).unwrap();
         let before = g.clone();
-        g.join(&edges).unwrap();
+        g.join(&mut crate::Ids::default(), &edges).unwrap();
         let joined = g.clone();
         assert_eq!(
             g.auto_profiles(&mut ids, &before, &edges, true),
@@ -1469,7 +1472,7 @@ mod tests {
             .create_profile(&mut ids, &[edges[0], edges[1], hole])
             .unwrap();
         let before = g.clone();
-        g.join(&edges).unwrap();
+        g.join(&mut crate::Ids::default(), &edges).unwrap();
         for id in [profile, edges[1], hole] {
             let mut locked = g.clone();
             locked.element_mut(id).unwrap().locked = true;
@@ -1494,8 +1497,8 @@ mod tests {
         let (mut g, mut ids) = (Geometry::default(), Ids::default());
         let a = square(&mut g, &mut ids, (0., 0.), 10.);
         let b = square(&mut g, &mut ids, (20., 0.), 10.);
-        g.join(&a).unwrap();
-        g.join(&b).unwrap();
+        g.join(&mut crate::Ids::default(), &a).unwrap();
+        g.join(&mut crate::Ids::default(), &b).unwrap();
         g.auto_profiles(&mut ids, &Geometry::default(), &[a[0], b[0]], true);
         let mut names: Vec<_> = g
             .elements
@@ -1515,7 +1518,7 @@ mod tests {
         let empty = Geometry::default();
         let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
-        s.join(&edges).unwrap();
+        s.join(&mut crate::Ids::default(), &edges).unwrap();
         s.element_mut(edges[0]).unwrap().style.construction = true;
         let mut mixed = s.clone();
         mixed.auto_profiles(&mut ids, &empty, &edges[1..2], true);

@@ -450,7 +450,7 @@ impl Geometry {
     /// Connects the ends of the elements `ids` (FR-004). If two elements have no ends at the same
     /// position, the nearest end of the second one moves to the first one (FR-005). Returns each
     /// removed point with the point that replaces it.
-    pub fn join(&mut self, ids: &[Id]) -> Result<Vec<(Id, Id)>, SketchError> {
+    pub fn join(&mut self, _allocator: &mut Ids, ids: &[Id]) -> Result<Vec<(Id, Id)>, SketchError> {
         let ends: Vec<[Id; 2]> = self
             .editable(ids)?
             .iter()
@@ -921,7 +921,7 @@ mod tests {
             let done = if profile {
                 f.s.create_profile(&mut f.ids, &members).map(|_| ())
             } else {
-                f.s.join(&members).map(|_| ())
+                f.s.join(&mut crate::Ids::default(), &members).map(|_| ())
             };
 
             done.unwrap();
@@ -946,7 +946,10 @@ mod tests {
             );
         }
         let before = f.s.clone();
-        assert_eq!(f.s.join(&[first, second]), Err(TWO_PLACES));
+        assert_eq!(
+            f.s.join(&mut crate::Ids::default(), &[first, second]),
+            Err(TWO_PLACES)
+        );
         assert_eq!(f.s, before);
     }
 
@@ -1128,14 +1131,17 @@ mod tests {
         let q = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
         let lines: Vec<Id> = (0..4).map(|i| f.free(q[i], q[(i + 1) % 4])).collect();
         assert_eq!(f.s.points.len(), 8);
-        assert_eq!(f.s.join(&lines).unwrap().len(), 4);
+        assert_eq!(
+            f.s.join(&mut crate::Ids::default(), &lines).unwrap().len(),
+            4
+        );
         assert_eq!(f.s.points.len(), 4);
         for (i, &l) in lines.iter().enumerate() {
             assert_eq!(f.at(f.ends(l)[0]), p(q[i].0, q[i].1));
             assert_eq!(f.ends(l)[1], f.ends(lines[(i + 1) % 4])[0]);
         }
         // Everything is connected: nothing more to join.
-        assert!(f.s.join(&lines).is_err());
+        assert!(f.s.join(&mut crate::Ids::default(), &lines).is_err());
     }
 
     /// Defect slow-join. The limit is wide, so that a debug build on a busy computer passes.
@@ -1152,7 +1158,7 @@ mod tests {
             })
             .collect();
         let start = std::time::Instant::now();
-        let merged = f.s.join(&all).unwrap();
+        let merged = f.s.join(&mut crate::Ids::default(), &all).unwrap();
         let time = start.elapsed();
         assert_eq!(merged.len(), all.len() - 1);
         assert!(f.arcs_ok());
@@ -1169,7 +1175,7 @@ mod tests {
         let a = f.free((0.0, 0.0), (10.0, 0.0));
         let b = f.free((10.0009, 0.0), (20.0, 5.0));
         let c = f.free((10.0018, 0.0), (20.0, -5.0));
-        f.s.join(&[a, b, c]).unwrap();
+        f.s.join(&mut crate::Ids::default(), &[a, b, c]).unwrap();
         assert_eq!(f.ends(a)[1], f.ends(b)[0]);
         assert_ne!(f.ends(a)[1], f.ends(c)[0]);
         assert_eq!(f.at(f.ends(a)[1]), p(10.0, 0.0));
@@ -1180,7 +1186,7 @@ mod tests {
         let mut f = Fix::default();
         let a = f.free((0.0, 0.0), (10.0, 0.0));
         let b = f.free((13.0, 0.0), (20.0, 0.0));
-        f.s.join(&[a, b]).unwrap();
+        f.s.join(&mut crate::Ids::default(), &[a, b]).unwrap();
         assert_eq!(f.ends(a)[1], f.ends(b)[0]);
         assert_eq!(f.at(f.ends(b)[0]), p(10.0, 0.0));
 
@@ -1188,7 +1194,7 @@ mod tests {
         let l = f.free((0.0, 50.0), (10.0, 50.0));
         let (c, s, e) = (f.pt(10.0, 58.0), f.pt(15.0, 58.0), f.pt(10.0, 53.0));
         let arc = f.arc(c, s, e);
-        f.s.join(&[l, arc]).unwrap();
+        f.s.join(&mut crate::Ids::default(), &[l, arc]).unwrap();
         assert_eq!(f.ends(arc)[1], f.ends(l)[1]);
         assert!(f.arcs_ok() && near(f.at(s), p(15.0, 58.0)));
     }
@@ -1199,7 +1205,10 @@ mod tests {
         let pt = Ref::Point;
         let check = |f: &mut Fix, ids: &[Id], text: &str| {
             let before = f.s.clone();
-            let error = f.s.join(ids).unwrap_err().to_string();
+            let error =
+                f.s.join(&mut crate::Ids::default(), ids)
+                    .unwrap_err()
+                    .to_string();
             assert!(error.contains(text), "{error}");
             assert_eq!(f.s, before);
         };
@@ -1241,7 +1250,10 @@ mod tests {
         let lock = f.pt(-5.0, 0.0);
         let holder = f.line(lock, start);
         f.s.element_mut(holder).unwrap().locked = true;
-        let error = f.s.join(&[b, a]).unwrap_err().to_string();
+        let error =
+            f.s.join(&mut crate::Ids::default(), &[b, a])
+                .unwrap_err()
+                .to_string();
         assert!(!error.contains("Distance"), "{error}");
 
         // The second ends of two connected lines: the lines would be identical.
@@ -1261,9 +1273,12 @@ mod tests {
         let (x, y) = (f.ends(a)[1], f.ends(b)[0]);
         f.bind(K::Coincident, vec![Ref::Point(x), Ref::Point(y)]);
         f.bind(K::Fixed, vec![Ref::Point(y)]);
-        assert!(f.s.join(&[a, b]).is_err());
+        assert!(f.s.join(&mut crate::Ids::default(), &[a, b]).is_err());
         f.s.point_mut(x).unwrap().pos = f.s.point(y).unwrap().pos;
-        assert_eq!(f.s.join(&[a, b]).unwrap(), [(y, x)]);
+        assert_eq!(
+            f.s.join(&mut crate::Ids::default(), &[a, b]).unwrap(),
+            [(y, x)]
+        );
         assert_eq!(f.s.constraints.len(), 1);
         assert_eq!(f.s.constraints[0].refs, [Ref::Point(x)]);
     }
@@ -1357,7 +1372,7 @@ mod tests {
         };
         let c = f.s.add_element(&mut f.ids, "C", circle).unwrap();
         let before = f.s.clone();
-        assert!(f.s.join(&[a, b, c]).is_err());
+        assert!(f.s.join(&mut crate::Ids::default(), &[a, b, c]).is_err());
         assert_eq!(f.s, before);
     }
 
@@ -1378,7 +1393,7 @@ mod tests {
             let arc = f.arc(c, s, e);
             let line = f.free((10.0, 0.0), (20.0, 0.0));
             let ids = if line_first { [line, arc] } else { [arc, line] };
-            f.s.join(&ids).unwrap();
+            f.s.join(&mut crate::Ids::default(), &ids).unwrap();
             assert!(f.ends(arc).contains(&f.ends(line)[0]));
         }
     }

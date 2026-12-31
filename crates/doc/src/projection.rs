@@ -647,9 +647,13 @@ mod tests {
         page.project(ids, b, a, Ref::Point(gone)).unwrap();
 
         page.sketch_mut(a).unwrap().locked = true;
-        assert_eq!(page.join(a, &[one, two]), Err(SketchError::LockedSketch));
+        assert_eq!(
+            page.join(&mut sketchanova_sketch::Ids::default(), a, &[one, two]),
+            Err(SketchError::LockedSketch)
+        );
         page.sketch_mut(a).unwrap().locked = false;
-        page.join(a, &[one, two]).unwrap();
+        page.join(&mut sketchanova_sketch::Ids::default(), a, &[one, two])
+            .unwrap();
         let s = &page.sketch(b).unwrap().geometry;
         assert!(!s.projections[0].lost);
         assert_eq!(s.points[0].pos, Point::new(10.0, 0.0));
