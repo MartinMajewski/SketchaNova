@@ -522,20 +522,20 @@ fn the_lock_explains_a_blocked_rim_and_a_shared_corner_but_not_the_centre() {
         unreachable!()
     };
     assert_eq!(
-        crate::polygon::drag_diameter(&g, circle, Circumference),
+        crate::polygon::drag_circle(&g, circle, Circumference).map(|v| v.2),
         None
     );
     g.set_polygon_lock(c.id, true).unwrap();
     assert_eq!(
-        crate::polygon::drag_diameter(&g, circle, Circumference),
+        crate::polygon::drag_circle(&g, circle, Circumference).map(|v| v.2),
         Some(20.)
     );
     assert_eq!(
-        crate::polygon::drag_diameter(&g, circle, Point(center)),
+        crate::polygon::drag_circle(&g, circle, Point(center)).map(|v| v.2),
         None
     );
     assert_eq!(
-        crate::polygon::drag_diameter(&g, Id(999), Point(a)),
+        crate::polygon::drag_circle(&g, Id(999), Point(a)).map(|v| v.2),
         Some(20.)
     );
 }

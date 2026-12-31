@@ -621,36 +621,6 @@ fn drag_step(ui: &egui::Ui, tab: &mut Tab, clear: Rect) -> Option<Point> {
     if moved && let Some(page) = tab.project.pages.get_mut(drag.page) {
         *page = next;
     }
-    if let control::Grab::Point(target, key) = drag.grab
-        && ui.input(|i| i.pointer.primary_down())
-        && let Some(s) = tab
-            .project
-            .pages
-            .get(drag.page)
-            .and_then(|p| p.sketch(target.sketch))
-        && let Some(diameter) = crate::polygon::drag_diameter(&s.geometry, target.element, key)
-        && let Some(point) = s
-            .geometry
-            .control_points(target.element)
-            .iter()
-            .find(|p| p.key == key)
-        && cam.to_screen(point.pos).distance(pointer) > control::PICK
-    {
-        let unit = tab.project.unit;
-        egui::Area::new(egui::Id::unique("diameter lock"))
-            .order(egui::Order::Tooltip)
-            .interactable(false)
-            .fixed_pos(pointer + vec2(12., 16.))
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(format!(
-                        "The diameter is locked at {:.2} {}. Unlock it in the properties panel.",
-                        unit.from_mm(diameter),
-                        unit.suffix()
-                    ));
-                });
-            });
-    }
     Some(to)
 }
 
@@ -828,6 +798,46 @@ pub fn show(
         {
             hot = Some((target, key));
         }
+    }
+    if !menu_open
+        && !tool_input
+        && ui.input(|i| i.pointer.primary_down())
+        && let Some(pointer) = ui.input(|i| i.pointer.latest_pos())
+        && let Some((target, key)) = tab
+            .control_drag
+            .as_ref()
+            .and_then(|d| match d.grab {
+                control::Grab::Point(r, k) if d.started => Some((r, k)),
+                _ => None,
+            })
+            .or_else(|| {
+                let origin = ui.input(|i| i.pointer.press_origin())?;
+                let cp = shown[control::hit(&shown, |p| cam.to_screen(p), origin)?];
+                (!cp.editable
+                    && cp.cp.key == sketchanova_sketch::ControlKey::Circumference
+                    && !ui.input(|i| i.key_down(egui::Key::Escape)))
+                .then_some((cp.target, cp.cp.key))
+            })
+        && let Some(s) = page.sketch(target.sketch)
+        && let Some((center, distance, diameter)) =
+            crate::polygon::drag_circle(&s.geometry, target.element, key)
+        && (cam.to_screen(center).distance(pointer) - distance as f32 * cam.zoom).abs()
+            > control::PICK
+    {
+        let unit = tab.project.unit;
+        egui::Area::new(egui::Id::unique("diameter lock"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .fixed_pos(pointer + vec2(12., 16.))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(format!(
+                        "The diameter is locked at {:.2} {}. Unlock it in the properties panel.",
+                        unit.from_mm(diameter),
+                        unit.suffix()
+                    ));
+                });
+            });
     }
     // The dimension text under the pointer. A control point has priority, and the text has
     // priority over an element (specification 039, FR-018).

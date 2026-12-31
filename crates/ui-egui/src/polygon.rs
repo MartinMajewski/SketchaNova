@@ -156,12 +156,36 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
 }
 
 /// The lock applies to a corner even when a different element owns the point.
-pub fn drag_diameter(
+pub fn drag_circle(
     g: &Geometry,
     element: Id,
     key: sketchanova_sketch::ControlKey,
-) -> Option<f64> {
+) -> Option<(sketchanova_geom::Point, f64, f64)> {
     use sketchanova_sketch::ControlKey;
+    let mut connected = std::collections::BTreeSet::new();
+    if let ControlKey::Point(q) = key {
+        connected.insert(q);
+        let active = g.active_constraints();
+        let mut edges = std::collections::BTreeMap::<Id, Vec<Id>>::new();
+        for c in &g.constraints {
+            if c.kind == ConstraintKind::Coincident
+                && active.contains(&c.id)
+                && let [Ref::Point(a), Ref::Point(b)] = c.refs[..]
+            {
+                edges.entry(a).or_default().push(b);
+                edges.entry(b).or_default().push(a);
+            }
+        }
+        let mut stack = vec![q];
+        while let Some(id) = stack.pop() {
+            for &other in edges.get(&id).into_iter().flatten() {
+                if connected.insert(other) {
+                    stack.push(other);
+                }
+            }
+        }
+    }
+
     for c in g
         .constraints
         .iter()
@@ -169,16 +193,34 @@ pub fn drag_diameter(
     {
         let (circle, sides) = c.refs.split_first()?;
         let applies = match key {
-            ControlKey::Point(id) => sides.iter().any(|r| {
+            ControlKey::Point(_) => sides.iter().any(|r| {
                 let Ref::Element(side) = r else { return false };
                 g.element(*side)
-                    .is_some_and(|e| e.shape.points().contains(&id))
+                    .is_some_and(|e| e.shape.points().iter().any(|q| connected.contains(q)))
             }),
             ControlKey::Circumference => *circle == Ref::Element(element),
             _ => false,
         };
         if applies {
-            return g.shown_value(c);
+            let Ref::Element(id) = *circle else {
+                return None;
+            };
+            let Shape::Circle { center, radius } = g.element(id)?.shape else {
+                return None;
+            };
+            let at = g.point(center)?.pos;
+            let distance = if key == ControlKey::Circumference {
+                radius
+            } else {
+                let Ref::Element(side) = *sides.first()? else {
+                    return None;
+                };
+                let Shape::Line { a, .. } = g.element(side)?.shape else {
+                    return None;
+                };
+                at.distance(g.point(a)?.pos)
+            };
+            return Some((at, distance, radius * 2.));
         }
     }
     None
