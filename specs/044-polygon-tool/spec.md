@@ -206,7 +206,7 @@ The user puts the polygon on existing geometry, or cancels it.
 - **FR-017**: The constraint list and the canvas MUST show the constraint with its own icon. The user MUST be able to select and to delete it as each other constraint.
 - **FR-018**: The deletion of the constraint MUST NOT move geometry. All lines, common end points, other constraints and the circle MUST stay. In the same step, the app MUST add these normal constraints:
   - Outer circle: each corner is Coincident with the circle, and all sides are Equal.
-  - Inner circle: each side is Tangent to the circle, and all sides are Equal. With an even number of sides, one Angle between two adjacent sides is also necessary, because equal tangent sides can otherwise make a rhombus.
+  - Inner circle: each side is Tangent to the circle, and all sides are Equal. With an even number of sides, one Angle between two adjacent sides is also necessary, because equal tangent sides can otherwise make a rhombus. One Equal is then left out, because it has no effect.
   - Locked diameter: one acting dimension with the same value.
 - **FR-019**: If a part of the constraint goes away, the constraint MUST also go away. A change of Sides is the only exception. The constraints of FR-018 between the remaining parts MUST replace it.
 - **FR-037**: The replacement MUST keep the polygon regular and MUST NOT contain a constraint without an effect. The user MUST be able to select and delete each of these constraints.

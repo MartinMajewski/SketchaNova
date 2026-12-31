@@ -2,7 +2,7 @@
 
 **Branch**: `044-polygon-tool` | **Date**: 2026-12-31 | **Spec**: [spec.md](spec.md)
 
-**Status**: Draft
+**Status**: Approved. The user approved this plan on 2026-12-31. Codex Astra writes the code.
 
 ## Summary
 
@@ -103,7 +103,7 @@ One new constraint type `Polygon` refers to the circle and to all sides. The sol
 
 | Risk | Answer |
 |---|---|
-| The replacement of a polygon with many sides makes up to 129 constraints. The list and the canvas symbols become long. | The user requested these constraints. The present symbol grid already hides symbols if it is full. |
+| The replacement of a polygon with many sides makes up to 128 constraints. The list and the canvas symbols become long. | The user requested these constraints. The present symbol grid already hides symbols if it is full. |
 | Other geometry holds some corners, and a change of Sides has no solution. | The app changes nothing and gives the reason. |
 | Three connected polygons with 64 sides reach the limit of 400 unknowns. | The present message shows. |
 | Earlier app versions cannot open format 7. | As for each new format, the earlier app shows its message for a newer version. |
