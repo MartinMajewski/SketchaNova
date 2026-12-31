@@ -1273,8 +1273,9 @@ pub struct SketchApp {
     dimension_field: Option<dimension_tool::Field>,
     /// The events for the next frames.
     input: input::InputQueue,
-    /// The press of a click refused a change. The release must not remove the notice.
+    /// The last refusal from the properties panel. Other notices can replace it.
     panel_refusal: Option<String>,
+    /// The press of a click refused a change. The release must not remove the notice.
     new_notice: bool,
     previous_notice: Option<String>,
     /// The text field with the focus at the end of the last frame.

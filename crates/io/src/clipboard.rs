@@ -72,7 +72,13 @@ pub fn selection_from_text(text: &str) -> Option<Result<Clip, FileError>> {
         (Some(v), None) | (None, Some(v)) => v,
         (None, None) => return None,
     };
-    Some(match version.as_u64() {
+    let version = version.as_u64();
+    if matches!(version, Some(1..=5))
+        && let Some(map) = value.as_object_mut()
+    {
+        map.remove("implicit_circles");
+    }
+    Some(match version {
         Some(from @ (1 | 2)) => upgrade(&mut value, from).and_then(|()| read(value)),
         Some(v) if (NO_POSITIONS..=u64::from(GEOMETRY_VERSION)).contains(&v) => read(value),
         Some(v) if v > u64::from(GEOMETRY_VERSION) => Err(FileError::Newer {
@@ -86,7 +92,7 @@ pub fn selection_from_text(text: &str) -> Option<Result<Clip, FileError>> {
 }
 
 fn read(value: serde_json::Value) -> Result<Clip, FileError> {
-    let clip =
+    let mut clip =
         serde_json::from_value::<Clip>(value).map_err(|e| FileError::Damaged(e.to_string()))?;
     // A paste must not make a project that does not open again.
     for c in &clip.geometry.constraints {
@@ -101,6 +107,11 @@ fn read(value: serde_json::Value) -> Result<Clip, FileError> {
             "The constraint cannot have this position or derived mark.".into(),
         ));
     }
+    clip.implicit_circles.retain(|id| {
+        clip.geometry.constraints.iter().any(|c| {
+            c.refs.first() == Some(&Ref::Element(*id)) && clip.geometry.polygon_profile(c).is_some()
+        })
+    });
     Ok(clip)
 }
 

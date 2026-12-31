@@ -116,6 +116,8 @@ fn finding_1_cancel() {
             }
             f.app.tabs[0].step(false);
             assert_eq!(f.app.tabs[0].project.pages, before.pages);
+            f.app.tabs[0].step(false);
+            assert_ne!(f.app.tabs[0].project.pages, before.pages);
         }
     }
 }
@@ -213,4 +215,53 @@ fn finding_7_paste() {
     let text = sketchanova_io::selection_to_text(&copy, [circle].into());
     f.frame(vec![Event::Paste(text)]);
     assert_eq!(f.app.tabs[0].selection.len(), 1);
+}
+
+#[test]
+fn finding_7_old_versions_ignore_the_implicit_circles() {
+    let (f, _, _, _) = hex();
+    let text = copy_text(&f.app.tabs[0]).unwrap();
+    for version in 1..=5 {
+        let old = if version < 3 {
+            format!(
+                r#"{{"sketchanova_geometry":{version},"implicit_circles":"invalid","sketch":{{"points":[],"elements":[],"constraints":[],"projections":[]}}}}"#
+            )
+        } else {
+            text.replace(
+                "\"sketchanova_geometry\":6",
+                &format!("\"sketchanova_geometry\":{version}"),
+            )
+        };
+        assert!(
+            sketchanova_io::selection_from_text(&old)
+                .unwrap()
+                .unwrap()
+                .implicit_circles
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn finding_2_drag_recovers() {
+    for radius in [false, true] {
+        let (mut f, _, _, circle) = hex();
+        if radius {
+            f.app.tabs[0].selection[0].element = circle;
+        }
+        let at = field(&f.frame(vec![]), if radius { "10.0" } else { "20.0" }).unwrap();
+        let before = f.app.tabs[0].project.pages.clone();
+        f.frame(click_events(at, true));
+        for x in [50., -250., 80.] {
+            f.frame(vec![Event::PointerMoved(at + egui::vec2(x, 0.))]);
+            if x < 0. {
+                assert!(f.app.ribbon.notice.is_some());
+            }
+        }
+        f.frame(click_events(at + egui::vec2(80., 0.), false));
+        assert!(f.app.ribbon.notice.is_none());
+        assert_ne!(f.app.tabs[0].project.pages, before);
+        f.app.tabs[0].step(false);
+        assert_eq!(f.app.tabs[0].project.pages, before);
+    }
 }
