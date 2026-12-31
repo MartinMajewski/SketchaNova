@@ -249,3 +249,69 @@ fn sides_commit_once_or_cancel() {
         }
     }
 }
+
+#[test]
+fn shared_parts_show_one_group_and_each_row_selects_its_polygon() {
+    for index in [0, 1] {
+        let (mut f, s, first, _) = hex();
+        let tab = &mut f.app.tabs[0];
+        let project = &mut tab.project;
+        let g = &mut project.pages[0].sketch_mut(s).unwrap().geometry;
+        let second = g
+            .add_polygon(
+                &mut project.ids,
+                Point::new(50., 30.),
+                Point::new(60., 30.),
+                6,
+                PolygonCircle::Outer,
+            )
+            .unwrap();
+        let E(shared) = g.constraints[0].refs[index] else {
+            unreachable!()
+        };
+        if index == 0 {
+            g.constraints[1].refs[0] = E(shared);
+        } else {
+            let E(old) = g.constraints[1].refs[1] else {
+                unreachable!()
+            };
+            let Shape::Line { a, b } = g.element(shared).unwrap().shape else {
+                unreachable!()
+            };
+            let Shape::Line { a: from, b: to } = g.element(old).unwrap().shape else {
+                unreachable!()
+            };
+            for r in g.constraints[1].refs.clone() {
+                let E(id) = r else { unreachable!() };
+                if let Shape::Line { a: start, b: end } = &mut g.element_mut(id).unwrap().shape {
+                    if *start == to {
+                        *start = b;
+                    }
+                    if *end == from {
+                        *end = a;
+                    }
+                }
+            }
+            g.constraints[1].refs[1] = E(shared);
+            if let Shape::Profile { elements, .. } = &mut g.element_mut(second).unwrap().shape {
+                for member in elements {
+                    if *member == old {
+                        *member = shared;
+                    }
+                }
+            }
+        }
+        for (i, row) in [first, second].into_iter().enumerate() {
+            let c = &g.constraints[i];
+            sketchanova_sketch::check_refs(&c.kind, &c.refs, g).unwrap();
+            assert_eq!(crate::polygon::of(g, row).unwrap().id, c.id);
+        }
+        assert_eq!(
+            crate::polygon::of(g, shared).unwrap().id,
+            g.constraints[0].id
+        );
+        tab.selection[0].element = shared;
+        let out = f.frame(vec![]);
+        assert_eq!(out.shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::Text(t) if t.pos.x>850. && t.galley.text()=="Sides")).count(),1);
+    }
+}
