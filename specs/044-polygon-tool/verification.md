@@ -1,6 +1,6 @@
 # Verification: Polygon tool and polygon constraint
 
-**Revision**: `13d968c`, checked on 2026-12-31 on the Mac of the user. Test build `0.1.0-20261231184057`.
+**Revision**: `2afe902`, checked by the coordinator on 2026-12-31 on the Mac of the user. Test build `0.1.0-20261231190121`.
 
 ## Checks
 
@@ -8,7 +8,7 @@
 |---|---|
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | 983 passed, 0 failed, 32 ignored |
+| `cargo test --workspace` | 992 passed, 0 failed, 32 ignored |
 | Long release tests of `crates/sketch` | 27 passed |
 | Long release tests of `crates/ui-egui` | 5 passed |
 | `Cargo.lock` | Not changed |
@@ -49,6 +49,10 @@ Gemini `gemini-4-neon` examined the model at `f1f4556` and the full feature at `
 |---|---|---|
 | 1 | 5 high, 4 medium, 4 low | Corrected in `03439a9` to `8ed3fa9`. One example of finding 1 was correct behaviour. |
 | 2 | 4 high, 4 medium, 1 low | Corrected in `15f2af3` to `13d968c`. For finding 8, the specification changed (FR-021). |
+| 3 | 1 high, 2 medium, 4 low | Corrected in `61c0297` to `d7d9a13`. |
+
+Only the coordinator examined the corrections of the third review. They are in the interface and the clipboard.
+One finding was also on `main`: [Escape in a number field](../../docs/defects/escape-number-field.md).
 
 ## Pictures
 
