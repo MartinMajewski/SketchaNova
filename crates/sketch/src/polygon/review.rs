@@ -196,3 +196,98 @@ fn finding_5_only_the_polygon_profile_gets_the_new_sides() {
     g.set_polygon_sides(&mut ids, id, 4).unwrap();
     assert!(g.element(q).is_none());
 }
+
+#[test]
+fn finding_3_layer_locks_do_not_replace_a_radius() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    let l = g
+        .add_line(&mut ids, LineEnd::Shared(p.corners[0]), Point::new(30., 2.))
+        .unwrap();
+    let m = g
+        .add_line(
+            &mut ids,
+            LineEnd::Shared(p.corners[1]),
+            Point::new(30., 20.),
+        )
+        .unwrap();
+    g.constrain(&mut ids, C::HorizontalVertical, &[E(l)])
+        .unwrap();
+    let id = g.constraints[0].id;
+    g.set_polygon_lock(id, true).unwrap();
+    for i in [l, m] {
+        g.element_mut(i).unwrap().locked = true;
+    }
+    g.release_polygon(&mut ids, id).unwrap();
+    assert!(g.constraints.iter().any(|c| matches!(c.kind, K::Radius(_))));
+}
+
+#[test]
+fn finding_4_a_locked_circle_prevents_a_change_of_parts() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    let l = g
+        .add_line(&mut ids, Point::new(11., 2.), Point::new(30., 2.))
+        .unwrap();
+    let s = side(&g, 0);
+    let row = g.profiles_of(s).next().unwrap().id;
+    g.dissolve_profile(row).unwrap();
+    g.element_mut(p.circle).unwrap().locked = true;
+    let before = (g.clone(), ids.next);
+    for order in [[l, s], [s, l]] {
+        assert!(g.join(&mut ids, &order).is_err());
+    }
+    assert!(g.separate(&mut ids, &[s]).is_err());
+    assert!(g.delete_element(&mut ids, s).is_err());
+    assert!(g.transfer(&mut ids, &[s]).is_err());
+    assert_eq!((g, ids.next), before);
+}
+
+#[test]
+fn finding_6_join_keeps_the_polygon_in_either_order() {
+    let (mut g, mut ids, _) = sample(Outer, 6);
+    let l = g
+        .add_line(&mut ids, Point::new(11., 2.), Point::new(30., 2.))
+        .unwrap();
+    let s = side(&g, 0);
+    for order in [[l, s], [s, l]] {
+        let mut next = g.clone();
+        next.join(&mut ids.clone(), &order).unwrap();
+        assert!(next.constraint(g.constraints[0].id).is_some());
+    }
+}
+
+#[test]
+fn finding_7_keep_an_angle_on_adjacent_sides() {
+    for n in [4, 6] {
+        for remove in [vec![0], vec![1], (1..n - 1).collect()] {
+            let (mut g, mut ids, _) = sample(Inner, n);
+            let gone = remove.into_iter().map(|i| side(&g, i)).collect();
+            g.delete_elements(&mut ids, &gone).unwrap();
+            assert_eq!(
+                g.constraints
+                    .iter()
+                    .filter(|c| matches!(c.kind, K::Angle(_)))
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn finding_10_keep_the_existing_angle() {
+    let (mut g, mut ids, _) = sample(Inner, 6);
+    let refs = g.constraints[0].refs[1..3].to_vec();
+    let angle = g
+        .add_dimension(&mut ids, K::Angle(60.), refs, None)
+        .unwrap();
+    assert!(g.constraint(angle).unwrap().derived);
+    g.release_polygon(&mut ids, g.constraints[0].id).unwrap();
+    assert_eq!(
+        g.constraints
+            .iter()
+            .filter(|c| matches!(c.kind, K::Angle(_)))
+            .count(),
+        1
+    );
+    assert!(!g.constraint(angle).unwrap().derived);
+}

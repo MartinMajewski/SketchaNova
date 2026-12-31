@@ -489,7 +489,14 @@ impl Geometry {
         }
         next.check_joined(self, &merged)?;
         let mut new_ids = allocator.clone();
-        next.release_parts(&mut new_ids, self, &merged.iter().map(|m| m.0).collect())?;
+        next.release_parts(
+            &mut new_ids,
+            self,
+            &merged
+                .iter()
+                .flat_map(|&(gone, keep)| [gone, keep])
+                .collect(),
+        )?;
         *allocator = new_ids;
         *self = next;
         Ok(merged)

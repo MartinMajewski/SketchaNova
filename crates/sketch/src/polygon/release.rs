@@ -32,6 +32,16 @@ impl Geometry {
             {
                 continue;
             }
+            if before.constraint_locked(c) {
+                return Err(crate::connect::LOCKED);
+            }
+            // A join can replace a corner ID in both adjacent lines.
+            if self.constraint(c.id).is_some()
+                && Parts::read(self, &c.refs).is_some()
+                && solver::satisfied(self, c)
+            {
+                continue;
+            }
             self.constraints.retain(|k| k.id != c.id);
             self.replace_polygon(ids, c, gone)?;
         }
@@ -89,9 +99,10 @@ impl Geometry {
             candidates.push((K::Equal, vec![sides[0], side]));
         }
         if even
-            && let [a, b, ..] = outline
-            && sides.contains(a)
-            && sides.contains(b)
+            && let Some((a, b)) = outline
+                .iter()
+                .zip(outline.iter().cycle().skip(1))
+                .find(|(a, b)| sides.contains(a) && sides.contains(b))
         {
             candidates.push((K::Angle(360. / outline.len() as f64), vec![*a, *b]));
         }
@@ -108,13 +119,13 @@ impl Geometry {
         let mut active = solver::active(self);
         let check_rank = !solver::Part::new(self, &active, &seeds).rules.is_empty();
         let mut rank = if check_rank {
-            solver::degrees_of_freedom(self, &active, &seeds)?
+            solver::degrees_of_freedom(&self.without_locks(), &active, &seeds)?
         } else {
             0
         };
         for (kind, refs) in candidates {
             if self.constraints.iter().any(|old| {
-                old.kind == kind
+                std::mem::discriminant(&old.kind) == std::mem::discriminant(&kind)
                     && old.refs.len() == refs.len()
                     && refs.iter().all(|r| old.refs.contains(r))
             }) {
@@ -124,7 +135,7 @@ impl Geometry {
             let new = self.add_constraint(ids, kind, refs)?;
             active.insert(new);
             if check_rank {
-                let remaining = solver::degrees_of_freedom(self, &active, &seeds)?;
+                let remaining = solver::degrees_of_freedom(&self.without_locks(), &active, &seeds)?;
                 if remaining >= rank {
                     self.constraints.pop();
                     active.remove(&new);
@@ -271,6 +282,7 @@ mod tests {
             .unwrap();
         g.join(&mut ids, &[line, first]).unwrap();
         assert!(g.point(p.corners[0]).is_none());
-        assert_eq!(solver::active(&g).len(), 11);
+        assert_eq!(g.constraints, before.0.constraints);
+        assert_eq!(solver::active(&g), BTreeSet::from([g.constraints[0].id]));
     }
 }
