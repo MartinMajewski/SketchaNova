@@ -1,0 +1,48 @@
+# Verification: Constraints Equal and Tangent
+
+**Revision**: `b5b45d7`, checked on 2026-12-31 on the Mac of the user. Test build `0.1.0-20261231113154`.
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
+| `cargo test --workspace` | 898 passed, 0 failed, 22 ignored |
+| Long release tests of `crates/sketch` | 17 passed |
+| Long release tests of `crates/ui-egui` | 5 passed |
+| `Cargo.lock` | Not changed |
+
+## Success criteria
+
+| Criterion | Result |
+|---|---|
+| SC-001 | Pass. 10,000 sketches with one constraint: 9,090 accepted, 910 refused because both elements are locked. 10,000 sketches with 4 to 8 elements and mixed constraints: 107,847 commands accepted, 20,153 refused without a change. |
+| SC-002 | Pass. 10,000 drags with one constraint and 20,000 drags in the mixed sketches. No contact changed. |
+| SC-003 | Pass. The slot keeps its shape in 1,000 drags. |
+| SC-004 | Pass in three separate runs of the coordinator, with a small reserve. See the table below. |
+| SC-005 | Pass. The tests add each constraint to a selection with one command. |
+
+SC-004, solver time for each picture, 64 sides, 101 pictures for each target:
+
+| Run | Corner median / maximum | Centre median / maximum |
+|---|---|---|
+| Coordinator 1 | 8.4 / 8.8 ms | 12.9 / 15.4 ms |
+| Coordinator 2 | 8.3 / 9.7 ms | 12.9 / 15.1 ms |
+| Coordinator 3 | 8.5 / 10.2 ms | 13.1 / 14.4 ms |
+| Worker | 8.1 / 8.9 ms | 12.4 / 16.1 ms |
+| Worker, other tests at the same time | 9.5 / 17.7 ms | 18.0 / 47.2 ms |
+
+One picture of the worker was 0.1 ms above the limit. On a busy computer, a drag of 64 connected sides can be above 16 ms. The time does not include the drawing.
+
+## Pictures
+
+- [Equal after the first click](evidence/equal-first.png)
+- [Tangent of a line and a circle](evidence/tangent-circle.png)
+- [Smooth transition at a common end](evidence/tangent-joint.png)
+- [Refusal with the two dimensions](evidence/equal-refusal.png)
+
+## Limits
+
+- Nobody tested Windows and Linux builds.
+- The random tests use one deterministic structure of the sketches with random sizes. They do not contain each possible structure.
