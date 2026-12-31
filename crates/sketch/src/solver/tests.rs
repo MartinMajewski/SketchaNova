@@ -3018,3 +3018,238 @@ fn tangent_changes_a_radius_only_if_both_centres_must_stay() {
     assert_eq!(f.radius(a), 5.);
     assert!((f.radius(b) - 5.).abs() < ACCEPT);
 }
+
+#[test]
+#[ignore = "Run SC-001 of specification 045 in a release build."]
+fn equal_tangent_random_commands() {
+    let mut seed = 45;
+    let mut accepted = 0;
+    for i in 0..10_000 {
+        let mut f = Fixture::default();
+        let mut make = |kind| {
+            let (x, y) = (random(&mut seed), random(&mut seed));
+            let size = random(&mut seed).abs() + 1.;
+            if kind == 0 {
+                let p = f.point(x, y);
+                let q = f.point(x + size, y + random(&mut seed));
+                f.line(p, q)
+            } else {
+                f.curve(x, y, size, kind == 2)
+            }
+        };
+        let (u, v) = (i % 3, i / 3 % 3);
+        let a = make(u);
+        let b = if matches!(u, 0 | 2) && v == 2 && i % 4 == 1 {
+            let start = f.g.element(a).unwrap().shape.ends().unwrap()[1];
+            let p = f.at(start);
+            let (x, y) = (random(&mut seed), random(&mut seed));
+            let center = f.point(p.x + x, p.y + y);
+            let end = f.point(p.x + x + y, p.y + y - x);
+            f.element(Shape::Arc { center, start, end })
+        } else {
+            make(v)
+        };
+        let cmd = if u == 0 && v == 0 || u != 0 && v != 0 && i % 2 == 0 {
+            Command::Equal
+        } else {
+            Command::Tangent
+        };
+        if i % 11 == 0 {
+            for id in [a, b] {
+                f.g.element_mut(id).unwrap().locked = true;
+            }
+        }
+        let before = (f.g.clone(), f.ids.next);
+        let refs = [E(a), E(b)];
+        let mode = contact(&f.g, &refs);
+        if f.g.constrain(&mut f.ids, cmd, &refs).is_err() {
+            assert_eq!((f.g, f.ids.next), before);
+            continue;
+        }
+        accepted += 1;
+        assert_eq!(active(&f.g).len(), 1);
+        let length = |id| {
+            if let Some([p, q]) = line(&f.g, id) {
+                f.at(p).distance(f.at(q))
+            } else {
+                f.radius(id)
+            }
+        };
+        let error = if cmd == Command::Equal {
+            length(a) - length(b)
+        } else {
+            assert_eq!(contact(&f.g, &refs), mode);
+            if let Some([p, q]) = common_end(&f.g, a, b) {
+                let direction = |id, end| {
+                    let [s, t] = line(&f.g, id)
+                        .unwrap_or_else(|| [curve(&f.g, id).unwrap().center, end])
+                        .map(|id| f.at(id));
+                    ((t.x - s.x) / s.distance(t), (t.y - s.y) / s.distance(t))
+                };
+                let (x, y) = direction(a, p);
+                let (dx, dy) = direction(b, q);
+                let error = if u == 0 {
+                    x * dx + y * dy
+                } else {
+                    x * dy - y * dx
+                };
+                assert!(error.abs() <= ACCEPT);
+            }
+            if u == 0 || v == 0 {
+                let (l, e) = if u == 0 { (a, b) } else { (b, a) };
+                let [p, q] = line(&f.g, l).unwrap().map(|id| f.at(id));
+                let c = f.at(curve(&f.g, e).unwrap().center);
+                ((q.x - p.x) * (c.y - p.y) - (q.y - p.y) * (c.x - p.x)).abs() / p.distance(q)
+                    - length(e)
+            } else {
+                let [p, q] = [a, b].map(|id| f.at(curve(&f.g, id).unwrap().center));
+                p.distance(q)
+                    - if mode == Some(Contact::Outside) {
+                        length(a) + length(b)
+                    } else {
+                        (length(a) - length(b)).abs()
+                    }
+            }
+        };
+        assert!(error.abs() <= ACCEPT, "{i} {error}");
+    }
+    assert_eq!(accepted, 9090);
+}
+
+#[test]
+#[ignore = "Run SC-002 of specification 045 in a release build."]
+fn tangent_random_drags() {
+    let mut seed = 4502;
+    for i in 0..10_000 {
+        let mut f = Fixture::default();
+        let a = f.curve(0., 0., 5., i % 2 == 0);
+        let b = match i % 4 {
+            0 | 1 => {
+                let y = if i % 4 == 0 { -5. } else { 5. };
+                let p = f.point(-10., y);
+                let q = f.point(10., y);
+                f.line(p, q)
+            }
+            _ => f.curve(if i % 4 == 2 { 3. } else { 7. }, 0., 2., i % 3 == 0),
+        };
+        let refs = [E(a), E(b)];
+        f.rule(K::Tangent, &refs);
+        let mode = contact(&f.g, &refs);
+        let e = if i % 8 < 4 { a } else { b };
+        let controls = f.g.control_points(e);
+        let key = controls[(i / 8) % controls.len()].key;
+        let target = Point::new(random(&mut seed), random(&mut seed));
+        f.g.drag_control(e, key, target).unwrap();
+        assert_eq!(active(&f.g).len(), 1);
+        assert_eq!(contact(&f.g, &refs), mode);
+    }
+}
+
+#[test]
+#[ignore = "Run SC-003 of specification 045 in a release build."]
+fn tangent_slot_drags() {
+    let mut f = Fixture::default();
+    let a = f.point(0., 5.);
+    let b = f.point(30., 5.);
+    let c = f.point(30., -5.);
+    let d = f.point(0., -5.);
+    let p = f.point(0., 0.);
+    let q = f.point(30., 0.);
+    let top = f.line(a, b);
+    let bottom = f.line(c, d);
+    let left = f.element(Shape::Arc {
+        center: p,
+        start: a,
+        end: d,
+    });
+    let right = f.element(Shape::Arc {
+        center: q,
+        start: c,
+        end: b,
+    });
+    for l in [top, bottom] {
+        for e in [left, right] {
+            f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(e)])
+                .unwrap();
+        }
+    }
+    f.g.constrain(&mut f.ids, Command::Equal, &[E(left), E(right)])
+        .unwrap();
+    let mut seed = 4503;
+    let controls = [
+        (top, a),
+        (top, b),
+        (bottom, c),
+        (bottom, d),
+        (left, p),
+        (right, q),
+    ];
+    for i in 0..1000 {
+        let (e, id) = controls[i % controls.len()];
+        let at = f.at(id);
+        let target = Point::new(
+            at.x + random(&mut seed) * 0.1,
+            at.y + random(&mut seed) * 0.1,
+        );
+        f.g.drag_control(e, crate::ControlKey::Point(id), target)
+            .unwrap();
+        assert!(f.at(id).distance(target) < ACCEPT);
+        assert_eq!(active(&f.g).len(), 5);
+        assert!((f.radius(left) - f.radius(right)).abs() <= ACCEPT);
+        for (center, s, t) in [(p, a, d), (q, b, c)] {
+            let (u, v, w) = (f.at(center), f.at(s), f.at(t));
+            assert!(u.distance(Point::new((v.x + w.x) * 0.5, (v.y + w.y) * 0.5)) < ACCEPT);
+            for (i, j) in [(a, b), (c, d)] {
+                let (x, y) = (f.at(i), f.at(j));
+                let dot = (y.x - x.x) * (v.x - u.x) + (y.y - x.y) * (v.y - u.y);
+                assert!(dot.abs() / (x.distance(y) * u.distance(v)) <= ACCEPT);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "Measure SC-004 of specification 045 in a release build."]
+fn tangent_polygon_drag_time() {
+    let mut f = Fixture::default();
+    let circle = f.curve(0., 0., 50., false);
+    let center = curve(&f.g, circle).unwrap().center;
+    let step = TAU / 64.;
+    let r = 50. / (step / 2.).cos();
+    let corners: Vec<_> = (0..64)
+        .map(|i| {
+            let (sin, cos) = (f64::from(i) * step).sin_cos();
+            f.point(r * cos, r * sin)
+        })
+        .collect();
+    let mut lines = vec![];
+    for i in 0..64 {
+        let e = f.line(corners[i], corners[(i + 1) % 64]);
+        f.rule(K::Tangent, &[E(e), E(circle)]);
+        if i > 0 {
+            f.rule(K::Equal, &[E(lines[0]), E(e)]);
+        }
+        lines.push(e);
+    }
+    assert_eq!(active(&f.g).len(), 127);
+    for (name, e, p) in [("corner", lines[0], corners[0]), ("centre", circle, center)] {
+        let at = f.at(p);
+        let target = Point::new(at.x + 1., at.y + 0.5);
+        let mut times = vec![];
+        for _ in 0..102 {
+            let mut g = f.g.clone();
+            let start = std::time::Instant::now();
+            g.drag_control(e, crate::ControlKey::Point(p), target)
+                .unwrap();
+            times.push(start.elapsed().as_secs_f64() * 1000.);
+            assert!(g.point(p).unwrap().pos.distance(target) <= ACCEPT);
+            assert_eq!(active(&g).len(), 127);
+        }
+        times.remove(0);
+        times.sort_by(f64::total_cmp);
+        println!(
+            "SC-004 {name} in ms, median {:.3}, maximum {:.3}",
+            times[50], times[100]
+        );
+    }
+}

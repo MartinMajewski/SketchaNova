@@ -12,7 +12,19 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [X] T003 [US2, US3] In `crates/sketch/src/{solver,index}.rs`, add Tangent at a common end (decisions 5 and 6). Test one common point, Coincident, a chain of Coincident, Join and Separate.
 - [X] T004 [US4] Test refusals with causes, rules without an effect, locked and projected elements, and derived dimensions (decision 10).
 - [X] T005 Test that all samples and all earlier file formats open with equal geometry (decision 14).
-- [ ] T006 Add the long release tests for SC-001 to SC-004. Record the times.
+- [X] T006 Add the long release tests for SC-001 to SC-004. Record the times.
+
+### SC-004 release measurements
+
+Each run used 101 pictures after one initial picture. The drag target was 1 mm to the right and 0.5 mm up.
+
+| Other tests | Corner median (ms) | Corner maximum (ms) | Centre median (ms) | Centre maximum (ms) |
+|---|---:|---:|---:|---:|
+| None | 8.107 | 9.193 | 12.367 | 13.482 |
+| Parallel run 1 | 9.403 | 10.657 | 14.138 | 16.041 |
+| Parallel run 2 | 9.483 | 17.680 | 18.015 | 47.178 |
+
+The separate run met the limit of 16 ms for each picture. Both parallel runs exceeded the limit. The solver method stays the same.
 
 ## Phase 2 — Interface and documents (US1 to US4)
 
