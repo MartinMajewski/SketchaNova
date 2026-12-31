@@ -1,5 +1,5 @@
 //! The properties of a polygon constraint and its parts.
-use crate::{Tab, controls::number, heading, properties::length};
+use crate::{Tab, controls::number, heading, properties::length_input};
 use sketchanova_doc::ElementRef;
 use sketchanova_sketch::{Constraint, ConstraintKind, Geometry, Id, PolygonCircle, Ref, Shape};
 
@@ -72,12 +72,40 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                 .spacing([12., 8.])
                 .show(ui, |ui| {
                     ui.label("Sides");
-                    number(
+                    let saved = sides;
+                    let key = ui.scope_id().with("side drag");
+                    let mut cancelled = ui.input(|i| i.key_down(egui::Key::Escape));
+                    if let Some((number, stop)) =
+                        ui.data_mut(|d| d.remove_temp::<(usize, bool)>(key))
+                    {
+                        sides = number;
+                        cancelled |= stop;
+                    }
+                    let field = number(
                         ui,
                         egui::DragValue::new(&mut sides)
                             .range(3..=64)
                             .update_while_editing(false),
                     );
+                    if field.dragged() {
+                        cancelled |= ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        if let Some(delta) = ui.input(|i| {
+                            i.pointer
+                                .interact_pos()
+                                .zip(i.pointer.press_origin())
+                                .map(|(at, start)| at - start)
+                        }) {
+                            sides =
+                                (saved as f32 + delta.x - delta.y).round().clamp(3., 64.) as usize;
+                        }
+                        if cancelled {
+                            sides = saved;
+                        }
+                        ui.data_mut(|d| d.insert_temp(key, (sides, cancelled)));
+                        sides = saved;
+                    } else if cancelled {
+                        sides = saved;
+                    }
                     ui.end_row();
                     ui.label("Circle");
                     ui.horizontal(|ui| {
@@ -94,7 +122,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                             reveal,
                             name: "diameter",
                         }),
-                        |ui| length(ui, &mut diameter, tab.project.unit),
+                        |ui| length_input(ui, &mut diameter, tab.project.unit, false),
                     );
                     ui.end_row();
                 });

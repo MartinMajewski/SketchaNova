@@ -16,8 +16,18 @@ use sketchanova_sketch::{Entity, Id, Shape};
 
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
+    length_input(ui, mm, unit, true)
+}
+
+pub(crate) fn length_input(
+    ui: &mut egui::Ui,
+    mm: &mut f64,
+    unit: Unit,
+    live: bool,
+) -> egui::Response {
     let mut v = unit.from_mm(*mm);
     let field = DragValue::new(&mut v)
+        .update_while_editing(live)
         .speed(0.1)
         .max_decimals(3)
         .suffix(format!(" {}", unit.suffix()));
@@ -248,8 +258,7 @@ pub fn show(
         }
         if let Some(action) = crate::polygon::show(ui, tab) {
             ask = action;
-            if ask == Ask::Nothing
-                && let Some(d) = &tab.dimension
+            if let Some(d) = &tab.dimension
                 && let Some(page) = tab.project.pages.get(tab.page)
                 && let Some(v) = page
                     .sketches()
@@ -258,15 +267,18 @@ pub fn show(
                 && let Some(c) = v.sketch.geometry.constraint(d.id)
             {
                 heading(ui, "Constraints");
-                ask = crate::constraint_list::Row {
+                let row = crate::constraint_list::Row {
                     g: &v.sketch.geometry,
                     sketch: d.sketch,
                     sketch_locked: v.locked,
                     unit,
                 }
                 .show(ui, c, None, hover);
+                if row != Ask::Nothing {
+                    ask = row;
+                }
+                return;
             }
-            return;
         }
         let Tab {
             project,
@@ -293,7 +305,12 @@ pub fn show(
                     ui.label(format!("{} items selected", more + 1));
                 }
             },
-            [r] => ask = element(ui, page, r, unit, name_edit, hover),
+            [r] => {
+                let action = element(ui, page, r, unit, name_edit, hover);
+                if action != Ask::Nothing {
+                    ask = action;
+                }
+            }
             _ => {
                 heading(ui, "Selection");
                 ui.label(format!("{} elements selected", selection.len()));
@@ -762,7 +779,12 @@ fn element(
                     }),
                     (Shape::Circle { radius, .. }, _) => {
                         row(ui, "Radius", |ui| {
-                            length(ui, radius, unit);
+                            length_input(
+                                ui,
+                                radius,
+                                unit,
+                                crate::polygon::of(geometry, e.id).is_none(),
+                            );
                         });
                     }
                     (Shape::Arc { .. }, Some(Entity::Arc { radius, .. })) => {

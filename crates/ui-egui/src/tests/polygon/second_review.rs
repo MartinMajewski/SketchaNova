@@ -209,3 +209,26 @@ fn suspicion_2_keep_sections() {
     let out = f.frame(click_events(at, false));
     assert!(field(&out, "Name").is_some());
 }
+#[test]
+fn sides_commit_once_or_cancel() {
+    for cancel in [false, true] {
+        let (mut f, _, _, _) = hex();
+        let before = f.app.tabs[0].project.clone();
+        let at = field(&f.frame(vec![]), "6").unwrap();
+        let end = at + egui::vec2(12., 0.);
+        f.frame(click_events(at, true));
+        f.frame(vec![Event::PointerMoved(end)]);
+        if cancel {
+            f.frame(vec![key_event(Key::Escape, true)]);
+        }
+        f.frame(click_events(end, false));
+        if !cancel {
+            assert_eq!(f.geometry().constraints[0].refs.len(), 19);
+            f.app.tabs[0].step(false).unwrap();
+        }
+        assert_eq!(f.app.tabs[0].project.pages, before.pages, "cancel {cancel}");
+        if cancel {
+            assert_eq!(f.app.tabs[0].project, before);
+        }
+    }
+}
