@@ -49,8 +49,8 @@
 | Constrain | — | **Coincident** | Tool | I | connect | — |
 | Constrain | — | **Perpendicular** | Tool | I | square, normal | line |
 | Constrain | — | Parallel | Tool | P | — | line |
-| Constrain | — | Tangent | Tool | P | touch | arc, circle |
-| Constrain | — | Equal | Tool | P | same | — |
+| Constrain | — | Tangent | Tool | I | touch | line, arc, circle |
+| Constrain | — | Equal | Tool | I | same | line, arc, circle |
 | Constrain | — | Symmetric | Tool | P | — | — |
 | Constrain | — | Concentric | Tool | L | — | arc, circle |
 | Constrain | — | Midpoint | Tool | L | centre | — |
