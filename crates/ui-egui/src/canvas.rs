@@ -799,6 +799,13 @@ pub fn show(
             hot = Some((target, key));
         }
     }
+    let cancel = ui.scope_id().with("cancel diameter tooltip");
+    if ui.input(|i| i.pointer.primary_pressed() || !i.pointer.primary_down()) {
+        ui.data_mut(|d| d.remove::<bool>(cancel));
+    }
+    if ui.input(|i| i.pointer.primary_down() && i.key_down(egui::Key::Escape)) {
+        ui.data_mut(|d| d.insert_temp(cancel, true));
+    }
     if !menu_open
         && !tool_input
         && ui.input(|i| i.pointer.primary_down())
@@ -815,14 +822,22 @@ pub fn show(
                 let cp = shown[control::hit(&shown, |p| cam.to_screen(p), origin)?];
                 (!cp.editable
                     && cp.cp.key == sketchanova_sketch::ControlKey::Circumference
-                    && !ui.input(|i| i.key_down(egui::Key::Escape)))
+                    && !ui.data(|d| d.get_temp::<bool>(cancel).unwrap_or_default()))
                 .then_some((cp.target, cp.cp.key))
             })
-        && let Some(s) = page.sketch(target.sketch)
-        && let Some((center, distance, diameter)) =
-            crate::polygon::drag_circle(&s.geometry, target.element, key)
-        && (cam.to_screen(center).distance(pointer) - distance as f32 * cam.zoom).abs()
-            > control::PICK
+        && let Some(view) = page
+            .sketches()
+            .into_iter()
+            .find(|v| v.sketch.id == target.sketch && !v.locked)
+        && let Some(diameter) = crate::polygon::drag_circle(
+            &view.sketch.geometry,
+            target.element,
+            key,
+            |center, distance| {
+                (cam.to_screen(center).distance(pointer) - distance as f32 * cam.zoom).abs()
+                    > control::PICK
+            },
+        )
     {
         let unit = tab.project.unit;
         egui::Area::new(egui::Id::unique("diameter lock"))

@@ -157,7 +157,8 @@ pub fn drag_circle(
     g: &Geometry,
     element: Id,
     key: sketchanova_sketch::ControlKey,
-) -> Option<(sketchanova_geom::Point, f64, f64)> {
+    blocked: impl Fn(sketchanova_geom::Point, f64) -> bool,
+) -> Option<f64> {
     use sketchanova_sketch::ControlKey;
     let mut connected = std::collections::BTreeSet::new();
     if let ControlKey::Point(q) = key {
@@ -198,7 +199,7 @@ pub fn drag_circle(
             ControlKey::Circumference => *circle == Ref::Element(element),
             _ => false,
         };
-        if applies {
+        if applies && !g.constraint_locked(c) {
             let Ref::Element(id) = *circle else {
                 return None;
             };
@@ -217,7 +218,9 @@ pub fn drag_circle(
                 };
                 at.distance(g.point(a)?.pos)
             };
-            return Some((at, distance, radius * 2.));
+            if blocked(at, distance) {
+                return Some(radius * 2.);
+            }
         }
     }
     None
