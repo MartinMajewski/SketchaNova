@@ -118,6 +118,9 @@ const INVALID: SketchError =
 impl Geometry {
     /// Prefer the profile with only the sides. A profile can also contain holes.
     pub fn polygon_profile(&self, c: &crate::Constraint) -> Option<Id> {
+        if !matches!(c.kind, K::Polygon { .. }) {
+            return None;
+        }
         let (_, sides) = c.refs.split_first()?;
         let Ref::Element(first) = *sides.first()? else {
             return None;

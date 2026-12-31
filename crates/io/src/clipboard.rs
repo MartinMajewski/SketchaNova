@@ -4,7 +4,7 @@ use crate::FileError;
 use crate::migrate::natural::geometry_to_4;
 use crate::migrate::profiles::{largest_id, sketch_to_2};
 use serde::{Deserialize, Serialize};
-use sketchanova_sketch::{Geometry, Ref};
+use sketchanova_sketch::{Geometry, Id, Ref};
 use std::collections::BTreeSet;
 
 /// The version of the clipboard text.
@@ -17,16 +17,23 @@ const KEY: &str = "sketchanova_geometry";
 const OLD_KEY: &str = "sketchcraft_geometry";
 
 #[derive(Serialize, Deserialize)]
-struct Clip {
+pub struct Clip {
     #[serde(alias = "sketchcraft_geometry")]
     sketchanova_geometry: u32,
     /// The key stays, so that a copy operates between versions (spec 023, R4).
     #[serde(rename = "sketch")]
-    geometry: Geometry,
+    pub geometry: Geometry,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub implicit_circles: BTreeSet<Id>,
 }
 
 /// The text for the system clipboard. Projected parts never come along.
 pub fn geometry_to_text(geometry: &Geometry) -> String {
+    selection_to_text(geometry, BTreeSet::new())
+}
+
+/// Keep the circles that Copy added separate from the selected rows.
+pub fn selection_to_text(geometry: &Geometry, implicit_circles: BTreeSet<Id>) -> String {
     let mut geometry = geometry.clone();
     geometry.projections.clear();
     geometry.elements.retain(|e| e.link.is_none());
@@ -42,6 +49,7 @@ pub fn geometry_to_text(geometry: &Geometry) -> String {
     geometry.constraints = constraints;
     serde_json::to_string(&Clip {
         sketchanova_geometry: GEOMETRY_VERSION,
+        implicit_circles,
         geometry,
     })
     .unwrap_or_default()
@@ -49,6 +57,11 @@ pub fn geometry_to_text(geometry: &Geometry) -> String {
 
 /// `None`: the text is not SketchaNova geometry, so a paste does nothing.
 pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
+    Some(selection_from_text(text)?.map(|clip| clip.geometry))
+}
+
+/// Read the geometry and the selection for Paste.
+pub fn selection_from_text(text: &str) -> Option<Result<Clip, FileError>> {
     let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
     let version = match (value.get(KEY), value.get(OLD_KEY)) {
         (Some(_), Some(_)) => {
@@ -72,7 +85,7 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
     })
 }
 
-fn read(value: serde_json::Value) -> Result<Geometry, FileError> {
+fn read(value: serde_json::Value) -> Result<Clip, FileError> {
     let clip =
         serde_json::from_value::<Clip>(value).map_err(|e| FileError::Damaged(e.to_string()))?;
     // A paste must not make a project that does not open again.
@@ -88,7 +101,7 @@ fn read(value: serde_json::Value) -> Result<Geometry, FileError> {
             "The constraint cannot have this position or derived mark.".into(),
         ));
     }
-    Ok(clip.geometry)
+    Ok(clip)
 }
 
 /// Version 1 or 2 → 3, as the project file (spec 019, FR-038; spec 031, FR-016). The text has no id source, so the new

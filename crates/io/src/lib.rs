@@ -5,7 +5,10 @@ mod clipboard;
 mod migrate;
 pub mod svg;
 
-pub use clipboard::{GEOMETRY_VERSION, geometry_from_text, geometry_to_text};
+pub use clipboard::{
+    Clip, GEOMETRY_VERSION, geometry_from_text, geometry_to_text, selection_from_text,
+    selection_to_text,
+};
 pub use migrate::{FORMAT_VERSION, MIGRATIONS, Step, migrate};
 use serde::Serialize;
 use sketchanova_doc::Project;

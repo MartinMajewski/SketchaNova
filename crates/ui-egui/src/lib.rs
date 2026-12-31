@@ -1106,7 +1106,18 @@ fn copy_text(tab: &Tab) -> Option<String> {
         .map(|r| r.element)
         .collect();
     let geometry = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
-    Some(sketchanova_io::geometry_to_text(&geometry.extract(&ids)))
+    let copy = geometry.extract(&ids);
+    let implicit = copy
+        .constraints
+        .iter()
+        .filter_map(|c| {
+            let sketchanova_sketch::Ref::Element(circle) = *c.refs.first()? else {
+                return None;
+            };
+            (copy.polygon_profile(c).is_some() && !ids.contains(&circle)).then_some(circle)
+        })
+        .collect();
+    Some(sketchanova_io::selection_to_text(&copy, implicit))
 }
 
 /// The anchor is the position of the front selected row, back to front.
@@ -1162,7 +1173,16 @@ fn paste_target(tab: &Tab) -> Result<(Id, Option<usize>), SketchError> {
     Ok((sketch, anchor))
 }
 
+#[cfg(test)]
 fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
+    paste_selection(tab, copy, &BTreeSet::new())
+}
+
+fn paste_selection(
+    tab: &mut Tab,
+    copy: &sketchanova_sketch::Geometry,
+    implicit: &BTreeSet<Id>,
+) -> Result<(), SketchError> {
     let (sketch, anchor) = paste_target(tab)?;
     let Project { pages, ids, .. } = &mut tab.project;
     let page = pages
@@ -1179,11 +1199,16 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
         .ok_or(SketchError::NotFound(sketch))?
         .geometry;
     let old_len = geometry.elements.len();
-    let made = geometry.insert(ids, copy)?;
+    let mut made = geometry.insert(ids, copy)?;
     // The returned rows exclude the children of profiles.
     let new = &mut geometry.elements[old_len..];
     let mut next = BTreeMap::new();
     for (element, source) in new.iter_mut().zip(&copy.elements) {
+        if implicit.contains(&source.id)
+            && matches!(source.shape, sketchanova_sketch::Shape::Circle { .. })
+        {
+            made.retain(|id| *id != element.id);
+        }
         let base = source
             .name
             .rsplit_once("-copy")
@@ -1757,10 +1782,11 @@ impl SketchApp {
         if pointer_busy(ctx) || tab.control_drag.is_some() {
             return;
         }
-        let result = match sketchanova_io::geometry_from_text(&text) {
+        let result = match sketchanova_io::selection_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
-            Some(Ok(copy)) => paste_into(tab, &copy).map_err(|e| e.to_string()),
+            Some(Ok(copy)) => paste_selection(tab, &copy.geometry, &copy.implicit_circles)
+                .map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
             self.modal = Some(Modal::Error(e));
