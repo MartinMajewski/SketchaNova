@@ -162,6 +162,82 @@ impl Geometry {
     }
 }
 
+impl Parts {
+    // Try the exact translation, rotation or scale first. System::result checks the solution.
+    pub(crate) fn drag_values(
+        &self,
+        g: &Geometry,
+        circle: PolygonCircle,
+        locked: bool,
+        target: &[(crate::solver::Var, f64)],
+    ) -> Option<Vec<(crate::solver::Var, f64)>> {
+        use crate::solver::Var::*;
+        let c = g.point(self.center)?.pos;
+        let Shape::Circle { radius, .. } = g.element(self.circle)?.shape else {
+            return None;
+        };
+        let mut values = vec![];
+        let (origin, scale, angle) = match *target {
+            [(X(id), x), (Y(q), y)] if id == q && id == self.center => {
+                values.extend([(X(id), x), (Y(id), y)]);
+                (Point::new(x, y), 1., 0.)
+            }
+            [(X(id), x), (Y(q), y)] if id == q && self.corners.contains(&id) => {
+                let a = g.point(id)?.pos;
+                let d = c.distance(Point::new(x, y));
+                if d == 0. {
+                    return None;
+                }
+                let r = if locked {
+                    radius
+                } else {
+                    d * circle.factor(self.corners.len())
+                };
+                values.push((Radius(self.circle), r));
+                (
+                    c,
+                    r / radius,
+                    (y - c.y).atan2(x - c.x) - (a.y - c.y).atan2(a.x - c.x),
+                )
+            }
+            [(Radius(id), r)] if id == self.circle && !locked => {
+                values.push((Radius(id), r));
+                (c, r / radius, 0.)
+            }
+            _ => return None,
+        };
+        let (sin, cos) = angle.sin_cos();
+        for &id in &self.corners {
+            let p = g.point(id)?.pos;
+            let (x, y) = (p.x - c.x, p.y - c.y);
+            values.extend([
+                (X(id), origin.x + scale * (cos * x - sin * y)),
+                (Y(id), origin.y + scale * (sin * x + cos * y)),
+            ]);
+        }
+        Some(values)
+    }
+}
+
+impl Geometry {
+    pub fn set_polygon_lock(&mut self, id: Id, value: bool) -> Result<(), SketchError> {
+        let c = self.constraint(id).ok_or(SketchError::NotFound(id))?;
+        if self.constraint_locked(c) {
+            return Err(crate::connect::LOCKED);
+        }
+        let c = self
+            .constraints
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or(INVALID)?;
+        let K::Polygon { locked, .. } = &mut c.kind else {
+            return Err(INVALID);
+        };
+        *locked = value;
+        self.sort_dimensions();
+        Ok(())
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +290,123 @@ mod tests {
         let mut refs = c.refs.clone();
         refs.swap(2, 3);
         assert!(crate::check_refs(&c.kind, &refs, &g).is_err());
+    }
+
+    #[test]
+    fn polygon_drags() {
+        use crate::ControlKey::*;
+        for circle in [Inner, Outer] {
+            let (mut g, mut ids, p) = sample(circle, 6);
+            let id = g.constraints[0].id;
+            let Ref::Element(side) = g.constraints[0].refs[1] else {
+                unreachable!()
+            };
+            let a = p.corners[0];
+            let start = g.point(a).unwrap().pos;
+            g.drag_control(
+                p.circle,
+                Point(p.center),
+                sketchanova_geom::Point::new(4., 8.),
+            )
+            .unwrap();
+            let c = g.point(p.center).unwrap().pos;
+            assert!(
+                g.point(a)
+                    .unwrap()
+                    .pos
+                    .distance(sketchanova_geom::Point::new(start.x + 3., start.y + 6.))
+                    < 1e-8
+            );
+            g.drag_control(
+                p.circle,
+                Circumference,
+                sketchanova_geom::Point::new(24., 8.),
+            )
+            .unwrap();
+            let to = sketchanova_geom::Point::new(9., 17.);
+            g.drag_control(side, Point(a), to).unwrap();
+            assert!(g.point(a).unwrap().pos.distance(to) < 1e-8);
+            g.set_polygon_lock(id, true).unwrap();
+            let shape = g.element(p.circle).unwrap().shape.clone();
+            let line = g
+                .add_line(
+                    &mut ids,
+                    LineEnd::Shared(a),
+                    sketchanova_geom::Point::new(-1., 0.),
+                )
+                .unwrap();
+            g.drag_control(line, Point(a), sketchanova_geom::Point::new(33., 2.))
+                .unwrap();
+            assert_eq!(g.element(p.circle).unwrap().shape, shape);
+            assert_eq!(g.point(p.center).unwrap().pos, c);
+            assert!(satisfied(&g, &g.constraints[0]));
+            let Shape::Circle { radius, .. } = shape else {
+                unreachable!()
+            };
+            let d = g
+                .add_dimension(
+                    &mut ids,
+                    K::Radius(radius),
+                    vec![Ref::Element(p.circle)],
+                    None,
+                )
+                .unwrap();
+            assert!(g.constraint(d).unwrap().derived);
+            g.set_polygon_lock(id, false).unwrap();
+            assert!(!g.constraint(d).unwrap().derived);
+        }
+    }
+
+    #[test]
+    fn polygon_with_other_rules() {
+        use crate::{ConstraintCommand as C, ControlKey};
+        for circle in [Inner, Outer] {
+            let (g, ids, p) = sample(circle, 4);
+            let refs = &g.constraints[0].refs;
+            let [a, b] = [p.corners[0], p.corners[1]];
+            let Ref::Element(side) = refs[1] else {
+                unreachable!()
+            };
+            for (kind, parts) in [
+                (K::Fixed, vec![Ref::Point(b)]),
+                (K::Equal, vec![refs[1], refs[2]]),
+                (K::Perpendicular, vec![refs[1], refs[2]]),
+                (K::Angle(90.), vec![refs[1], refs[2]]),
+                (K::Radius(10.), vec![refs[0]]),
+                (
+                    K::Distance(g.point(a).unwrap().pos.distance(g.point(b).unwrap().pos)),
+                    vec![Ref::Point(a), Ref::Point(b)],
+                ),
+                match circle {
+                    Inner => (K::Tangent, vec![refs[1], refs[0]]),
+                    Outer => (K::Coincident, vec![Ref::Point(b), refs[0]]),
+                },
+            ] {
+                let (mut trial, mut next) = (g.clone(), ids.clone());
+                trial.add_constraint(&mut next, kind, parts).unwrap();
+                assert!(trial.constraints.iter().all(|c| satisfied(&trial, c)));
+                let _ = trial.drag_control(side, ControlKey::Point(a), Point::new(8., 6.));
+                assert_eq!(trial.point(p.center), g.point(p.center));
+                assert!(trial.constraints.iter().all(|c| satisfied(&trial, c)));
+            }
+            for r in [refs[1], refs[2]] {
+                let (mut trial, mut next) = (g.clone(), ids.clone());
+                trial
+                    .constrain(&mut next, C::HorizontalVertical, &[r])
+                    .unwrap();
+                assert!(trial.constraints.iter().all(|c| satisfied(&trial, c)));
+            }
+            let (mut trial, mut next) = (g.clone(), ids.clone());
+            let d = trial
+                .add_dimension(
+                    &mut next,
+                    K::Distance(15.),
+                    vec![Ref::Point(a), Ref::Point(b)],
+                    None,
+                )
+                .unwrap();
+            trial.set_dimension(d, 17.).unwrap();
+            assert!(trial.constraints.iter().all(|c| satisfied(&trial, c)));
+        }
     }
 }

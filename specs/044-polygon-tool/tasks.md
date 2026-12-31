@@ -8,7 +8,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 **Test**: the independent tests of stories 2 to 5 in [spec.md](spec.md) operate through the functions of `crates/sketch` and `crates/doc`.
 
 - [x] T001 [US2] In `crates/sketch`, add the constraint type, its check, its equations and `add_polygon` (decisions 1 to 3 and 12). Test both circles, both turn directions and 3 to 64 sides.
-- [ ] T002 [US2, US4] Add the value lock and the drags of a corner, the centre and the circumference (decisions 4 and 5). Test them with each other constraint and dimension.
+- [x] T002 [US2, US4] Add the value lock and the drags of a corner, the centre and the circumference (decisions 4 and 5). Test them with each other constraint and dimension.
 - [ ] T003 [US3] Add the changes of Diameter, Circle and Sides (decision 6). Test identities, styles, the profile, removed constraints, a locked diameter and refusals.
 - [ ] T004 [US5] Add the replacement and its callers (decision 7). Test each number of sides for both circles, and each new constraint for its effect.
 - [ ] T005 [US5] Add the rules for the full polygon and the text of the refusal by the lock (decisions 8 and 9).

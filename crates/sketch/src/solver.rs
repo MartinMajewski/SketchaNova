@@ -581,6 +581,12 @@ impl Classes {
             }
         }
         for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            if let (K::Polygon { locked: true, .. }, Some(Ref::Element(id))) =
+                (&c.kind, c.refs.first())
+            {
+                let v = Radius(*id);
+                classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
+            }
             if let (K::Fixed, [Ref::Point(id)]) = (&c.kind, c.refs.as_slice()) {
                 let p = g.point(*id).ok_or(SketchError::NotFound(*id))?;
                 classes.pin(X(*id), p.pos.x)?;
@@ -895,9 +901,11 @@ impl System {
         let mut sized: Set<_> = g
             .constraints
             .iter()
-            .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
+            .filter(|c| {
+                part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_) | K::Polygon { .. })
+            })
             .filter_map(|c| match c.refs.as_slice() {
-                [Ref::Element(e)] => Some(classes.root(Radius(*e))),
+                [Ref::Element(e), ..] => Some(classes.root(Radius(*e))),
                 _ => None,
             })
             .collect();
@@ -2317,6 +2325,40 @@ pub(crate) fn drag_with_arc(
     // A point slides on its curve. If the curve itself is the target,
     // its points and radius must remain available to the solver.
     let classes = Classes::local(g, &part)?;
+    let mut centers = vec![];
+    for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+        if let K::Polygon { circle, locked } = c.kind {
+            let p = crate::polygon::Parts::read(g, &c.refs).ok_or(CONFLICT)?;
+            if let Some(Ref::Point(q)) = seeds.first()
+                && p.corners.iter().any(|&v| {
+                    classes.root(X(v)) == classes.root(X(*q))
+                        && classes.root(Y(v)) == classes.root(Y(*q))
+                })
+            {
+                centers.push(Ref::Point(p.center));
+            }
+            if part.rules.len() == 1
+                && free.is_none()
+                && let Some(values) = p.drag_values(g, circle, locked, target)
+            {
+                let sys = System::new(g, &part, &[], held, freedom, &vars)?;
+                let mut x = sys.initial.clone();
+                for (v, t) in values {
+                    let i = *sys.slots.get(&v).ok_or(CONFLICT)?;
+                    if i < sys.weight.len() {
+                        x[i] = t;
+                    }
+                }
+                if let Ok(out) = sys.result(g, &part, &x) {
+                    *g = out;
+                    return Ok(());
+                }
+            }
+        }
+    }
+    let mut required = held.to_vec();
+    required.extend(&centers);
+    let held = required.as_slice();
     let mut fixed = held.to_vec();
     let mut goal = free.map_or_else(|| target.to_vec(), |(_, values)| values.to_vec());
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
@@ -2382,7 +2424,7 @@ pub(crate) fn drag_with_arc(
             return Ok(());
         }
     }
-    drag_in(g, &part, target, &[], &vars, freedom)
+    drag_in(g, &part, target, &centers, &vars, freedom)
 }
 
 // A long turn can first increase the distance to the pointer. Use intermediate
