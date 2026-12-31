@@ -576,6 +576,31 @@ impl Classes {
     pub(crate) fn constant(&self, v: Var) -> bool {
         self.fixed.contains_key(&self.root(v))
     }
+    pub(crate) fn constant_radius(&self, g: &Geometry, rules: &Set<Id>, id: Id) -> bool {
+        if self.constant(Radius(id)) {
+            return true;
+        }
+        let mut group = Joints::default();
+        for c in &g.constraints {
+            if let (K::Equal, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice())
+                && rules.contains(&c.id)
+            {
+                group.connect(*a, *b);
+            }
+        }
+        let root = group.root(id);
+        let fixed = |p| self.constant(X(p)) && self.constant(Y(p));
+        g.elements.iter().any(|e| {
+            group.root(e.id) == root
+                && match e.shape {
+                    Shape::Circle { .. } => self.constant(Radius(e.id)),
+                    Shape::Arc { center, start, end } => {
+                        fixed(center) && (fixed(start) || fixed(end))
+                    }
+                    _ => false,
+                }
+        })
+    }
     fn pin(&mut self, v: Var, value: f64) -> Result<(), SketchError> {
         self.protected.insert(v);
         let root = self.root(v);
@@ -634,6 +659,24 @@ pub(crate) struct Part {
 }
 
 impl Part {
+    fn mixed(&self, g: &Geometry) -> bool {
+        g.constraints.iter().any(|c| {
+            let [Ref::Element(a), Ref::Element(b)] = c.refs[..] else {
+                return false;
+            };
+            c.kind == K::Equal
+                && self.rules.contains(&c.id)
+                && matches!(
+                    (
+                        g.element(a).map(|e| &e.shape),
+                        g.element(b).map(|e| &e.shape)
+                    ),
+                    (Some(Shape::Arc { .. }), Some(Shape::Circle { .. }))
+                        | (Some(Shape::Circle { .. }), Some(Shape::Arc { .. }))
+                )
+        })
+    }
+
     fn contact(&self, g: &impl Lookup, c: &Constraint) -> Option<Contact> {
         self.contacts
             .get(&c.id)
@@ -742,6 +785,7 @@ enum Freedom {
     KeepRadii,
     FreeEnd(Id),
     FreeSweep,
+    Mixed,
     FreeRadii,
     // A rank check includes the radii that the solution kept constant.
     Rank,
@@ -839,13 +883,14 @@ impl System {
             links.entry(v).or_default().push(u);
             for id in [a, b] {
                 if let Some(Shape::Arc { start, end, .. }) = g.element(id).map(|e| &e.shape)
-                    && [X(*start), Y(*start), X(*end), Y(*end)]
-                        .into_iter()
-                        .any(|v| {
-                            let root = classes.root(v);
-                            given.contains_key(&root)
-                                || targets.iter().any(|&t| classes.root(t) == root)
-                        })
+                    && (matches!(freedom, Freedom::Mixed)
+                        || [X(*start), Y(*start), X(*end), Y(*end)]
+                            .into_iter()
+                            .any(|v| {
+                                let root = classes.root(v);
+                                given.contains_key(&root)
+                                    || targets.iter().any(|&t| classes.root(t) == root)
+                            }))
                 {
                     sized.insert(Radius(id));
                 }
@@ -1337,7 +1382,12 @@ pub(crate) fn settle(
         rules,
         seeds,
         exact,
-        &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (held, Mixed),
+            (held, FreeRadii),
+        ],
         &mut Budget(u64::MAX),
         false,
     )
@@ -1599,6 +1649,8 @@ fn reach(
             (held, FreeSweep),
             (&[], FixedSweep),
             (&[], FreeSweep),
+            (held, Mixed),
+            (&[], Mixed),
             (held, FreeRadii),
             (&[], FreeRadii),
         ],
@@ -1975,6 +2027,8 @@ pub(crate) fn add_rule(
             (held, FreeSweep),
             (&[], FixedSweep),
             (&[], FreeSweep),
+            (held, Mixed),
+            (&[], Mixed),
             (held, FreeRadii),
             (&[], FreeRadii),
         ],
@@ -2013,7 +2067,12 @@ pub(crate) fn join_points(
         g,
         &part,
         &[(X(gone), at.x), (Y(gone), at.y)],
-        &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (held, Mixed),
+            (held, FreeRadii),
+        ],
         &mut Budget(u64::MAX),
         false,
     )
@@ -2039,7 +2098,8 @@ fn attempts_in(
     }
     let mut reason = CONFLICT;
     for &(held, freedom) in options {
-        if (!arc && matches!(freedom, Freedom::FreeSweep))
+        if (matches!(freedom, Freedom::Mixed) && (!circle || !part.mixed(g)))
+            || (!arc && matches!(freedom, Freedom::FreeSweep))
             || (!circle && matches!(freedom, Freedom::FreeRadii))
         {
             continue;
@@ -2311,6 +2371,36 @@ fn drag_in(
     vars: &[Var],
     freedom: Freedom,
 ) -> Result<(), SketchError> {
+    let solve = |freedom| drag_solution(g, part, goal, fixed, vars, freedom);
+    let best = solve(freedom);
+    let distance = |model: &Geometry| {
+        goal.iter()
+            .map(|(v, t)| (v.value(model).unwrap_or(f64::INFINITY) - t).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let error = best.as_ref().map_or(f64::INFINITY, distance);
+    *g = if error > ACCEPT
+        && part.mixed(g)
+        && let Ok(other) = solve(Freedom::Mixed)
+        && distance(&other) + ACCEPT < error
+    {
+        other
+    } else {
+        best?
+    };
+
+    Ok(())
+}
+
+fn drag_solution(
+    g: &Geometry,
+    part: &Part,
+    goal: &[(Var, f64)],
+    fixed: &[Ref],
+    vars: &[Var],
+    freedom: Freedom,
+) -> Result<Geometry, SketchError> {
     let mut sys = System::new(g, part, &[], fixed, freedom, vars)?;
     let mut axes = vec![];
     for &(v, value) in goal {
@@ -2430,8 +2520,7 @@ fn drag_in(
             best = candidate;
         }
     }
-    *g = best;
-    Ok(())
+    Ok(best)
 }
 
 /// Use the same seeds and the same solution for both rank checks.
@@ -2685,7 +2774,12 @@ pub(crate) fn conflict_ids(
                 ids,
                 seeds,
                 exact,
-                &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+                &[
+                    (&[], FixedSweep),
+                    (&[], FreeSweep),
+                    (&[], Mixed),
+                    (&[], FreeRadii),
+                ],
                 budget,
                 false,
             ),
@@ -2750,7 +2844,12 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], state: &Projection
             g,
             part,
             &[],
-            &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+            &[
+                (&[], FixedSweep),
+                (&[], FreeSweep),
+                (&[], Mixed),
+                (&[], FreeRadii),
+            ],
             &mut Budget(u64::MAX),
             false,
         )
