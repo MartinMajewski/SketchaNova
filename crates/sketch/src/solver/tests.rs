@@ -3194,6 +3194,21 @@ fn tangent_slot_drags() {
     }
     f.g.constrain(&mut f.ids, Command::Equal, &[E(left), E(right)])
         .unwrap();
+    {
+        let mut slot = Fixture {
+            g: f.g.clone(),
+            ids: f.ids.clone(),
+        };
+        let circle = slot.curve(50., 0., 5., false);
+        slot.g
+            .constrain(&mut slot.ids, Command::Equal, &[E(left), E(circle)])
+            .unwrap();
+        slot.g
+            .drag_control(top, crate::ControlKey::Point(a), Point::new(0., 8.))
+            .unwrap();
+        assert!(slot.radius(circle) > 5. + ACCEPT);
+        assert_eq!(active(&slot.g).len(), 6);
+    }
     let mut seed = 4503;
     let controls = [
         (top, a),
@@ -3340,7 +3355,24 @@ fn mixed_equal_tangent_commands_and_drags() {
         });
         let circle = f.curve(x + 2. * w, y - h, 1. + random(&mut seed).abs(), false);
         let mut extras = vec![];
-        for _ in 0..i % 5 {
+        let projection = (i % 10 == 3).then(|| {
+            let shape = Shape::Circle {
+                center: Id(902),
+                radius,
+            };
+            let id =
+                f.g.add_projection(
+                    &mut f.ids,
+                    Id(900),
+                    E(Id(901)),
+                    &[Point::new(x, y - h)],
+                    Some(&shape),
+                    "Source",
+                )
+                .unwrap();
+            (id, shape, f.g.elements.last().unwrap().id)
+        });
+        for _ in usize::from(projection.is_some())..i % 5 {
             let other = f.curve(
                 random(&mut seed),
                 random(&mut seed),
@@ -3360,6 +3392,9 @@ fn mixed_equal_tangent_commands_and_drags() {
             (Command::Coincident, vec![P(p), P(q)]),
             (Command::Tangent, vec![E(a), E(circle)]),
         ];
+        if let Some((_, _, e)) = &projection {
+            commands.push((Command::Tangent, vec![E(circle), E(*e)]));
+        }
         if let Some(&e) = extras.first() {
             commands.push((
                 Command::Coincident,
@@ -3418,7 +3453,13 @@ fn mixed_equal_tangent_commands_and_drags() {
                 f.g.constrain(&mut f.ids, cmd, &refs).map(|_| ())
             });
         }
-        for (element, k) in [([a, b, arc, circle][i % 4], i / 4), (circle, 0)] {
+        for (element, k) in [
+            ([a, b, arc, circle][i % 4], i / 4),
+            (circle, 0),
+            (circle, 1),
+            (arc, 1),
+            (arc, 2),
+        ] {
             let controls = f.g.control_points(element);
             let control = controls[k % controls.len()];
             let target = Point::new(
@@ -3430,6 +3471,25 @@ fn mixed_equal_tangent_commands_and_drags() {
                 f.g.drag_control(element, control.key, target)
             });
             moved += usize::from(before != f.g);
+        }
+        if i % 10 == 0 {
+            apply(&mut f, true, &mut |f| f.g.join(&[a, arc]).map(|_| ()));
+        }
+        if let Some((id, shape, _)) = projection {
+            let old = f.g.clone();
+            let before = f.g.projection_state();
+            let mut changes = vec![];
+            assert!(f.g.update_projection(
+                id,
+                Some((&[Point::new(x + w, y - h)], Some(&shape))),
+                &mut changes
+            ));
+            f.g.follow_projected(&changes, &before);
+            for c in &old.constraints {
+                if c.kind == K::Tangent && satisfied(&old, c) && satisfied(&f.g, c) {
+                    assert_eq!(contact(&f.g, &c.refs), contact(&old, &c.refs), "{i}");
+                }
+            }
         }
     }
     println!(
