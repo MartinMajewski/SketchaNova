@@ -183,24 +183,37 @@ impl Geometry {
         if index.is_locked(e) {
             return Err(SketchError::BadValue("A locked element uses this point."));
         }
-        if let Some(&(p, _)) = moves
-            .iter()
-            .find(|(p, _)| index.active().refs.contains(&Ref::Point(*p)))
-        {
+        let seed = if moves.is_empty() && matches!(e.shape, Shape::Circle { .. }) {
+            Some(Ref::Element(e.id))
+        } else {
+            moves
+                .iter()
+                .map(|(p, _)| Ref::Point(*p))
+                .find(|r| index.active().refs.contains(r))
+        };
+        if let Some(seed) = seed {
             let local;
             let classes = match &index.active().classes {
                 Ok(all) => all,
                 Err(_) => {
-                    let part = solver::Part::new(self, &index.active().rules, &[Ref::Point(p)]);
+                    let part = solver::Part::new(self, &index.active().rules, &[seed]);
                     local = solver::Classes::local(self, &part)?;
                     &local
                 }
             };
-            let id = moves.get(1).map_or(p, |m| m.0);
-            if classes.constant(X(id)) && classes.constant(Y(id)) {
+            let locked = match seed {
+                Ref::Element(id) => classes.constant_radius(self, &index.active().rules, id),
+                Ref::Point(p) => {
+                    let id = moves.get(1).map_or(p, |m| m.0);
+                    classes.constant(X(id)) && classes.constant(Y(id))
+                }
+            };
+            if locked {
                 return Err(crate::connect::LOCKED);
             }
-            return Ok(());
+            if matches!(seed, Ref::Point(_)) {
+                return Ok(());
+            }
         }
         let ids: Vec<Id> = moves.iter().map(|m| m.0).collect();
         index.check_move(&ids)

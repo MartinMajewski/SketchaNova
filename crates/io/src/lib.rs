@@ -164,6 +164,113 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn all_sample_formats_keep_their_points_and_shapes_on_open() {
+        use serde_json::Value;
+        use std::collections::BTreeMap;
+        fn collect(v: &Value, out: &mut BTreeMap<u64, Value>) {
+            match v {
+                Value::Array(items) => {
+                    for item in items {
+                        collect(item, out)
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(id) = v["id"].as_u64()
+                        && let Some(data) = map.get("pos").or_else(|| map.get("shape"))
+                    {
+                        let value = if map.contains_key("pos") {
+                            serde_json::to_value(
+                                serde_json::from_value::<sketchanova_geom::Point>(data.clone())
+                                    .unwrap(),
+                            )
+                            .unwrap()
+                        } else {
+                            data.clone()
+                        };
+                        assert!(out.insert(id, value).is_none());
+                    }
+                    for item in map.values() {
+                        collect(item, out)
+                    }
+                }
+                _ => {}
+            }
+        }
+        let sample = to_json(&Project::sample("Plate")).unwrap();
+        let show = to_json(&Project::showcase("Showcase")).unwrap();
+        for text in [
+            &sample,
+            &show,
+            include_str!("../../../assets/samples/Flange 01.sketchanova"),
+            include_str!("../../../assets/samples/Application mark.sketchanova"),
+            include_str!("../tests/fixtures/Flange 01.sketchcraft"),
+            include_str!("../tests/fixtures/format-1-fills.json"),
+            include_str!("../tests/fixtures/format-3-fills.json"),
+            include_str!("../tests/fixtures/format-1-sample.json"),
+            include_str!("../tests/fixtures/format-2-sample.json"),
+            include_str!("../tests/fixtures/format-3-sample.json"),
+            include_str!("../tests/fixtures/format-4-sample.json"),
+            include_str!("../tests/fixtures/format-5-sample.json"),
+            include_str!("../tests/fixtures/format-6-sample.json"),
+        ] {
+            let mut before = BTreeMap::new();
+            let mut raw: Value = serde_json::from_str(text).unwrap();
+            // The old fill fixtures need new arc ends and a conversion of profiles.
+            let format = raw["format"].as_u64().unwrap() as u32;
+            let mut original = BTreeMap::new();
+            collect(&raw, &mut original);
+            if format < 4 {
+                crate::migrate(&mut raw, format, crate::MIGRATIONS).unwrap();
+            }
+            collect(&raw, &mut before);
+            let opened = from_json(text).unwrap().project;
+            let mut after = BTreeMap::new();
+            collect(&serde_json::to_value(&opened).unwrap(), &mut after);
+            assert!(!before.is_empty());
+            assert_eq!(before, after, "{}", opened.name);
+            for (id, value) in original {
+                if value.get("x").is_some() || value.get("Circle").is_some() {
+                    assert_eq!(after.get(&id), Some(&value));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn old_equal_and_tangent_rules_act_only_if_satisfied() {
+        use sketchanova_sketch::{ConstraintKind as K, ConstraintState as State};
+        let text = include_str!("../tests/fixtures/format-1-sample.json");
+        let project = from_json(text).unwrap().project;
+        let mut seen = [false; 2];
+        for page in &project.pages {
+            for view in page.sketches() {
+                let g = &view.sketch.geometry;
+                for c in &g.constraints {
+                    let i = match c.kind {
+                        K::Equal => 0,
+                        K::Tangent => 1,
+                        _ => continue,
+                    };
+                    assert_ne!(g.constraint_state(c), State::NoEffect);
+                    seen[i] |= g.constraint_state(c) == State::Satisfied;
+                }
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        let changed = text.replacen(r#""radius": 4.0"#, r#""radius": 4.5"#, 1);
+        let opened = from_json(&changed).unwrap().project;
+        let g = &opened.pages[0].sketches()[1].sketch.geometry;
+        assert!(
+            g.constraints
+                .iter()
+                .any(|c| c.kind == K::Equal && g.constraint_state(c) == State::NotSatisfied)
+        );
+        assert!(g.elements.iter().any(|e| matches!(
+            e.shape,
+            sketchanova_sketch::Shape::Circle { radius: 4.5, .. }
+        )));
+    }
 
     #[test]
     fn new_line_survives_a_format_one_save() {

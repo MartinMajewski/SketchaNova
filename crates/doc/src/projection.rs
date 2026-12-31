@@ -168,7 +168,7 @@ impl Page {
             if updates.is_empty() {
                 continue;
             }
-            let before = target.geometry.active_constraints();
+            let before = target.geometry.projection_state();
             let mut moved = Vec::new();
             for (id, at) in updates {
                 let at = at.as_ref().map(|(p, s)| (p.as_slice(), s.as_ref()));
@@ -661,4 +661,243 @@ mod tests {
         assert_eq!(page.snap_end(near, 0.5, b, false), Some((at, None)));
         project.validate().unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn review_4_projections_keep_contact() {
+    use crate::{ConstraintCommand, Project, Sketch, TreeNode};
+    use sketchanova_sketch::{Ref::Element as E, Shape};
+    let mut project = Project::new("Test");
+    let ids = &mut project.ids;
+    let page = &mut project.pages[0];
+    let source = page.sketches()[0].sketch.id;
+    let sketch = Sketch::new(ids, "Target");
+    let target = sketch.id;
+    page.layers.push(TreeNode::Sketch(sketch));
+    let g = &mut page.sketch_mut(source).unwrap().geometry;
+    let l = g
+        .add_line(ids, Point::default(), Point::new(20., 0.))
+        .unwrap();
+    let c = g.add_circle(ids, Point::new(50., 0.), 10.).unwrap();
+    for id in [l, c] {
+        page.project(ids, target, source, E(id)).unwrap();
+    }
+    let g = &mut page.sketch_mut(target).unwrap().geometry;
+    let (pl, pc) = (g.elements[0].id, g.elements[1].id);
+    let a = g.add_circle(ids, Point::new(10., 3.), 3.).unwrap();
+    let b = g.add_circle(ids, Point::new(56., 0.), 4.).unwrap();
+    let center = g.add_point(ids, Point::new(16., 3.)).unwrap();
+    let start = g.add_point(ids, Point::new(19., 3.)).unwrap();
+    let end = g.add_point(ids, Point::new(16., 6.)).unwrap();
+    let arc = g
+        .add_element(ids, "Arc", Shape::Arc { center, start, end })
+        .unwrap();
+    for (x, y) in [(pl, a), (pl, arc), (pc, b)] {
+        page.constrain(ids, target, ConstraintCommand::Tangent, &[E(x), E(y)])
+            .unwrap();
+    }
+    let g = &mut page.sketch_mut(source).unwrap().geometry;
+    let [u, v] = g.element(l).unwrap().shape.ends().unwrap();
+    g.move_points(&[(u, Point::new(0., 10.)), (v, Point::new(20., 10.))])
+        .unwrap();
+    g.set_shape(
+        c,
+        Shape::Circle {
+            center: g.element(c).unwrap().shape.points()[0],
+            radius: 3.,
+        },
+    )
+    .unwrap();
+    page.refresh_projections();
+    let g = &page.sketch(target).unwrap().geometry;
+    let pos = |id| {
+        g.point(g.element(id).unwrap().shape.points()[0])
+            .unwrap()
+            .pos
+    };
+    assert!((pos(a).y - 13.).abs() < 1e-6);
+    assert!(pos(arc).y > 10.);
+    assert!(pos(b).distance(pos(pc)) <= 3. + 1e-6 || pos(b) == Point::new(56., 0.));
+}
+
+#[test]
+fn second_projected_line_coincident_tangent_arc_update() {
+    use crate::{ConstraintCommand, Project, Sketch, TreeNode};
+    use sketchanova_sketch::{
+        Ref::{Element as E, Point as P},
+        Shape,
+    };
+
+    let mut p = Project::new("ProjJoint");
+    let s1 = p.pages[0].sketches()[0].sketch.id;
+    let second = Sketch::new(&mut p.ids, "Sketch 2");
+    let s2 = second.id;
+    p.pages[0].layers.push(TreeNode::Sketch(second));
+    let l1 = p.pages[0]
+        .sketch_mut(s1)
+        .unwrap()
+        .geometry
+        .add_line(&mut p.ids, Point::new(0., 0.), Point::new(10., 0.))
+        .unwrap();
+    p.pages[0].project(&mut p.ids, s2, s1, E(l1)).unwrap();
+    let (pl1, p_end) = {
+        let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+        let e = &g2.elements[0];
+        (e.id, e.shape.ends().unwrap()[1])
+    };
+    let (arc, q, center) = {
+        let g2 = &mut p.pages[0].sketch_mut(s2).unwrap().geometry;
+        let center = g2.add_point(&mut p.ids, Point::new(10., 5.)).unwrap();
+        let q = g2.add_point(&mut p.ids, Point::new(10., 0.)).unwrap();
+        let end = g2.add_point(&mut p.ids, Point::new(15., 5.)).unwrap();
+        let arc = g2
+            .add_element(
+                &mut p.ids,
+                "Arc",
+                Shape::Arc {
+                    center,
+                    start: q,
+                    end,
+                },
+            )
+            .unwrap();
+        (arc, q, center)
+    };
+    p.pages[0]
+        .constrain(
+            &mut p.ids,
+            s2,
+            ConstraintCommand::Coincident,
+            &[P(p_end), P(q)],
+        )
+        .unwrap();
+    p.pages[0]
+        .constrain(
+            &mut p.ids,
+            s2,
+            ConstraintCommand::Tangent,
+            &[E(pl1), E(arc)],
+        )
+        .unwrap();
+    let [a1, b1] = p.pages[0]
+        .sketch(s1)
+        .unwrap()
+        .geometry
+        .element(l1)
+        .unwrap()
+        .shape
+        .ends()
+        .unwrap();
+    p.pages[0]
+        .sketch_mut(s1)
+        .unwrap()
+        .geometry
+        .move_points(&[(a1, Point::new(0., 10.)), (b1, Point::new(10., 10.))])
+        .unwrap();
+    p.pages[0].refresh_projections();
+    let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+    let c_pos = g2.point(center).unwrap().pos;
+    let q_pos = g2.point(q).unwrap().pos;
+    assert_eq!(
+        g2.active_constraints().len(),
+        2,
+        "Tangent failed to follow projected line with Coincident! center={c_pos:?}, q={q_pos:?}"
+    );
+    assert!(
+        (c_pos.y - 15.).abs() < 1e-6,
+        "Arc center flipped or did not move to y=15: {c_pos:?}"
+    );
+}
+
+#[test]
+fn second_projected_arc_coincident_tangent_arc_update() {
+    use crate::{ConstraintCommand, Project, Sketch, TreeNode};
+    use sketchanova_sketch::{
+        Ref::{Element as E, Point as P},
+        Shape,
+    };
+
+    let mut p = Project::new("ProjArcJoint");
+    let s1 = p.pages[0].sketches()[0].sketch.id;
+    let second = Sketch::new(&mut p.ids, "Sketch 2");
+    let s2 = second.id;
+    p.pages[0].layers.push(TreeNode::Sketch(second));
+    let (a1, a1_pts) = {
+        let g1 = &mut p.pages[0].sketch_mut(s1).unwrap().geometry;
+        let c = g1.add_point(&mut p.ids, Point::new(0., 0.)).unwrap();
+        let s = g1.add_point(&mut p.ids, Point::new(10., 0.)).unwrap();
+        let e = g1.add_point(&mut p.ids, Point::new(0., 10.)).unwrap();
+        let a = g1
+            .add_element(
+                &mut p.ids,
+                "A1",
+                Shape::Arc {
+                    center: c,
+                    start: s,
+                    end: e,
+                },
+            )
+            .unwrap();
+        (a, [c, s, e])
+    };
+    p.pages[0].project(&mut p.ids, s2, s1, E(a1)).unwrap();
+    let (pa1, pa_start) = {
+        let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+        let e = &g2.elements[0];
+        (e.id, e.shape.ends().unwrap()[0])
+    };
+    let (a2, q, c2) = {
+        let g2 = &mut p.pages[0].sketch_mut(s2).unwrap().geometry;
+        let c2 = g2.add_point(&mut p.ids, Point::new(15., 0.)).unwrap();
+        let q = g2.add_point(&mut p.ids, Point::new(10., 0.)).unwrap();
+        let e2 = g2.add_point(&mut p.ids, Point::new(15., 5.)).unwrap();
+        let a2 = g2
+            .add_element(
+                &mut p.ids,
+                "A2",
+                Shape::Arc {
+                    center: c2,
+                    start: q,
+                    end: e2,
+                },
+            )
+            .unwrap();
+        (a2, q, c2)
+    };
+    p.pages[0]
+        .constrain(
+            &mut p.ids,
+            s2,
+            ConstraintCommand::Coincident,
+            &[P(pa_start), P(q)],
+        )
+        .unwrap();
+    p.pages[0]
+        .constrain(&mut p.ids, s2, ConstraintCommand::Tangent, &[E(pa1), E(a2)])
+        .unwrap();
+    p.pages[0]
+        .sketch_mut(s1)
+        .unwrap()
+        .geometry
+        .move_points(&[
+            (a1_pts[0], Point::new(12., 0.)),
+            (a1_pts[1], Point::new(22., 0.)),
+            (a1_pts[2], Point::new(12., 10.)),
+        ])
+        .unwrap();
+    p.pages[0].refresh_projections();
+    let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+    let c2_pos = g2.point(c2).unwrap().pos;
+    let q_pos = g2.point(q).unwrap().pos;
+    assert!(q_pos.distance(Point::new(22., 0.)) < 1e-6);
+    assert_eq!(
+        g2.active_constraints().len(),
+        2,
+        "Arc+Arc Tangent failed to follow projected arc with Coincident! c2={c2_pos:?}"
+    );
+    assert!(
+        (c2_pos.x - 27.).abs() < 1e-6,
+        "c2 did not move to x=27: {c2_pos:?}"
+    );
 }

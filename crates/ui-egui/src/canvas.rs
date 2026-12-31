@@ -170,6 +170,39 @@ pub(crate) fn with_members(geometry: &Geometry, sketch: Id, refs: &[ElementRef])
     ids.into_iter().chain(members).collect()
 }
 
+/// The segments of a full turn. Each one is not more than 0.05 points away from the curve.
+// shortcut: 4096 segments at most, draw only the visible part if a larger zoom shows corners.
+fn turn_segments(radius: f32) -> u32 {
+    ((std::f32::consts::PI * (10.0 * radius).sqrt()).ceil() as u32).clamp(16, 4096)
+}
+
+/// The outline of each entity that is not a circle.
+fn outline(cam: &Camera, entity: &Entity) -> Vec<Pos2> {
+    let segments = match *entity {
+        Entity::Arc { radius, .. } => turn_segments(radius as f32 * cam.zoom),
+        _ => 0,
+    };
+    let points = entity.polyline(segments);
+    points.into_iter().map(|p| cam.to_screen(p)).collect()
+}
+
+/// The outline of a circle. `Painter::circle_stroke` draws the line outside the radius, but the
+/// middle of the line must be on it, as for lines and arcs. A file can contain each positive
+/// radius: a smaller one than 0.01 points gives equal points, and a very large one overflows.
+fn circle_points(center: Pos2, radius: f32) -> Vec<Pos2> {
+    if radius > 1e7 {
+        return Vec::new();
+    }
+    let radius = radius.max(0.01);
+    let n = turn_segments(radius);
+    (0..n)
+        .map(|i| {
+            let angle = i as f32 / n as f32 * std::f32::consts::TAU;
+            center + radius * vec2(angle.cos(), angle.sin())
+        })
+        .collect()
+}
+
 fn draw_item(
     painter: &egui::Painter,
     cam: &Camera,
@@ -182,6 +215,16 @@ fn draw_item(
         Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]).gamma_multiply(opacity)
     };
     let width = (s.stroke_mm * cam.zoom).max(1.0);
+    // A large zoom gives many segments, so skip a curve outside the visible area.
+    if let Entity::Circle { center, radius } | Entity::Arc { center, radius, .. } = *entity {
+        let size = egui::Vec2::splat(2.0 * (radius as f32 * cam.zoom + width + 4.0));
+        if !painter
+            .clip_rect()
+            .intersects(Rect::from_center_size(cam.to_screen(center), size))
+        {
+            return;
+        }
+    }
     let strokes = highlight
         .map(|c| Stroke::new(width + 4.0, c.gamma_multiply(0.45)))
         .into_iter()
@@ -189,30 +232,19 @@ fn draw_item(
     for stroke in strokes {
         match *entity {
             Entity::Circle { center, radius } => {
-                let (c, r) = (cam.to_screen(center), radius as f32 * cam.zoom);
+                let mut pts = circle_points(cam.to_screen(center), radius as f32 * cam.zoom);
                 if s.construction {
-                    let pts: Vec<Pos2> = (0..=96)
-                        .map(|i| {
-                            c + r * vec2(
-                                (i as f32 / 96.0 * std::f32::consts::TAU).cos(),
-                                (i as f32 / 96.0 * std::f32::consts::TAU).sin(),
-                            )
-                        })
-                        .collect();
+                    pts.extend(pts.first().copied());
                     painter.extend(Shape::dashed_line(&pts, stroke, 6.0, 4.0));
                 } else {
-                    painter.circle_stroke(c, r, stroke);
+                    painter.add(Shape::closed_line(pts, stroke));
                 }
             }
             Entity::Point(p) => {
                 painter.circle_filled(cam.to_screen(p), 2.5 + stroke.width / 2.0, stroke.color);
             }
             _ => {
-                let pts: Vec<Pos2> = entity
-                    .polyline(96)
-                    .into_iter()
-                    .map(|p| cam.to_screen(p))
-                    .collect();
+                let pts = outline(cam, entity);
                 if s.construction {
                     painter.extend(Shape::dashed_line(&pts, stroke, 6.0, 4.0));
                 } else {
@@ -1421,12 +1453,7 @@ pub fn show(
                         }
                     }
                     Some(ArcPreview::Arc(planned)) => {
-                        let pts: Vec<Pos2> = planned
-                            .entity
-                            .polyline(96)
-                            .into_iter()
-                            .map(|p| cam.to_screen(p))
-                            .collect();
+                        let pts = outline(&cam, &planned.entity);
                         let path = painter.add(Shape::Noop);
                         if let Entity::Arc {
                             center,
@@ -1492,7 +1519,8 @@ pub fn show(
                             );
                         }
                         DrawKind::Circle if a != b => {
-                            painter.circle_stroke(ends[0], ends[0].distance(ends[1]), stroke);
+                            let points = circle_points(ends[0], ends[0].distance(ends[1]));
+                            painter.add(Shape::closed_line(points, stroke));
                             let (center, radius) = (a, a.distance(b));
                             let circle = Entity::Circle { center, radius };
                             dimension_label(&painter, &cam, &circle, tab.project.unit);
@@ -1508,7 +1536,11 @@ pub fn show(
     }
 
     let hint = match (tool, project.as_deref(), line.as_deref()) {
-        (_, _, Some(line)) => line.prompt().to_owned(),
+        (_, _, Some(line)) => page
+            .sketch(line.target.sketch_id)
+            .and_then(|s| line.second_prompt(&s.geometry))
+            .unwrap_or_else(|| line.prompt())
+            .to_owned(),
         (_, Some(_), None) => {
             "Project: click geometry in the layer tree or on the canvas, then press Enter. Esc \
              cancels."
@@ -2089,6 +2121,75 @@ pub(crate) mod tests {
         ];
         let refs = elements.map(|element| sketchanova_doc::ElementRef { sketch, element });
         (Tab::new(project), refs)
+    }
+
+    #[test]
+    fn the_middle_of_a_circle_outline_is_on_the_radius() {
+        let ctx = egui::Context::default();
+        let cam = Camera {
+            screen_center: pos2(400.0, 300.0),
+            center: Pos2::ZERO,
+            zoom: 8.0,
+        };
+        let style = Style {
+            stroke_mm: 0.5,
+            ..Style::default()
+        };
+        for radius in [1.0, 30.0] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let circle = Entity::Circle {
+                    center: Point::default(),
+                    radius,
+                };
+                draw_item(ui.painter(), &cam, &circle, &style, None, 1.0);
+            });
+            output.textures_delta.clear();
+            let path = output.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Path(path) if path.closed => Some(path),
+                _ => None,
+            });
+            let path = path.unwrap();
+            assert_eq!(path.stroke.kind, StrokeKind::Middle);
+            let r = radius as f32 * cam.zoom;
+            let count = path.points.len();
+            for (i, &p) in path.points.iter().enumerate() {
+                let next = path.points[(i + 1) % count];
+                let middle = p.lerp(next, 0.5).distance(cam.screen_center);
+                assert!((p.distance(cam.screen_center) - r).abs() < 0.01);
+                assert!((r - middle).abs() < 0.06, "{middle}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_extreme_circle_gives_only_finite_vertices() {
+        for radius in [1e-12, 1e-6, 1e5, 1e30, 1e38, f64::MAX] {
+            for construction in [false, true] {
+                let ctx = egui::Context::default();
+                let cam = Camera {
+                    screen_center: pos2(400.0, 300.0),
+                    center: Pos2::ZERO,
+                    zoom: 4.0,
+                };
+                let style = Style {
+                    construction,
+                    ..Style::default()
+                };
+                let circle = Entity::Circle {
+                    center: Point::default(),
+                    radius,
+                };
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    draw_item(ui.painter(), &cam, &circle, &style, None, 1.0);
+                });
+                output.textures_delta.clear();
+                for shape in ctx.tessellate(output.shapes, 1.0) {
+                    if let egui::epaint::Primitive::Mesh(mesh) = shape.primitive {
+                        assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()), "{radius}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

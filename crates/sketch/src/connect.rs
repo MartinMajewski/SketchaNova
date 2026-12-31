@@ -267,7 +267,7 @@ impl Geometry {
 
     /// Try all rules of the affected part. If they conflict, keep the rules
     /// that can follow, with priority for those that held before the update.
-    pub fn follow_projected(&mut self, moved: &[(Id, Point)], before: &BTreeSet<Id>) {
+    pub fn follow_projected(&mut self, moved: &[(Id, Point)], before: &solver::ProjectionState) {
         solver::follow(self, moved, before);
     }
 
@@ -599,13 +599,12 @@ impl Geometry {
                 })
             });
             if changes_rule {
-                self.solve_moves(net, &[(gone, at)], &[Ref::Point(keep)])
-                    .map_err(|e| match e {
-                        solver::LIMIT => e,
-                        _ => self
-                            .blocking_dimension(net, (keep, gone, at))
-                            .unwrap_or(TWO_PLACES),
-                    })?
+                solver::join_points(self, &net.active, keep, gone, at).map_err(|e| match e {
+                    solver::LIMIT => e,
+                    _ => self
+                        .blocking_dimension(net, (keep, gone, at))
+                        .unwrap_or(TWO_PLACES),
+                })?
             } else {
                 self.move_plain(net, &[(gone, at)], None)?
             }

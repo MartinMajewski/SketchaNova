@@ -11,6 +11,7 @@ mod linalg;
 mod model;
 mod profile;
 mod solver;
+pub use solver::ProjectionState;
 mod transfer;
 pub use transfer::Transfer;
 

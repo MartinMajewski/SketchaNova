@@ -114,7 +114,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 ### Edge Cases
 
 - **A project from an earlier version contains constraints that its geometry does not obey**: The project opens without a change of the geometry. These constraints have no effect, and the properties panel shows them as "Not satisfied".
-- **A project contains other constraint types, for example Tangent**: They have no effect, as before. The properties panel shows "No effect yet".
+- **A project contains other constraint types, for example Symmetric**: They have no effect, as before. The properties panel shows "No effect yet".
 - **The source of a projection moves**: The geometry with constraints to the projection follows. If it cannot follow, it stays, and the constraint is "Not satisfied". The app tries again with each later change of the source.
 - **A line at 45 degrees**: Horizontal / Vertical uses Horizontal.
 - **A solution would give a line without length, or a circle without a radius**: The app refuses the change.
@@ -184,7 +184,7 @@ The user finds out why a line does not move as expected and deletes the constrai
 
 - The core of the solver comes from SolidCraft (MIT or Apache-2.0), where the license and the clean-room rule permit it. [Origin record](research.md) contains the finding.
 - These items are not part of this feature:
-  - Parallel, Tangent, Equal, Symmetric, Fix and all dimensions
+  - Parallel, Symmetric, Fix and all dimensions
   - automatic constraints during the drawing
   - the display of the remaining degrees of freedom
   - Remove Constraints and Constraint Status in the ribbon
@@ -197,3 +197,8 @@ The user finds out why a line does not move as expected and deletes the constrai
 ## Change from specification 042
 
 Pin holds a point in position. The solver ignores derived dimensions. See [specification 042](../042-pin-constraint/spec.md).
+
+## Change from specification 045
+
+[Specification 045](../045-equal-tangent/spec.md) adds Equal and Tangent to the solver and to the constraint tools.
+The state "No effect yet" no longer applies to these two constraints.
