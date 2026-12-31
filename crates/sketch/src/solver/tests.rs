@@ -3942,3 +3942,94 @@ fn full_turn_arcs_can_touch_at_one_position() {
         .unwrap();
     assert_eq!(active(&f.g).len(), 1);
 }
+
+#[test]
+#[ignore = "Compare random mixed groups with the same arcs without equal circles."]
+fn mixed_groups_reach_the_same_targets() {
+    use crate::ControlKey::{Circumference, Point as Vertex};
+    let mut seed = 4514;
+    let mut reached = [0; 6];
+    for i in 0..1000 {
+        let r = 5. + random(&mut seed).abs();
+        let delta = 0.25 + random(&mut seed).abs() * 0.1;
+        let mut f = Fixture::default();
+        let a = f.curve(0., r, r, true);
+        let center = curve(&f.g, a).unwrap().center;
+        let [start, end] = f.g.element(a).unwrap().shape.ends().unwrap();
+        let p = f.point(-r, 0.);
+        let q = f.point(r, 0.);
+        let l = f.line(p, q);
+        f.rule(K::Horizontal, &[E(l)]);
+        f.rule(K::Tangent, &[E(l), E(a)]);
+        f.rule(K::Fixed, &[P(if i % 3 == 0 { start } else { center })]);
+        let n = 2 + i % 4;
+        let arcs = 1 + (i / 4) % (n - 1);
+        let mut last = a;
+        for j in 1..arcs {
+            last = f.curve(4. * r * j as f64, r, r, true);
+            f.rule(K::Equal, &[E(a), E(last)]);
+        }
+        let outside = f.curve(4. * r * (arcs - 1) as f64 + r + 2., r, 2., false);
+        f.rule(K::Tangent, &[E(last), E(outside)]);
+        let offset = i % 2 == 0;
+        let dim = if offset {
+            f.rule(K::Distance(r), &[E(l), P(center)])
+        } else {
+            f.rule(K::Distance(2. * r), &[P(p), P(q)])
+        };
+        assert_eq!(active(&f.g).len(), f.g.constraints.len());
+        let reference = f.g.clone();
+        let mut circle = a;
+        for j in arcs..n {
+            circle = f.curve(4. * r * j as f64, r, r, false);
+            f.rule(K::Equal, &[E(a), E(circle)]);
+        }
+        for (k, count) in reached.iter_mut().enumerate() {
+            let run = |mut g: Geometry, full: bool| {
+                let mut drag = |id, key, target: Point| {
+                    g.drag_control(id, key, target).is_ok()
+                        && g.control_points(id)
+                            .iter()
+                            .any(|c| c.key == key && c.pos.distance(target) <= ACCEPT)
+                };
+                let hit = match k {
+                    0 => drag(a, Vertex(end), Point::new(0., 2. * r + delta)),
+                    1 => drag(a, Vertex(center), Point::new(-delta, r)),
+                    2 => drag(l, Vertex(p), Point::new(-r, -delta)),
+                    3 => drag(
+                        outside,
+                        Circumference,
+                        Point::new(f.at(curve(&f.g, outside).unwrap().center).x + 2. + delta, r),
+                    ),
+                    4 => g
+                        .set_dimension(dim, if offset { r + delta } else { 2. * r + delta })
+                        .is_ok(),
+                    _ if full => drag(
+                        circle,
+                        Circumference,
+                        Point::new(f.at(curve(&f.g, circle).unwrap().center).x + r + delta, r),
+                    ),
+                    _ => {
+                        drag(a, Vertex(end), Point::new(0., 2. * r + delta))
+                            && (curve(&g, a).unwrap().radius - r - delta).abs() < ACCEPT
+                    }
+                };
+                (hit, curve(&g, outside).unwrap().radius)
+            };
+            let (hit, old) = run(reference.clone(), false);
+            let (actual, new) = run(f.g.clone(), true);
+            if hit {
+                *count += 1;
+                assert!(actual, "case {i}, target {k}");
+            }
+            if (old - 2.).abs() <= ACCEPT {
+                assert!(
+                    (new - 2.).abs() <= ACCEPT,
+                    "case {i}, target {k}, radius {new}"
+                );
+            }
+        }
+    }
+    println!("Mixed group targets {reached:?}");
+    assert!(reached.iter().all(|n| *n > 100));
+}
