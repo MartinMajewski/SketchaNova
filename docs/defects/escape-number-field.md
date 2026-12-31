@@ -10,3 +10,5 @@ The third review of specification 044 found this defect in the constraint list o
 
 - The same control protects Sides, Diameter and the Radius of a polygon circle.
 - The test changes the selection after Escape. It also checks a new edit and Undo.
+
+The user approved the merge on 2026-12-31.

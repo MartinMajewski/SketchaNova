@@ -34,7 +34,7 @@ SC-004, solver time for each picture of a drag with 64 sides, 101 pictures, with
 | Length dimension on one side | 0.3 ms | 0.4 ms |
 | One horizontal side, normal drag | 0.8 ms | 1.2 ms |
 | One horizontal side, far turn (measurement of the worker) | 1.7 ms | 9.1 ms |
-| After the deletion of the polygon constraint (inner circle) | 8.0 ms | 8.5 ms |
+| After the deletion of the polygon constraint (inner circle) | 8.0 ms | 10.0 ms |
 
 ## Random commands
 
