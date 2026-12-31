@@ -2132,26 +2132,56 @@ fn attempts_in(
 // Project only the cursor axes onto the null space. A full basis costs more
 // when the sketch has many free coordinates.
 fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
-    // Skip the longest run of zeros. Keep the order of the other products.
-    let mut basis: Vec<(Vec<f64>, usize, usize)> = vec![];
-    let remove = |v: &mut [f64], (q, start, end): &(Vec<f64>, usize, usize)| {
-        let mut d: f64 = v.iter().zip(&q[..*start]).map(|(a, b)| a * b).sum();
-        for (a, b) in v[*end..].iter().zip(&q[*end..]) {
-            d += a * b;
+    type BasisRow = (Vec<f64>, [std::ops::Range<usize>; 3]);
+    let mut basis: Vec<BasisRow> = vec![];
+    let remove = |v: &mut [f64], (q, ranges): &BasisRow| {
+        let mut d = 0.;
+        for r in ranges {
+            for (a, b) in v[r.clone()].iter().zip(&q[r.clone()]) {
+                d += a * b;
+            }
         }
         if d != 0. {
-            for (a, b) in v.iter_mut().zip(&q[..*start]) {
-                *a -= d * b;
-            }
-            for (a, b) in v[*end..].iter_mut().zip(&q[*end..]) {
-                *a -= d * b;
+            for r in ranges {
+                for (a, b) in v[r.clone()].iter_mut().zip(&q[r.clone()]) {
+                    *a -= d * b;
+                }
             }
         }
     };
-    for row in j.data.chunks_exact(j.cols.max(1)) {
-        let mut v = row.to_vec();
-        let initial = norm2(&v).sqrt();
-        for _ in 0..2 {
+    // The second pass of one row and the first pass of the next row
+    // use the same basis. Keep the order of the products in each sum.
+    let mut rows = j
+        .data
+        .chunks_exact(j.cols.max(1))
+        .map(|r| (r.to_vec(), norm2(r).sqrt()));
+    let mut pending = rows.next();
+    while let Some((mut v, initial)) = pending {
+        pending = rows.next();
+        if let Some((next, _)) = &mut pending {
+            for (q, ranges) in &basis {
+                let (mut d, mut e) = (0., 0.);
+                for r in ranges {
+                    for ((a, b), c) in v[r.clone()].iter().zip(&next[r.clone()]).zip(&q[r.clone()])
+                    {
+                        d += a * c;
+                        e += b * c;
+                    }
+                }
+                if d != 0. || e != 0. {
+                    for r in ranges {
+                        for ((a, b), c) in v[r.clone()]
+                            .iter_mut()
+                            .zip(&mut next[r.clone()])
+                            .zip(&q[r.clone()])
+                        {
+                            *a -= d * c;
+                            *b -= e * c;
+                        }
+                    }
+                }
+            }
+        } else {
             for q in &basis {
                 remove(&mut v, q);
             }
@@ -2161,16 +2191,31 @@ fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
             for a in &mut v {
                 *a /= len;
             }
-            let (mut start, mut end, mut next) = (0, 0, 0);
-            for (i, &a) in v.iter().enumerate() {
-                if a != 0. {
-                    next = i + 1;
-                } else if i + 1 - next > end - start {
-                    start = next;
-                    end = i + 1;
+            // Skip the two longest runs of zeros in the X and Y coordinates.
+            let (mut first, mut second) = (0..0, 0..0);
+            let mut start = 0;
+            for i in 0..=v.len() {
+                if v.get(i) == Some(&0.) {
+                    continue;
                 }
+                let gap = start..i;
+                if gap.len() > first.len() {
+                    second = first;
+                    first = gap;
+                } else if gap.len() > second.len() {
+                    second = gap;
+                }
+                start = i + 1;
             }
-            basis.push((v, start, end));
+            if second.end < first.end {
+                std::mem::swap(&mut first, &mut second);
+            }
+            let ranges = [0..first.start, first.end..second.start, second.end..v.len()];
+            let row = (v, ranges);
+            if let Some((next, _)) = &mut pending {
+                remove(next, &row);
+            }
+            basis.push(row);
         }
     }
     std::array::from_fn(|i| {

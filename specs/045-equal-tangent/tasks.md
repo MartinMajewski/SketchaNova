@@ -42,3 +42,4 @@ The separate run met the limit of 16 ms for each picture. Both parallel runs exc
 - [X] T011 Get the independent review from a different model family. Correct the accepted findings.
 - [X] T013 Correct the findings of the first independent review, with a regression test for each one.
 - [X] T014 Correct the four findings of the second review and test mixed groups.
+- [X] T015 Reduce the time for a drag of a large connected part.

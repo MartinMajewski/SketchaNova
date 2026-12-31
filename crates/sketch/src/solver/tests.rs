@@ -4033,3 +4033,47 @@ fn mixed_groups_reach_the_same_targets() {
     println!("Mixed group targets {reached:?}");
     assert!(reached.iter().all(|n| *n > 100));
 }
+
+#[test]
+fn paired_passes_match_two_separate_passes() {
+    let mut seed = 4515;
+    for cols in [1, 3, 8, 33, 131] {
+        let mut j = Mat::zeros(cols + 3, cols);
+        for (i, x) in j.data.iter_mut().enumerate() {
+            if i % 7 < 3 {
+                *x = random(&mut seed);
+            }
+        }
+        // Include a zero row and a repeated row.
+        j.data[..cols].fill(0.);
+        j.data.copy_within(cols..2 * cols, 2 * cols);
+        let mut basis: Vec<Vec<f64>> = vec![];
+        let project = |v: &mut [f64], basis: &[Vec<f64>]| {
+            for q in basis {
+                let d: f64 = v.iter().zip(q).map(|(x, y)| x * y).sum();
+                for (x, y) in v.iter_mut().zip(q) {
+                    *x -= d * y;
+                }
+            }
+        };
+        for row in j.data.chunks_exact(cols) {
+            let mut v = row.to_vec();
+            project(&mut v, &basis);
+            project(&mut v, &basis);
+            let len = norm2(&v).sqrt();
+            if len > norm2(row).sqrt() * 1e-7 {
+                for x in &mut v {
+                    *x /= len;
+                }
+                basis.push(v);
+            }
+        }
+        let axes = [(0, 1.), (cols - 1, 1.)];
+        for (actual, (slot, _)) in directions(j, &axes).iter().zip(axes) {
+            let mut expected = vec![0.; cols];
+            expected[slot] = 1.;
+            project(&mut expected, &basis);
+            assert_eq!(actual, &expected);
+        }
+    }
+}
