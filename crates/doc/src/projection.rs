@@ -720,3 +720,184 @@ fn review_4_projections_keep_contact() {
     assert!(pos(arc).y > 10.);
     assert!(pos(b).distance(pos(pc)) <= 3. + 1e-6 || pos(b) == Point::new(56., 0.));
 }
+
+#[test]
+fn second_projected_line_coincident_tangent_arc_update() {
+    use crate::{ConstraintCommand, Project, Sketch, TreeNode};
+    use sketchanova_sketch::{
+        Ref::{Element as E, Point as P},
+        Shape,
+    };
+
+    let mut p = Project::new("ProjJoint");
+    let s1 = p.pages[0].sketches()[0].sketch.id;
+    let second = Sketch::new(&mut p.ids, "Sketch 2");
+    let s2 = second.id;
+    p.pages[0].layers.push(TreeNode::Sketch(second));
+    let l1 = p.pages[0]
+        .sketch_mut(s1)
+        .unwrap()
+        .geometry
+        .add_line(&mut p.ids, Point::new(0., 0.), Point::new(10., 0.))
+        .unwrap();
+    p.pages[0].project(&mut p.ids, s2, s1, E(l1)).unwrap();
+    let (pl1, p_end) = {
+        let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+        let e = &g2.elements[0];
+        (e.id, e.shape.ends().unwrap()[1])
+    };
+    let (arc, q, center) = {
+        let g2 = &mut p.pages[0].sketch_mut(s2).unwrap().geometry;
+        let center = g2.add_point(&mut p.ids, Point::new(10., 5.)).unwrap();
+        let q = g2.add_point(&mut p.ids, Point::new(10., 0.)).unwrap();
+        let end = g2.add_point(&mut p.ids, Point::new(15., 5.)).unwrap();
+        let arc = g2
+            .add_element(
+                &mut p.ids,
+                "Arc",
+                Shape::Arc {
+                    center,
+                    start: q,
+                    end,
+                },
+            )
+            .unwrap();
+        (arc, q, center)
+    };
+    p.pages[0]
+        .constrain(
+            &mut p.ids,
+            s2,
+            ConstraintCommand::Coincident,
+            &[P(p_end), P(q)],
+        )
+        .unwrap();
+    p.pages[0]
+        .constrain(
+            &mut p.ids,
+            s2,
+            ConstraintCommand::Tangent,
+            &[E(pl1), E(arc)],
+        )
+        .unwrap();
+    let [a1, b1] = p.pages[0]
+        .sketch(s1)
+        .unwrap()
+        .geometry
+        .element(l1)
+        .unwrap()
+        .shape
+        .ends()
+        .unwrap();
+    p.pages[0]
+        .sketch_mut(s1)
+        .unwrap()
+        .geometry
+        .move_points(&[(a1, Point::new(0., 10.)), (b1, Point::new(10., 10.))])
+        .unwrap();
+    p.pages[0].refresh_projections();
+    let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+    let c_pos = g2.point(center).unwrap().pos;
+    let q_pos = g2.point(q).unwrap().pos;
+    assert_eq!(
+        g2.active_constraints().len(),
+        2,
+        "Tangent failed to follow projected line with Coincident! center={c_pos:?}, q={q_pos:?}"
+    );
+    assert!(
+        (c_pos.y - 15.).abs() < 1e-6,
+        "Arc center flipped or did not move to y=15: {c_pos:?}"
+    );
+}
+
+#[test]
+fn second_projected_arc_coincident_tangent_arc_update() {
+    use crate::{ConstraintCommand, Project, Sketch, TreeNode};
+    use sketchanova_sketch::{
+        Ref::{Element as E, Point as P},
+        Shape,
+    };
+
+    let mut p = Project::new("ProjArcJoint");
+    let s1 = p.pages[0].sketches()[0].sketch.id;
+    let second = Sketch::new(&mut p.ids, "Sketch 2");
+    let s2 = second.id;
+    p.pages[0].layers.push(TreeNode::Sketch(second));
+    let (a1, a1_pts) = {
+        let g1 = &mut p.pages[0].sketch_mut(s1).unwrap().geometry;
+        let c = g1.add_point(&mut p.ids, Point::new(0., 0.)).unwrap();
+        let s = g1.add_point(&mut p.ids, Point::new(10., 0.)).unwrap();
+        let e = g1.add_point(&mut p.ids, Point::new(0., 10.)).unwrap();
+        let a = g1
+            .add_element(
+                &mut p.ids,
+                "A1",
+                Shape::Arc {
+                    center: c,
+                    start: s,
+                    end: e,
+                },
+            )
+            .unwrap();
+        (a, [c, s, e])
+    };
+    p.pages[0].project(&mut p.ids, s2, s1, E(a1)).unwrap();
+    let (pa1, pa_start) = {
+        let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+        let e = &g2.elements[0];
+        (e.id, e.shape.ends().unwrap()[0])
+    };
+    let (a2, q, c2) = {
+        let g2 = &mut p.pages[0].sketch_mut(s2).unwrap().geometry;
+        let c2 = g2.add_point(&mut p.ids, Point::new(15., 0.)).unwrap();
+        let q = g2.add_point(&mut p.ids, Point::new(10., 0.)).unwrap();
+        let e2 = g2.add_point(&mut p.ids, Point::new(15., 5.)).unwrap();
+        let a2 = g2
+            .add_element(
+                &mut p.ids,
+                "A2",
+                Shape::Arc {
+                    center: c2,
+                    start: q,
+                    end: e2,
+                },
+            )
+            .unwrap();
+        (a2, q, c2)
+    };
+    p.pages[0]
+        .constrain(
+            &mut p.ids,
+            s2,
+            ConstraintCommand::Coincident,
+            &[P(pa_start), P(q)],
+        )
+        .unwrap();
+    p.pages[0]
+        .constrain(&mut p.ids, s2, ConstraintCommand::Tangent, &[E(pa1), E(a2)])
+        .unwrap();
+    p.pages[0]
+        .sketch_mut(s1)
+        .unwrap()
+        .geometry
+        .move_points(&[
+            (a1_pts[0], Point::new(12., 0.)),
+            (a1_pts[1], Point::new(22., 0.)),
+            (a1_pts[2], Point::new(12., 10.)),
+        ])
+        .unwrap();
+    p.pages[0].refresh_projections();
+    let g2 = &p.pages[0].sketch(s2).unwrap().geometry;
+    let c2_pos = g2.point(c2).unwrap().pos;
+    let q_pos = g2.point(q).unwrap().pos;
+    assert!(q_pos.distance(Point::new(22.,0.))<1e-6);
+    assert_eq!(
+        g2.active_constraints().len(),
+        2,
+        "Arc+Arc Tangent failed to follow projected arc with Coincident! c2={c2_pos:?}"
+    );
+    assert!(
+        (c2_pos.x - 27.).abs() < 1e-6,
+        "c2 did not move to x=27: {c2_pos:?}"
+    );
+}

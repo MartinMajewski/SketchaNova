@@ -3703,3 +3703,228 @@ fn review_8_directions_skip_zeros_between_active_columns() {
     assert_eq!(y, [0.; 5]);
     assert_eq!(directions(Mat::zeros(0, 0), &[]), [vec![], vec![]]);
 }
+
+#[test]
+fn second_equal_circle_arc_drag_arc_center_with_pinned_start() {
+    use crate::ControlKey;
+
+    let mut f = Fixture::default();
+    let c = f.curve(0., 0., 5., false);
+    let a = f.curve(20., 0., 5., true);
+    let [center, start, _end] = [
+        f.g.element(a).unwrap().shape.points()[0],
+        f.g.element(a).unwrap().shape.points()[1],
+        f.g.element(a).unwrap().shape.points()[2],
+    ];
+    f.g.constrain(&mut f.ids, Command::Equal, &[E(c), E(a)])
+        .unwrap();
+    f.g.constrain(&mut f.ids, Command::Pin, &[P(start)])
+        .unwrap();
+    let res =
+        f.g.drag_control(a, ControlKey::Point(center), Point::new(17., 0.));
+    res.unwrap();
+    assert!(
+        (f.radius(a) - 8.).abs() < ACCEPT && (f.radius(c) - 8.).abs() < ACCEPT,
+        "Circle pinned arc radius during arc centre drag! center={:?}, r_a={}, r_c={}",
+        f.at(center),
+        f.radius(a),
+        f.radius(c)
+    );
+}
+
+#[test]
+fn second_equal_circle_arc_drag_tangent_line() {
+    use crate::ControlKey;
+
+    let mut f = Fixture::default();
+    let p0 = f.point(0., 0.);
+    let p1 = f.point(10., 0.);
+    let l = f.line(p0, p1);
+    let a = f.curve(5., 5., 5., true);
+    let a_center = f.g.element(a).unwrap().shape.points()[0];
+    let c = f.curve(40., 0., 5., false);
+    f.g.constrain(&mut f.ids, Command::Pin, &[P(a_center)])
+        .unwrap();
+    f.g.constrain(&mut f.ids, Command::HorizontalVertical, &[E(l)])
+        .unwrap();
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(a)])
+        .unwrap();
+    f.g.constrain(&mut f.ids, Command::Equal, &[E(a), E(c)])
+        .unwrap();
+    let res =
+        f.g.drag_control(l, ControlKey::Point(p0), Point::new(0., -3.));
+    res.unwrap();
+    assert!(
+        (f.radius(a) - 8.).abs() < ACCEPT && (f.radius(c) - 8.).abs() < ACCEPT,
+        "Free circle c pinned arc radius during tangent line drag! p0={:?}, r_a={}, r_c={}",
+        f.at(p0),
+        f.radius(a),
+        f.radius(c)
+    );
+}
+
+#[test]
+fn second_can_drag_circle_equal_to_locked_or_projected_arc() {
+    use crate::ControlKey;
+
+    for projected in [false, true] {
+        let mut f = Fixture::default();
+        let c = f.curve(0., 0., 5., false);
+        let a = f.curve(20., 0., 5., true);
+        f.g.constrain(&mut f.ids, Command::Equal, &[E(c), E(a)])
+            .unwrap();
+        if projected {
+            f.g.element_mut(a).unwrap().link = Some(Id(99));
+            for p in f.g.element(a).unwrap().shape.points() {
+                f.g.point_mut(p).unwrap().link = Some(Id(99));
+            }
+        } else {
+            f.g.element_mut(a).unwrap().locked = true;
+        }
+        let can = f.g.index().can_drag(c, ControlKey::Circumference);
+        let drag =
+            f.g.drag_control(c, ControlKey::Circumference, Point::new(8., 0.));
+        assert!(
+            !can && drag == Err(crate::connect::LOCKED),
+            "can_drag returned true for circle equal to locked/projected arc (projected={projected}), drag={drag:?}, r_c={}",
+            f.radius(c)
+        );
+    }
+}
+
+#[test]
+fn second_equal_mixed_group_and_arc_center_drag() {
+    use crate::ControlKey;
+
+    let mut f = Fixture::default();
+    let c1 = f.curve(0., 0., 5., false);
+    let a1 = f.curve(20., 0., 5., true);
+    let c2 = f.curve(40., 0., 5., false);
+    let a2 = f.curve(60., 0., 5., true);
+    f.g.constrain(&mut f.ids, Command::Equal, &[E(c1), E(a1), E(c2), E(a2)])
+        .unwrap();
+    let a1_c = f.g.element(a1).unwrap().shape.points()[0];
+    f.g.drag_control(a1, ControlKey::Point(a1_c), Point::new(23., 4.))
+        .unwrap();
+    assert!((f.radius(c1) - 5.).abs() < ACCEPT && (f.radius(a1) - 5.).abs() < ACCEPT);
+    let c_free = f.curve(65., 5., 2., false);
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(a2), E(c_free)])
+        .unwrap();
+    let a1_s = f.g.element(a1).unwrap().shape.points()[1];
+    let p_c = f.at(a1_c);
+    f.g.drag_control(a1, ControlKey::Point(a1_s), Point::new(p_c.x + 9., p_c.y))
+        .unwrap();
+    for e in [c1, a1, c2, a2] {
+        assert!((f.radius(e) - 9.).abs() < ACCEPT);
+    }
+    assert!((f.radius(c_free) - 2.).abs() < ACCEPT);
+    let l0 = f.point(0., 0.);
+    let l1 = f.point(10., 0.);
+    let l = f.line(l0, l1);
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(a1)])
+        .unwrap();
+    let d_off =
+        f.g.add_dimension(&mut f.ids, K::Distance(9.), vec![E(l), P(a1_c)], None)
+            .unwrap();
+    let res = f.g.set_dimension(d_off, 6.);
+    assert!(res.is_ok());
+    assert!(
+        (f.radius(c_free) - 2.).abs() < ACCEPT,
+        "Unrelated c_free shrank to {}!",
+        f.radius(c_free)
+    );
+}
+
+#[test]
+fn second_two_tangent_arcs_second_connection_lens() {
+    let mut f = Fixture::default();
+    let c1 = f.point(0., 0.);
+    let p = f.point(10., 0.);
+    let e1 = f.point(0., 10.);
+    let a1 = f.element(Shape::Arc {
+        center: c1,
+        start: p,
+        end: e1,
+    });
+    let c2 = f.point(15., 0.);
+    let e2 = f.point(15., 5.);
+    let a2 = f.element(Shape::Arc {
+        center: c2,
+        start: p,
+        end: e2,
+    });
+    f.g.constrain(&mut f.ids, Command::Tangent, &[E(a1), E(a2)])
+        .unwrap();
+    let mut g_join = f.g.clone();
+    let res_join = g_join.join(&[a1, a2]);
+    assert_eq!(g_join,f.g);
+    let before = (f.g.clone(), f.ids.next);
+    let res_coinc =
+        f.g.constrain(&mut f.ids, Command::Coincident, &[P(e1), P(e2)]);
+    assert!(
+        res_join.is_err(),
+        "Two tangent arcs accepted a second Join (lens)!"
+    );
+    assert!(
+        res_coinc.is_err(),
+        "Two tangent arcs accepted a second Coincident (lens)!"
+    );
+    assert_eq!((f.g.clone(), f.ids.next), before);
+}
+
+#[test]
+fn second_can_drag_circumference_with_unrelated_classes_drift() {
+    use crate::ControlKey;
+
+    let mut f = Fixture::default();
+    let p0 = f.point(0., 0.);
+    let p1 = f.point(0.8 * ACCEPT, 0.);
+    let p2 = f.point(1.6 * ACCEPT, 0.);
+    let p0b = f.point(0., 5.);
+    let p2b = f.point(1.6 * ACCEPT, 5.);
+    let l0 = f.line(p0, p0b);
+    let l2 = f.line(p2, p2b);
+    f.g.element_mut(l0).unwrap().locked = true;
+    f.g.element_mut(l2).unwrap().locked = true;
+    f.rule(K::Coincident, &[P(p0), P(p1)]);
+    f.rule(K::Coincident, &[P(p1), P(p2)]);
+    assert!(f.g.index().active().classes.is_err());
+    let a = f.curve(20., 0., 5., false);
+    let b = f.curve(40., 0., 5., false);
+    f.rule(K::Equal, &[E(a), E(b)]);
+    f.g.element_mut(b).unwrap().locked = true;
+    let can = f.g.index().can_drag(a, ControlKey::Circumference);
+    let drag =
+        f.g.drag_control(a, ControlKey::Circumference, Point::new(28., 0.));
+    assert!(
+        !can,
+        "can_drag returned true when unrelated part caused Classes::new to fail, while drag returned {drag:?}"
+    );
+    assert_eq!(drag, Err(crate::connect::LOCKED));
+}
+
+#[test]
+fn second_lens_unequal_radii_direct_tangent() {
+    let mut f = Fixture::default();
+    let s = f.point(0., -5.);
+    let t = f.point(0., 5.);
+    let c1 = f.point(0., 0.);
+    let c2 = f.point(-12., 0.);
+    let a1 = f.element(Shape::Arc {
+        center: c1,
+        start: s,
+        end: t,
+    });
+    let a2 = f.element(Shape::Arc {
+        center: c2,
+        start: s,
+        end: t,
+    });
+    let before = (f.g.clone(), f.ids.next);
+    let res = f.g.constrain(&mut f.ids, Command::Tangent, &[E(a1), E(a2)]);
+    assert!(
+        res.is_err(),
+        "Direct Tangent on unequal-radii lens succeeded!"
+    );
+    assert_eq!((f.g.clone(), f.ids.next), before);
+}
