@@ -98,6 +98,7 @@ The user gets the same reactions as for the other constraints.
 - **A line and a curve, or two lines, for the wrong command**: Equal does not accept a line together with a curve. Tangent does not accept two lines. The prompt gives the accepted elements.
 - **A solution would give a line without length or a curve without a radius**: The app refuses the change.
 - **Locked or projected elements**: The other element moves. If it cannot, the app refuses the constraint with the reason.
+- **The source of a projection moves, and a Tangent cannot follow**: The constraint becomes "Not satisfied". The app does not try it again with later changes of the source, because the geometry no longer shows the correct side. If the elements touch again, the constraint acts again. This is an exception to specification 033.
 - **An older polygon element or a composed profile**: It is not accepted. The sides of a composed profile are accepted separately.
 - **An old project with Equal or Tangent**: The project opens without a change of the geometry. If the geometry obeys the constraint, it now has an effect. If not, the list shows "Not satisfied".
 - **A dimension on an element that Equal already fixes**: The rules for derived dimensions of specification 042 apply.

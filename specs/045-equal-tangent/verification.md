@@ -35,6 +35,21 @@ SC-004, solver time for each picture, 64 sides, 101 pictures for each target:
 
 One picture of the worker was 0.1 ms above the limit. On a busy computer, a drag of 64 connected sides can be above 16 ms. The time does not include the drawing.
 
+## After the first independent review
+
+Gemini `gemini-4-neon` examined `ceba35d` and gave nine findings (5 high, 3 medium, 1 low). All are corrected in `c78abee` to `b6ef083`, each with a regression test.
+At `b6ef083`: 908 workspace tests and 22 long tests pass. Clippy and the format check pass. Test build `0.1.0-20261231115517`.
+
+SC-004 now also includes the circumference. The table gives three separate runs of the coordinator.
+
+| Target | Median | Maximum |
+|---|---|---|
+| Corner | 6.4 to 6.5 ms | 7.7 ms |
+| Centre | 9.6 to 9.7 ms | 11.2 ms |
+| Circumference | 13.8 to 14.2 ms | 16.0 ms |
+
+The worker measured a maximum of 16.5 ms for the circumference. Thus SC-004 is satisfied for the median, but not for each single picture.
+
 ## Pictures
 
 - [Equal after the first click](evidence/equal-first.png)
@@ -44,5 +59,7 @@ One picture of the worker was 0.1 ms above the limit. On a busy computer, a drag
 
 ## Limits
 
+- A Tangent that cannot follow a projection does not try again. A stored side would be necessary for this.
+- A drag of the circumference with 64 connected sides can need approximately 16 ms for a picture.
 - Nobody tested Windows and Linux builds.
 - The random tests use one deterministic structure of the sketches with random sizes. They do not contain each possible structure.
