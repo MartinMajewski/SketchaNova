@@ -185,7 +185,30 @@ impl Page {
                 back.insert(row);
             }
         }
-        place(g, &after, &moving, &back, target.profile.is_some());
+        // The circle follows its profile. Keep the selection of the original rows.
+        let mut order = moving.clone();
+        if source != target.sketch && target.profile.is_none() {
+            for &row in &moving {
+                let Some(e) = g.element(row).filter(|e| e.is_composed()) else {
+                    continue;
+                };
+                for c in &g.constraints {
+                    if matches!(c.kind, crate::ConstraintKind::Polygon { .. })
+                        && let [Ref::Element(circle), sides @ ..] = c.refs.as_slice()
+                        && sides
+                            .iter()
+                            .all(|r| matches!(r,Ref::Element(id) if e.members().contains(id)))
+                        && sources.contains(&Ref::Element(*circle))
+                    {
+                        order.retain(|id| id != circle);
+                        if let Some(i) = order.iter().position(|&id| id == row) {
+                            order.insert(i + 1, *circle);
+                        }
+                    }
+                }
+            }
+        }
+        place(g, &after, &order, &back, target.profile.is_some());
         let mut merged = Vec::new();
         if let Some(profile) = target.profile
             && !add.is_empty()
@@ -348,6 +371,31 @@ mod tests {
         check.ids = result.ids.clone();
         check.validate().unwrap();
         Ok(result)
+    }
+
+    #[test]
+    fn suspicion_3_the_circle_follows_the_polygon_at_the_drop_position() {
+        let (mut p, a, b, _) = project();
+        let row = p.pages[0]
+            .open_sketch(a)
+            .unwrap()
+            .add_polygon(
+                &mut p.ids,
+                Point::default(),
+                Point::new(10., 0.),
+                6,
+                crate::PolygonCircle::Outer,
+            )
+            .unwrap();
+        let Ref::Element(circle) = geometry(&mut p, a).constraints[0].refs[0] else {
+            unreachable!()
+        };
+        let [x, y] = [0., 3.].map(|v| line(&mut p, b, v));
+        let out = drag(&p, a, None, &[row], b, None, 1).unwrap();
+        assert_eq!(
+            out.page.sketch(b).unwrap().geometry.rows(),
+            [x, row, circle, y]
+        );
     }
 
     #[test]
