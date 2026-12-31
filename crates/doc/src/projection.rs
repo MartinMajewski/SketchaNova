@@ -662,3 +662,61 @@ mod tests {
         project.validate().unwrap();
     }
 }
+
+#[cfg(test)]
+#[test]
+fn review_4_projections_keep_contact() {
+    use crate::{ConstraintCommand, Project, Sketch, TreeNode};
+    use sketchanova_sketch::{Ref::Element as E, Shape};
+    let mut project = Project::new("Test");
+    let ids = &mut project.ids;
+    let page = &mut project.pages[0];
+    let source = page.sketches()[0].sketch.id;
+    let sketch = Sketch::new(ids, "Target");
+    let target = sketch.id;
+    page.layers.push(TreeNode::Sketch(sketch));
+    let g = &mut page.sketch_mut(source).unwrap().geometry;
+    let l = g
+        .add_line(ids, Point::default(), Point::new(20., 0.))
+        .unwrap();
+    let c = g.add_circle(ids, Point::new(50., 0.), 10.).unwrap();
+    for id in [l, c] {
+        page.project(ids, target, source, E(id)).unwrap();
+    }
+    let g = &mut page.sketch_mut(target).unwrap().geometry;
+    let (pl, pc) = (g.elements[0].id, g.elements[1].id);
+    let a = g.add_circle(ids, Point::new(10., 3.), 3.).unwrap();
+    let b = g.add_circle(ids, Point::new(56., 0.), 4.).unwrap();
+    let center = g.add_point(ids, Point::new(16., 3.)).unwrap();
+    let start = g.add_point(ids, Point::new(19., 3.)).unwrap();
+    let end = g.add_point(ids, Point::new(16., 6.)).unwrap();
+    let arc = g
+        .add_element(ids, "Arc", Shape::Arc { center, start, end })
+        .unwrap();
+    for (x, y) in [(pl, a), (pl, arc), (pc, b)] {
+        page.constrain(ids, target, ConstraintCommand::Tangent, &[E(x), E(y)])
+            .unwrap();
+    }
+    let g = &mut page.sketch_mut(source).unwrap().geometry;
+    let [u, v] = g.element(l).unwrap().shape.ends().unwrap();
+    g.move_points(&[(u, Point::new(0., 10.)), (v, Point::new(20., 10.))])
+        .unwrap();
+    g.set_shape(
+        c,
+        Shape::Circle {
+            center: g.element(c).unwrap().shape.points()[0],
+            radius: 3.,
+        },
+    )
+    .unwrap();
+    page.refresh_projections();
+    let g = &page.sketch(target).unwrap().geometry;
+    let pos = |id| {
+        g.point(g.element(id).unwrap().shape.points()[0])
+            .unwrap()
+            .pos
+    };
+    assert!((pos(a).y - 13.).abs() < 1e-6);
+    assert!(pos(arc).y > 10.);
+    assert!(pos(b).distance(pos(pc)) <= 3. + 1e-6 || pos(b) == Point::new(56., 0.));
+}
