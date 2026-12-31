@@ -11,7 +11,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [X] T002 [US2, US3] In `crates/sketch/src/{constraint,solver}.rs`, add the equations and the command for Tangent without a common end (decisions 3, 4, 7, 8 and 9). Test each pair, the side of the line, the contact from outside and from inside, and the edge cases.
 - [X] T003 [US2, US3] In `crates/sketch/src/{solver,index}.rs`, add Tangent at a common end (decisions 5 and 6). Test one common point, Coincident, a chain of Coincident, Join and Separate.
 - [X] T004 [US4] Test refusals with causes, rules without an effect, locked and projected elements, and derived dimensions (decision 10).
-- [ ] T005 Test that all samples and all earlier file formats open with equal geometry (decision 14).
+- [X] T005 Test that all samples and all earlier file formats open with equal geometry (decision 14).
 - [ ] T006 Add the long release tests for SC-001 to SC-004. Record the times.
 
 ## Phase 2 — Interface and documents (US1 to US4)
