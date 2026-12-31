@@ -244,7 +244,7 @@ mod tests {
     use crate::{ConstraintState, solver::satisfied};
     use PolygonCircle::*;
 
-    fn sample(circle: PolygonCircle, n: usize) -> (Geometry, Ids, Parts) {
+    pub(super) fn sample(circle: PolygonCircle, n: usize) -> (Geometry, Ids, Parts) {
         let (mut g, mut ids) = (Geometry::default(), Ids::default());
         let profile = g
             .add_polygon(&mut ids, Point::new(1., 2.), Point::new(11., 2.), n, circle)
@@ -410,3 +410,4 @@ mod tests {
         }
     }
 }
+mod edit;

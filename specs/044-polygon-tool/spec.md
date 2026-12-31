@@ -103,7 +103,7 @@ The user selects a polygon and changes its values in the properties panel.
 1. **Given** a selected polygon, one of its sides, its circle or its polygon constraint, **When** the user looks at the properties panel, **Then** it shows Sides, Circle and Diameter of the polygon.
 2. **Given** these fields, **When** the user changes Diameter, **Then** the polygon gets this size around the same centre with the same rotation.
 3. **Given** these fields, **When** the user changes Circle from Outer to Inner, **Then** the polygon does not move. The construction circle and Diameter change to the inner circle.
-4. **Given** these fields, **When** the user increases Sides, **Then** the app adds sides. The centre, the circle and the first corner stay.
+4. **Given** these fields, **When** the user increases Sides, **Then** the app adds sides. The centre, the circle and the direction of the first corner stay.
 5. **Given** these fields, **When** the user decreases Sides, **Then** the last sides go away together with their constraints. A notice gives the number of removed constraints.
 6. **Given** one of these changes, **When** the user uses Undo, **Then** the full change goes away in one step.
 
@@ -214,7 +214,7 @@ The user puts the polygon on existing geometry, or cancels it.
 **Properties panel**
 
 - **FR-020**: For the polygon row, a side, the polygon circle and the polygon constraint, the properties panel MUST show the same group "Polygon" with the fields Sides, Circle (Outer or Inner) and Diameter.
-- **FR-021**: A change of Sides MUST keep the centre, the circle and the first corner. It MUST keep the sides that remain, with their identities, styles and constraints. A removed side MUST take its constraints with it, and a notice MUST give their number.
+- **FR-021**: A change of Sides MUST keep the centre and the circle. With an outer circle, it MUST keep the first corner. With an inner circle, it MUST keep the direction of the first corner from the centre, because its distance depends on the number of sides. It MUST keep the sides that remain, with their identities, styles and constraints. A removed side MUST take its constraints with it, and a notice MUST give their number.
 - **FR-022**: A new side MUST have the style of the last side and MUST be a part of the same profile.
 - **FR-023**: A change of Circle MUST NOT move a corner. A locked diameter MUST then hold the diameter of the new circle.
 - **FR-024**: A change of Diameter MUST keep the centre. It MUST keep the rotation if no other constraint prevents it.
