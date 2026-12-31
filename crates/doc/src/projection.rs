@@ -168,7 +168,7 @@ impl Page {
             if updates.is_empty() {
                 continue;
             }
-            let before = target.geometry.active_constraints();
+            let before = target.geometry.projection_state();
             let mut moved = Vec::new();
             for (id, at) in updates {
                 let at = at.as_ref().map(|(p, s)| (p.as_slice(), s.as_ref()));

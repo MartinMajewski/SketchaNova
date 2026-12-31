@@ -658,7 +658,7 @@ fn a_projection_retries_a_rule_when_the_source_returns() {
     let fixed = f.element(Shape::Point { p: b });
     f.g.element_mut(fixed).unwrap().locked = true;
     for y in [4., 0.] {
-        let before = active(&f.g);
+        let before = f.g.projection_state();
         let target = Point::new(1., y);
         f.g.point_mut(p).unwrap().pos = target;
         f.g.follow_projected(&[(p, target)], &before);
@@ -2118,7 +2118,7 @@ fn pin_precedes_a_chain_when_a_projection_moves() {
     f.rule(K::Coincident, &[P(a), P(b)]);
     f.rule(K::Coincident, &[P(b), P(c)]);
     f.rule(K::Fixed, &[P(c)]);
-    let before = active(&f.g);
+    let before = f.g.projection_state();
     let target = Point::new(4., 3.);
     assert!(f.g.move_point(b, target).is_err());
     f.g.point_mut(a).unwrap().pos = target;
@@ -3599,5 +3599,34 @@ fn review_7_constant_circumference_has_no_drag() {
             f.g.element_mut(b).unwrap().locked = true;
         }
         assert!(!f.g.index().can_drag(a, crate::ControlKey::Circumference));
+    }
+}
+
+#[test]
+fn review_4_a_failed_update_does_not_choose_the_opposite_side() {
+    let mut f = Fixture::default();
+    let p = f.point(0., 0.);
+    let q = f.point(20., 0.);
+    let l = f.line(p, q);
+    let circle = f.curve(10., 3., 3., false);
+    f.g.element_mut(circle).unwrap().locked = true;
+    for id in [p, q] {
+        f.g.point_mut(id).unwrap().link = Some(Id(91));
+    }
+    f.g.element_mut(l).unwrap().link = Some(Id(91));
+    let id = f.rule(K::Tangent, &[E(l), E(circle)]);
+    for y in [10., 11.] {
+        let before = f.g.projection_state();
+        let moved = [(p, Point::new(0., y)), (q, Point::new(20., y))];
+        for (id, pos) in moved {
+            f.g.point_mut(id).unwrap().pos = pos;
+        }
+        f.g.follow_projected(&moved, &before);
+        assert!(!active(&f.g).contains(&id));
+        assert_eq!(
+            f.at(curve(&f.g, circle).unwrap().center),
+            Point::new(10., 3.)
+        );
+        f.g.element_mut(circle).unwrap().locked = false;
     }
 }

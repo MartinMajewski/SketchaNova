@@ -624,6 +624,7 @@ impl Active {
 }
 
 pub(crate) struct Part {
+    contacts: Map<Id, Contact>,
     join: Option<(Id, Id)>,
     pub(crate) refs: Set<Ref>,
     pub(crate) rules: Set<Id>,
@@ -665,6 +666,7 @@ impl Part {
             refs,
             rules,
             join: None,
+            contacts: Map::new(),
         }
     }
 }
@@ -918,7 +920,12 @@ impl System {
             }
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-            if let Some((rule, v)) = equation_for(g, c, Some(&classes.joints), None) {
+            if let Some((rule, v)) = equation_for(
+                g,
+                c,
+                Some(&classes.joints),
+                part.contacts.get(&c.id).copied(),
+            ) {
                 if c.kind == K::Coincident
                     && let Some(Ref::Point(p)) = c.refs.first()
                 {
@@ -1277,7 +1284,13 @@ impl System {
         if out.constraints.iter().any(|c| {
             part.rules.contains(&c.id)
                 && (!satisfied(&out, c)
-                    || c.kind == K::Tangent && contact(g, &c.refs) != contact(&out, &c.refs))
+                    || c.kind == K::Tangent
+                        && part
+                            .contacts
+                            .get(&c.id)
+                            .copied()
+                            .or_else(|| contact(g, &c.refs))
+                            != contact(&out, &c.refs))
         }) {
             return Err(CONFLICT);
         }
@@ -2695,12 +2708,47 @@ pub(crate) fn conflict_ids(
     remaining
 }
 
-pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {
+/// Active rules and tangent contacts before a projection update.
+pub struct ProjectionState {
+    rules: Set<Id>,
+    contacts: Map<Id, Contact>,
+}
+
+impl Geometry {
+    pub fn projection_state(&self) -> ProjectionState {
+        let rules = active(self);
+        let contacts = self
+            .constraints
+            .iter()
+            .filter(|c| c.kind == K::Tangent && rules.contains(&c.id))
+            .filter_map(|c| Some((c.id, contact(self, &c.refs)?)))
+            .collect();
+        ProjectionState { rules, contacts }
+    }
+}
+
+pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], state: &ProjectionState) {
+    use Freedom::*;
+    let before = &state.rules;
+    let solve = |g: &mut Geometry, part: &Part| {
+        attempts_in(
+            g,
+            part,
+            &[],
+            &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+            &mut Budget(u64::MAX),
+            false,
+        )
+    };
+
     let all: Set<_> = g
         .constraints
         .iter()
-        // A dimension that did not apply before keeps no effect (specification 039).
-        .filter(|c| c.has_effect() && (!c.kind.is_dimension() || before.contains(&c.id)))
+        // An inactive tangent has no reliable side after a failed update.
+        .filter(|c| {
+            c.has_effect()
+                && (!(c.kind.is_dimension() || c.kind == K::Tangent) || before.contains(&c.id))
+        })
         .map(|c| c.id)
         .collect();
     if all.is_empty() {
@@ -2712,9 +2760,14 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
         if visited.contains(&seed) {
             continue;
         }
-        let part = Part::new(g, &all, &[seed]);
+        let mut part = Part::new(g, &all, &[seed]);
+        part.contacts = part
+            .rules
+            .iter()
+            .filter_map(|id| Some((*id, *state.contacts.get(id)?)))
+            .collect();
         visited.extend(part.refs.iter().copied());
-        if part.rules.is_empty() || settle(g, &part.rules, &[seed], &[], &[]).is_ok() {
+        if part.rules.is_empty() || solve(g, &part).is_ok() {
             continue;
         }
         let mut order: Vec<_> = g
@@ -2724,16 +2777,15 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
             .map(|c| (c.kind != K::Fixed, !before.contains(&c.id), c.id))
             .collect();
         order.sort_by_key(|&(other, inactive, _)| (other, inactive));
-        let mut accepted = Set::new();
-        let seeds: Vec<_> = part.refs.iter().copied().collect();
+        part.rules.clear();
         let mut best = g.clone();
         for (_, _, id) in order {
-            accepted.insert(id);
+            part.rules.insert(id);
             let mut trial = g.clone();
-            if settle(&mut trial, &accepted, &seeds, &[], &[]).is_ok() {
+            if solve(&mut trial, &part).is_ok() {
                 best = trial;
             } else {
-                accepted.remove(&id);
+                part.rules.remove(&id);
             }
         }
         *g = best;

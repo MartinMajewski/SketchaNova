@@ -267,7 +267,7 @@ impl Geometry {
 
     /// Try all rules of the affected part. If they conflict, keep the rules
     /// that can follow, with priority for those that held before the update.
-    pub fn follow_projected(&mut self, moved: &[(Id, Point)], before: &BTreeSet<Id>) {
+    pub fn follow_projected(&mut self, moved: &[(Id, Point)], before: &solver::ProjectionState) {
         solver::follow(self, moved, before);
     }
 
