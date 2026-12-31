@@ -97,7 +97,24 @@ impl Geometry {
             circle: mode,
             locked,
         };
-        if let Err(error) = solver::settle(&mut g, &rules, &[], &exact, &[]) {
+        // The rotation can give two slightly different values for one shared coordinate.
+        let classes = solver::Classes::new(&g, &rules)?;
+        let mut coordinates = std::collections::BTreeMap::new();
+        for (v, value) in &mut exact {
+            let first = *coordinates.entry(classes.root(*v)).or_insert(*value);
+            if (*value - first).abs() < 1e-9 {
+                *value = first;
+            }
+        }
+        let held: Vec<_> = if mode != circle {
+            p.corners.iter().copied().map(Ref::Point).collect()
+        } else {
+            vec![]
+        };
+        if mode != circle {
+            exact.truncate(3);
+        }
+        if let Err(error) = solver::settle(&mut g, &rules, &[], &exact, &held) {
             let causes =
                 solver::conflict_ids(&g, &rules, &[], &exact, &mut solver::Budget::command());
             let names = solver::names(&g, &causes);

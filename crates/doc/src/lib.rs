@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sketchanova_geom::{Point, Rect, Unit};
 pub use sketchanova_sketch::{
     ConstraintCommand, ConstraintKind, ConstraintState, ControlKey, ControlPoint, Drawn, Element,
-    Geometry, Id, Ids, Index, Rgba, SAME_MM, Shape, SketchError, Style,
+    Geometry, Id, Ids, Index, PolygonCircle, Rgba, SAME_MM, Shape, SketchError, Style,
 };
 use std::collections::BTreeSet;
 
@@ -528,6 +528,50 @@ impl Page {
             return Err(SketchError::BadValue("The sketch is hidden."));
         }
         self.open_sketch(id)
+    }
+
+    pub fn set_polygon_lock(
+        &mut self,
+        sketch: Id,
+        id: Id,
+        locked: bool,
+    ) -> Result<(), SketchError> {
+        self.shown_sketch(sketch)?.set_polygon_lock(id, locked)
+    }
+
+    pub fn set_polygon_diameter(
+        &mut self,
+        sketch: Id,
+        id: Id,
+        diameter: f64,
+    ) -> Result<(), SketchError> {
+        self.shown_sketch(sketch)?
+            .set_polygon_diameter(id, diameter)?;
+        self.refresh_projections();
+        Ok(())
+    }
+
+    pub fn set_polygon_circle(
+        &mut self,
+        sketch: Id,
+        id: Id,
+        circle: PolygonCircle,
+    ) -> Result<(), SketchError> {
+        self.shown_sketch(sketch)?.set_polygon_circle(id, circle)?;
+        self.refresh_projections();
+        Ok(())
+    }
+
+    pub fn set_polygon_sides(
+        &mut self,
+        ids: &mut Ids,
+        sketch: Id,
+        id: Id,
+        n: usize,
+    ) -> Result<usize, SketchError> {
+        let removed = self.shown_sketch(sketch)?.set_polygon_sides(ids, id, n)?;
+        self.refresh_projections();
+        Ok(removed)
     }
 
     /// Adds a dimension ([`Geometry::add_dimension`]) and updates the projections.
@@ -1954,6 +1998,47 @@ mod tests {
             assert_eq!(copy.move_dimension(sketch, id, [0., 0.]), Err(why));
             assert_eq!(copy, before);
         }
+        project.validate().unwrap();
+    }
+
+    #[test]
+    fn polygon_changes_and_row_deletion() {
+        let mut project = Project::new("Polygon");
+        let page = &mut project.pages[0];
+        let ids = &mut project.ids;
+        let sketch = page.sketches()[0].sketch.id;
+        let g = &mut page.sketch_mut(sketch).unwrap().geometry;
+        let profile = g
+            .add_polygon(
+                ids,
+                Point::default(),
+                Point::new(10., 0.),
+                5,
+                PolygonCircle::Outer,
+            )
+            .unwrap();
+        let id = g.constraints[0].id;
+        page.set_polygon_lock(sketch, id, true).unwrap();
+        page.set_polygon_diameter(sketch, id, 30.).unwrap();
+        page.set_polygon_circle(sketch, id, PolygonCircle::Inner)
+            .unwrap();
+        assert_eq!(page.set_polygon_sides(ids, sketch, id, 8).unwrap(), 0);
+        let before = ids.next;
+        let after = page
+            .without(
+                ids,
+                &BTreeSet::new(),
+                &[ElementRef {
+                    sketch,
+                    element: profile,
+                }],
+            )
+            .unwrap();
+        assert_eq!(ids.next, before);
+        assert_eq!(after.sketch(sketch).unwrap().geometry, Geometry::default());
+        page.sketch_mut(sketch).unwrap().locked = true;
+        assert!(page.set_polygon_sides(ids, sketch, id, 9).is_err());
+        assert_eq!(ids.next, before);
         project.validate().unwrap();
     }
 

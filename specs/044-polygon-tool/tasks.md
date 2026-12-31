@@ -13,7 +13,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 - [x] T004 [US5] Add the replacement and its callers (decision 7). Test each number of sides for both circles, and each new constraint for its effect.
 - [x] T005 [US5] Add the rules for the full polygon and the text of the refusal by the lock (decisions 8 and 9).
 - [x] T006 In `crates/io` and `crates/doc`, add format 7, clipboard 6, the fixture and the checks of files. Test incorrect files and all earlier formats.
-- [ ] T007 Add the long release tests for SC-002 to SC-005 and SC-008. Record the times.
+- [x] T007 Add the long release tests for SC-002 to SC-005 and SC-008. Record the times.
 - [ ] T008 Get the independent review of phase 1. Correct the accepted findings.
 
 ## Phase 2 — Tool (US1, US6)

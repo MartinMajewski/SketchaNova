@@ -495,3 +495,5 @@ mod full {
         assert!(err.to_string().contains("locked diameter"), "{err}");
     }
 }
+#[cfg(test)]
+mod verification;

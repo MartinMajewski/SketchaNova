@@ -4081,3 +4081,34 @@ fn paired_passes_match_two_separate_passes() {
         }
     }
 }
+
+#[test]
+fn polygon_solution_keeps_the_turn_and_minimum_size() {
+    for n in [3, 64] {
+        let mut g = Geometry::default();
+        g.add_polygon(
+            &mut Ids::default(),
+            Point::default(),
+            Point::new(10., 0.),
+            n,
+            crate::PolygonCircle::Outer,
+        )
+        .unwrap();
+        let c = &g.constraints[0];
+        let parts = crate::polygon::Parts::read(&g, &c.refs).unwrap();
+        let part = Part::new(&g, &active(&g), &c.refs);
+        let sys = System::new(&g, &part, &[], &[], Freedom::Rank, &[]).unwrap();
+        for (scale, sign) in [(1., -1.), (0.0001, 1.), (0.0005, 1.)] {
+            let mut values = sys.initial.clone();
+            for &id in &parts.corners {
+                values[sys.slots[&X(id)]] *= scale;
+                values[sys.slots[&Y(id)]] *= scale * sign;
+            }
+            values[sys.slots[&Radius(parts.circle)]] *= scale;
+            assert_eq!(
+                sys.result(&g, &part, &values).is_ok(),
+                n == 3 && scale == 0.0005
+            );
+        }
+    }
+}
