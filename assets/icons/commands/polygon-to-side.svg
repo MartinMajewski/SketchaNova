@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: LicenseRef-SketchaNova-Brand -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M128 28 215 78V178L128 228 41 178V78Z M128 128H215"/><circle cx="128" cy="128" r="18" fill="#fff" stroke="none"/><circle cx="215" cy="128" r="21" fill="#fff" stroke="none"/>
+</svg>

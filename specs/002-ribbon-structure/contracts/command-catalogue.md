@@ -4,7 +4,7 @@
 
 **Status values**: `I` = Implemented (the command works). The context menu shows an implemented action as the command table of specification 019 gives it. If the selection does not permit the action, it is disabled with the reason. `P` = Placeholder (the click-dummy command; a click makes it the active tool). `L` = "Coming later". **Bold** = promoted at the start.
 
-**Tool modes** (specification 040). Arc has two modes in this sequence. Three Points uses the start, the end and a point on the arc. From Centre uses the centre, the start and the direction of the end. The ribbon saves the mode name for each command. A missing or unknown name selects the first mode. All other commands have no modes.
+**Tool modes** (specification 040). Arc has two modes in this sequence. Three Points uses the start, the end and a point on the arc. From Centre uses the centre, the start and the direction of the end. The ribbon saves the mode name for each command. A missing or unknown name selects the first mode. Polygon has two modes (specification 044). To Corner uses the centre and a corner. To Side uses the centre and the middle of a side. All other commands have no modes.
 
 ## Sketching › Sketch
 
@@ -15,7 +15,7 @@
 | Draw | — | **Circle** | Tool | I | round | — |
 | Draw | — | **Arc** | Tool | I | curve | — |
 | Draw | — | Polyline | Tool | L | path | — |
-| Draw | — | Polygon | Tool | P | hexagon | — |
+| Draw | — | **Polygon** | Tool | I | hexagon | — |
 | Draw | — | Ellipse | Tool | L | oval | — |
 | Draw | — | Slot | Tool | L | — | — |
 | Draw | — | Spline | Tool | P | bezier, curve | — |

@@ -20,7 +20,7 @@ Do the tasks in sequence. Each file has one writer at a time.
 
 **Test**: the independent tests of stories 1 and 6 operate in the app.
 
-- [ ] T009 [US1] Make the tool modes general, and add the tool with its two modes, icons and preview (decisions 10 and 12).
+- [x] T009 [US1] Make the tool modes general, and add the tool with its two modes, icons and preview (decisions 10 and 12).
 - [ ] T010 [US1] Add the number of sides with the field, the arrow keys and the preference (decision 11).
 - [ ] T011 [US6] Test snap, connections, cancellation, Undo, the target rules and the command catalogue.
 

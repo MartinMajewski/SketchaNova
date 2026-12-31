@@ -1406,7 +1406,7 @@ pub fn show(
         .zip(screen)
         .and_then(|(line, screen)| {
             let sketch = line.target.sketch_id;
-            // Only Circle and the click for the centre of an arc also use centres (spec 040, FR-011).
+            // Each tool specifies when a centre can be a snap point.
             let all = line.snaps_to_centres();
             let tolerance = f64::from(6.0 / cam.zoom);
             page.snap_end(cam.model_point(screen), tolerance, sketch, all)
@@ -1517,6 +1517,27 @@ pub fn show(
                                 align,
                                 length_text(unit, (a.y - b.y).abs()),
                             );
+                        }
+                        DrawKind::Polygon(circle) => {
+                            let n = 6;
+                            if let Ok(corners) = circle.corners(a, b, n) {
+                                let radius = ends[0].distance(ends[1]);
+                                let mut pts = circle_points(ends[0], radius);
+                                if let Some(first) = pts.first().copied() {
+                                    pts.push(first);
+                                }
+                                painter.extend(Shape::dashed_line(&pts, stroke, 6., 4.));
+                                let outline =
+                                    corners.into_iter().map(|p| cam.to_screen(p)).collect();
+                                painter.add(Shape::closed_line(outline, stroke));
+                                let diameter = length_text(tab.project.unit, 2. * a.distance(b));
+                                paint_dimension(
+                                    &painter,
+                                    ends[0] - vec2(0., radius + 18.),
+                                    Align2::CENTER_BOTTOM,
+                                    format!("Ø {diameter} · {n} sides"),
+                                );
+                            }
                         }
                         DrawKind::Circle if a != b => {
                             let points = circle_points(ends[0], ends[0].distance(ends[1]));

@@ -180,9 +180,21 @@ const DRAW: Category = Category {
             "Polygon",
             icon!("phosphor/hexagon"),
             T,
-            P,
-            "Draw a regular polygon with a number of sides.",
+            I,
+            "Draw a regular polygon from its centre.",
         )
+        .modes(&[
+            ToolMode {
+                name: crate::draw_tool::TO_CORNER,
+                icon: icon!("commands/polygon-to-corner"),
+                description: "Click the centre and a corner.",
+            },
+            ToolMode {
+                name: crate::draw_tool::TO_SIDE,
+                icon: icon!("commands/polygon-to-side"),
+                description: "Click the centre and the middle of a side.",
+            },
+        ])
         .syn(&["hexagon"]),
         c(
             "Ellipse",

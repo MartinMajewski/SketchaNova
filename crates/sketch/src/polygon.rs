@@ -12,6 +12,34 @@ pub enum PolygonCircle {
     Inner,
 }
 impl PolygonCircle {
+    /// The preview and the new polygon use the same positions.
+    pub fn corners(self, c: Point, p: Point, n: usize) -> Result<Vec<Point>, SketchError> {
+        if !(3..=64).contains(&n) {
+            return Err(INVALID);
+        }
+        let radius = c.distance(p);
+        let outer = radius / self.factor(n);
+        let step = TAU / n as f64;
+        if !outer.is_finite() || radius <= SAME_MM || 2. * outer * (step / 2.).sin() <= SAME_MM {
+            return Err(INVALID);
+        }
+        let angle = (p.y - c.y).atan2(p.x - c.x)
+            - if self == PolygonCircle::Inner {
+                step / 2.
+            } else {
+                0.
+            };
+        Ok((0..n)
+            .map(|i| {
+                if i == 0 && self == Self::Outer {
+                    return p;
+                }
+                let (sin, cos) = (angle + step * i as f64).sin_cos();
+                Point::new(c.x + outer * cos, c.y + outer * sin)
+            })
+            .collect())
+    }
+
     pub(crate) fn factor(self, n: usize) -> f64 {
         match self {
             Self::Outer => 1.,
@@ -104,28 +132,17 @@ impl Geometry {
         ids.next.checked_add(2 * n as u64 + 6).ok_or(INVALID)?;
         let (center, at) = (center.into(), at.into());
         let (c, p) = (self.line_position(center)?, self.line_position(at)?);
+        let positions = circle.corners(c, p, n)?;
         let radius = c.distance(p);
-        let outer = radius / circle.factor(n);
-        let step = TAU / n as f64;
-        if radius <= SAME_MM || 2. * outer * (step / 2.).sin() <= SAME_MM {
-            return Err(INVALID);
-        }
         let (mut g, mut next) = (self.clone(), ids.clone());
         let round = g.add_circle(&mut next, center, radius)?;
         g.element_mut(round).ok_or(INVALID)?.style.construction = true;
-        let angle = (p.y - c.y).atan2(p.x - c.x)
-            - if circle == PolygonCircle::Inner {
-                step / 2.
-            } else {
-                0.
-            };
         let mut corners = Vec::with_capacity(n);
-        for i in 0..n {
-            let (sin, cos) = (angle + step * i as f64).sin_cos();
+        for (i, pos) in positions.into_iter().enumerate() {
             let end = if i == 0 && circle == PolygonCircle::Outer {
                 at
             } else {
-                LineEnd::New(Point::new(c.x + outer * cos, c.y + outer * sin))
+                LineEnd::New(pos)
             };
             corners.push(match end {
                 LineEnd::New(p) => g.add_point(&mut next, p)?,

@@ -3022,6 +3022,9 @@ impl SketchApp {
                     DrawKind::Rectangle => {
                         tool.place(point).map(|[a, b]| g.add_rectangle(ids, a, b))
                     }
+                    DrawKind::Polygon(circle) => tool
+                        .place(point)
+                        .map(|[a, b]| g.add_polygon(ids, a, b, 6, circle)),
                     DrawKind::Circle => tool
                         .place(point)
                         .map(|[a, b]| g.add_circle(ids, a, a.at.distance(b.at))),
@@ -3061,8 +3064,8 @@ impl SketchApp {
         match result {
             Ok(()) => {
                 self.ribbon.sketch_locked = false;
-                if let DrawKind::Arc(mode) = kind {
-                    self.ribbon.set_arc_mode(mode);
+                if let Some(mode) = kind.mode_name() {
+                    self.ribbon.set_mode(kind.label(), mode);
                 }
                 self.ribbon.start_command(kind.label());
                 self.sync_draw_tool();
@@ -10794,7 +10797,9 @@ mod tests {
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(RECTANGLE), &ctx);
         app.ribbon.start_command(ARC);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(ARC), &ctx);
-        for label in [INSERT, "Polygon"] {
+        app.ribbon.start_command("Polygon");
+        assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some("Polygon"), &ctx);
+        for label in [INSERT, "Spline"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));
             assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
@@ -10992,7 +10997,7 @@ mod tests {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         let first = Point::default();
         let second = Point::new(1.0, 2.0);
-        for label in [LINE, RECTANGLE, ARC] {
+        for label in [LINE, RECTANGLE, ARC, "Polygon"] {
             for change in [
                 "sketch", "page", "project", "tool", "hide", "lock", "delete",
             ] {
@@ -11010,7 +11015,7 @@ mod tests {
                         app.tabs[0].active_sketches.insert(target.page_id, other);
                     }
                     "project" => app.activate_project(1),
-                    "tool" => app.ribbon.start_command("Polygon"),
+                    "tool" => app.ribbon.start_command("Spline"),
                     "hide" => page.sketch_mut(target.sketch_id).unwrap().visible = false,
                     "lock" => page.sketch_mut(target.sketch_id).unwrap().locked = true,
                     "delete" => page.delete_sketch(target.sketch_id).unwrap(),
@@ -11020,7 +11025,7 @@ mod tests {
                 app.place_draw_point(second);
                 assert!(app.draw_tool.is_none());
                 assert_eq!(app.tabs[app.active].project, before);
-                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Polygon"));
+                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Spline"));
                 if matches!(change, "hide" | "lock" | "delete") {
                     assert!(app.ribbon.notice.is_some());
                 }
@@ -11765,7 +11770,8 @@ mod tests {
         assert_eq!(app.step_names()[0], Some(ARC));
         assert_eq!(app.ribbon.tool, Some(ARC));
 
-        app.ribbon.set_arc_mode(ArcMode::FromCentre);
+        app.ribbon
+            .set_mode(crate::draw_tool::ARC, ArcMode::FromCentre.name());
         app_frame(&mut app, &ctx, None);
         draw_to(&mut app, &ctx, sketch, Point::new(0.0, 10.0));
         draw_to(&mut app, &ctx, sketch, Point::new(0.0, 20.0));
