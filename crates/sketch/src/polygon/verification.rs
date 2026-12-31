@@ -194,3 +194,61 @@ fn a_shared_corner_cannot_pull_the_centre() {
     );
     verify(&g, &p, Outer);
 }
+
+#[test]
+#[ignore = "Measure constrained polygon drags alone in a release build."]
+fn constrained_polygon_drag_times() {
+    for case in ["Horizontal", "Distance", "Horizontal and Distance"] {
+        let (mut base, mut ids, p) = sample(Inner, 64);
+        let refs = base.constraints[0].refs.clone();
+        let Ref::Element(side) = refs[1] else {
+            unreachable!()
+        };
+        if case.contains("Horizontal") {
+            base.add_constraint(&mut ids, K::Horizontal, vec![refs[17]])
+                .unwrap();
+        }
+        if case.contains("Distance") {
+            let a = p.corners[0];
+            let b = p.corners[1];
+            let d = base
+                .point(a)
+                .unwrap()
+                .pos
+                .distance(base.point(b).unwrap().pos);
+            base.add_dimension(
+                &mut ids,
+                K::Distance(d),
+                vec![Ref::Point(a), Ref::Point(b)],
+                None,
+            )
+            .unwrap();
+        }
+        verify(&base, &p, Inner);
+        for (name, id, point) in [
+            ("corner", side, p.corners[0]),
+            ("centre", p.circle, p.center),
+        ] {
+            let mut g = base.clone();
+            let mut times = vec![];
+            let mut refused = 0;
+            let at = g.point(point).unwrap().pos;
+            for i in 1..=101 {
+                let t = i as f64 / 100.;
+                let to = Point::new(at.x + t, at.y + t * 0.5);
+                let start = Instant::now();
+                let result = g.drag_control(id, ControlKey::Point(point), to);
+                times.push(start.elapsed());
+                if result.is_err() {
+                    refused += 1;
+                }
+                verify(&g, &p, Inner);
+            }
+            times.sort();
+            println!(
+                "{case}, {name}: median {:?}, maximum {:?}, {refused} refusals",
+                times[50], times[100]
+            );
+        }
+    }
+}

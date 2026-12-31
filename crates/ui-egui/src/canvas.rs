@@ -692,7 +692,7 @@ pub fn show(
         && !menu_open
         && !ui.ctx().text_edit_focused()
         && tab.name_edit.is_none()
-        && response.hover_pos().is_some_and(|p| clear.contains(p))
+        && response.hovered()
     {
         let delta = ui.input_mut(|i| {
             use egui::{Key, Modifiers};
@@ -1545,16 +1545,20 @@ pub fn show(
                                     pts.push(first);
                                 }
                                 painter.extend(Shape::dashed_line(&pts, stroke, 6., 4.));
-                                let outline =
+                                let outline: Vec<_> =
                                     corners.into_iter().map(|p| cam.to_screen(p)).collect();
-                                painter.add(Shape::closed_line(outline, stroke));
+                                let top =
+                                    outline.iter().fold(ends[0].y - radius, |y, p| y.min(p.y));
                                 let diameter = length_text(tab.project.unit, 2. * a.distance(b));
-                                paint_dimension(
+                                paint_arc_label(
                                     &painter,
-                                    ends[0] - vec2(0., radius + 18.),
-                                    Align2::CENTER_BOTTOM,
+                                    clear,
+                                    ends[1],
+                                    pos2(ends[0].x, top - 22.),
+                                    &outline,
                                     format!("Ø {diameter} · {n} sides"),
                                 );
+                                painter.add(Shape::closed_line(outline, stroke));
                             }
                         }
                         DrawKind::Circle if a != b => {

@@ -150,3 +150,213 @@ fn the_sides_field_and_canvas_have_separate_keys() {
     ]);
     assert_eq!(f.sides(), 3);
 }
+
+impl Fixture {
+    fn geometry(&self) -> &sketchanova_sketch::Geometry {
+        &self.app.tabs[0].project.pages[0].sketches()[0]
+            .sketch
+            .geometry
+    }
+}
+
+#[test]
+fn the_preview_and_the_result_keep_the_same_corners() {
+    for (mode, circle) in [
+        (TO_CORNER, PolygonCircle::Outer),
+        (TO_SIDE, PolygonCircle::Inner),
+    ] {
+        let mut f = Fixture::new(mode);
+        f.app.settings.auto_profile = true;
+        f.app.tabs[0].view.snap_grid = true;
+        let before = f.app.tabs[0].project.clone();
+        f.click(51., 31.);
+        f.click(51., 31.);
+        assert!(
+            f.app
+                .draw_tool
+                .as_ref()
+                .unwrap()
+                .prompt()
+                .contains("different")
+        );
+        let cursor = f.screen(61., 31.);
+        let out = f.frame(vec![
+            Event::PointerMoved(cursor),
+            key_event(Key::ArrowUp, true),
+        ]);
+        assert!(text_pos(&out, "Ø 20.00 mm · 7 sides").is_some());
+        assert_eq!(f.app.tabs[0].project, before);
+        f.click(61., 31.);
+        let g = f.geometry();
+        assert_eq!(g.elements.len(), 9);
+        assert_eq!(g.elements[0].name, "Circle 1");
+        assert_eq!(g.elements[8].name, "Polygon 1");
+        assert_eq!(g.elements[8].members().len(), 7);
+        let corners = circle
+            .corners(Point::new(50., 30.), Point::new(60., 30.), 7)
+            .unwrap();
+        for (i, p) in corners.into_iter().enumerate() {
+            let line = &g.elements[i + 1];
+            assert_eq!(line.name, format!("Line {}", i + 1));
+            assert_eq!(g.point(line.shape.ends().unwrap()[0]).unwrap().pos, p);
+        }
+        assert_eq!(f.app.step_names()[0], Some(POLYGON));
+        assert_eq!(f.app.ribbon.tool, Some(POLYGON));
+        f.click(30., 30.);
+        undo_key(&mut f.app, &f.ctx);
+        assert_eq!(f.geometry().elements.len(), 9);
+        undo_key(&mut f.app, &f.ctx);
+        assert!(f.geometry().elements.is_empty());
+    }
+}
+
+#[test]
+fn snap_to_a_centre_and_an_end() {
+    for mode in [TO_CORNER, TO_SIDE] {
+        for connect in [false, true] {
+            let mut f = Fixture::new(mode);
+            f.app.settings.connect_points = connect;
+            f.app.tabs[0].view.snap_grid = true;
+            let project = &mut f.app.tabs[0].project;
+            let sketch = project.pages[0].sketches()[0].sketch.id;
+            let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+            let circle = g
+                .add_circle(&mut project.ids, Point::new(51., 30.), 3.)
+                .unwrap();
+            let center = g.element(circle).unwrap().shape.points()[0];
+            let line = g
+                .add_line(&mut project.ids, Point::new(61., 30.), Point::new(65., 35.))
+                .unwrap();
+            let a = g.element(line).unwrap().shape.ends().unwrap()[0];
+            f.click(50.6, 30.);
+            let cursor = f.screen(60.6, 30.);
+            let out = f.frame(vec![Event::PointerMoved(cursor)]);
+            let mark=out.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Circle(c) if c.radius==7. && c.center.distance(f.screen(61.,30.))<0.1));
+            assert_eq!(mark, mode == TO_CORNER);
+            f.click(60.6, 30.);
+            let g = f.geometry();
+            assert_eq!(g.constraints.len(), 1 + usize::from(connect));
+            let c = g.elements[2].shape.points()[0];
+            assert_ne!(c, center);
+            assert_eq!(g.point(c).unwrap().pos, Point::new(51., 30.));
+            assert_eq!(
+                g.elements[3].shape.ends().unwrap()[0] == a,
+                connect && mode == TO_CORNER
+            );
+            assert!(matches!(
+                g.elements[2].shape,
+                sketchanova_sketch::Shape::Circle { radius: 10., .. }
+            ));
+        }
+    }
+}
+
+#[test]
+fn projection_connects_only_the_centre() {
+    for mode in [TO_CORNER, TO_SIDE] {
+        let mut f = Fixture::new(mode);
+        f.app.settings.connect_points = true;
+        let project = &mut f.app.tabs[0].project;
+        let page = &mut project.pages[0];
+        let target = page.sketches()[0].sketch.id;
+        let mut source = sketchanova_doc::Sketch::new(&mut project.ids, "Source");
+        let id = source.id;
+        let line = source
+            .geometry
+            .add_line(&mut project.ids, Point::new(40., 30.), Point::new(60., 30.))
+            .unwrap();
+        page.layers.push(sketchanova_doc::TreeNode::Sketch(source));
+        page.project(
+            &mut project.ids,
+            target,
+            id,
+            sketchanova_sketch::Ref::Element(line),
+        )
+        .unwrap();
+        f.click(40.6, 30.);
+        f.click(60.6, 30.);
+        let g = f.geometry();
+        assert_eq!(g.constraints.len(), 2);
+        assert_eq!(
+            g.constraints[0].kind,
+            sketchanova_sketch::ConstraintKind::Coincident
+        );
+        assert!(
+            g.elements[2]
+                .shape
+                .points()
+                .iter()
+                .all(|&id| g.point(id).unwrap().link.is_none())
+        );
+        f.app.tabs[0].project.validate().unwrap();
+    }
+}
+
+#[test]
+fn cancel_or_refuse_a_short_side() {
+    for mode in [TO_CORNER, TO_SIDE] {
+        for right in [true, false] {
+            let mut f = Fixture::new(mode);
+            let before = f.app.tabs[0].project.clone();
+            f.app.ribbon.prefs.polygon_sides = 64;
+            f.app.place_draw_point(Point::new(50., 30.));
+            f.app.place_draw_point(Point::new(50.002, 30.));
+            assert!(f.app.ribbon.notice.is_some());
+            assert!(f.app.draw_tool.as_ref().unwrap().has_only_first());
+            for stop in [false, true] {
+                for pressed in [true, false] {
+                    let pos = f.screen(50., 30.);
+                    let key = if right {
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Secondary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        }
+                    } else {
+                        key_event(Key::Escape, pressed)
+                    };
+                    f.frame(vec![Event::PointerMoved(pos), key]);
+                }
+                assert_eq!(f.app.ribbon.tool.is_none(), stop);
+            }
+            assert_eq!(f.app.tabs[0].project, before);
+        }
+    }
+}
+
+#[test]
+fn the_centre_follows_the_end_of_a_line() {
+    let mut f = Fixture::new(TO_CORNER);
+    f.app.settings.connect_points = true;
+    let project = &mut f.app.tabs[0].project;
+    let sketch = project.pages[0].sketches()[0].sketch.id;
+    let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+    let line = g
+        .add_line(&mut project.ids, Point::new(50., 30.), Point::new(30., 10.))
+        .unwrap();
+    let end = g.element(line).unwrap().shape.ends().unwrap()[0];
+    f.click(50., 30.);
+    f.click(60., 30.);
+    let g = &mut f.app.tabs[0].project.pages[0]
+        .sketch_mut(sketch)
+        .unwrap()
+        .geometry;
+    let center = g.elements[1].shape.points()[0];
+    assert_ne!(center, end);
+    let to = Point::new(54., 35.);
+    g.drag_control(line, sketchanova_sketch::ControlKey::Point(end), to)
+        .unwrap();
+    assert!(g.point(center).unwrap().pos.distance(to) < 1e-6);
+    assert_eq!(g.active_constraints().len(), 2);
+}
+
+#[test]
+fn a_menu_keeps_the_arrow_keys() {
+    let mut f = Fixture::new(TO_CORNER);
+    let cursor = f.screen(50., 30.);
+    f.frame(vec![Event::PointerMoved(cursor)]);
+    egui::Popup::open_id(&f.ctx, egui::Id::unique("polygon test"));
+    f.frame(vec![key_event(Key::ArrowUp, true)]);
+    assert_eq!(f.sides(), 6);
+}

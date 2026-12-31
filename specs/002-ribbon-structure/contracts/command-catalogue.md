@@ -15,7 +15,7 @@
 | Draw | — | **Circle** | Tool | I | round | — |
 | Draw | — | **Arc** | Tool | I | curve | — |
 | Draw | — | Polyline | Tool | L | path | — |
-| Draw | — | **Polygon** | Tool | I | hexagon | — |
+| Draw | — | Polygon | Tool | I | hexagon | — |
 | Draw | — | Ellipse | Tool | L | oval | — |
 | Draw | — | Slot | Tool | L | — | — |
 | Draw | — | Spline | Tool | P | bezier, curve | — |
