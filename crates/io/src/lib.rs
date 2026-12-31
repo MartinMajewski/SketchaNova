@@ -5,7 +5,10 @@ mod clipboard;
 mod migrate;
 pub mod svg;
 
-pub use clipboard::{GEOMETRY_VERSION, geometry_from_text, geometry_to_text};
+pub use clipboard::{
+    Clip, GEOMETRY_VERSION, geometry_from_text, geometry_to_text, selection_from_text,
+    selection_to_text,
+};
 pub use migrate::{FORMAT_VERSION, MIGRATIONS, Step, migrate};
 use serde::Serialize;
 use sketchanova_doc::Project;
@@ -288,7 +291,7 @@ mod tests {
             .unwrap();
         let path = dir("line").join("line.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 6);
+        assert_eq!(FORMAT_VERSION, 7);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -479,7 +482,7 @@ mod tests {
         let directory = dir("reordered-tree");
         let path = directory.join("project.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 6);
+        assert_eq!(FORMAT_VERSION, 7);
         let mut reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -1150,7 +1153,7 @@ mod tests {
         project.validate().unwrap();
         let path = dir("drag").join("drag.sketchanova");
         save(&path, &project).unwrap();
-        assert_eq!(FORMAT_VERSION, 6);
+        assert_eq!(FORMAT_VERSION, 7);
         let reopened = open(&path).unwrap();
         assert_eq!(reopened.upgraded_from, None);
         assert_eq!(reopened.project, project);
@@ -1209,7 +1212,7 @@ mod tests {
                     element: sketch.geometry.elements[rnd(count)].id,
                 }));
             }
-            match page.without(&nodes, &elements) {
+            match page.without(&mut sketchanova_sketch::Ids::default(), &nodes, &elements) {
                 Ok(after) => {
                     assert_ne!(&after, page);
                     project.pages[at] = after;

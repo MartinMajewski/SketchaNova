@@ -1,5 +1,7 @@
 # Feature Specification: Geometry control points
 
+See [specification 044](../044-polygon-tool/spec.md) for a drag of a polygon corner, centre or circumference.
+
 **Feature Branch**: `012-geometry-control-points`
 
 **Created**: 2026-12-17

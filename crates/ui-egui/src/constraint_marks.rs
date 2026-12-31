@@ -17,7 +17,7 @@ fn visible_elements(g: &Geometry) -> impl Iterator<Item = &sketchanova_sketch::E
 }
 
 pub(super) fn dimension_visible(g: &Geometry, id: Id) -> bool {
-    let Some(c) = g.constraint(id).filter(|c| c.kind.is_dimension()) else {
+    let Some(c) = g.constraint(id).filter(|c| c.kind.accepts_place()) else {
         return false;
     };
     visible_elements(g).any(|e| {
@@ -149,6 +149,7 @@ fn reason(k: &K) -> &'static str {
         K::Horizontal => "The ends have different Y coordinates.",
         K::Vertical => "The ends have different X coordinates.",
         K::Perpendicular => "The angle between the lines is not 90 degrees.",
+        K::Polygon { .. } => "The polygon is not regular around its circle.",
         K::Equal => "The lengths or radii are different.",
         K::Tangent => "The elements do not have one point of contact with the same direction.",
         K::Coincident => "The point is away from the other part.",
@@ -163,10 +164,14 @@ pub(super) fn symbol(p: &Painter, rect: Rect, k: &K, side: f32, color: egui::Col
         K::Vertical => (vec2(side / 2., side), [20., 16., 92., 168.]),
         _ => (vec2(side, side), [0., 0., 256., 256.]),
     };
-    let Some(icon) = CATALOGUE[0]
-        .find(command(k))
-        .and_then(|c| scene_tree_icons::texture(p.ctx(), c.icon, 32.))
-    else {
+    let svg = if matches!(k, K::Polygon { .. }) {
+        include_str!("../../../assets/icons/commands/polygon-constraint.svg")
+    } else if let Some(cmd) = CATALOGUE[0].find(command(k)) {
+        cmd.icon
+    } else {
+        return;
+    };
+    let Some(icon) = scene_tree_icons::texture(p.ctx(), svg, 32.) else {
         return;
     };
     p.rect_filled(rect, 3., T.panel);
@@ -268,7 +273,7 @@ impl<'a> Marks<'a> {
             }) else {
                 continue;
             };
-            if c.kind.is_dimension()
+            if c.kind.accepts_place()
                 && let Some(layout) = index.dimension_layout(c)
             {
                 self.dimensions.push(Dimension {
@@ -280,7 +285,9 @@ impl<'a> Marks<'a> {
                     state: index.constraint_state(c),
                     hidden,
                 });
-                continue;
+                if c.kind.is_dimension() {
+                    continue;
+                }
             }
             self.items.push(Mark {
                 sketch,
@@ -386,8 +393,9 @@ impl<'a> Marks<'a> {
                 T.constraint
             };
             let text = dimensions::text(d.sign, c, layout.value, unit);
-            let rect = dimensions::text_rect(p, screen(layout.text), text.clone());
-            dimensions::paint(p, &screen, layout, text, color);
+            let rect =
+                dimensions::text_rect(p, screen(layout.text), text.clone(), dimensions::locked(c));
+            dimensions::paint(p, &screen, layout, text, color, dimensions::locked(c));
             if selected {
                 p.rect_stroke(
                     rect,

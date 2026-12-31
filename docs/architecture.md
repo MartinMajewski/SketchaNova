@@ -7,7 +7,7 @@ Layered Cargo workspace, modelled on SolidCraft's layout (`crates/*` by layer, `
 | L0 | `crates/geom` (`sketchanova-geom`) | `Point`, `Rect`, display `Unit`s; distances. No deps. |
 | L1 | `crates/sketch` (`sketchanova-sketch`) | `Geometry`, the content of one sketch: shared points with ids, elements, constraints and projections; `Entity` for picking and bounds; `extract` and `insert` for copies. `connect.rs`: common end points without a constraint (`join`, `separate`) and `move_points`, the one function that moves points, keeps arcs on their ends and moves coincident points together (spec 030). Both use one table of the elements at each point. `profile.rs`: a circle or a polygon is a natural profile, and a composed profile is an element that refers to other elements. Each of them owns its fill (`Element::fill`, spec 031), and `Geometry::area` gives its closed loops; the loops are calculated, and `Geometry::drawing` gives the one drawing sequence for the canvas, the picking and the export (spec 019). `index.rs`: `Geometry::index` gives a temporary index for checks of many elements. The solver in `solver.rs` applies constraints to the connected part of a sketch. It uses `linalg.rs` for the numerical solution (spec 033). |
 | L2 | `crates/doc` (`sketchanova-doc`) | `Project` → `Page` → layer tree (`TreeNode`: a `Sketch` or a `Group`). A `Sketch` has a name, its states and its `Geometry` (spec 023); projections between the sketches of a page; `Project::validate`; sample content. `delete.rs`: `Page::without` deletes groups, sketches and elements on a copy of the page, or gives the reason for the refusal (spec 021). |
-| L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save; format 6 since spec 042, clipboard version 5) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
+| L3 | `crates/io` (`sketchanova-io`) | The project file (JSON, format version, migration steps, atomic save; format 7 since spec 044, clipboard version 6) and the clipboard text. `svg.rs` exports one page as an SVG file (spec 016). Later: DXF / DWG / PDF export and import. |
 | L4 | `crates/engine` (`sketchanova-engine`) | `History`: the steps for Undo and Redo of one open project (spec 022). Each step keeps a full copy of the project, so an action needs no undo code. `name.rs` finds the name of a step from the difference between two copies. |
 | L5 | `crates/ui-egui` (`sketchanova-ui-egui`) | The egui front end. |
 | app | `apps/sketchanova` | `main.rs`: window + `SketchApp`. On macOS, `build.rs` links `Info.plist` into the executable. It gives the application name to the menu bar (spec 038). |
@@ -26,6 +26,25 @@ Geometry ─┬─ points:      [SketchPoint]   shared by elements and constrain
           ├─ constraints: [Constraint]    refer to points and elements of this sketch
           └─ projections: [Projection]    own read-only points and elements of this sketch
 ```
+
+### Polygon (specification 044)
+
+The Polygon tool makes a composed profile of lines with common end points. It also makes a construction circle.
+The older polygon element stays a natural profile.
+The polygon constraint refers to the circle first and then to the sides in sequence.
+The solver keeps the turn direction and the relation between the corners and the circle.
+The outer circle goes through the corners. The inner circle touches the middle of each side.
+
+If the user deletes the polygon constraint, the sketch replaces it with Equal and Coincident or Tangent constraints.
+For an even number of sides and an inner circle, Angle replaces one Equal constraint.
+If the diameter has a lock, a Radius dimension keeps the size of the circle.
+If the user deletes a part, only the parts that stay can get these constraints.
+A change to the profile alone keeps the polygon constraint.
+
+The common value row in `controls.rs` can show a value lock.
+The polygon dimension and the properties panel use the same diameter and lock state.
+The lock holds the radius during an indirect change. A direct input can change the diameter and keep the lock.
+Format 7 stores the circle type, the references, the lock state and the position of the dimension.
 
 ### Equal and Tangent (specification 045)
 

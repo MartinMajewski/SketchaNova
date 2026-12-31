@@ -101,6 +101,24 @@ impl Row<'_> {
         } = self;
         let mut ask = Ask::Nothing;
         let related = g.elements_of_constraint(c);
+        let polygon = matches!(c.kind, K::Polygon { .. });
+        let buttons = if polygon && let Some(row) = crate::polygon::profile(g, c) {
+            c.refs
+                .first()
+                .and_then(|r| match r {
+                    Ref::Element(id) => g.element(*id),
+                    _ => None,
+                })
+                .into_iter()
+                .chain(g.element(row))
+                .collect::<Vec<_>>()
+        } else {
+            related
+                .iter()
+                .copied()
+                .filter(|e| polygon || Some(e.id) != omit)
+                .collect()
+        };
         let state = g.constraint_state(c);
         let mut pointed = None;
         // Keep the state glow and the controls above the blue bands.
@@ -138,14 +156,14 @@ impl Row<'_> {
                         Some(Err(why)) => ask = Ask::Refused(why.to_owned()),
                         None => {}
                     }
-                    for other in related.iter().filter(|other| Some(other.id) != omit) {
+                    for other in buttons {
                         let name = g.ref_name(Ref::Element(other.id));
                         let button = ui
                             .add(egui::Button::new(RichText::new(&name).small()).truncate())
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text(&name);
                         theme::decorate(ui, &button, false);
-                        if button.hovered() {
+                        if button.hovered() && !polygon {
                             pointed = Some(other.id);
                         }
                         if button.clicked() {
@@ -211,6 +229,9 @@ fn value_field(
     unit: Unit,
     locked: Option<&str>,
 ) -> Option<Result<f64, &'static str>> {
+    if !c.kind.is_dimension() {
+        return None;
+    }
     if c.derived {
         use crate::dimension_marks::{DERIVED, sign, text};
         let mut value = g.shown_value(c)?;
@@ -235,16 +256,20 @@ fn value_field(
         })
         .speed(if angle { 0.5 } else { 0.1 })
         .max_decimals(3)
-        .update_while_editing(false)
         .prefix(crate::dimension_marks::sign(g, c))
         .suffix(if angle {
             "°".to_owned()
         } else {
             format!(" {}", unit.suffix())
         });
-    let response = ui
-        .add_enabled_ui(locked.is_none(), |ui| number(ui, field))
+    let (response, cancelled) = ui
+        .add_enabled_ui(locked.is_none(), |ui| {
+            crate::controls::edit_number(ui, field)
+        })
         .inner;
+    if cancelled {
+        return None;
+    }
     if let Some(reason) = locked {
         response.on_disabled_hover_text(reason);
         return None;
@@ -270,6 +295,9 @@ fn value_field(
 }
 
 pub(super) fn warning(g: &Geometry, c: &Constraint, unit: Unit) -> String {
+    if matches!(c.kind, sketchanova_sketch::ConstraintKind::Polygon { .. }) {
+        return "Delete the polygon constraint? Normal constraints will replace it.".into();
+    }
     let related = g.elements_of_constraint(c);
     let mut names = related
         .iter()

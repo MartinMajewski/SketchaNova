@@ -180,9 +180,21 @@ const DRAW: Category = Category {
             "Polygon",
             icon!("phosphor/hexagon"),
             T,
-            P,
-            "Draw a regular polygon with a number of sides.",
+            I,
+            "Draw a regular polygon from its centre.",
         )
+        .modes(&[
+            ToolMode {
+                name: crate::draw_tool::TO_CORNER,
+                icon: icon!("commands/polygon-to-corner"),
+                description: "Click the centre and a corner.",
+            },
+            ToolMode {
+                name: crate::draw_tool::TO_SIDE,
+                icon: icon!("commands/polygon-to-side"),
+                description: "Click the centre and the middle of a side.",
+            },
+        ])
         .syn(&["hexagon"]),
         c(
             "Ellipse",
@@ -1032,8 +1044,8 @@ pub fn commands_for(workspace: &'static Workspace, kind: &str) -> Vec<&'static C
 mod tests {
 
     #[test]
-    fn line_and_rectangle_are_implemented_promoted_sketch_commands() {
-        for label in ["Line", "Rectangle", "Circle", "Arc"] {
+    fn implemented_draw_tools_keep_their_locations() {
+        for label in ["Line", "Rectangle", "Circle", "Arc", "Polygon"] {
             let workspace = &CATALOGUE[0];
             let (tab, category, command) = workspace
                 .commands()
@@ -1044,7 +1056,10 @@ mod tests {
                 ("Sketching", "Sketch", "Draw")
             );
             assert_eq!(command.status, Status::Implemented);
-            assert!(category.promoted.contains(&command.label));
+            assert_eq!(
+                category.promoted.contains(&command.label),
+                label != "Polygon"
+            );
         }
     }
     use super::*;

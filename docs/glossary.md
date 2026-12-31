@@ -103,6 +103,16 @@ In the tree, a group has a folder symbol. A sketch has the symbol of a sheet of 
 | `TreeNode` | A group or a sketch |
 | `Page.layers` | The layer tree of a page |
 
+### Polygons
+
+| Term | Meaning | Note |
+|---|---|---|
+| **Polygon constraint** | The constraint that keeps connected lines a regular polygon around a circle or in a circle. Only the Polygon tool creates it. | — |
+| **Outer circle** | The circle through all corners of a regular polygon. | — |
+| **Inner circle** | The circle that touches the middle of each side of a regular polygon. | — |
+| **Polygon dimension** | The dimension on the canvas that shows the diameter of a polygon circle. It belongs to the polygon constraint. | — |
+| **Value lock** | The button beside a value in the properties panel. It holds the value, so that no other change can change it. | — |
+
 ## Old names
 
 The specifications 001 to 022 and the project files of the versions 1 and 2 use old names.

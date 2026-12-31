@@ -295,6 +295,7 @@ fn dimension_label(
 fn same_size(c: &Constraint, e: &Element) -> bool {
     use sketchanova_sketch::Shape as S;
     match (&c.kind, c.refs.as_slice(), &e.shape) {
+        (K::Polygon { .. }, [Ref::Element(id), ..], S::Circle { .. }) => *id == e.id,
         (K::Radius(_), [Ref::Element(id)], S::Circle { .. } | S::Arc { .. }) => *id == e.id,
         (K::Distance(_), [Ref::Point(p), Ref::Point(q)], S::Line { a, b }) => {
             (p, q) == (a, b) || (p, q) == (b, a)
@@ -688,6 +689,24 @@ pub fn show(
     let active = tab.active_sketch();
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
+    if matches!(line.as_deref().map(|t| t.kind), Some(DrawKind::Polygon(_)))
+        && !menu_open
+        && !ui.ctx().text_edit_focused()
+        && tab.name_edit.is_none()
+        && response.hovered()
+    {
+        let delta = ui.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            i32::from(i.consume_key(Modifiers::NONE, Key::ArrowUp))
+                - i32::from(i.consume_key(Modifiers::NONE, Key::ArrowDown))
+        });
+        if delta != 0 {
+            // egui sets the focus direction before the controls read the key.
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            let sides = &mut ribbon.prefs.polygon_sides;
+            *sides = (*sides + delta).clamp(3, 64);
+        }
+    }
     painter.rect_filled(rect, 0, T.canvas);
     // shortcut: the drag uses the camera of the last frame, call it after `handle_input` when a pan or zoom during a drag matters.
     let drag_pos = drag_step(ui, tab, clear);
@@ -780,6 +799,61 @@ pub fn show(
             hot = Some((target, key));
         }
     }
+    let cancel = ui.scope_id().with("cancel diameter tooltip");
+    if ui.input(|i| i.pointer.primary_pressed() || !i.pointer.primary_down()) {
+        ui.data_mut(|d| d.remove::<bool>(cancel));
+    }
+    if ui.input(|i| i.pointer.primary_down() && i.key_down(egui::Key::Escape)) {
+        ui.data_mut(|d| d.insert_temp(cancel, true));
+    }
+    if !menu_open
+        && !tool_input
+        && ui.input(|i| i.pointer.primary_down())
+        && let Some(pointer) = ui.input(|i| i.pointer.latest_pos())
+        && let Some((target, key)) = tab
+            .control_drag
+            .as_ref()
+            .and_then(|d| match d.grab {
+                control::Grab::Point(r, k) if d.started => Some((r, k)),
+                _ => None,
+            })
+            .or_else(|| {
+                let origin = ui.input(|i| i.pointer.press_origin())?;
+                let cp = shown[control::hit(&shown, |p| cam.to_screen(p), origin)?];
+                (!cp.editable
+                    && cp.cp.key == sketchanova_sketch::ControlKey::Circumference
+                    && !ui.data(|d| d.get_temp::<bool>(cancel).unwrap_or_default()))
+                .then_some((cp.target, cp.cp.key))
+            })
+        && let Some(view) = page
+            .sketches()
+            .into_iter()
+            .find(|v| v.sketch.id == target.sketch && !v.locked)
+        && let Some(diameter) = crate::polygon::drag_circle(
+            &view.sketch.geometry,
+            target.element,
+            key,
+            |center, distance| {
+                (cam.to_screen(center).distance(pointer) - distance as f32 * cam.zoom).abs()
+                    > control::PICK
+            },
+        )
+    {
+        let unit = tab.project.unit;
+        egui::Area::new(egui::Id::unique("diameter lock"))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .fixed_pos(pointer + vec2(12., 16.))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(format!(
+                        "The diameter is locked at {:.2} {}. Unlock it in the properties panel.",
+                        unit.from_mm(diameter),
+                        unit.suffix()
+                    ));
+                });
+            });
+    }
     // The dimension text under the pointer. A control point has priority, and the text has
     // priority over an element (specification 039, FR-018).
     let text_hit = active
@@ -788,7 +862,7 @@ pub fn show(
         .and_then(|(a, h)| {
             let v = page.sketches().into_iter().find(|v| v.sketch.id == a)?;
             let g = &v.sketch.geometry;
-            if !v.visible || !g.constraints.iter().any(|c| c.kind.is_dimension()) {
+            if !v.visible || !g.constraints.iter().any(|c| c.kind.accepts_place()) {
                 return None;
             }
             let all = selected_sketches(page, &tab.selected_nodes, &tab.selection).contains(&a);
@@ -828,16 +902,23 @@ pub fn show(
                     let layout = &d.layout;
                     let text =
                         dimension_marks::text(d.sign, d.constraint, layout.value, tab.project.unit);
-                    let rect =
-                        dimension_marks::text_rect(&painter, cam.to_screen(layout.text), text);
+                    let rect = dimension_marks::text_rect(
+                        &painter,
+                        cam.to_screen(layout.text),
+                        text,
+                        dimension_marks::locked(d.constraint),
+                    );
+                    let lock = dimension_marks::locked(d.constraint)
+                        && dimension_marks::lock_rect(rect).contains(h);
                     let grab = cam.model_point(h);
                     let offset = (layout.text.x - grab.x, layout.text.y - grab.y);
-                    rect.contains(h).then_some((a, d.constraint.id, offset, h))
+                    rect.contains(h)
+                        .then_some((a, d.constraint.id, offset, h, lock))
                 })
         });
     let mut edit_dimension = None;
     let mut select_dimension = None;
-    if let Some((sketch, id, offset, press)) = text_hit {
+    if let Some((sketch, id, offset, press, lock)) = text_hit {
         if !was_press && ui.input(|i| i.pointer.button_pressed(PointerButton::Primary)) {
             tab.control_press = true;
             tab.control_drag = Some(control::ControlDrag {
@@ -859,7 +940,8 @@ pub fn show(
         {
             select_dimension = Some((sketch, id));
         }
-        if response.double_clicked()
+        if !lock
+            && response.double_clicked()
             && page
                 .sketch(sketch)
                 .and_then(|s| s.geometry.constraint(id))
@@ -1053,6 +1135,12 @@ pub fn show(
             {
                 crate::controls::menu_buttons(ui);
                 let why = if page
+                    .sketch(sketch)
+                    .and_then(|s| s.geometry.constraint(id))
+                    .is_some_and(|c| matches!(c.kind, K::Polygon { .. }))
+                {
+                    Some(dimension_marks::KEEP)
+                } else if page
                     .sketches()
                     .iter()
                     .any(|v| v.sketch.id == sketch && v.locked)
@@ -1370,7 +1458,7 @@ pub fn show(
         let sign = dimension_marks::sign(&s.geometry, &c);
         let text = dimension_marks::text(sign, &c, layout.value, tab.project.unit);
         let screen = |p| cam.to_screen(p);
-        dimension_marks::paint(&painter, screen, &layout, text, T.constraint);
+        dimension_marks::paint(&painter, screen, &layout, text, T.constraint, false);
     }
     control::draw(&painter, |p| cam.to_screen(p), &displayed, hot);
     // The hand cursor: open over an editable control point, closed during a press (FR-012, FR-013).
@@ -1406,7 +1494,7 @@ pub fn show(
         .zip(screen)
         .and_then(|(line, screen)| {
             let sketch = line.target.sketch_id;
-            // Only Circle and the click for the centre of an arc also use centres (spec 040, FR-011).
+            // Each tool specifies when a centre can be a snap point.
             let all = line.snaps_to_centres();
             let tolerance = f64::from(6.0 / cam.zoom);
             page.snap_end(cam.model_point(screen), tolerance, sketch, all)
@@ -1518,6 +1606,31 @@ pub fn show(
                                 length_text(unit, (a.y - b.y).abs()),
                             );
                         }
+                        DrawKind::Polygon(circle) => {
+                            let n = ribbon.prefs.polygon_sides as usize;
+                            if let Ok(corners) = circle.corners(a, b, n) {
+                                let radius = ends[0].distance(ends[1]);
+                                let mut pts = circle_points(ends[0], radius);
+                                if let Some(first) = pts.first().copied() {
+                                    pts.push(first);
+                                }
+                                painter.extend(Shape::dashed_line(&pts, stroke, 6., 4.));
+                                let outline: Vec<_> =
+                                    corners.into_iter().map(|p| cam.to_screen(p)).collect();
+                                let top =
+                                    outline.iter().fold(ends[0].y - radius, |y, p| y.min(p.y));
+                                let diameter = length_text(tab.project.unit, 2. * a.distance(b));
+                                paint_arc_label(
+                                    &painter,
+                                    clear,
+                                    ends[1],
+                                    pos2(ends[0].x, top - 22.),
+                                    &outline,
+                                    format!("Ø {diameter} · {n} sides"),
+                                );
+                                painter.add(Shape::closed_line(outline, stroke));
+                            }
+                        }
                         DrawKind::Circle if a != b => {
                             let points = circle_points(ends[0], ends[0].distance(ends[1]));
                             painter.add(Shape::closed_line(points, stroke));
@@ -1590,7 +1703,29 @@ pub fn show(
     // shortcut: a drag back to the start can differ in the last bit for a polygon or an arc, compare with a tolerance when this shows as a false change.
     // A release commits the drag. The page keeps its last state: one project change, or no
     // change if the geometry is back at its start (FR-021).
-    if let Some((sketch, id)) = select_dimension {
+    if let Some((sketch, id, _, _, true)) = text_hit
+        && response.clicked()
+        && let Some(g) = page.sketch(sketch).map(|s| &s.geometry)
+        && let Some(c) = g.constraint(id)
+        && let Some(row) = crate::polygon::profile(g, c).or_else(|| match c.refs.first()? {
+            Ref::Element(id) => Some(*id),
+            _ => None,
+        })
+    {
+        tab.dimension = None;
+        tab.selected_nodes.clear();
+        tab.selected_page = None;
+        tab.anchor = None;
+        tab.selection = vec![ElementRef {
+            sketch,
+            element: row,
+        }];
+        crate::project_tool::parents(page, sketch, row)
+            .open(&mut tab.closed_groups, &mut tab.expanded_sketches);
+        tab.scroll_row = Some(row);
+        tab.value_flash = Some((page.id, row, ui.input(|i| i.time), true));
+        ui.ctx().request_repaint();
+    } else if let Some((sketch, id)) = select_dimension {
         let visible = marks
             .dimensions
             .iter()

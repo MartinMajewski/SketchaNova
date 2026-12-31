@@ -69,7 +69,7 @@ impl DimensionCommand {
 fn reason(g: &Geometry, c: &Constraint) -> &'static str {
     match c.kind {
         K::Angle(_) => "An angle must be more than 0 and less than 180 degrees.",
-        K::Radius(_) if crate::dimension_marks::sign(g, c) == "Ø " => {
+        K::Radius(_) | K::Polygon { .. } if crate::dimension_marks::sign(g, c) == "Ø " => {
             "A diameter must be more than 0 mm."
         }
         K::Radius(_) => "A radius must be more than 0 mm.",
@@ -99,6 +99,13 @@ pub(crate) fn stored_number(
     }
     // The range applies to the shown angle and thus also to its supplement.
     let value = g.stored_value(c, shown);
+    if matches!(c.kind, K::Polygon { .. }) {
+        return if value > 0. {
+            Ok(value)
+        } else {
+            Err(reason(g, c))
+        };
+    }
     if c.kind.with_value(value).has_effect() {
         Ok(value)
     } else {
@@ -116,6 +123,9 @@ pub(crate) fn field_value(
     unit: Unit,
 ) -> Result<f64, &'static str> {
     if text == start {
+        if matches!(c.kind, K::Polygon { .. }) {
+            return g.shown_value(c).ok_or("The polygon does not exist.");
+        }
         return c.kind.value().ok_or("The dimension does not exist.");
     }
     let shown = text.trim().replace(',', ".").parse::<f64>();

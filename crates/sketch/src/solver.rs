@@ -259,6 +259,9 @@ pub(crate) fn check_contact(g: &Geometry, refs: &[Ref]) -> Result<(), SketchErro
 
 #[derive(Clone, Copy)]
 enum Rule {
+    RotateX(f64, f64),
+    RotateY(f64, f64),
+    PolygonRadius(f64),
     TangentLine(f64, bool),
     TangentCurves(Contact, bool, bool),
     EqualLength,
@@ -307,6 +310,9 @@ impl Rule {
                 (x * (d.x - c.x) + y * (d.y - c.y)) / (a.distance(b) * c.distance(d))
             }
             Self::Line => (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b),
+            Self::RotateX(cos, sin) => a.x + x * cos - y * sin - c.x,
+            Self::RotateY(cos, sin) => a.y + x * sin + y * cos - c.y,
+            Self::PolygonRadius(factor) => a.distance(b) * factor - v[4],
             Self::Circle => a.distance(b) - v[4],
             Self::Arc => a.distance(b) - a.distance(c),
             Self::Direction(dx, dy) => dx * y - dy * x,
@@ -325,8 +331,35 @@ impl Rule {
     }
 }
 
-fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
-    equation_for(g, c, None, None)
+type Equation = (Rule, Vec<Var>);
+fn equation(g: &impl Lookup, c: &Constraint) -> Option<Vec<Equation>> {
+    constraint_equations(g, c, None, None)
+}
+fn constraint_equations(
+    g: &impl Lookup,
+    c: &Constraint,
+    joints: Option<&Joints>,
+    part: Option<&Part>,
+) -> Option<Vec<Equation>> {
+    let K::Polygon { circle, .. } = c.kind else {
+        return equation_for(g, c, joints, part).map(|eq| vec![eq]);
+    };
+    let p = crate::polygon::Parts::read(g, &c.refs)?;
+    let turn = p.turn(g)?;
+    let first = p.corners[0];
+    let mut rows = Vec::with_capacity(2 * p.corners.len() - 1);
+    let base = [X(p.center), Y(p.center), X(first), Y(first)];
+    for (i, &id) in p.corners.iter().enumerate().skip(1) {
+        let (sin, cos) = (turn * i as f64).sin_cos();
+        let mut vars = base.to_vec();
+        vars.extend([X(id), Y(id)]);
+        rows.push((Rule::RotateX(cos, sin), vars.clone()));
+        rows.push((Rule::RotateY(cos, sin), vars));
+    }
+    let mut vars = base.to_vec();
+    vars.push(Radius(p.circle));
+    rows.push((Rule::PolygonRadius(circle.factor(p.corners.len())), vars));
+    Some(rows)
 }
 fn equation_for(
     g: &impl Lookup,
@@ -482,14 +515,17 @@ pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
         return false;
     };
     if let (K::Tangent, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice())
-        && matches!(eq.0, Rule::Perpendicular | Rule::ParallelRadii)
+        && matches!(
+            eq.first(),
+            Some((Rule::Perpendicular | Rule::ParallelRadii, _))
+        )
         && !contact(g, &c.refs)
             .and_then(|mode| tangent_distance(g, a, b, mode))
             .is_some_and(accepts)
     {
         return false;
     }
-    accepts(eq)
+    eq.into_iter().all(accepts)
 }
 
 pub(crate) fn active(g: &Geometry) -> Set<Id> {
@@ -545,6 +581,12 @@ impl Classes {
             }
         }
         for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            if let (K::Polygon { locked: true, .. }, Some(Ref::Element(id))) =
+                (&c.kind, c.refs.first())
+            {
+                let v = Radius(*id);
+                classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
+            }
             if let (K::Fixed, [Ref::Point(id)]) = (&c.kind, c.refs.as_slice()) {
                 let p = g.point(*id).ok_or(SketchError::NotFound(*id))?;
                 classes.pin(X(*id), p.pos.x)?;
@@ -652,6 +694,7 @@ impl Active {
 }
 
 pub(crate) struct Part {
+    start: Vec<(Var, f64)>,
     contacts: Map<Id, Contact>,
     join: Option<(Id, Id)>,
     pub(crate) refs: Set<Ref>,
@@ -719,6 +762,7 @@ impl Part {
             refs,
             rules,
             join: None,
+            start: Vec::new(),
             contacts: Map::new(),
         }
     }
@@ -859,9 +903,11 @@ impl System {
         let mut sized: Set<_> = g
             .constraints
             .iter()
-            .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
+            .filter(|c| {
+                part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_) | K::Polygon { .. })
+            })
             .filter_map(|c| match c.refs.as_slice() {
-                [Ref::Element(e)] => Some(classes.root(Radius(*e))),
+                [Ref::Element(e), ..] => Some(classes.root(Radius(*e))),
                 _ => None,
             })
             .collect();
@@ -975,13 +1021,13 @@ impl System {
             }
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-            if let Some((rule, v)) = equation_for(g, c, Some(&classes.joints), Some(part)) {
+            if let Some(rows) = constraint_equations(g, c, Some(&classes.joints), Some(part)) {
                 if c.kind == K::Coincident
                     && let Some(Ref::Point(p)) = c.refs.first()
                 {
                     slide.extend([classes.root(X(*p)), classes.root(Y(*p))]);
                 }
-                equations.push((rule, v));
+                equations.extend(rows);
             } else if c.kind != K::Fixed && equal(g, c).is_none() {
                 return Err(SketchError::WrongRefs(c.kind.clone()));
             }
@@ -1334,6 +1380,9 @@ impl System {
         if out.constraints.iter().any(|c| {
             part.rules.contains(&c.id)
                 && (!satisfied(&out, c)
+                    || matches!(c.kind, K::Polygon { .. })
+                        && crate::polygon::Parts::read(g, &c.refs)
+                            .is_none_or(|p| p.turn(g) != p.turn(&out))
                     || c.kind == K::Tangent && part.contact(g, c) != contact(&out, &c.refs))
         }) {
             return Err(CONFLICT);
@@ -1376,11 +1425,26 @@ pub(crate) fn settle(
     exact: &[(Var, f64)],
     held: &[Ref],
 ) -> Result<(), SketchError> {
+    settle_with(g, rules, seeds, exact, held, vec![], &mut Budget(u64::MAX))
+}
+
+pub(crate) fn settle_with(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    held: &[Ref],
+    start: Vec<(Var, f64)>,
+    budget: &mut Budget,
+) -> Result<(), SketchError> {
     use Freedom::*;
-    attempts(
+    let mut refs = seeds.to_vec();
+    refs.extend(exact.iter().map(|(v, _)| v.reference()));
+    let mut part = Part::new(g, rules, &refs);
+    part.start = start;
+    attempts_in(
         g,
-        rules,
-        seeds,
+        &part,
         exact,
         &[
             (held, FixedSweep),
@@ -1388,7 +1452,7 @@ pub(crate) fn settle(
             (held, Mixed),
             (held, FreeRadii),
         ],
-        &mut Budget(u64::MAX),
+        budget,
         false,
     )
 }
@@ -1467,7 +1531,7 @@ pub(crate) fn measure(g: &impl Lookup, kind: &K, refs: &[Ref]) -> Option<f64> {
         refs: refs.to_vec(),
         place: None,
     };
-    let (rule, vars) = equation(g, &probe)?;
+    let (rule, vars) = equation(g, &probe)?.pop()?;
     let mut values = [0.; 8];
     for (slot, v) in values.iter_mut().zip(vars) {
         *slot = v.value(g)?;
@@ -1502,7 +1566,7 @@ fn dimension_target(g: &Geometry, rules: &Set<Id>, c: &Constraint) -> Option<Tar
     let at = |p, to: Point| [(X(p), to.x), (Y(p), to.y)];
     let first = vec![*c.refs.first()?];
     // The equation has the side of a signed value.
-    let (rule, _) = equation(g, c)?;
+    let (rule, _) = equation(g, c)?.pop()?;
     Some(match (&c.kind, c.refs.as_slice()) {
         (K::Distance(d), [P(a), P(b)]) => {
             let (from, to) = (pos(*a)?, pos(*b)?);
@@ -2113,6 +2177,14 @@ fn attempts_in(
             }
         };
         let mut x = sys.start();
+        // A start value must not change a pin, an exact value or a tangent contact.
+        for &(var, value) in &part.start {
+            if let Some(&slot) = sys.slots.get(&var)
+                && slot < sys.weight.len()
+            {
+                x[slot] = value;
+            }
+        }
         if bend {
             sys.bend(&mut x);
         }
@@ -2268,6 +2340,17 @@ pub(crate) fn drag_with_arc(
     held: &[Ref],
     free: Option<(Id, [(Var, f64); 2])>,
 ) -> Result<(), SketchError> {
+    drag_attempts(g, rules, target, held, free, true)
+}
+
+pub(crate) fn drag_attempts(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    target: &[(Var, f64)],
+    held: &[Ref],
+    free: Option<(Id, [(Var, f64); 2])>,
+    direct: bool,
+) -> Result<(), SketchError> {
     let freedom = free.map_or(Freedom::FixedSweep, |(id, _)| Freedom::FreeEnd(id));
     if target.is_empty() || target.len() > 2 || target.iter().any(|(_, v)| !v.is_finite()) {
         return Err(CONFLICT);
@@ -2278,6 +2361,72 @@ pub(crate) fn drag_with_arc(
     // A point slides on its curve. If the curve itself is the target,
     // its points and radius must remain available to the solver.
     let classes = Classes::local(g, &part)?;
+    let mut centers = vec![];
+    let mut own_circles = Set::new();
+    for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+        if let K::Polygon { .. } = c.kind {
+            let p = crate::polygon::Parts::read(g, &c.refs).ok_or(CONFLICT)?;
+            if let Some(Ref::Point(q)) = seeds.first()
+                && p.corners.iter().any(|&v| {
+                    classes.root(X(v)) == classes.root(X(*q))
+                        && classes.root(Y(v)) == classes.root(Y(*q))
+                })
+            {
+                centers.push(Ref::Point(p.center));
+                own_circles.insert(p.circle);
+            }
+        }
+    }
+    let mut required = held.to_vec();
+    required.extend(&centers);
+    let held = required.as_slice();
+    if direct && free.is_none() {
+        for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
+            let K::Polygon { circle, locked } = c.kind else {
+                continue;
+            };
+            let p = crate::polygon::Parts::read(g, &c.refs).ok_or(CONFLICT)?;
+            let corner = matches!(seeds.first(),Some(Ref::Point(q)) if p.corners.contains(q));
+            if !corner
+                && !matches!(seeds.first(),Some(Ref::Point(q)) if *q==p.center)
+                && part.rules.len() != 1
+            {
+                continue;
+            }
+            let Some(values) = p.drag_values(g, circle, locked, target) else {
+                continue;
+            };
+            let sys = System::new(g, &part, &[], held, freedom, &vars)?;
+            let attempt = |values: Vec<(Var, f64)>| -> Option<Geometry> {
+                let mut x = sys.initial.clone();
+                for &(v, t) in &values {
+                    let i = *sys.slots.get(&v)?;
+                    if i < sys.weight.len() {
+                        x[i] = t;
+                    }
+                }
+                let out = sys.result(g, &part, &x).ok()?;
+                values
+                    .iter()
+                    .all(|&(v, t)| v.value(&out).is_some_and(|a| (a - t).abs() < 1e-8))
+                    .then_some(out)
+            };
+            if let Some(out) = attempt(values) {
+                *g = out;
+                return Ok(());
+            }
+            // The nearest point on a fixed circle has the direction of the pointer.
+            if corner
+                && !locked
+                && let Some(values) = p.drag_values(g, circle, true, target)
+                && let Some(out) = attempt(values)
+                && radius_fixed(g, &part, held, p.circle)?
+            {
+                *g = out;
+                return Ok(());
+            }
+        }
+    }
     let mut fixed = held.to_vec();
     let mut goal = free.map_or_else(|| target.to_vec(), |(_, values)| values.to_vec());
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
@@ -2289,6 +2438,9 @@ pub(crate) fn drag_with_arc(
                 .element(*e)
                 .is_some_and(|curve| curve.shape.points().contains(p))
         {
+            if own_circles.contains(e) {
+                continue;
+            }
             fixed.push(Ref::Element(*e));
             // On a fixed circle the nearest direction gives the same
             // minimum. It also gives a useful step near the centre.
@@ -2343,7 +2495,7 @@ pub(crate) fn drag_with_arc(
             return Ok(());
         }
     }
-    drag_in(g, &part, target, &[], &vars, freedom)
+    drag_in(g, &part, target, &centers, &vars, freedom)
 }
 
 // A long turn can first increase the distance to the pointer. Use intermediate
@@ -2566,6 +2718,20 @@ fn drag_solution(
         }
     }
     Ok(best)
+}
+
+/// The corner drag already holds the centre. Check whether the radius removes another degree of freedom.
+fn radius_fixed(g: &Geometry, part: &Part, held: &[Ref], circle: Id) -> Result<bool, SketchError> {
+    let sys = System::new(g, part, &[], held, Freedom::Rank, &[])?;
+    let col = *sys.slots.get(&Radius(circle)).ok_or(CONFLICT)?;
+    if col >= sys.weight.len() {
+        return Ok(true);
+    }
+    let mut fixed = held.to_vec();
+    fixed.push(Ref::Element(circle));
+    let restricted = System::new(g, part, &[], &fixed, Freedom::Rank, &[])?;
+    let free = |sys: &System| sys.weight.len() - reduced(sys).1.len();
+    Ok(free(&sys) == free(&restricted))
 }
 
 /// Use the same seeds and the same solution for both rank checks.

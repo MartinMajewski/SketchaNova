@@ -1,5 +1,7 @@
 # Feature Specification: Dimension constraints
 
+See [specification 044](../044-polygon-tool/spec.md) for the polygon dimension and its value lock.
+
 **Feature Branch**: `039-dimension-constraints`
 
 **Created**: 2026-12-28

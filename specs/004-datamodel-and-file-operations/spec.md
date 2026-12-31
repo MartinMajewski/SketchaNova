@@ -1,5 +1,7 @@
 # Feature Specification: Data model and file operations
 
+See [specification 044](../044-polygon-tool/spec.md) for format 7 and the polygon constraint.
+
 **Feature Branch**: `004-datamodel-and-file-operations`
 
 **Created**: 2026-12-13

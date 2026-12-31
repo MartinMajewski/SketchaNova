@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 /// What a constraint does. Values are millimetres (Distance, Radius) or degrees (Angle).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ConstraintKind {
+    Polygon {
+        circle: crate::PolygonCircle,
+        locked: bool,
+    },
     Fixed,
     Coincident,
     Horizontal,
@@ -22,6 +26,7 @@ pub enum ConstraintKind {
 impl ConstraintKind {
     pub const fn name(&self) -> &'static str {
         match self {
+            ConstraintKind::Polygon { .. } => "Polygon",
             ConstraintKind::Fixed => "Pin",
             ConstraintKind::Coincident => "Coincident",
             ConstraintKind::Horizontal => "Horizontal",
@@ -54,6 +59,10 @@ impl ConstraintKind {
         )
     }
 
+    pub const fn accepts_place(&self) -> bool {
+        self.is_dimension() || matches!(self, Self::Polygon { .. })
+    }
+
     /// The value of a dimension, in millimetres or degrees.
     pub const fn value(&self) -> Option<f64> {
         match *self {
@@ -83,6 +92,7 @@ impl ConstraintKind {
             ConstraintKind::Horizontal
             | ConstraintKind::Vertical
             | ConstraintKind::Coincident
+            | ConstraintKind::Polygon { .. }
             | ConstraintKind::Tangent
             | ConstraintKind::Equal
             | ConstraintKind::Perpendicular => true,
@@ -122,6 +132,14 @@ pub struct Constraint {
 }
 
 impl Constraint {
+    /// Check the optional data before a paste or an insert.
+    pub fn valid_options(&self) -> bool {
+        (!self.derived || self.kind.is_dimension())
+            && self
+                .place
+                .is_none_or(|p| self.kind.accepts_place() && p.iter().all(|v| v.is_finite()))
+    }
+
     pub fn has_effect(&self) -> bool {
         if self.derived {
             return false;
@@ -154,6 +172,11 @@ pub fn check_refs(
     refs: &[Ref],
     geometry: &Geometry,
 ) -> Result<(), SketchError> {
+    if matches!(kind, ConstraintKind::Polygon { .. }) {
+        return crate::polygon::Parts::read(geometry, refs)
+            .map(|_| ())
+            .ok_or_else(|| SketchError::WrongRefs(kind.clone()));
+    }
     let mut classes = Vec::with_capacity(refs.len());
     for (i, r) in refs.iter().enumerate() {
         if refs[..i].contains(r) {
@@ -444,7 +467,39 @@ impl Geometry {
                 return Err(reason);
             }
             let causes = crate::solver::conflict_ids(next, &with, parts, &[], &mut budget);
-            return Err(self.constraint_refusal(&kind, parts, id, causes));
+            let mut error = self.constraint_refusal(&kind, parts, id, causes.clone());
+            let mut trial = next.clone();
+            let mut circles = Vec::new();
+            for c in &mut trial.constraints {
+                if causes.contains(&c.id)
+                    && let ConstraintKind::Polygon { locked, .. } = &mut c.kind
+                    && *locked
+                    && let Some(&circle) = c.refs.first()
+                {
+                    *locked = false;
+                    circles.push(circle);
+                }
+            }
+            if !circles.is_empty() {
+                let mut budget = crate::solver::Budget::command();
+                let result = if kind.is_dimension() {
+                    crate::solver::add_dimension(&mut trial, &with, id, &mut budget)
+                } else {
+                    crate::solver::add_rule(&mut trial, &with, &kind, parts, hold, &mut budget)
+                };
+                if result.is_ok()
+                    && let SketchError::ConstraintRefused { text, .. } = &mut error
+                {
+                    for circle in circles {
+                        text.push_str(&format!(
+                            " The locked diameter of {} prevents this change.",
+                            next.ref_name(circle)
+                        ));
+                    }
+                    text.push_str(" Unlock Diameter in the polygon properties.");
+                }
+            }
+            return Err(error);
         }
         // The solution obeys acting dimensions. Only other rules can make a new constraint redundant.
         if !kind.is_dimension() {

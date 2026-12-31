@@ -35,6 +35,8 @@ pub(super) enum Role {
     /// The controls of the Layers panel, the cards and the project tab bar (spec 013).
     Show,
     Hide,
+    ValueLock,
+    ValueOpen,
     Lock,
     Info,
     Unlock,
@@ -96,6 +98,8 @@ impl Role {
             Self::Profile => include_str!("../../../assets/icons/commands/create-profile.svg"),
             Self::Show => phosphor!("eye"),
             Self::Hide => phosphor!("eye-slash"),
+            Self::ValueLock => phosphor!("lock-key"),
+            Self::ValueOpen => phosphor!("lock-key-open"),
             Self::Lock => phosphor!("lock"),
             Self::Info => phosphor!("info"),
             Self::Unlock => phosphor!("lock-open"),
@@ -471,7 +475,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(svgs.len(), 1 + 74 + 49);
+        assert_eq!(svgs.len(), 1 + 76 + 52);
         for (name, svg) in svgs {
             let image = rasterize(&svg, 32).unwrap();
             let ink: Vec<_> = image.pixels.iter().filter(|p| p.a() > 0).collect();

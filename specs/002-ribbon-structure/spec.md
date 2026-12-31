@@ -1,5 +1,7 @@
 # Feature Specification: Ribbon menu structure and content rules
 
+See [specification 044](../044-polygon-tool/spec.md) for the Polygon command and its two modes.
+
 **Feature Branch**: `002-ribbon-structure`
 
 **Created**: 2026-12-10

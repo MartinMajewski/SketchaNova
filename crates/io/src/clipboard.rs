@@ -4,11 +4,11 @@ use crate::FileError;
 use crate::migrate::natural::geometry_to_4;
 use crate::migrate::profiles::{largest_id, sketch_to_2};
 use serde::{Deserialize, Serialize};
-use sketchanova_sketch::{Geometry, Ref};
+use sketchanova_sketch::{Geometry, Id, Ref};
 use std::collections::BTreeSet;
 
 /// The version of the clipboard text.
-pub const GEOMETRY_VERSION: u32 = 5;
+pub const GEOMETRY_VERSION: u32 = 6;
 /// Version 4 adds the position of a dimension (spec 039). Version 3 needs no conversion.
 const NO_POSITIONS: u64 = 3;
 
@@ -17,16 +17,23 @@ const KEY: &str = "sketchanova_geometry";
 const OLD_KEY: &str = "sketchcraft_geometry";
 
 #[derive(Serialize, Deserialize)]
-struct Clip {
+pub struct Clip {
     #[serde(alias = "sketchcraft_geometry")]
     sketchanova_geometry: u32,
     /// The key stays, so that a copy operates between versions (spec 023, R4).
     #[serde(rename = "sketch")]
-    geometry: Geometry,
+    pub geometry: Geometry,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub implicit_circles: BTreeSet<Id>,
 }
 
 /// The text for the system clipboard. Projected parts never come along.
 pub fn geometry_to_text(geometry: &Geometry) -> String {
+    selection_to_text(geometry, BTreeSet::new())
+}
+
+/// Keep the circles that Copy added separate from the selected rows.
+pub fn selection_to_text(geometry: &Geometry, implicit_circles: BTreeSet<Id>) -> String {
     let mut geometry = geometry.clone();
     geometry.projections.clear();
     geometry.elements.retain(|e| e.link.is_none());
@@ -42,6 +49,7 @@ pub fn geometry_to_text(geometry: &Geometry) -> String {
     geometry.constraints = constraints;
     serde_json::to_string(&Clip {
         sketchanova_geometry: GEOMETRY_VERSION,
+        implicit_circles,
         geometry,
     })
     .unwrap_or_default()
@@ -49,6 +57,11 @@ pub fn geometry_to_text(geometry: &Geometry) -> String {
 
 /// `None`: the text is not SketchaNova geometry, so a paste does nothing.
 pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
+    Some(selection_from_text(text)?.map(|clip| clip.geometry))
+}
+
+/// Read the geometry and the selection for Paste.
+pub fn selection_from_text(text: &str) -> Option<Result<Clip, FileError>> {
     let mut value: serde_json::Value = serde_json::from_str(text).ok()?;
     let version = match (value.get(KEY), value.get(OLD_KEY)) {
         (Some(_), Some(_)) => {
@@ -59,7 +72,13 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
         (Some(v), None) | (None, Some(v)) => v,
         (None, None) => return None,
     };
-    Some(match version.as_u64() {
+    let version = version.as_u64();
+    if matches!(version, Some(1..=5))
+        && let Some(map) = value.as_object_mut()
+    {
+        map.remove("implicit_circles");
+    }
+    Some(match version {
         Some(from @ (1 | 2)) => upgrade(&mut value, from).and_then(|()| read(value)),
         Some(v) if (NO_POSITIONS..=u64::from(GEOMETRY_VERSION)).contains(&v) => read(value),
         Some(v) if v > u64::from(GEOMETRY_VERSION) => Err(FileError::Newer {
@@ -72,17 +91,28 @@ pub fn geometry_from_text(text: &str) -> Option<Result<Geometry, FileError>> {
     })
 }
 
-fn read(value: serde_json::Value) -> Result<Geometry, FileError> {
-    let clip =
+fn read(value: serde_json::Value) -> Result<Clip, FileError> {
+    let mut clip =
         serde_json::from_value::<Clip>(value).map_err(|e| FileError::Damaged(e.to_string()))?;
     // A paste must not make a project that does not open again.
+    for c in &clip.geometry.constraints {
+        if matches!(c.kind, sketchanova_sketch::ConstraintKind::Polygon { .. }) {
+            sketchanova_sketch::check_refs(&c.kind, &c.refs, &clip.geometry)
+                .map_err(|e| FileError::Damaged(e.to_string()))?;
+        }
+    }
     let mut list = clip.geometry.constraints.iter();
-    if list.any(|c| (c.derived || c.place.is_some()) && !c.kind.is_dimension()) {
+    if list.any(|c| !c.valid_options()) {
         return Err(FileError::Damaged(
-            "Only a dimension can have a position or a derived mark.".into(),
+            "The constraint cannot have this position or derived mark.".into(),
         ));
     }
-    Ok(clip.geometry)
+    clip.implicit_circles.retain(|id| {
+        clip.geometry.constraints.iter().any(|c| {
+            c.refs.first() == Some(&Ref::Element(*id)) && clip.geometry.polygon_profile(c).is_some()
+        })
+    });
+    Ok(clip)
 }
 
 /// Version 1 or 2 → 3, as the project file (spec 019, FR-038; spec 031, FR-016). The text has no id source, so the new
@@ -190,7 +220,7 @@ mod tests {
     #[test]
     fn the_output_has_only_the_new_key() {
         let text = geometry_to_text(&outline());
-        assert!(text.contains("\"sketchanova_geometry\":5"));
+        assert!(text.contains("\"sketchanova_geometry\":6"));
         assert!(!text.contains(OLD_KEY));
     }
 
@@ -198,7 +228,7 @@ mod tests {
     fn the_old_key_is_accepted() {
         let s = outline();
         let text = geometry_to_text(&s).replace(KEY, OLD_KEY);
-        assert!(text.contains("\"sketchcraft_geometry\":5"));
+        assert!(text.contains("\"sketchcraft_geometry\":6"));
         assert_eq!(geometry_from_text(&text), Some(Ok(s)));
     }
 
@@ -221,11 +251,11 @@ mod tests {
     fn a_different_version_is_refused_for_each_key() {
         for key in [KEY, OLD_KEY] {
             let good = geometry_to_text(&outline()).replace(KEY, key);
-            let from = format!("\"{key}\":5");
-            let text = good.replace(&from, &format!("\"{key}\":6"));
+            let from = format!("\"{key}\":6");
+            let text = good.replace(&from, &format!("\"{key}\":7"));
             assert!(matches!(
                 geometry_from_text(&text),
-                Some(Err(FileError::Newer { file: 6, .. }))
+                Some(Err(FileError::Newer { file: 7, .. }))
             ));
             let text = good.replace(&from, &format!("\"{key}\":0"));
             assert!(matches!(
@@ -263,21 +293,22 @@ mod tests {
     fn version_3_text_is_read_without_a_conversion() {
         let mut geometry = dimensions();
         geometry.constraints.iter_mut().for_each(|c| c.place = None);
-        let text = geometry_to_text(&geometry).replace("geometry\":5", "geometry\":3");
+        let text = geometry_to_text(&geometry).replace("geometry\":6", "geometry\":3");
         assert_eq!(geometry_from_text(&text), Some(Ok(geometry)));
     }
 
     #[test]
     fn version_4_keeps_positions_and_version_5_omits_pins_on_insert() {
         let g = dimensions();
-        let old = geometry_to_text(&g).replace("geometry\":5", "geometry\":4");
+        let old = geometry_to_text(&g).replace("geometry\":6", "geometry\":4");
         assert_eq!(geometry_from_text(&old), Some(Ok(g)));
         let file = include_str!("../tests/fixtures/format-6-sample.json");
         let project = crate::from_json(file).unwrap().project;
         let source = &project.pages[0].sketches()[0].sketch.geometry;
-        let copy = geometry_from_text(&geometry_to_text(source))
-            .unwrap()
-            .unwrap();
+        let copy =
+            geometry_from_text(&geometry_to_text(source).replace("geometry\":6", "geometry\":5"))
+                .unwrap()
+                .unwrap();
         assert_eq!(&copy, source);
         let mut target = Geometry::default();
         target

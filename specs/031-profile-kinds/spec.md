@@ -1,5 +1,7 @@
 # Feature Specification: Natural and composed profiles
 
+See [specification 044](../044-polygon-tool/spec.md) for the composed profile of the Polygon tool and its separate construction circle.
+
 **Feature Branch**: `031-profile-kinds`
 
 **Created**: 2026-12-27

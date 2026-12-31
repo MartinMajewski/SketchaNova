@@ -24,6 +24,7 @@ mod layers;
 mod macos_menu;
 mod menu_bar;
 mod page_tabs;
+mod polygon;
 mod project_tool;
 mod properties;
 mod ribbon;
@@ -175,6 +176,8 @@ pub struct Tab {
     constraint_hover: Vec<ElementRef>,
     /// The tree scrolls one time to the row of this element, sketch or group (spec 028).
     scroll_row: Option<Id>,
+    /// The page, the polygon row, the start time and a request to scroll to the value lock.
+    value_flash: Option<(Id, Id, f64, bool)>,
     /// The rows whose lock flashes, and the start time in seconds (spec 028, FR-008).
     lock_flash: Option<(Vec<Id>, f64)>,
     pub view: View,
@@ -214,6 +217,7 @@ impl Tab {
             constraint_hover: Vec::new(),
             constraint_glow: None,
             scroll_row: None,
+            value_flash: None,
             lock_flash: None,
             view: View::default(),
         }
@@ -290,6 +294,10 @@ impl Tab {
                         .join(" "),
                 );
             }
+            if polygon::replaced(self.history.current(), &self.project) {
+                let text = "Normal constraints replaced the polygon constraint.";
+                notice = Some(notice.map_or_else(|| text.into(), |n| format!("{text} {n}")));
+            }
         }
         self.history.record(&self.project, name, before, now);
         Ok(notice)
@@ -310,6 +318,7 @@ impl Tab {
 
     /// Replaces the project and shows the page and the selection of `shown`.
     fn restore(&mut self, project: Project, shown: Shown) -> Project {
+        self.value_flash = None;
         self.clear_constraint_hover();
         let removed = self.dimension.take().is_some_and(|d| {
             !project.pages.iter().any(|page| {
@@ -1097,7 +1106,18 @@ fn copy_text(tab: &Tab) -> Option<String> {
         .map(|r| r.element)
         .collect();
     let geometry = &tab.project.pages.get(tab.page)?.sketch(sketch)?.geometry;
-    Some(sketchanova_io::geometry_to_text(&geometry.extract(&ids)))
+    let copy = geometry.extract(&ids);
+    let implicit = copy
+        .constraints
+        .iter()
+        .filter_map(|c| {
+            let sketchanova_sketch::Ref::Element(circle) = *c.refs.first()? else {
+                return None;
+            };
+            (copy.polygon_profile(c).is_some() && !ids.contains(&circle)).then_some(circle)
+        })
+        .collect();
+    Some(sketchanova_io::selection_to_text(&copy, implicit))
 }
 
 /// The anchor is the position of the front selected row, back to front.
@@ -1153,7 +1173,16 @@ fn paste_target(tab: &Tab) -> Result<(Id, Option<usize>), SketchError> {
     Ok((sketch, anchor))
 }
 
+#[cfg(test)]
 fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), SketchError> {
+    paste_selection(tab, copy, &BTreeSet::new())
+}
+
+fn paste_selection(
+    tab: &mut Tab,
+    copy: &sketchanova_sketch::Geometry,
+    implicit: &BTreeSet<Id>,
+) -> Result<(), SketchError> {
     let (sketch, anchor) = paste_target(tab)?;
     let Project { pages, ids, .. } = &mut tab.project;
     let page = pages
@@ -1170,11 +1199,16 @@ fn paste_into(tab: &mut Tab, copy: &sketchanova_sketch::Geometry) -> Result<(), 
         .ok_or(SketchError::NotFound(sketch))?
         .geometry;
     let old_len = geometry.elements.len();
-    let made = geometry.insert(ids, copy)?;
+    let mut made = geometry.insert(ids, copy)?;
     // The returned rows exclude the children of profiles.
     let new = &mut geometry.elements[old_len..];
     let mut next = BTreeMap::new();
     for (element, source) in new.iter_mut().zip(&copy.elements) {
+        if implicit.contains(&source.id)
+            && matches!(source.shape, sketchanova_sketch::Shape::Circle { .. })
+        {
+            made.retain(|id| *id != element.id);
+        }
         let base = source
             .name
             .rsplit_once("-copy")
@@ -1239,6 +1273,8 @@ pub struct SketchApp {
     dimension_field: Option<dimension_tool::Field>,
     /// The events for the next frames.
     input: input::InputQueue,
+    /// The last refusal from the properties panel. Other notices can replace it.
+    panel_refusal: Option<String>,
     /// The press of a click refused a change. The release must not remove the notice.
     new_notice: bool,
     previous_notice: Option<String>,
@@ -1324,6 +1360,7 @@ impl SketchApp {
             draw_tool: None,
             dimension_field: None,
             input: input::InputQueue::default(),
+            panel_refusal: None,
             new_notice: false,
             previous_notice: None,
             text_focus: None,
@@ -1647,11 +1684,9 @@ impl SketchApp {
                     tab.lock_flash = None;
                 }
                 // A refusal from the same click has priority over the dimension notice.
-                let old = self
-                    .ribbon
-                    .notice
-                    .as_ref()
-                    .is_some_and(|n| n.starts_with(REFUSED));
+                let old = self.ribbon.notice.as_ref().is_some_and(|n| {
+                    n.starts_with(REFUSED) || self.panel_refusal.as_ref() == Some(n)
+                });
                 match result {
                     Err(why) => {
                         self.new_notice = down;
@@ -1660,6 +1695,7 @@ impl SketchApp {
                     }
                     Ok(change) => {
                         if open && old && !std::mem::take(&mut self.new_notice) {
+                            self.panel_refusal = None;
                             self.ribbon.notice = None;
                             ctx.request_repaint();
                         }
@@ -1748,10 +1784,11 @@ impl SketchApp {
         if pointer_busy(ctx) || tab.control_drag.is_some() {
             return;
         }
-        let result = match sketchanova_io::geometry_from_text(&text) {
+        let result = match sketchanova_io::selection_from_text(&text) {
             None => Ok(()),
             Some(Err(e)) => Err(e.to_string()),
-            Some(Ok(copy)) => paste_into(tab, &copy).map_err(|e| e.to_string()),
+            Some(Ok(copy)) => paste_selection(tab, &copy.geometry, &copy.implicit_circles)
+                .map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
             self.modal = Some(Modal::Error(e));
@@ -2289,6 +2326,20 @@ impl eframe::App for SketchApp {
             hover.reveal = old_glow != hover.glow;
             hover.related = related;
         }
+        if let Some((page, row, start, _)) = tab.value_flash
+            && (tab.page_id() != Some(page)
+                || !matches!(tab.selection.as_slice(),[r] if r.element==row)
+                || layers::flash(&ctx, start).is_none()
+                || tab
+                    .project
+                    .pages
+                    .get(tab.page)
+                    .and_then(|p| p.element(tab.selection[0]))
+                    .and_then(|(s, _)| polygon::of(&s.geometry, row))
+                    .is_none())
+        {
+            tab.value_flash = None;
+        }
         let mut ask = properties::Ask::Nothing;
         let analyse = self.ribbon.analyse_tool();
         let tool = match &mut self.tree_tool {
@@ -2310,11 +2361,13 @@ impl eframe::App for SketchApp {
                         .ws()
                         .find(name)
                         .and_then(|cmd| self.ribbon.mode(cmd));
-                    (
+                    properties::DrawProperties {
                         name,
-                        mode.map(|m| m.name),
-                        &mut self.settings.connect_points,
-                    )
+                        mode: mode.map(|m| m.name),
+                        connect: &mut self.settings.connect_points,
+                        sides: (name == draw_tool::POLYGON)
+                            .then_some(&mut self.ribbon.prefs.polygon_sides),
+                    }
                 });
                 properties::show(ui, tab, analyse, tool, draw, &mut hover)
             };
@@ -2329,7 +2382,15 @@ impl eframe::App for SketchApp {
             delete_items = false;
             let (sketch, id) = (d.sketch, d.id);
             if let Some(page) = tab.project.pages.get(tab.page) {
-                if canvas::dimension_locked(page, sketch, id) {
+                if page
+                    .sketch(sketch)
+                    .and_then(|s| s.geometry.constraint(id))
+                    .is_some_and(|c| {
+                        matches!(c.kind, sketchanova_sketch::ConstraintKind::Polygon { .. })
+                    })
+                {
+                    self.ribbon.notice = Some(dimension_marks::KEEP.into());
+                } else if canvas::dimension_locked(page, sketch, id) {
                     canvas::lock_dimension(ui, tab, sketch, id);
                 } else if let Some(g) = page.sketch(sketch).map(|s| &s.geometry)
                     && let Some(layout) = g.constraint(id).and_then(|c| g.dimension_layout(c))
@@ -2389,7 +2450,8 @@ impl eframe::App for SketchApp {
         if ask == properties::Ask::RemoveProjection {
             delete_items = true;
         }
-        if let properties::Ask::Refused(why) = &ask {
+        if let properties::Ask::Refused(why) | properties::Ask::Notice(why) = &ask {
+            self.panel_refusal = matches!(ask, properties::Ask::Refused(_)).then(|| why.clone());
             self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {
@@ -2672,7 +2734,7 @@ impl SketchApp {
                     after
                 })
             }
-            None => page.without(&tab.selected_nodes, &tab.selection),
+            None => page.without(&mut tab.project.ids, &tab.selected_nodes, &tab.selection),
         };
         match result {
             Ok(after) => {
@@ -2764,7 +2826,7 @@ impl SketchApp {
         let result = match action {
             catalogue::JOIN => {
                 let before = page.sketch(sketch).map(|l| l.geometry.clone());
-                page.join(sketch, &elements).inspect(|()| {
+                page.join(ids, sketch, &elements).inspect(|()| {
                     if let Some(before) = before {
                         questions = page.auto_profiles(ids, sketch, &before, &elements, auto);
                     }
@@ -3022,6 +3084,9 @@ impl SketchApp {
                     DrawKind::Rectangle => {
                         tool.place(point).map(|[a, b]| g.add_rectangle(ids, a, b))
                     }
+                    DrawKind::Polygon(circle) => tool.place(point).map(|[a, b]| {
+                        g.add_polygon(ids, a, b, self.ribbon.prefs.polygon_sides as usize, circle)
+                    }),
                     DrawKind::Circle => tool
                         .place(point)
                         .map(|[a, b]| g.add_circle(ids, a, a.at.distance(b.at))),
@@ -3061,8 +3126,8 @@ impl SketchApp {
         match result {
             Ok(()) => {
                 self.ribbon.sketch_locked = false;
-                if let DrawKind::Arc(mode) = kind {
-                    self.ribbon.set_arc_mode(mode);
+                if let Some(mode) = kind.mode_name() {
+                    self.ribbon.set_mode(kind.label(), mode);
                 }
                 self.ribbon.start_command(kind.label());
                 self.sync_draw_tool();
@@ -3273,7 +3338,7 @@ impl SketchApp {
                 if let Some(tab) = self.tabs.get_mut(self.active)
                     && let Some(page) = tab.project.pages.get_mut(tab.page)
                 {
-                    match page.delete_constraint(sketch, id) {
+                    match page.delete_constraint(&mut tab.project.ids, sketch, id) {
                         Ok(()) => {
                             tab.step_name = Some("Delete Constraint");
                             self.ribbon.notice = None;
@@ -3430,6 +3495,7 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 mod tests {
     mod arc;
     mod dimension;
+    mod polygon;
 
     use crate::draw_tool::{ARC, ArcMode, CIRCLE, LINE, RECTANGLE};
 
@@ -4031,7 +4097,8 @@ mod tests {
             g.add_line(&mut project.ids, corners[i], corners[i + 1])
                 .unwrap()
         });
-        g.join(&edges).unwrap();
+        g.join(&mut sketchanova_sketch::Ids::default(), &edges)
+            .unwrap();
         app.tabs[0] = Tab::new(project);
         app.tabs[0].selection = edges.map(|element| ElementRef { sketch, element }).to_vec();
         act(&mut app, ctx, catalogue::CREATE_PROFILE);
@@ -7424,8 +7491,11 @@ mod tests {
                         .unwrap();
                 }
                 1 if !g.elements.is_empty() => {
-                    g.delete_element(g.elements[seed as usize % g.elements.len()].id)
-                        .unwrap();
+                    g.delete_element(
+                        &mut sketchanova_sketch::Ids::default(),
+                        g.elements[seed as usize % g.elements.len()].id,
+                    )
+                    .unwrap();
                 }
                 2 => {
                     tab.step(false);
@@ -9593,7 +9663,12 @@ mod tests {
         time("check_delete", &mut || {
             page.check_delete(&none, &all).unwrap()
         });
-        time("without", &mut || drop(page.without(&none, &all).unwrap()));
+        time("without", &mut || {
+            drop(
+                page.without(&mut sketchanova_sketch::Ids::default(), &none, &all)
+                    .unwrap(),
+            )
+        });
         time("actions", &mut || drop(actions(page, &all)));
 
         // One profile with all edges of a large outline.
@@ -9834,7 +9909,13 @@ mod tests {
                     sketch,
                     element: e.id,
                 };
-                let after = page.without(&BTreeSet::new(), &[r]).ok()?;
+                let after = page
+                    .without(
+                        &mut sketchanova_sketch::Ids::default(),
+                        &BTreeSet::new(),
+                        &[r],
+                    )
+                    .ok()?;
                 (after.lost_projections() == old).then_some(r)
             })
         });
@@ -10273,7 +10354,9 @@ mod tests {
         edited.element_mut(element).unwrap().name = profile.name.clone();
         assert_eq!(edited.extract(&[pasted]), new);
         edited.element_mut(element).unwrap().fill = None;
-        edited.delete_element(element).unwrap();
+        edited
+            .delete_element(&mut sketchanova_sketch::Ids::default(), element)
+            .unwrap();
         assert_eq!(edited.extract(&[pasted]), new);
         tab.step(false).unwrap();
         assert_eq!(tab.project.pages, before.pages);
@@ -10777,7 +10860,9 @@ mod tests {
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(RECTANGLE), &ctx);
         app.ribbon.start_command(ARC);
         assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some(ARC), &ctx);
-        for label in [INSERT, "Polygon"] {
+        app.ribbon.start_command("Polygon");
+        assert_cursor(&frame_events(&mut app, &ctx, vec![]), Some("Polygon"), &ctx);
+        for label in [INSERT, "Spline"] {
             app.ribbon.start_command(label);
             assert_eq!(app.ribbon.tool, Some(label));
             assert_cursor(&frame_events(&mut app, &ctx, vec![]), None, &ctx);
@@ -10975,7 +11060,7 @@ mod tests {
         let mut app = SketchApp::new(&egui::Context::default(), None);
         let first = Point::default();
         let second = Point::new(1.0, 2.0);
-        for label in [LINE, RECTANGLE, ARC] {
+        for label in [LINE, RECTANGLE, ARC, "Polygon"] {
             for change in [
                 "sketch", "page", "project", "tool", "hide", "lock", "delete",
             ] {
@@ -10993,7 +11078,7 @@ mod tests {
                         app.tabs[0].active_sketches.insert(target.page_id, other);
                     }
                     "project" => app.activate_project(1),
-                    "tool" => app.ribbon.start_command("Polygon"),
+                    "tool" => app.ribbon.start_command("Spline"),
                     "hide" => page.sketch_mut(target.sketch_id).unwrap().visible = false,
                     "lock" => page.sketch_mut(target.sketch_id).unwrap().locked = true,
                     "delete" => page.delete_sketch(target.sketch_id).unwrap(),
@@ -11003,7 +11088,7 @@ mod tests {
                 app.place_draw_point(second);
                 assert!(app.draw_tool.is_none());
                 assert_eq!(app.tabs[app.active].project, before);
-                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Polygon"));
+                assert_eq!(app.ribbon.tool, (change == "tool").then_some("Spline"));
                 if matches!(change, "hide" | "lock" | "delete") {
                     assert!(app.ribbon.notice.is_some());
                 }
@@ -11748,7 +11833,8 @@ mod tests {
         assert_eq!(app.step_names()[0], Some(ARC));
         assert_eq!(app.ribbon.tool, Some(ARC));
 
-        app.ribbon.set_arc_mode(ArcMode::FromCentre);
+        app.ribbon
+            .set_mode(crate::draw_tool::ARC, ArcMode::FromCentre.name());
         app_frame(&mut app, &ctx, None);
         draw_to(&mut app, &ctx, sketch, Point::new(0.0, 10.0));
         draw_to(&mut app, &ctx, sketch, Point::new(0.0, 20.0));

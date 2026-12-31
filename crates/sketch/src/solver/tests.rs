@@ -455,7 +455,7 @@ fn join_many_lines() {
         lines.push(l);
     }
     let start = std::time::Instant::now();
-    assert_eq!(f.g.join(&lines).unwrap().len(), 4999);
+    assert_eq!(f.g.join(&mut f.ids, &lines).unwrap().len(), 4999);
     let elapsed = start.elapsed();
     println!("Join with 5000 active constraints took {elapsed:?}");
     assert!(elapsed.as_secs_f64() < 3.);
@@ -694,7 +694,7 @@ fn the_nearer_axis_keeps_the_start_and_the_list_is_atomic() {
     assert_eq!(f.at(a), Point::default());
     assert_eq!(f.at(b), Point::new(3., 0.));
     let points = f.g.points.clone();
-    f.g.delete_constraint(ids[0]).unwrap();
+    f.g.delete_constraint(&mut f.ids, ids[0]).unwrap();
     assert_eq!(f.g.points, points);
 }
 
@@ -905,7 +905,7 @@ fn join_holds_the_kept_point_when_the_other_line_turns() {
     let l = f.line(keep, a);
     let m = f.line(gone, b);
     let id = f.rule(K::Perpendicular, &[E(l), E(m)]);
-    assert_eq!(f.g.join(&[l, m]).unwrap(), [(gone, keep)]);
+    assert_eq!(f.g.join(&mut f.ids, &[l, m]).unwrap(), [(gone, keep)]);
     assert_eq!(f.at(keep), Point::default());
     assert!(active(&f.g).contains(&id));
 }
@@ -1430,7 +1430,7 @@ fn refusal_names_only_necessary_locks_and_rules() {
         } else {
             "locked: Line 2."
         }));
-        f.g.delete_constraint(rule).unwrap();
+        f.g.delete_constraint(&mut f.ids, rule).unwrap();
         f.g.constrain(&mut f.ids, Command::Perpendicular, &[E(first), E(second)])
             .unwrap();
     }
@@ -1788,7 +1788,7 @@ fn random_sketch(seed: &mut u64, i: usize) -> (Fixture, Vec<Vec<Ref>>) {
 
 /// The side of a distance to a line or of an angle, if it is clear.
 fn side_of(g: &Geometry, c: &Constraint) -> Option<bool> {
-    let value = match equation(g, c)?.0 {
+    let value = match equation(g, c)?.first()?.0 {
         Rule::Offset(v) | Rule::Angle(v) => v,
         _ => return None,
     };
@@ -2289,11 +2289,11 @@ fn pins_change_dimensions_in_order_without_a_move() {
     assert_eq!(f.g.fixing(second), pins);
     assert!(f.g.constraint(first).unwrap().derived);
     assert!(!f.g.constraint(inactive).unwrap().derived);
-    f.g.delete_constraint(pins[0]).unwrap();
+    f.g.delete_constraint(&mut f.ids, pins[0]).unwrap();
     assert_eq!(f.g.sort_dimensions().len(), 1);
     assert!(!f.g.constraint(first).unwrap().derived);
     assert_eq!(f.g.fixing(second), [first]);
-    f.g.delete_constraint(first).unwrap();
+    f.g.delete_constraint(&mut f.ids, first).unwrap();
     f.g.sort_dimensions();
     assert!(!f.g.constraint(second).unwrap().derived);
     assert_eq!(f.g.points, before);
@@ -2331,7 +2331,7 @@ fn deletion_of_a_projection_or_element_frees_a_size() {
             assert!(f.g.fixing(id).contains(&key));
             f.g.remove_projection(key).unwrap();
         } else {
-            f.g.delete_elements(&Set::from([key])).unwrap();
+            f.g.delete_elements(&mut f.ids, &Set::from([key])).unwrap();
         }
         f.g.sort_dimensions();
         assert!(!f.g.constraint(id).unwrap().derived);
@@ -2469,7 +2469,7 @@ fn a_derived_dimension_does_not_prevent_a_join() {
     let m = f.line(c, d);
     let id = f.rule(K::Distance(1.), &[P(b), P(c)]);
     f.g.constraints[0].derived = true;
-    f.g.join(&[l, m]).unwrap();
+    f.g.join(&mut f.ids, &[l, m]).unwrap();
     assert!(f.g.constraint(id).is_none());
 }
 
@@ -2593,7 +2593,7 @@ fn review_join_two_pinned_points_keeps_one_pin() {
             .unwrap();
     assert!(f.g.constraint(dist).unwrap().derived);
     assert_eq!(f.g.fixing(dist).len(), 2);
-    f.g.join(&[l1, l2]).unwrap();
+    f.g.join(&mut f.ids, &[l1, l2]).unwrap();
     let pins_on_b: Vec<_> =
         f.g.constraints
             .iter()
@@ -2615,7 +2615,7 @@ fn review_join_removes_a_derived_distance_to_the_same_line() {
     let m = f.line(c, d);
     let id = f.rule(K::Distance(1.), &[P(c), E(l)]);
     f.g.constraints.last_mut().unwrap().derived = true;
-    f.g.join(&[l, m]).unwrap();
+    f.g.join(&mut f.ids, &[l, m]).unwrap();
     assert!(f.g.constraint(id).is_none());
 }
 
@@ -2880,9 +2880,9 @@ fn join_and_separate_change_the_tangent_equation() {
     let id =
         f.g.constrain(&mut f.ids, Command::Tangent, &[E(l), E(arc)])
             .unwrap()[0];
-    let rule = |g: &Geometry| equation(g, g.constraint(id).unwrap()).unwrap().0;
+    let rule = |g: &Geometry| equation(g, g.constraint(id).unwrap()).unwrap()[0].0;
     assert!(matches!(rule(&f.g), Rule::TangentLine(..)));
-    f.g.join(&[l, arc]).unwrap();
+    f.g.join(&mut f.ids, &[l, arc]).unwrap();
     assert!(matches!(rule(&f.g), Rule::Perpendicular));
     f.g.separate(&mut f.ids, &[arc]).unwrap();
     assert!(matches!(rule(&f.g), Rule::TangentLine(..)));
@@ -2942,7 +2942,7 @@ fn unequal_dimensions_refuse_equal_and_name_both_causes() {
     assert!(f.g.constraint(second).unwrap().derived);
     f.g.set_dimension(first, 24.).unwrap();
     assert!((f.at(c).distance(f.at(d)) - 24.).abs() < ACCEPT);
-    f.g.delete_constraint(id).unwrap();
+    f.g.delete_constraint(&mut f.ids, id).unwrap();
     f.g.sort_dimensions();
     assert!(!f.g.constraint(second).unwrap().derived);
 }
@@ -2962,7 +2962,7 @@ fn tangent_makes_the_offset_derived_until_deletion() {
             .unwrap()[0];
     f.g.sort_dimensions();
     assert!(f.g.constraint(offset).unwrap().derived);
-    f.g.delete_constraint(id).unwrap();
+    f.g.delete_constraint(&mut f.ids, id).unwrap();
     f.g.sort_dimensions();
     assert!(!f.g.constraint(offset).unwrap().derived);
 }
@@ -3473,7 +3473,9 @@ fn mixed_equal_tangent_commands_and_drags() {
             moved += usize::from(before != f.g);
         }
         if i % 10 == 0 {
-            apply(&mut f, true, &mut |f| f.g.join(&[a, arc]).map(|_| ()));
+            apply(&mut f, true, &mut |f| {
+                f.g.join(&mut f.ids, &[a, arc]).map(|_| ())
+            });
         }
         if let Some((id, shape, _)) = projection {
             let old = f.g.clone();
@@ -3549,7 +3551,9 @@ fn review_2_coincident_connects_tangent_ends() {
         f.g.constrain(&mut f.ids, Command::Tangent, &[E(a), E(b)])
             .unwrap();
         if arcs {
-            f.g.clone().join(&[a, b]).unwrap();
+            f.g.clone()
+                .join(&mut crate::Ids::default(), &[a, b])
+                .unwrap();
         }
         f.g.constrain(&mut f.ids, Command::Coincident, &[P(p), P(q)])
             .unwrap();
@@ -3598,7 +3602,7 @@ fn review_3_a_second_connection_fails() {
     let l = f.line(s, q);
     f.rule(K::Tangent, &[E(l), E(arc)]);
     let old = f.g.clone();
-    assert!(f.g.join(&[l, arc]).is_err());
+    assert!(f.g.join(&mut f.ids, &[l, arc]).is_err());
     assert!(
         f.g.constrain(&mut f.ids, Command::Coincident, &[P(q), P(t)])
             .is_err()
@@ -3856,7 +3860,7 @@ fn second_two_tangent_arcs_second_connection_lens() {
     f.g.constrain(&mut f.ids, Command::Tangent, &[E(a1), E(a2)])
         .unwrap();
     let mut g_join = f.g.clone();
-    let res_join = g_join.join(&[a1, a2]);
+    let res_join = g_join.join(&mut crate::Ids::default(), &[a1, a2]);
     assert_eq!(g_join, f.g);
     let before = (f.g.clone(), f.ids.next);
     let res_coinc =
@@ -4074,6 +4078,37 @@ fn paired_passes_match_two_separate_passes() {
             expected[slot] = 1.;
             project(&mut expected, &basis);
             assert_eq!(actual, &expected);
+        }
+    }
+}
+
+#[test]
+fn polygon_solution_keeps_the_turn_and_minimum_size() {
+    for n in [3, 64] {
+        let mut g = Geometry::default();
+        g.add_polygon(
+            &mut Ids::default(),
+            Point::default(),
+            Point::new(10., 0.),
+            n,
+            crate::PolygonCircle::Outer,
+        )
+        .unwrap();
+        let c = &g.constraints[0];
+        let parts = crate::polygon::Parts::read(&g, &c.refs).unwrap();
+        let part = Part::new(&g, &active(&g), &c.refs);
+        let sys = System::new(&g, &part, &[], &[], Freedom::Rank, &[]).unwrap();
+        for (scale, sign) in [(1., -1.), (0.0001, 1.), (0.0005, 1.)] {
+            let mut values = sys.initial.clone();
+            for &id in &parts.corners {
+                values[sys.slots[&X(id)]] *= scale;
+                values[sys.slots[&Y(id)]] *= scale * sign;
+            }
+            values[sys.slots[&Radius(parts.circle)]] *= scale;
+            assert_eq!(
+                sys.result(&g, &part, &values).is_ok(),
+                n == 3 && scale == 0.0005
+            );
         }
     }
 }

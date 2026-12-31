@@ -14,15 +14,28 @@ const MAX_PROMOTED: usize = 4;
 const MAX_HITS: usize = 8;
 
 /// The ribbon settings that the application keeps after a restart (FR-006, FR-002).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RibbonPrefs {
     pub workspace: String,
     pub modes: BTreeMap<String, String>,
+    pub polygon_sides: i32,
     /// Workspace name → name of the last open fixed tab.
     pub last_tab: BTreeMap<String, String>,
     /// "Workspace/Tab/Category" → promoted labels, oldest pin first.
     pub pins: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for RibbonPrefs {
+    fn default() -> Self {
+        Self {
+            workspace: String::new(),
+            modes: BTreeMap::new(),
+            polygon_sides: 6,
+            last_tab: BTreeMap::new(),
+            pins: BTreeMap::new(),
+        }
+    }
 }
 
 pub struct RibbonState {
@@ -75,7 +88,8 @@ fn key(ws: &Workspace, tab: &RibbonTab, cat: &Category) -> String {
 
 impl RibbonState {
     /// Unknown workspace, tab or command names in `prefs` are ignored.
-    pub fn from_prefs(prefs: RibbonPrefs) -> Self {
+    pub fn from_prefs(mut prefs: RibbonPrefs) -> Self {
+        prefs.polygon_sides = prefs.polygon_sides.clamp(3, 64);
         let workspace = CATALOGUE
             .iter()
             .position(|w| w.name == prefs.workspace)
@@ -234,21 +248,13 @@ impl RibbonState {
         self.mode(cmd).map_or(cmd.icon, |m| m.icon)
     }
 
-    pub fn set_arc_mode(&mut self, mode: crate::draw_tool::ArcMode) {
-        self.prefs
-            .modes
-            .insert(crate::draw_tool::ARC.into(), mode.name().into());
+    pub fn set_mode(&mut self, tool: &str, mode: &str) {
+        self.prefs.modes.insert(tool.into(), mode.into());
     }
 
-    /// The draw tool kind of the active command, with the active mode of Arc.
     pub fn draw_kind(&self) -> Option<crate::draw_tool::DrawKind> {
-        use crate::draw_tool::{ARC, ArcMode, DrawKind};
-        let mode = self.ws().find(ARC).and_then(|cmd| self.mode(cmd));
-        let arc = match mode.map(|m| m.name) {
-            Some(name) if name == ArcMode::FromCentre.name() => ArcMode::FromCentre,
-            _ => ArcMode::ThreePoints,
-        };
-        DrawKind::in_mode(self.tool, arc)
+        let mode = self.ws().find(self.tool?).and_then(|cmd| self.mode(cmd));
+        crate::draw_tool::DrawKind::in_mode(self.tool, mode.map(|m| m.name))
     }
 
     /// The active tool, if it is in the Analyse tab (FR-016).
@@ -897,7 +903,7 @@ impl RibbonState {
                 }
                 crate::theme::decorate(ui, &r, active);
                 if r.clicked() {
-                    self.prefs.modes.insert(cmd.label.into(), mode.name.into());
+                    self.set_mode(cmd.label, mode.name);
                     self.start_command(cmd.label);
                     self.restart_draw = true;
                     selected = true;
@@ -1481,7 +1487,7 @@ mod tests {
                 ("Arc", icons::Role::Arc),
                 ("Polygon", icons::Role::Polygon),
             ] {
-                let id = if label == "Arc" {
+                let id = if matches!(label, "Arc" | "Polygon") {
                     let arc = ribbon.ws().find(label).unwrap();
                     let texture = icons::texture(&ctx, arc.modes[0].icon, icons::SIZE).unwrap();
                     assert_ne!(
@@ -1563,8 +1569,8 @@ mod tests {
     #[test]
     fn placeholder_starts_and_escape_stops() {
         let mut s = RibbonState::default();
-        s.start_command("Polygon");
-        assert_eq!(s.tool, Some("Polygon"));
+        s.start_command("Spline");
+        assert_eq!(s.tool, Some("Spline"));
         s.start_command("Trim");
         assert_eq!(s.tool, Some("Trim"));
         s.stop_tool();
@@ -1663,7 +1669,7 @@ mod tests {
             crate::draw_tool::ArcMode::ThreePoints,
             crate::draw_tool::ArcMode::FromCentre,
         ] {
-            state.set_arc_mode(mode);
+            state.set_mode(crate::draw_tool::ARC, mode.name());
             for (active, locked) in [(false, false), (true, false), (false, true)] {
                 state.tool = active.then_some("Arc");
                 state.sketch_locked = locked;
@@ -1724,6 +1730,33 @@ mod tests {
     }
 
     #[test]
+    fn polygon_modes_keep_the_arc_mode() {
+        use crate::draw_tool::{ARC, ArcMode, DrawKind, POLYGON, TO_CORNER, TO_SIDE};
+        use sketchanova_doc::PolygonCircle;
+        let mut state = RibbonState::default();
+        state.set_mode(ARC, ArcMode::FromCentre.name());
+        for (name, mode) in [
+            ("unknown", PolygonCircle::Outer),
+            (TO_SIDE, PolygonCircle::Inner),
+            (TO_CORNER, PolygonCircle::Outer),
+        ] {
+            state.set_mode(POLYGON, name);
+            let mut next = RibbonState::from_prefs(state.to_prefs());
+            next.start_command(POLYGON);
+            assert_eq!(next.draw_kind(), Some(DrawKind::Polygon(mode)));
+            let cmd = next.ws().find(POLYGON).unwrap();
+            assert_eq!(
+                cmd.modes.iter().map(|m| m.name).collect::<Vec<_>>(),
+                [TO_CORNER, TO_SIDE]
+            );
+            assert_ne!(cmd.modes[0].icon, cmd.modes[1].icon);
+            assert_eq!(next.class_colour(cmd), Some(T.geometry_icon));
+            next.start_command(ARC);
+            assert_eq!(next.draw_kind(), Some(DrawKind::Arc(ArcMode::FromCentre)));
+        }
+    }
+
+    #[test]
     fn arc_mode_survives_a_restart_and_defaults_to_three_points() {
         use crate::draw_tool::{ARC, ArcMode, DrawKind};
         for name in [None, Some("Old mode"), Some("From Centre")] {
@@ -1739,7 +1772,7 @@ mod tests {
                 ArcMode::ThreePoints
             };
             assert_eq!(ribbon.draw_kind(), Some(DrawKind::Arc(mode)));
-            ribbon.set_arc_mode(ArcMode::FromCentre);
+            ribbon.set_mode(crate::draw_tool::ARC, ArcMode::FromCentre.name());
             let mut next = RibbonState::from_prefs(ribbon.to_prefs());
             next.start_command(ARC);
             assert_eq!(next.draw_kind(), Some(DrawKind::Arc(ArcMode::FromCentre)));
@@ -2009,7 +2042,7 @@ mod tests {
             crate::draw_tool::ArcMode::ThreePoints,
             crate::draw_tool::ArcMode::FromCentre,
         ] {
-            state.set_arc_mode(mode);
+            state.set_mode(crate::draw_tool::ARC, mode.name());
             let out = ribbon_frame(&ctx, 1., vec![], |ui| {
                 state.mode_buttons(ui, cmd, false);
             });

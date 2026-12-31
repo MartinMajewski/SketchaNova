@@ -1045,7 +1045,8 @@ mod tests {
             &[(10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0)],
         );
         // The fourth line lies on the right edge of the left square.
-        s.delete_element(right[3]).unwrap();
+        s.delete_element(&mut crate::Ids::default(), right[3])
+            .unwrap();
         let before = s.clone();
         assert_eq!(s.create_profile(&mut ids, &left[..1]), Err(BRANCH));
         assert_eq!(s, before);
@@ -1147,13 +1148,16 @@ mod tests {
         let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
-        s.delete_element(edges[0]).unwrap();
+        s.delete_element(&mut crate::Ids::default(), edges[0])
+            .unwrap();
         assert_eq!(get(&s, profile).members(), &edges[1..]);
-        s.delete_element(profile).unwrap();
+        s.delete_element(&mut crate::Ids::default(), profile)
+            .unwrap();
         assert_eq!((s.elements.len(), s.points.len()), (3, 4));
         let ring = [2.0, 1.0].map(|r| circle(&mut s, &mut ids, 0.0, 0.0, r));
         let (profile, _) = s.create_profile(&mut ids, &ring).unwrap();
-        s.delete_elements(&ring.into()).unwrap();
+        s.delete_elements(&mut crate::Ids::default(), &ring.into())
+            .unwrap();
         assert_eq!(s.element(profile), None);
     }
 
@@ -1223,7 +1227,10 @@ mod tests {
         s.create_profile(&mut ids, &edges).unwrap();
         let before = s.clone();
         // The nearest ends of these edges are corners of the two squares.
-        assert_eq!(s.join(&[edges[1], edges[7]]), Err(BRANCH));
+        assert_eq!(
+            s.join(&mut crate::Ids::default(), &[edges[1], edges[7]]),
+            Err(BRANCH)
+        );
         assert_eq!(s, before);
     }
 
@@ -1323,7 +1330,10 @@ mod tests {
         s.element_mut(edges[0]).unwrap().locked = true;
         assert!(s.remove_from_profile(profile, &edges[..1]).is_err());
         s.element_mut(profile).unwrap().locked = true;
-        assert!(s.delete_element(profile).is_err());
+        assert!(
+            s.delete_element(&mut crate::Ids::default(), profile)
+                .is_err()
+        );
         assert_ne!(corner, own);
     }
 
@@ -1375,7 +1385,7 @@ mod tests {
         let mut all = edges.clone();
         all.extend(square(&mut s, &mut ids, (50.0, 0.0), 10.0));
         let before = s.clone();
-        s.join(&all).unwrap();
+        s.join(&mut crate::Ids::default(), &all).unwrap();
         let joined = s.clone();
         s.auto_profiles(&mut ids, &before, &all, true);
         assert_eq!(count(&s), 2);
@@ -1441,7 +1451,7 @@ mod tests {
         let (back, _) = g.create_profile(&mut ids, &edges[..2]).unwrap();
         let (front, _) = g.create_profile(&mut ids, &edges[2..]).unwrap();
         let before = g.clone();
-        g.join(&edges).unwrap();
+        g.join(&mut crate::Ids::default(), &edges).unwrap();
         let joined = g.clone();
         assert_eq!(
             g.auto_profiles(&mut ids, &before, &edges, true),
@@ -1462,7 +1472,7 @@ mod tests {
             .create_profile(&mut ids, &[edges[0], edges[1], hole])
             .unwrap();
         let before = g.clone();
-        g.join(&edges).unwrap();
+        g.join(&mut crate::Ids::default(), &edges).unwrap();
         for id in [profile, edges[1], hole] {
             let mut locked = g.clone();
             locked.element_mut(id).unwrap().locked = true;
@@ -1487,8 +1497,8 @@ mod tests {
         let (mut g, mut ids) = (Geometry::default(), Ids::default());
         let a = square(&mut g, &mut ids, (0., 0.), 10.);
         let b = square(&mut g, &mut ids, (20., 0.), 10.);
-        g.join(&a).unwrap();
-        g.join(&b).unwrap();
+        g.join(&mut crate::Ids::default(), &a).unwrap();
+        g.join(&mut crate::Ids::default(), &b).unwrap();
         g.auto_profiles(&mut ids, &Geometry::default(), &[a[0], b[0]], true);
         let mut names: Vec<_> = g
             .elements
@@ -1508,7 +1518,7 @@ mod tests {
         let empty = Geometry::default();
         let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
-        s.join(&edges).unwrap();
+        s.join(&mut crate::Ids::default(), &edges).unwrap();
         s.element_mut(edges[0]).unwrap().style.construction = true;
         let mut mixed = s.clone();
         mixed.auto_profiles(&mut ids, &empty, &edges[1..2], true);
@@ -1625,7 +1635,7 @@ mod tests {
         for by_command in [true, false] {
             let remove = |s: &mut Geometry| match by_command {
                 true => s.remove_from_profile(ring, &[hole]).map(|_| ()),
-                false => s.delete_element(hole),
+                false => s.delete_element(&mut crate::Ids::default(), hole),
             };
             let mut s = base.clone();
             remove(&mut s).unwrap();
@@ -1681,7 +1691,8 @@ mod tests {
                 let p = s.element_mut(p).unwrap();
                 (p.fill, p.visible) = (Some([colour; 4]), shown);
             }
-            s.delete_elements(&[h1, h2].into()).unwrap();
+            s.delete_elements(&mut crate::Ids::default(), &[h1, h2].into())
+                .unwrap();
             assert_eq!(s.elements.len(), 1);
             let e = s.element(c).unwrap();
             assert_eq!((e.fill, e.visible), (Some([fill; 4]), visible));

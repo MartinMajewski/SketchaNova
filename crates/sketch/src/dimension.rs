@@ -348,7 +348,7 @@ impl Geometry {
     /// The dimension `id`, if no locked element uses it.
     fn free_dimension(&self, id: Id) -> Result<&Constraint, SketchError> {
         let c = self.constraint(id).ok_or(SketchError::NotFound(id))?;
-        if !c.kind.is_dimension() {
+        if !c.kind.accepts_place() {
             return Err(value_error(&c.kind));
         }
         if self.constraint_locked(c) {
@@ -363,6 +363,9 @@ impl Geometry {
     /// value that was "Not satisfied" before.
     pub fn set_dimension(&mut self, id: Id, value: f64) -> Result<(), SketchError> {
         let c = self.free_dimension(id)?;
+        if matches!(c.kind, K::Polygon { .. }) {
+            return self.set_polygon_diameter(id, value);
+        }
         if c.derived {
             return Err(SketchError::BadValue(
                 "A derived dimension cannot control the geometry.",
@@ -494,7 +497,9 @@ fn frame(g: &impl Lookup, c: &Constraint) -> Option<(Point, (f64, f64), (f64, f6
             let middle = Point::new((a.x + b.x) / 2., (a.y + b.y) / 2.);
             Some((middle, (x, y), (-y, x)))
         }
-        (K::Radius(_), [Ref::Element(e)]) => Some((round(g, *e)?.0, (1., 0.), (0., 1.))),
+        (K::Radius(_), [Ref::Element(e)]) | (K::Polygon { .. }, [Ref::Element(e), ..]) => {
+            Some((round(g, *e)?.0, (1., 0.), (0., 1.)))
+        }
         (K::Angle(_), [Ref::Element(l), Ref::Element(m)]) => {
             let ([a, b], [s, t]) = (line_ends(g, *l)?, line_ends(g, *m)?);
             let (u, v) = (unit(a, b)?, unit(s, t)?);
@@ -516,7 +521,7 @@ fn place_of(g: &impl Lookup, c: &Constraint) -> Option<[f64; 2]> {
         return c.place;
     }
     Some(match (&c.kind, c.refs.as_slice()) {
-        (K::Radius(_), [Ref::Element(e)]) => {
+        (K::Radius(_), [Ref::Element(e)]) | (K::Polygon { .. }, [Ref::Element(e), ..]) => {
             [(round(g, *e)?.1 + OFFSET) * std::f64::consts::FRAC_1_SQRT_2; 2]
         }
         (K::Angle(_), _) => [OFFSET; 2],
@@ -535,6 +540,9 @@ fn convert(g: &impl Lookup, c: &Constraint, value: f64, diameter: f64) -> f64 {
 }
 
 fn current_value(g: &impl Lookup, c: &Constraint) -> Option<f64> {
+    if let (K::Polygon { .. }, Some(Ref::Element(id))) = (&c.kind, c.refs.first()) {
+        return Some(round(g, *id)?.1 * 2.);
+    }
     if c.derived {
         measure(g, &c.kind, &c.refs)
     } else {
@@ -567,7 +575,7 @@ fn layout(g: &impl Lookup, c: &Constraint) -> Option<DimensionLayout> {
             let arrows = vec![(ends[0], (-x.0, -x.1)), (ends[1], x)];
             (DimensionCurve::Line(line), arrows)
         }
-        (K::Radius(_), [Ref::Element(e)]) => {
+        (K::Radius(_), [Ref::Element(e)]) | (K::Polygon { .. }, [Ref::Element(e), ..]) => {
             let (center, radius, circle) = round(g, *e)?;
             let d = unit(center, text).unwrap_or((1., 0.));
             let from = along(center, d, if circle { -radius } else { 0. });
@@ -984,7 +992,32 @@ mod tests {
             "The dimension Radius (Circle 1) controls this radius."
         );
         assert_eq!(g, before);
-        g.delete_constraint(id).unwrap();
+        g.delete_constraint(&mut crate::Ids::default(), id).unwrap();
         g.set_shape(circle, shape).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_polygon_dimension_moves_and_accepts_a_diameter_with_a_lock() {
+    let (mut g, mut ids) = (Geometry::default(), crate::Ids::default());
+    g.add_polygon(
+        &mut ids,
+        Point::new(1., 2.),
+        Point::new(11., 2.),
+        6,
+        crate::PolygonCircle::Outer,
+    )
+    .unwrap();
+    let id = g.constraints[0].id;
+    g.set_polygon_lock(id, true).unwrap();
+    let at = Point::new(5., 18.);
+    let place = g.dimension_place(&g.constraints[0], at).unwrap();
+    g.place_dimension(id, place).unwrap();
+    g.set_dimension(id, 24.).unwrap();
+    let c = &g.constraints[0];
+    assert!(matches!(c.kind, K::Polygon { locked: true, .. }));
+    let layout = g.dimension_layout(c).unwrap();
+    assert_eq!(layout.text, at);
+    assert_eq!(layout.value, 24.);
 }

@@ -32,7 +32,13 @@ fn is_action(event: &Event) -> bool {
                 || modifiers.ctrl
                 || matches!(
                     key,
-                    Key::Enter | Key::Tab | Key::Escape | Key::Delete | Key::Backspace
+                    Key::Enter
+                        | Key::Tab
+                        | Key::Escape
+                        | Key::Delete
+                        | Key::Backspace
+                        | Key::ArrowUp
+                        | Key::ArrowDown
                 )
         }
         _ => false,

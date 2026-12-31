@@ -257,7 +257,10 @@ mod tests {
             s.move_point(pts[0], Point::new(1.0, 1.0)),
             Err(SketchError::ReadOnly(pts[0]))
         );
-        assert_eq!(s.delete_element(el), Err(SketchError::ReadOnly(el)));
+        assert_eq!(
+            s.delete_element(&mut sketchanova_sketch::Ids::default(), el),
+            Err(SketchError::ReadOnly(el))
+        );
         let q = s.add_point(&mut ids, Point::new(3.0, 4.0)).unwrap();
         assert_eq!(
             s.add_element(&mut ids, "x", Shape::Line { a: q, b: pts[0] }),
@@ -425,7 +428,7 @@ mod tests {
         page.sketch_mut(a)
             .unwrap()
             .geometry
-            .delete_element(line)
+            .delete_element(&mut sketchanova_sketch::Ids::default(), line)
             .unwrap();
         assert!(page.refresh_projections());
         let s = &page.sketch(b).unwrap().geometry;
@@ -644,9 +647,13 @@ mod tests {
         page.project(ids, b, a, Ref::Point(gone)).unwrap();
 
         page.sketch_mut(a).unwrap().locked = true;
-        assert_eq!(page.join(a, &[one, two]), Err(SketchError::LockedSketch));
+        assert_eq!(
+            page.join(&mut sketchanova_sketch::Ids::default(), a, &[one, two]),
+            Err(SketchError::LockedSketch)
+        );
         page.sketch_mut(a).unwrap().locked = false;
-        page.join(a, &[one, two]).unwrap();
+        page.join(&mut sketchanova_sketch::Ids::default(), a, &[one, two])
+            .unwrap();
         let s = &page.sketch(b).unwrap().geometry;
         assert!(!s.projections[0].lost);
         assert_eq!(s.points[0].pos, Point::new(10.0, 0.0));

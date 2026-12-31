@@ -220,6 +220,61 @@ fn filled(
     response
 }
 
+/// An optional lock beside a value.
+pub(crate) struct ValueLock<'a> {
+    pub locked: &'a mut bool,
+    pub flash: bool,
+    pub reveal: bool,
+    pub name: &'static str,
+}
+
+pub(crate) fn value_row(
+    ui: &mut Ui,
+    lock: Option<ValueLock<'_>>,
+    field: impl FnOnce(&mut Ui) -> Response,
+) -> Response {
+    let Some(lock) = lock else { return field(ui) };
+    ui.horizontal(|ui| {
+        let response = field(ui);
+        use crate::scene_tree_icons::{self, Role};
+        let (icon, action, detail) = if *lock.locked {
+            (Role::ValueLock, "Unlock", "A drag can change the value.")
+        } else {
+            (
+                Role::ValueOpen,
+                "Lock",
+                "Only a direct input can change the value.",
+            )
+        };
+        let title = format!("{action} the {}", lock.name);
+        let button = ui
+            .add(
+                egui::Button::new("")
+                    .min_size(egui::Vec2::splat(24.))
+                    .selected(lock.flash),
+            )
+            .on_hover_text(format!("{title}\n{detail}"));
+        button
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &title));
+        if let Some(handle) = icon.texture(ui.ctx()) {
+            scene_tree_icons::paint(
+                ui.painter(),
+                egui::Rect::from_center_size(button.rect.center(), egui::Vec2::splat(18.)),
+                &handle,
+                if lock.flash { T.accent } else { T.text },
+            );
+        }
+        if lock.reveal && !ui.clip_rect().contains_rect(button.rect) {
+            button.scroll_to_me(Some(egui::Align::Center));
+        }
+        if button.clicked() {
+            *lock.locked = !*lock.locked;
+        }
+        response
+    })
+    .inner
+}
+
 /// A number field with the look of a text field.
 pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
     let response = ui
@@ -232,6 +287,19 @@ pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
         .inner;
     decorate(ui, &response, false);
     response
+}
+
+/// After Escape, egui can submit the text again on the next frame.
+/// Ignore both results, also for a field with its own parser.
+pub(crate) fn edit_number(ui: &mut Ui, value: egui::DragValue<'_>) -> (Response, bool) {
+    let response = number(ui, value.update_while_editing(false));
+    let key = response.id.with("cancel number");
+    let frame = ui.ctx().cumulative_frame_nr();
+    if response.lost_focus() && ui.input(|i| i.key_down(egui::Key::Escape)) {
+        ui.data_mut(|d| d.insert_temp(key, frame));
+    }
+    let cancelled = ui.data(|d| d.get_temp::<u64>(key).is_some_and(|f| frame <= f + 1));
+    (response, cancelled)
 }
 
 /// Gives all entries of a context menu the frame of a button (spec 025, FR-005d). The menu style
@@ -416,6 +484,53 @@ mod tests {
         let mut out = ctx.run_ui(input, add);
         out.textures_delta.clear();
         out
+    }
+
+    #[test]
+    fn a_hidden_lock_keeps_the_layout_and_a_visible_lock_accepts_the_keyboard() {
+        let ctx = egui::Context::default();
+        let layout = |wrap: bool| {
+            let mut rects = [egui::Rect::NOTHING; 2];
+            frame(&ctx, vec![], |ui| {
+                let field = |ui: &mut Ui| number(ui, egui::DragValue::new(&mut 20.));
+                rects[0] = if wrap {
+                    value_row(ui, None, field)
+                } else {
+                    field(ui)
+                }
+                .rect;
+                rects[1] = ui.label("Next").rect;
+            });
+            rects
+        };
+        assert_eq!(layout(false), layout(true));
+        let mut locked = false;
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![],
+            vec![key(egui::Key::Tab)],
+            vec![key(egui::Key::Enter)],
+        ] {
+            frame(&ctx, events, |ui| {
+                value_row(
+                    ui,
+                    Some(ValueLock {
+                        locked: &mut locked,
+                        flash: false,
+                        reveal: false,
+                        name: "diameter",
+                    }),
+                    |ui| ui.label("Diameter"),
+                );
+            });
+        }
+        assert!(locked);
     }
 
     #[test]

@@ -371,7 +371,7 @@ impl Geometry {
         Ok(id)
     }
 
-    fn line_position(&self, end: LineEnd) -> Result<Point, SketchError> {
+    pub(crate) fn line_position(&self, end: LineEnd) -> Result<Point, SketchError> {
         let p = match end {
             LineEnd::New(p) => p,
             LineEnd::Shared(id) => self.point(id).ok_or(SketchError::NotFound(id))?.pos,
@@ -645,6 +645,16 @@ impl Geometry {
     /// rules. Projected elements are refused.
     pub fn set_shape(&mut self, id: Id, shape: Shape) -> Result<(), SketchError> {
         self.check_shape(&shape)?;
+        if self.constraints.iter().any(|c| {
+            matches!(c.kind, ConstraintKind::Polygon { .. }) && c.refs.contains(&Ref::Element(id))
+        }) && self
+            .element(id)
+            .is_some_and(|e| e.shape.points() != shape.points())
+        {
+            return Err(SketchError::BadValue(
+                "Use Separate to change a polygon connection.",
+            ));
+        }
         let e = self.element_mut(id).ok_or(SketchError::NotFound(id))?;
         if e.link.is_some() {
             return Err(SketchError::ReadOnly(id));
@@ -704,17 +714,33 @@ impl Geometry {
     /// Deletes an element. A profile goes away alone; its elements stay. Else also deletes the
     /// constraints that refer to it, then those of its points that
     /// nothing else uses, with their constraints (spec FR-009, FR-016).
-    pub fn delete_element(&mut self, id: Id) -> Result<(), SketchError> {
-        self.delete_elements(&BTreeSet::from([id]))
+    pub fn delete_element(&mut self, next: &mut Ids, id: Id) -> Result<(), SketchError> {
+        self.delete_elements(next, &BTreeSet::from([id]))
     }
 
     /// As [`Geometry::delete_element`] for many elements. On an error, the sketch stays the same.
-    pub fn delete_elements(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
+    pub fn delete_elements(
+        &mut self,
+        allocator: &mut Ids,
+        ids: &BTreeSet<Id>,
+    ) -> Result<(), SketchError> {
         let mut next = self.clone();
-        next.delete_in(ids)?;
+        let mut gone = ids.clone();
+        self.include_polygon_circles(&mut gone);
+        next.delete_in(&gone)?;
         next.release_last_shapes()?;
+        let mut new_ids = allocator.clone();
+        next.release_parts(&mut new_ids, self, &gone)?;
+        *allocator = new_ids;
         *self = next;
         Ok(())
+    }
+
+    pub fn dissolve_profile(&mut self, id: Id) -> Result<(), SketchError> {
+        if !self.element(id).is_some_and(|e| e.is_composed()) {
+            return Err(SketchError::NotFound(id));
+        }
+        self.delete_in(&BTreeSet::from([id]))
     }
 
     fn delete_in(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
@@ -940,7 +966,7 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn delete_constraint(&mut self, id: Id) -> Result<(), SketchError> {
+    pub fn delete_constraint(&mut self, allocator: &mut Ids, id: Id) -> Result<(), SketchError> {
         if self
             .constraint(id)
             .is_some_and(|c| self.constraint_locked(c))
@@ -948,6 +974,12 @@ impl Geometry {
             return Err(SketchError::BadValue(
                 "A locked element uses this constraint.",
             ));
+        }
+        if self
+            .constraint(id)
+            .is_some_and(|c| matches!(c.kind, ConstraintKind::Polygon { .. }))
+        {
+            return self.release_polygon(allocator, id);
         }
         let before = self.constraints.len();
         self.constraints.retain(|c| c.id != id);
@@ -1052,6 +1084,7 @@ impl Geometry {
         for id in ids {
             wanted.extend(self.element(*id).into_iter().flat_map(Element::members));
         }
+        self.include_polygon_circles(&mut wanted);
         let elements: Vec<Element> = self
             .elements
             .iter()
@@ -1162,7 +1195,7 @@ impl Geometry {
             next.check_arc(&e.shape)?;
         }
         for c in &copy.constraints {
-            if c.derived && !c.kind.is_dimension() {
+            if !c.valid_options() {
                 return Err(DAMAGED);
             }
             if c.kind == ConstraintKind::Fixed && matches!(c.refs.as_slice(), [Ref::Point(_)]) {
@@ -1668,11 +1701,11 @@ mod tests {
                 vec![Ref::Element(l[0])],
             )
             .unwrap();
-        s.delete_element(lone).unwrap();
+        s.delete_element(&mut crate::Ids::default(), lone).unwrap();
         assert!(s.point(q[0]).is_none() && s.point(q[1]).is_none());
         assert!(s.constraint(on_lone).is_none());
         // One edge of the square: its corners stay, because the next edges use them.
-        s.delete_element(l[0]).unwrap();
+        s.delete_element(&mut crate::Ids::default(), l[0]).unwrap();
         assert!(s.point(p[0]).is_some() && s.point(p[1]).is_some());
         assert!(s.constraint(on_l0).is_none());
         assert_eq!(s.elements.len(), 3);
@@ -1688,13 +1721,16 @@ mod tests {
             s.move_point(p[0], Point::new(1.0, 1.0)),
             Err(SketchError::ReadOnly(p[0]))
         );
-        assert_eq!(s.delete_element(l[1]), Err(SketchError::ReadOnly(l[1])));
         assert_eq!(
-            s.delete_element(Id(999)),
+            s.delete_element(&mut crate::Ids::default(), l[1]),
+            Err(SketchError::ReadOnly(l[1]))
+        );
+        assert_eq!(
+            s.delete_element(&mut crate::Ids::default(), Id(999)),
             Err(SketchError::NotFound(Id(999)))
         );
         assert_eq!(
-            s.delete_constraint(Id(999)),
+            s.delete_constraint(&mut crate::Ids::default(), Id(999)),
             Err(SketchError::NotFound(Id(999)))
         );
         assert_eq!(s, before);

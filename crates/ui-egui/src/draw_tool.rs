@@ -1,6 +1,6 @@
 use crate::dimension_tool::{self as dimension, DimensionCommand};
 use crate::{Tab, constrain_tool as constraint};
-use sketchanova_doc::ConstraintCommand;
+use sketchanova_doc::{ConstraintCommand, PolygonCircle};
 use sketchanova_doc::{Id, Page, SketchView, TreeNode};
 use sketchanova_geom::Point;
 use sketchanova_sketch::{Entity, Geometry, LineEnd, SAME_MM, arc_through};
@@ -65,6 +65,9 @@ pub fn hidden_groups(nodes: &[TreeNode], sketch_id: Id) -> Option<Vec<&str>> {
 pub const LINE: &str = "Line";
 pub const RECTANGLE: &str = "Rectangle";
 pub const CIRCLE: &str = "Circle";
+pub const POLYGON: &str = "Polygon";
+pub const TO_CORNER: &str = "To Corner";
+pub const TO_SIDE: &str = "To Side";
 pub const ARC: &str = "Arc";
 
 /// One of the ways in which the Arc tool draws an arc (spec 040).
@@ -91,13 +94,14 @@ pub enum DrawKind {
     Rectangle,
     Circle,
     Arc(ArcMode),
+    Polygon(PolygonCircle),
     Constrain(ConstraintCommand),
     Dimension(DimensionCommand),
 }
 
 impl DrawKind {
     /// The kind of the ribbon tool with this label. `None`: the command is not a draw tool.
-    pub fn in_mode(tool: Option<&str>, arc_mode: ArcMode) -> Option<Self> {
+    pub fn in_mode(tool: Option<&str>, mode: Option<&str>) -> Option<Self> {
         match tool {
             Some(constraint::EQUAL) => Some(Self::Constrain(ConstraintCommand::Equal)),
             Some(constraint::TANGENT) => Some(Self::Constrain(ConstraintCommand::Tangent)),
@@ -112,7 +116,25 @@ impl DrawKind {
             Some(LINE) => Some(Self::Line),
             Some(RECTANGLE) => Some(Self::Rectangle),
             Some(CIRCLE) => Some(Self::Circle),
-            Some(ARC) => Some(Self::Arc(arc_mode)),
+            Some(ARC) => Some(Self::Arc(if mode == Some(ArcMode::FromCentre.name()) {
+                ArcMode::FromCentre
+            } else {
+                ArcMode::ThreePoints
+            })),
+            Some(POLYGON) => Some(Self::Polygon(if mode == Some(TO_SIDE) {
+                PolygonCircle::Inner
+            } else {
+                PolygonCircle::Outer
+            })),
+            _ => None,
+        }
+    }
+
+    pub const fn mode_name(self) -> Option<&'static str> {
+        match self {
+            Self::Arc(mode) => Some(mode.name()),
+            Self::Polygon(PolygonCircle::Outer) => Some(TO_CORNER),
+            Self::Polygon(PolygonCircle::Inner) => Some(TO_SIDE),
             _ => None,
         }
     }
@@ -123,6 +145,7 @@ impl DrawKind {
             Self::Circle => CIRCLE,
             Self::Rectangle => RECTANGLE,
             Self::Arc(_) => ARC,
+            Self::Polygon(_) => POLYGON,
             Self::Constrain(c) => constraint::label(c),
             Self::Dimension(c) => c.label(),
         }
@@ -247,12 +270,16 @@ impl DrawTool {
     /// True if `snap_end` also uses the centres of shapes on the next click (spec 040, FR-011).
     pub const fn snaps_to_centres(&self) -> bool {
         matches!(self.kind, DrawKind::Circle)
-            || (matches!(self.kind, DrawKind::Arc(ArcMode::FromCentre)) && self.from.is_none())
+            || (matches!(
+                self.kind,
+                DrawKind::Arc(ArcMode::FromCentre) | DrawKind::Polygon(_)
+            ) && self.from.is_none())
     }
 
     /// True if a snapped point at `at` connects and shows its mark on the canvas (FR-013).
     pub fn keeps_snap(&self, at: Point) -> bool {
         match (self.kind, self.from, self.via) {
+            (DrawKind::Polygon(PolygonCircle::Inner), Some(_), _) => false,
             (DrawKind::Arc(ArcMode::FromCentre), Some(center), Some(start)) => {
                 (center.at.distance(at) - center.at.distance(start.at)).abs() <= SAME_MM
             }
@@ -611,6 +638,18 @@ impl DrawTool {
                 (_, true) => "Change both coordinates. Press Escape to remove the first corner.",
             };
         }
+        if let DrawKind::Polygon(circle) = self.kind {
+            return match (self.from, self.retry, circle) {
+                (None, ..) => "Click the centre. Press Escape to stop Polygon.",
+                (_, true, _) => "Click a different point. Press Escape to remove the centre.",
+                (_, _, PolygonCircle::Outer) => {
+                    "Click a corner. Press Escape to remove the centre."
+                }
+                (_, _, PolygonCircle::Inner) => {
+                    "Click the middle of a side. Press Escape to remove the centre."
+                }
+            };
+        }
         if self.kind == DrawKind::Circle {
             return match (self.from, self.retry) {
                 (None, _) => "Click the centre. Press Escape to stop Circle.",
@@ -806,7 +845,7 @@ mod tests {
         let tab = Tab::new(Project::new("Test"));
         let target = DrawTarget::active(0, &tab).unwrap();
         let mut tool = DrawTool::new(
-            DrawKind::in_mode(Some(ARC), ArcMode::ThreePoints).unwrap(),
+            DrawKind::in_mode(Some(ARC), Some(ArcMode::ThreePoints.name())).unwrap(),
             target,
         );
         assert_eq!(
@@ -902,7 +941,7 @@ mod tests {
         let tab = Tab::new(Project::new("Test"));
         let target = DrawTarget::active(0, &tab).unwrap();
         let mut tool = DrawTool::new(
-            DrawKind::in_mode(Some(ARC), ArcMode::FromCentre).unwrap(),
+            DrawKind::in_mode(Some(ARC), Some(ArcMode::FromCentre.name())).unwrap(),
             target,
         );
         assert_eq!(tool.prompt(), "Click the centre. Press Escape to stop Arc.");

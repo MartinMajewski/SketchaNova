@@ -16,13 +16,30 @@ use sketchanova_sketch::{Entity, Id, Shape};
 
 /// A length field shown in the project unit, stored in millimetres.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
+    length_input(ui, mm, unit, true)
+}
+
+pub(crate) fn length_input(
+    ui: &mut egui::Ui,
+    mm: &mut f64,
+    unit: Unit,
+    live: bool,
+) -> egui::Response {
     let mut v = unit.from_mm(*mm);
     let field = DragValue::new(&mut v)
         .speed(0.1)
         .max_decimals(3)
         .suffix(format!(" {}", unit.suffix()));
-    let response = number(ui, field);
-    if response.changed() {
+    let mut cancelled = false;
+    let response = crate::controls::value_row(ui, None, |ui| {
+        if live {
+            return number(ui, field);
+        }
+        let (response, escape) = crate::controls::edit_number(ui, field);
+        cancelled = escape;
+        response
+    });
+    if response.changed() && !cancelled {
         *mm = unit.to_mm(v);
     }
     response
@@ -62,7 +79,19 @@ pub enum Ask {
     /// Stop the active tool with no change.
     StopTool,
     /// Tell the user why the sketch refused a value.
+    Notice(String),
     Refused(String),
+}
+
+impl Ask {
+    fn combine(&mut self, next: Self) {
+        match (&*self, &next) {
+            (Self::Refused(_), _) | (_, Self::Nothing) => (),
+            (_, Self::Refused(_)) => *self = next,
+            (Self::Notice(_), _) => (),
+            _ => *self = next,
+        }
+    }
 }
 
 /// The content of the Insert from Sketch tool (contracts/ui-changes.md, Properties panel;
@@ -190,12 +219,19 @@ fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 /// An active Analyse tool shows its content in place of the selection settings (FR-016).
 /// A tree tool shows its own content. `draw` is the name of the active draw tool with its setting
 /// "Connect to existing points" (spec 030, FR-011).
+pub struct DrawProperties<'a> {
+    pub name: &'a str,
+    pub mode: Option<&'a str>,
+    pub connect: &'a mut bool,
+    pub sides: Option<&'a mut i32>,
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
     analyse_tool: Option<&Command>,
     tool: Option<&mut TreeTool>,
-    draw: Option<(&str, Option<&str>, &mut bool)>,
+    draw: Option<DrawProperties<'_>>,
     hover: &mut crate::constraint_list::Hover,
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
@@ -215,16 +251,50 @@ pub fn show(
     let unit = tab.project.unit;
     let mut ask = Ask::Nothing;
     scroll(ui, |ui| {
-        if let Some((name, mode, connect)) = draw {
+        if let Some(DrawProperties {
+            name,
+            mode,
+            connect,
+            sides,
+        }) = draw
+        {
             heading(ui, name);
             if let Some(mode) = mode {
                 ui.label(format!("Mode: {mode}"));
+            }
+            if let Some(sides) = sides {
+                ui.horizontal(|ui| {
+                    ui.label("Sides");
+                    number(ui, DragValue::new(sides).range(3..=64));
+                });
             }
             crate::controls::checkbox(ui, connect, CONNECT);
             let text = "On: a click on an existing point connects the new element to this point. \
                         Off: the new element uses only its position.";
             ui.label(RichText::new(text).small().color(T.text_dim));
             ui.add_space(8.0);
+        }
+        if let Some(action) = crate::polygon::show(ui, tab) {
+            ask = action;
+            if let Some(d) = &tab.dimension
+                && let Some(page) = tab.project.pages.get(tab.page)
+                && let Some(v) = page
+                    .sketches()
+                    .into_iter()
+                    .find(|v| v.sketch.id == d.sketch)
+                && let Some(c) = v.sketch.geometry.constraint(d.id)
+            {
+                heading(ui, "Constraints");
+                let row = crate::constraint_list::Row {
+                    g: &v.sketch.geometry,
+                    sketch: d.sketch,
+                    sketch_locked: v.locked,
+                    unit,
+                }
+                .show(ui, c, None, hover);
+                ask.combine(row);
+                return;
+            }
         }
         let Tab {
             project,
@@ -251,7 +321,10 @@ pub fn show(
                     ui.label(format!("{} items selected", more + 1));
                 }
             },
-            [r] => ask = element(ui, page, r, unit, name_edit, hover),
+            [r] => {
+                let action = element(ui, page, r, unit, name_edit, hover);
+                ask.combine(action);
+            }
             _ => {
                 heading(ui, "Selection");
                 ui.label(format!("{} elements selected", selection.len()));
@@ -720,7 +793,12 @@ fn element(
                     }),
                     (Shape::Circle { radius, .. }, _) => {
                         row(ui, "Radius", |ui| {
-                            length(ui, radius, unit);
+                            length_input(
+                                ui,
+                                radius,
+                                unit,
+                                crate::polygon::of(geometry, e.id).is_none(),
+                            );
                         });
                     }
                     (Shape::Arc { .. }, Some(Entity::Arc { radius, .. })) => {
@@ -750,7 +828,12 @@ fn element(
                     _ => {}
                 }
                 if shape != e.shape
-                    && let Err(error) = geometry.set_shape(e.id, shape)
+                    && let Err(error) = match (&shape, crate::polygon::of(geometry, e.id)) {
+                        (Shape::Circle { radius, .. }, Some(c)) => {
+                            geometry.set_polygon_diameter(c.id, 2. * radius)
+                        }
+                        _ => geometry.set_shape(e.id, shape),
+                    }
                 {
                     ask = Ask::Refused(error.to_string());
                 }
