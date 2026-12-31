@@ -39,6 +39,6 @@ The separate run met the limit of 16 ms for each picture. Both parallel runs exc
 ## Phase 3 — Verification
 
 - [X] T010 Run all checks and take pictures of the app. Write `specs/045-equal-tangent/verification.md`.
-- [ ] T011 Get the independent review from a different model family. Correct the accepted findings.
+- [X] T011 Get the independent review from a different model family. Correct the accepted findings.
 - [X] T013 Correct the findings of the first independent review, with a regression test for each one.
 - [X] T014 Correct the four findings of the second review and test mixed groups.

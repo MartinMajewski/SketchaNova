@@ -50,6 +50,22 @@ SC-004 now also includes the circumference. The table gives three separate runs 
 
 The worker measured a maximum of 16.5 ms for the circumference. Thus SC-004 is satisfied for the median, but not for each single picture.
 
+## After the second and the third review
+
+The second review confirmed the first corrections and gave four new findings (3 high, 1 medium). All are corrected in `8024e9c` to `843ac60`.
+The third review examined `843ac60`. All 12 earlier findings pass. It found two low edge cases and no necessary correction before the merge.
+
+At `843ac60`: 918 workspace tests and 23 long tests pass. Clippy and the format check pass. Test build `0.1.0-20261231120620`.
+A new long test compares 1,000 random sketches that contain equal circles and arcs with the same sketches without these circles. It found no exception.
+
+SC-004 at `843ac60`, three separate runs of the coordinator:
+
+| Target | Median | Maximum |
+|---|---|---|
+| Corner | 6.4 to 6.7 ms | 7.5 ms |
+| Centre | 9.6 to 9.7 ms | 12.3 ms |
+| Circumference | 13.8 to 13.9 ms | 17.0 ms |
+
 ## Pictures
 
 - [Equal after the first click](evidence/equal-first.png)
@@ -60,6 +76,6 @@ The worker measured a maximum of 16.5 ms for the circumference. Thus SC-004 is s
 ## Limits
 
 - A Tangent that cannot follow a projection does not try again. A stored side would be necessary for this.
-- A drag of the circumference with 64 connected sides can need approximately 16 ms for a picture.
+- A drag of the circumference with 64 connected sides can need up to approximately 17 ms for a picture.
 - Nobody tested Windows and Linux builds.
 - The random tests use one deterministic structure of the sketches with random sizes. They do not contain each possible structure.
