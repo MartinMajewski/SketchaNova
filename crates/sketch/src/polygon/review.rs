@@ -1,6 +1,6 @@
 //! Regression tests for the independent review of specification 044.
 use super::{tests::sample, *};
-use crate::{ConstraintCommand as C, solver};
+use crate::{ConstraintCommand as C, ControlKey, solver};
 use PolygonCircle::*;
 use Ref::{Element as E, Point as P};
 
@@ -325,4 +325,15 @@ fn finding_11_name_both_locked_diameters() {
         .unwrap_err()
         .to_string();
     assert_eq!(text.matches("locked diameter").count(), 2, "{text}");
+}
+
+#[test]
+fn finding_13_a_corner_on_its_own_circle_can_resize_it() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    g.add_constraint(&mut ids, K::Coincident, vec![P(p.corners[0]), E(p.circle)])
+        .unwrap();
+    let to = Point::new(20., 5.);
+    g.drag_control(side(&g, 0), ControlKey::Point(p.corners[0]), to)
+        .unwrap();
+    assert!(g.point(p.corners[0]).unwrap().pos.distance(to) < 1e-6);
 }

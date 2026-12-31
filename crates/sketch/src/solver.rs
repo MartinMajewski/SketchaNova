@@ -2351,6 +2351,7 @@ pub(crate) fn drag_with_arc(
     // its points and radius must remain available to the solver.
     let classes = Classes::local(g, &part)?;
     let mut centers = vec![];
+    let mut own_circles = Set::new();
     for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
         if let K::Polygon { circle, locked } = c.kind {
             let p = crate::polygon::Parts::read(g, &c.refs).ok_or(CONFLICT)?;
@@ -2361,6 +2362,7 @@ pub(crate) fn drag_with_arc(
                 })
             {
                 centers.push(Ref::Point(p.center));
+                own_circles.insert(p.circle);
             }
             if part.rules.len() == 1
                 && free.is_none()
@@ -2395,6 +2397,9 @@ pub(crate) fn drag_with_arc(
                 .element(*e)
                 .is_some_and(|curve| curve.shape.points().contains(p))
         {
+            if own_circles.contains(e) {
+                continue;
+            }
             fixed.push(Ref::Element(*e));
             // On a fixed circle the nearest direction gives the same
             // minimum. It also gives a useful step near the centre.
