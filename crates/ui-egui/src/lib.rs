@@ -1273,6 +1273,7 @@ pub struct SketchApp {
     dimension_field: Option<dimension_tool::Field>,
     /// The events for the next frames.
     input: input::InputQueue,
+    close_pending: bool,
     /// The last refusal from the properties panel. Other notices can replace it.
     panel_refusal: Option<String>,
     /// The press of a click refused a change. The release must not remove the notice.
@@ -1360,6 +1361,7 @@ impl SketchApp {
             draw_tool: None,
             dimension_field: None,
             input: input::InputQueue::default(),
+            close_pending: false,
             panel_refusal: None,
             new_notice: false,
             previous_notice: None,
@@ -1689,7 +1691,7 @@ impl SketchApp {
                 });
                 match result {
                     Err(why) => {
-                        self.new_notice = down;
+                        self.new_notice = down || self.input.press_waits();
                         self.ribbon.notice = Some(why);
                         ctx.request_repaint();
                     }
@@ -1953,9 +1955,22 @@ impl SketchApp {
 
     /// Quit and the window close button: if a project has changes, stop the close and ask.
     fn check_quit(&mut self, ctx: &egui::Context) {
-        if self.quit_confirmed || !ctx.input(|i| i.viewport().close_requested()) {
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if self.quit_confirmed || !(close || self.close_pending) {
             return;
         }
+        if let Some(field) = controls::focused_number(ctx) {
+            if close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            self.close_pending = true;
+            if self.input.is_empty() && ctx.input(|i| i.events.is_empty()) {
+                field.surrender_focus();
+            }
+            ctx.request_repaint();
+            return;
+        }
+        let deferred = std::mem::take(&mut self.close_pending);
         self.stop_tool();
         // A name that the user typed is a change too.
         for tab in &mut self.tabs {
@@ -1964,6 +1979,8 @@ impl SketchApp {
         if self.tabs.iter().any(Tab::changed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.modal = Some(Modal::ConfirmQuit);
+        } else if deferred {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
@@ -1974,8 +1991,11 @@ fn window_at_standard(ctx: &egui::Context) -> egui::Vec2 {
 }
 
 impl eframe::App for SketchApp {
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.input.divide(raw_input);
+        if let Some(field) = controls::focused_number(ctx) {
+            self.input.finish_number(raw_input, &field);
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -2021,7 +2041,6 @@ impl eframe::App for SketchApp {
             self.dismiss_warning();
         }
         let tool_before = self.ribbon.tool;
-        self.input.read();
         if !self.input.is_empty() {
             ctx.request_repaint();
         }
@@ -2035,6 +2054,7 @@ impl eframe::App for SketchApp {
         // The lock of a tool that started at the end of the last frame applies to the shortcuts.
         self.sync_tree_tool();
         self.check_quit(&ctx);
+        self.input.read(&ctx);
         self.sync_interface_size(&ctx);
         // The state at the frame start tells if a click or Esc was for a menu or About (R4).
         let menu_open = egui::Popup::is_any_open(&ctx) || self.window_open();
@@ -2452,6 +2472,7 @@ impl eframe::App for SketchApp {
         }
         if let properties::Ask::Refused(why) | properties::Ask::Notice(why) = &ask {
             self.panel_refusal = matches!(ask, properties::Ask::Refused(_)).then(|| why.clone());
+            self.new_notice = self.panel_refusal.is_some() && self.input.press_waits();
             self.ribbon.notice = Some(why.clone());
         }
         if ask == properties::Ask::StopTool {
@@ -5406,7 +5427,8 @@ mod tests {
             click_at(&mut app, &ctx, pos);
             assert!(ctx.text_edit_focused());
             type_text(&mut app, &ctx, "123");
-            assert_ne!(app.tabs[0].project, start);
+            // The name changes immediately. Width waits for the end of the edit.
+            assert_eq!(app.tabs[0].project == start, pos == width);
             app_frame(&mut app, &ctx, Some((egui::Key::Escape, true)));
             app_frame(&mut app, &ctx, Some((egui::Key::Escape, false)));
             app_frame(&mut app, &ctx, None);
@@ -5505,8 +5527,12 @@ mod tests {
     /// A click on Add page, which has no text.
     fn add_page_pos(app: &mut SketchApp, ctx: &egui::Context) -> egui::Pos2 {
         let output = frame_events(app, ctx, vec![]);
-        let adds = role_images(&output, ctx, scene_tree_icons::Role::Add);
-        let title = text_pos(&output, "LAYERS").unwrap();
+        page_button(&output, ctx)
+    }
+
+    fn page_button(output: &egui::FullOutput, ctx: &egui::Context) -> egui::Pos2 {
+        let adds = role_images(output, ctx, scene_tree_icons::Role::Add);
+        let title = text_pos(output, "LAYERS").unwrap();
         adds.into_iter()
             .filter(|p| p.y < title.y)
             .max_by(|a, b| a.y.total_cmp(&b.y))
@@ -6973,6 +6999,37 @@ mod tests {
         assert_eq!((width(&app), file.pages[0].width_mm), (123.0, 123.0));
         assert!(!app.tabs[0].changed());
         assert_eq!(name_of_step(&app), Some("Change Page Size"));
+    }
+
+    #[test]
+    fn text_commands_stay_in_the_number_field() {
+        use egui::{Event, Key};
+        let ctx = egui::Context::default();
+        let mut app = flange(&ctx);
+        let at = width_pos(&mut app, &ctx);
+        click_at(&mut app, &ctx, at);
+        type_text(&mut app, &ctx, "123");
+        click_at(&mut app, &ctx, at);
+        for event in [
+            key_event(Key::ArrowLeft, true),
+            key_event(Key::ArrowRight, true),
+            command_key(Key::A, false),
+            Event::Copy,
+            Event::Cut,
+            command_key(Key::Z, false),
+            command_key(Key::A, false),
+            Event::Paste("125".into()),
+        ] {
+            frame_events(&mut app, &ctx, vec![event]);
+            assert!(ctx.text_edit_focused());
+            assert_eq!(width(&app), 180.);
+            assert_eq!(name_of_step(&app), None);
+        }
+        tap_key(&mut app, &ctx, Key::Enter);
+        assert_eq!(width(&app), 125.);
+        undo_key(&mut app, &ctx);
+        assert_eq!(width(&app), 180.);
+        assert_eq!(name_of_step(&app), None);
     }
 
     /// Finding N4: a click stays a click if the next frame is late.

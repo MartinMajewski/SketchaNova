@@ -155,13 +155,18 @@ pub(crate) fn line_width(ui: &mut Ui, value: &mut f32, mixed: bool) -> bool {
             .range(RANGE)
             .clamp_existing_to_range(false)
     };
+    let old = *value;
     if !mixed {
-        return number(ui, field(value).suffix(" mm")).changed();
+        let (response, cancelled) = edit_number(ui, field(value).suffix(" mm"));
+        if cancelled {
+            *value = old;
+        }
+        return response.changed() && !cancelled;
     }
     // The first element can have the typed value already. Then the field reports no change.
     let typed = std::cell::Cell::new(None);
     let mut shown = *value;
-    let response = number(
+    let (response, cancelled) = edit_number(
         ui,
         field(&mut shown)
             .custom_formatter(|_, _| "Mixed".to_owned())
@@ -172,7 +177,7 @@ pub(crate) fn line_width(ui: &mut Ui, value: &mut f32, mixed: bool) -> bool {
                 number
             }),
     );
-    let changed = response.changed() || typed.get().is_some();
+    let changed = !cancelled && (response.changed() || typed.get().is_some());
     if changed {
         *value = typed.get().map_or(shown, |n| n as f32);
         *value = value.clamp(*RANGE.start(), *RANGE.end());
@@ -289,13 +294,23 @@ pub(crate) fn number(ui: &mut Ui, value: egui::DragValue<'_>) -> Response {
     response
 }
 
+/// Only a number field needs a separate frame to apply its text.
+pub(crate) fn focused_number(ctx: &egui::Context) -> Option<egui::Response> {
+    let id = ctx.memory(egui::Memory::focused)?;
+    let number = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("focused number")));
+    ctx.read_response(id).filter(|_| number == Some(id))
+}
+
 /// After Escape, egui can submit the text again on the next frame.
 /// Ignore both results, also for a field with its own parser.
 pub(crate) fn edit_number(ui: &mut Ui, value: egui::DragValue<'_>) -> (Response, bool) {
     let response = number(ui, value.update_while_editing(false));
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("focused number"), response.id));
+    }
     let key = response.id.with("cancel number");
     let frame = ui.ctx().cumulative_frame_nr();
-    if response.lost_focus() && ui.input(|i| i.key_down(egui::Key::Escape)) {
+    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         ui.data_mut(|d| d.insert_temp(key, frame));
     }
     let cancelled = ui.data(|d| d.get_temp::<u64>(key).is_some_and(|f| frame <= f + 1));

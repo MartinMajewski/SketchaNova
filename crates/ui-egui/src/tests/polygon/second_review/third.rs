@@ -68,25 +68,8 @@ fn finding_6_keep_refusal() {
 fn finding_1_cancel() {
     for (name, input) in [("6", "12"), ("20.0", "30"), ("10.0", "15"), ("8.0", "9")] {
         for switch in [false, true] {
-            let (mut f, s, _, circle) = hex();
+            let mut f = number_fixture(name);
             let tab = &mut f.app.tabs[0];
-            if name == "10.0" {
-                tab.selection[0].element = circle;
-            }
-            if name == "8.0" {
-                let project = &mut tab.project;
-                let g = &mut project.pages[0].sketch_mut(s).unwrap().geometry;
-                let E(side) = g.constraints[0].refs[1] else {
-                    unreachable!()
-                };
-                let Shape::Line { a, .. } = g.element(side).unwrap().shape else {
-                    unreachable!()
-                };
-                let q = g.add_point(&mut project.ids, Point::new(68., 30.)).unwrap();
-                g.add_dimension(&mut project.ids, K::Distance(8.), vec![P(a), P(q)], None)
-                    .unwrap();
-                tab.record().unwrap();
-            }
             let selection = tab.selection.clone();
             let before = tab.project.clone();
             for key in [Key::Escape, Key::Enter] {
@@ -263,5 +246,251 @@ fn finding_2_drag_recovers() {
         assert_ne!(f.app.tabs[0].project.pages, before);
         f.app.tabs[0].step(false);
         assert_eq!(f.app.tabs[0].project.pages, before);
+    }
+}
+
+#[test]
+fn length_digits_wait_for_the_end_of_the_edit() {
+    for name in ["10.0", "43.0", "297.0"] {
+        let mut f = Fixture::new(TO_CORNER);
+        f.app.ribbon.stop_tool();
+        let tab = &mut f.app.tabs[0];
+        let sketch = tab.active_sketch().unwrap();
+        let project = &mut tab.project;
+        let g = &mut project.pages[0].sketch_mut(sketch).unwrap().geometry;
+        let element = g
+            .add_circle(&mut project.ids, Point::new(43., 30.), 10.)
+            .unwrap();
+        if name == "43.0" {
+            // The distance permits X = 0.5. It refuses X = 0.
+            let Shape::Circle { center, .. } = g.element(element).unwrap().shape else {
+                unreachable!()
+            };
+            let q = g
+                .add_point(&mut project.ids, Point::new(21.75, 30.))
+                .unwrap();
+            g.constrain(&mut project.ids, C::Pin, &[P(q)]).unwrap();
+            g.add_dimension(
+                &mut project.ids,
+                K::Distance(21.25),
+                vec![P(center), P(q)],
+                None,
+            )
+            .unwrap();
+            assert!(g.clone().move_point(center, Point::new(0., 30.)).is_err());
+        }
+        if name != "297.0" {
+            tab.selection = vec![ElementRef { sketch, element }];
+        }
+        tab.record().unwrap();
+        let before = tab.project.clone();
+        frame_tall(&mut f, vec![]);
+        let at = field(&frame_tall(&mut f, vec![]), name).unwrap();
+        for events in [
+            click_events(at, true),
+            click_events(at, false),
+            vec![command_key(Key::A, false)],
+            vec![Event::Text("0".into())],
+            vec![Event::Text(".5".into())],
+        ] {
+            frame_tall(&mut f, events);
+            assert_eq!(f.app.tabs[0].project, before, "{name}");
+            assert!(f.app.ribbon.notice.is_none(), "{name}");
+        }
+        frame_tall(&mut f, vec![key_event(Key::Enter, true)]);
+        let page = &f.app.tabs[0].project.pages[0];
+        let g = &page.sketch(sketch).unwrap().geometry;
+        let Shape::Circle { center, radius } = g.element(element).unwrap().shape else {
+            unreachable!()
+        };
+        assert_eq!(
+            match name {
+                "10.0" => radius,
+                "43.0" => g.point(center).unwrap().pos.x,
+                _ => page.width_mm,
+            },
+            0.5
+        );
+    }
+}
+
+fn number_fixture(name: &str) -> Fixture {
+    let (mut f, s, _, circle) = hex();
+    let tab = &mut f.app.tabs[0];
+    if name == "10.0" {
+        tab.selection[0].element = circle;
+    }
+    if name == "8.0" {
+        let project = &mut tab.project;
+        let g = &mut project.pages[0].sketch_mut(s).unwrap().geometry;
+        let E(side) = g.constraints[0].refs[1] else {
+            unreachable!()
+        };
+        let Shape::Line { a, .. } = g.element(side).unwrap().shape else {
+            unreachable!()
+        };
+        let q = g.add_point(&mut project.ids, Point::new(68., 30.)).unwrap();
+        g.add_dimension(&mut project.ids, K::Distance(8.), vec![P(a), P(q)], None)
+            .unwrap();
+        tab.record().unwrap();
+    }
+    f
+}
+
+#[test]
+fn the_number_precedes_the_next_action() {
+    use eframe::App;
+    for (name, input) in [("10.0", "15"), ("20.0", "30"), ("8.0", "9")] {
+        for action in [
+            "Enter",
+            "New",
+            "Save",
+            "Tab",
+            "Project",
+            "Other",
+            "Page",
+            "Line",
+            "Close",
+            "System",
+            "Refused",
+            "Escape",
+            "Close project",
+        ] {
+            let mut f = number_fixture(name);
+            let before = f.app.tabs[0].project.clone();
+            f.app.tabs[0].saved = before.clone();
+            f.app.tabs.push(Tab::new(Project::new("Other")));
+            #[cfg(target_os = "macos")]
+            if action == "System" {
+                f.app.active_menu = Some(macos_menu::NativeMenu::new(
+                    Box::new(macos_menu::tests::Fake::default()),
+                    macos_menu::Queue::default(),
+                ));
+            }
+            frame_tall(&mut f, vec![]);
+            let out = frame_tall(&mut f, vec![]);
+            let at = field(&out, name).unwrap();
+            for events in [
+                click_events(at, true),
+                click_events(at, false),
+                vec![command_key(Key::A, false)],
+                vec![Event::Text(
+                    if action == "Refused" { "0" } else { input }.into(),
+                )],
+            ] {
+                frame_tall(&mut f, events);
+            }
+            assert_eq!(f.app.tabs[0].project, before);
+            match action {
+                "Enter" | "Tab" => {
+                    frame_tall(
+                        &mut f,
+                        vec![key_event(
+                            if action == "Tab" {
+                                Key::Tab
+                            } else {
+                                Key::Enter
+                            },
+                            true,
+                        )],
+                    );
+                }
+                "New" => {
+                    frame_tall(&mut f, vec![command_key(Key::N, false)]);
+                    assert_eq!(f.app.tabs.len(), 3);
+                }
+                "Close project" => {
+                    frame_tall(&mut f, vec![command_key(Key::W, false)]);
+                    assert!(f.app.modal.is_some());
+                }
+                "Save" | "Escape" | "Refused" => {
+                    let path = std::env::temp_dir()
+                        .join(format!("length-{}-{name}.sketchanova", std::process::id()));
+                    f.app.tabs[0].path = Some(path.clone());
+                    let mut events = vec![command_key(Key::S, false)];
+                    if action == "Escape" {
+                        events.insert(0, key_event(Key::Escape, true));
+                    }
+                    frame_tall(&mut f, events);
+                    let saved = sketchanova_io::open(&path).unwrap().project;
+                    std::fs::remove_file(path).unwrap();
+                    if action != "Save" {
+                        assert_eq!(saved, before);
+                        assert_eq!(f.app.tabs[0].project, before);
+                        assert_eq!(
+                            f.app.ribbon.notice.is_some(),
+                            action == "Refused",
+                            "{name} {action}"
+                        );
+                        continue;
+                    }
+                    assert_ne!(saved, before);
+                    assert_eq!(saved, f.app.tabs[0].project);
+                }
+                "Close" => {
+                    let mut raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280., 1100.),
+                        )),
+                        ..Default::default()
+                    };
+                    raw.viewports
+                        .get_mut(&egui::ViewportId::ROOT)
+                        .unwrap()
+                        .events
+                        .push(egui::ViewportEvent::Close);
+                    f.app.raw_input_hook(&f.ctx, &mut raw);
+                    let _ = f
+                        .ctx
+                        .run_ui(raw, |ui| f.app.ui(ui, &mut eframe::Frame::_new_kittest()));
+                    frame_tall(&mut f, vec![]);
+                    assert!(matches!(f.app.modal, Some(Modal::ConfirmQuit)));
+                }
+                "System" => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        let menu = f.app.active_menu.as_ref().unwrap();
+                        menu.pending
+                            .lock()
+                            .unwrap()
+                            .push_back(menu.id(menu_bar::MenuAction::Settings));
+                        frame_tall(&mut f, vec![]);
+                        frame_tall(&mut f, vec![]);
+                        assert!(f.app.settings_open);
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    continue;
+                }
+                _ => {
+                    let pos = if action == "Page" {
+                        page_button(&out, &f.ctx)
+                    } else {
+                        text_pos(&out, action).unwrap()
+                    };
+                    frame_tall(&mut f, click_events(pos, true));
+                    frame_tall(&mut f, click_events(pos, false));
+                    match action {
+                        "Project" => {
+                            let pos = text_pos(&frame_tall(&mut f, vec![]), "New").unwrap();
+                            frame_tall(&mut f, click_events(pos, true));
+                            frame_tall(&mut f, click_events(pos, false));
+                            assert_eq!(f.app.tabs.len(), 3);
+                        }
+                        "Other" => assert_eq!(f.app.active, 1),
+                        "Page" => {
+                            assert_eq!(f.app.tabs[0].page, 1);
+                            f.app.tabs[0].step(false);
+                        }
+                        "Line" => assert!(f.app.ribbon.tool.is_some()),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            let tab = &mut f.app.tabs[0];
+            assert_ne!(tab.project.pages, before.pages, "{name} {action}");
+            tab.step(false);
+            assert_eq!(tab.project.pages, before.pages, "{name} {action}");
+        }
     }
 }

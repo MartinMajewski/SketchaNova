@@ -493,6 +493,20 @@ impl crate::SketchApp {
         let Some(menu) = &mut self.active_menu else {
             return;
         };
+        if let Some(field) = crate::controls::focused_number(ctx)
+            && menu.pending.lock().is_ok_and(|queue| {
+                queue
+                    .iter()
+                    .find_map(|id| menu.items.get(id))
+                    .is_some_and(|a| !a.edits_text())
+            })
+        {
+            if ctx.input(|i| i.events.is_empty()) {
+                field.surrender_focus();
+            }
+            ctx.request_repaint();
+            return;
+        }
         let Some(action) = menu.next() else {
             return;
         };

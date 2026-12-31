@@ -1,5 +1,5 @@
 //! The properties of a polygon constraint and its parts.
-use crate::{Tab, controls::edit_number, heading, properties::length_input};
+use crate::{Tab, controls::edit_number, heading, properties::length};
 use sketchanova_doc::ElementRef;
 use sketchanova_sketch::{Constraint, ConstraintKind, Geometry, Id, PolygonCircle, Ref, Shape};
 
@@ -108,7 +108,7 @@ pub fn show(ui: &mut egui::Ui, tab: &mut Tab) -> Option<crate::properties::Ask> 
                             reveal,
                             name: "diameter",
                         }),
-                        |ui| length_input(ui, &mut diameter, tab.project.unit, false),
+                        |ui| length(ui, &mut diameter, tab.project.unit),
                     );
                     ui.end_row();
                 });

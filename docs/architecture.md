@@ -148,6 +148,10 @@ Row 1 is the menu bar. Row 2 is the project tab bar. The canvas fills the window
 - `layers.rs`: the layer tree. A click on a parent row selects and opens the parent, and a second click closes it. Each open group, sketch and profile has a guide line in its class colour. A row outside the visible area does not draw its contents, but it keeps its height (spec 024). The drop depth follows the horizontal movement of the drag (spec 020). `pick` applies a click with its modifier to the selection, and the context menu has Rename, Group Sketches and Delete (spec 021).
 - `controls.rs`: `name_field` is the one text field for the name of an item, in the tree and in the properties panel (spec 021). The file also has the controls that the egui style cannot draw: checkbox, main button, danger button, value group, number field, text field and colour (spec 017).
 - `input.rs`: a queue that gives each action (click, command key, Enter, Paste) its own frame, so that the sequence of fast input stays correct (spec 022, research R9).
+  Before an outside press or a project shortcut, the queue gives the number field a frame to apply its text.
+  The field loses focus in that frame. The next frame runs the action in its original sequence.
+  Enter and Tab use the focus rules of egui. Escape discards the text.
+  The macOS menu and the window close request also wait for the number edit. See [length-field-input](defects/length-field-input.md).
 - `interface_size.rs`: the size of the full interface, 80 % to 200 %. A small window limits the used size. The selected size is an application preference (spec 017).
 - `scene_tree_icons.rs`: SVG icons rasterized to textures, one for each size and density. The sources are the Phosphor files in `assets/icons/phosphor/`, the own drawings in `assets/icons/commands/` and `assets/icons/scene-tree/arc.svg`. The macro `icon!` in `catalogue.rs` puts the SVG of each command into the catalogue. `ribbon.rs` gives the icons their class colour.
 - `export.rs`: the SVG export panel, its options and the worker thread that writes the file (spec 016). `SketchApp.export` holds its state. The panel shows while SVG is the active ribbon tool.

@@ -12,6 +12,8 @@ pub struct InputQueue {
     waiting: VecDeque<Timed>,
     /// The events of the last frame, until the user interface reads them.
     given: Vec<Timed>,
+    /// End the edit only when the window reads the frame.
+    finish: Option<egui::Id>,
 }
 
 /// An event that can start or end an action. Text has no own frame, so fast typing has no delay.
@@ -68,9 +70,43 @@ impl InputQueue {
         }
     }
 
+    /// Leave the action in the queue. The field reads its text on loss of focus.
+    pub fn finish_number(&mut self, raw: &mut RawInput, field: &egui::Response) {
+        let leave = raw.events.iter().any(|event| match event {
+            Event::PointerButton {
+                pos, pressed: true, ..
+            } => !field.rect.contains(*pos),
+            Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                ..
+            } => modifiers.command && crate::menu_bar::ends_edit(*key, *modifiers),
+            _ => false,
+        });
+        if leave {
+            for event in self.given.drain(..).rev() {
+                self.waiting.push_front(event);
+            }
+            raw.events.clear();
+            self.finish = Some(field.id);
+        }
+    }
+
     /// The user interface read the events of this frame.
-    pub fn read(&mut self) {
+    pub fn read(&mut self, ctx: &egui::Context) {
+        if let Some(id) = self.finish.take() {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
         self.given.clear();
+    }
+
+    /// The press that ends the edit can also start a project step.
+    pub fn press_waits(&self) -> bool {
+        self.waiting
+            .iter()
+            .find(|(_, e)| is_action(e))
+            .is_some_and(|(_, e)| matches!(e, Event::PointerButton { pressed: true, .. }))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -158,7 +194,7 @@ mod tests {
                 queue.divide(&mut raw);
                 assert_eq!(raw.events, frame);
             }
-            queue.read();
+            queue.read(&egui::Context::default());
             raw = RawInput {
                 time: Some(2.0),
                 ..Default::default()
@@ -187,7 +223,7 @@ mod tests {
         assert_eq!(raw.events, [key(false)]);
         assert!(queue.is_empty());
         // Two presses of the user are two actions.
-        queue.read();
+        queue.read(&egui::Context::default());
         raw.events = vec![key(false), key(false)];
         queue.divide(&mut raw);
         assert!(!queue.is_empty());
