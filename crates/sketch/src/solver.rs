@@ -19,11 +19,15 @@ use Var::*;
 
 /// The solver reads geometry directly. Bulk display queries use the sketch index.
 pub(crate) trait Lookup {
+    fn constraints(&self) -> &[Constraint];
     fn element(&self, id: Id) -> Option<&crate::Element>;
     fn point(&self, id: Id) -> Option<&crate::SketchPoint>;
 }
 
 impl Lookup for Geometry {
+    fn constraints(&self) -> &[Constraint] {
+        &self.constraints
+    }
     fn element(&self, id: Id) -> Option<&crate::Element> {
         self.element(id)
     }
@@ -33,6 +37,9 @@ impl Lookup for Geometry {
 }
 
 impl Lookup for crate::Index<'_> {
+    fn constraints(&self) -> &[Constraint] {
+        &self.geometry.constraints
+    }
     fn element(&self, id: Id) -> Option<&crate::Element> {
         self.element(id)
     }
@@ -60,6 +67,79 @@ impl Var {
     }
 }
 
+#[derive(Default)]
+struct Joints(Map<Id, Id>);
+impl Joints {
+    fn root(&self, mut p: Id) -> Id {
+        while let Some(&next) = self.0.get(&p) {
+            p = next
+        }
+        p
+    }
+    fn connect(&mut self, a: Id, b: Id) {
+        let (u, v) = (self.root(a), self.root(b));
+        if u != v {
+            self.0.insert(u.max(v), u.min(v));
+        }
+    }
+    fn add(&mut self, c: &Constraint) {
+        if let (K::Coincident, [Ref::Point(a), Ref::Point(b)]) = (&c.kind, c.refs.as_slice()) {
+            self.connect(*a, *b)
+        }
+    }
+    fn shared(&self, first: [Id; 2], second: [Id; 2]) -> Option<[Id; 2]> {
+        for p in first {
+            for q in second {
+                if self.root(p) == self.root(q) {
+                    return Some([p, q]);
+                }
+            }
+        }
+        None
+    }
+    fn chord(&self, g: &impl Lookup, a: Id, b: Id) -> bool {
+        let ends = |id| g.element(id).and_then(|e| e.shape.ends());
+        let (Some([p, q]), Some([s, t])) = (ends(a), ends(b)) else {
+            return false;
+        };
+        let separate = |x, y| {
+            g.point(x)
+                .zip(g.point(y))
+                .is_some_and(|(x, y)| x.pos.distance(y.pos) > ACCEPT)
+        };
+        if !separate(p, q) || !separate(s, t) {
+            return false;
+        }
+        let [p, q, s, t] = [p, q, s, t].map(|p| self.root(p));
+        (p == s && q == t) || (p == t && q == s)
+    }
+}
+fn present_joints(g: &impl Lookup, first: [Id; 2], second: [Id; 2]) -> Joints {
+    let mut joints = Joints::default();
+    if first.iter().any(|&a| {
+        second.iter().any(|&b| {
+            a != b
+                && g.point(a)
+                    .zip(g.point(b))
+                    .is_some_and(|(p, q)| p.pos.distance(q.pos) <= ACCEPT)
+        })
+    }) {
+        for c in g.constraints().iter().filter(|c| {
+            c.kind == K::Coincident
+                && matches!(c.refs.as_slice(), [Ref::Point(_), Ref::Point(_)])
+                && satisfied(g, c)
+        }) {
+            joints.add(c)
+        }
+    }
+    joints
+}
+fn common_end(g: &impl Lookup, a: Id, b: Id) -> Option<[Id; 2]> {
+    let first = g.element(a)?.shape.ends()?;
+    let second = g.element(b)?.shape.ends()?;
+    present_joints(g, first, second).shared(first, second)
+}
+
 fn line(g: &impl Lookup, id: Id) -> Option<[Id; 2]> {
     if let Shape::Line { a, b } = g.element(id)?.shape {
         Some([a, b])
@@ -69,6 +149,11 @@ fn line(g: &impl Lookup, id: Id) -> Option<[Id; 2]> {
 }
 
 fn equal(g: &impl Lookup, c: &Constraint) -> Option<Vec<(Var, Var)>> {
+    if let (K::Equal, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice()) {
+        Radius(*a).value(g)?;
+        Radius(*b).value(g)?;
+        return Some(vec![(Radius(*a), Radius(*b))]);
+    }
     let [a, b] = match c.refs.as_slice() {
         [Ref::Point(a), Ref::Point(b)] => [*a, *b],
         [Ref::Element(e)] => line(g, *e)?,
@@ -83,7 +168,101 @@ fn equal(g: &impl Lookup, c: &Constraint) -> Option<Vec<(Var, Var)>> {
 }
 
 #[derive(Clone, Copy)]
+struct Curve {
+    center: Id,
+    start: Option<Id>,
+    radius: f64,
+}
+
+fn curve(g: &impl Lookup, id: Id) -> Option<Curve> {
+    match g.element(id)?.shape {
+        Shape::Circle { center, radius } => Some(Curve {
+            center,
+            start: None,
+            radius,
+        }),
+        Shape::Arc { center, start, .. } => Some(Curve {
+            center,
+            start: Some(start),
+            radius: g.point(center)?.pos.distance(g.point(start)?.pos),
+        }),
+        _ => None,
+    }
+}
+
+impl Curve {
+    fn append_radius(self, id: Id, vars: &mut Vec<Var>) {
+        if let Some(p) = self.start {
+            vars.extend([X(p), Y(p)])
+        } else {
+            vars.push(Radius(id))
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Contact {
+    Line(f64),
+    Outside,
+    Inside(f64),
+}
+
+impl Contact {
+    fn distance(self, a: f64, b: f64) -> f64 {
+        match self {
+            Self::Line(sign) => sign * b,
+            Self::Outside => a + b,
+            Self::Inside(sign) => sign * (a - b),
+        }
+    }
+}
+
+fn contact(g: &impl Lookup, refs: &[Ref]) -> Option<Contact> {
+    let [Ref::Element(a), Ref::Element(b)] = *refs else {
+        return None;
+    };
+    let pos = |id| Some(g.point(id)?.pos);
+    if let Some([s, t]) = line(g, a).or_else(|| line(g, b)) {
+        let c = pos(curve(g, a).or_else(|| curve(g, b))?.center)?;
+        let (p, q) = (pos(s)?, pos(t)?);
+        let cross = (q.x - p.x) * (c.y - p.y) - (q.y - p.y) * (c.x - p.x);
+        return Some(Contact::Line(if cross < 0. { -1. } else { 1. }));
+    }
+    let (u, v) = (curve(g, a)?, curve(g, b)?);
+    let d = pos(u.center)?.distance(pos(v.center)?);
+    if (u.radius - v.radius).abs() <= ACCEPT {
+        (d > 0.).then_some(Contact::Outside)
+    } else if d >= u.radius.max(v.radius) {
+        Some(Contact::Outside)
+    } else {
+        Some(Contact::Inside((u.radius - v.radius).signum()))
+    }
+}
+
+pub(crate) fn check_contact(g: &Geometry, refs: &[Ref]) -> Result<(), SketchError> {
+    if let [Ref::Element(a), Ref::Element(b)] = *refs
+        && let Some(first) = g.element(a).and_then(|e| e.shape.ends())
+        && let Some(second) = g.element(b).and_then(|e| e.shape.ends())
+        && present_joints(g, first, second).chord(g, a, b)
+    {
+        return Err(SketchError::BadValue(
+            "Two elements with both ends in common cannot be tangent.",
+        ));
+    }
+    if contact(g, refs).is_none() {
+        return Err(SketchError::BadValue(
+            "Two curves with the same centre and equal radii cannot have one point of contact.",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
 enum Rule {
+    TangentLine(f64, bool),
+    TangentCurves(Contact, bool, bool),
+    EqualLength,
+    ParallelRadii,
     Perpendicular,
     Line,
     Circle,
@@ -108,6 +287,21 @@ impl Rule {
         let c = p(4);
         let (x, y) = (b.x - a.x, b.y - a.y);
         match self {
+            Self::TangentLine(sign, arc) => {
+                let r = if arc { c.distance(p(6)) } else { v[6] };
+                (x * (c.y - a.y) - y * (c.x - a.x)) / a.distance(b) - sign * r
+            }
+            Self::TangentCurves(contact, first_arc, second_arc) => {
+                let r = if first_arc { a.distance(c) } else { v[4] };
+                let i = if first_arc { 6 } else { 5 };
+                let s = if second_arc { b.distance(p(i)) } else { v[i] };
+                a.distance(b) - contact.distance(r, s)
+            }
+            Self::ParallelRadii => {
+                let d = p(6);
+                (x * (d.y - c.y) - y * (d.x - c.x)) / (a.distance(b) * c.distance(d))
+            }
+            Self::EqualLength => a.distance(b) - c.distance(p(6)),
             Self::Perpendicular => {
                 let d = p(6);
                 (x * (d.x - c.x) + y * (d.y - c.y)) / (a.distance(b) * c.distance(d))
@@ -132,6 +326,14 @@ impl Rule {
 }
 
 fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
+    equation_for(g, c, None, None)
+}
+fn equation_for(
+    g: &impl Lookup,
+    c: &Constraint,
+    joints: Option<&Joints>,
+    part: Option<&Part>,
+) -> Option<(Rule, Vec<Var>)> {
     use Ref::{Element, Point};
     let pair = |p| [X(p), Y(p)];
     // The sign of a side comes from the present geometry. Thus `satisfied` tests the value
@@ -146,6 +348,63 @@ fn equation(g: &impl Lookup, c: &Constraint) -> Option<(Rule, Vec<Var>)> {
     };
     match (&c.kind, c.refs.as_slice()) {
         _ if !c.has_effect() => None,
+        (K::Tangent, [Element(a), Element(b)]) => {
+            let contact = part.map_or_else(|| contact(g, &c.refs), |p| p.contact(g, c))?;
+            let mut shared = None;
+            if let (Some(first), Some(second)) =
+                (g.element(*a)?.shape.ends(), g.element(*b)?.shape.ends())
+            {
+                let present;
+                let joints = if let Some(joints) = joints {
+                    joints
+                } else {
+                    present = present_joints(g, first, second);
+                    &present
+                };
+                if joints.chord(g, *a, *b) {
+                    return None;
+                }
+                shared = joints.shared(first, second);
+            }
+            if let Some([p, q]) = shared {
+                let direction = |id, end| line(g, id).or_else(|| Some([curve(g, id)?.center, end]));
+                let vars = direction(*a, p)?
+                    .into_iter()
+                    .chain(direction(*b, q)?)
+                    .flat_map(pair)
+                    .collect();
+                let rule = if matches!(contact, Contact::Line(_)) {
+                    Rule::Perpendicular
+                } else {
+                    Rule::ParallelRadii
+                };
+                return Some((rule, vars));
+            }
+            tangent_distance(g, a, b, contact)
+        }
+        (K::Equal, [Element(a), Element(b)]) => {
+            let segment = |id| match g.element(id)?.shape {
+                Shape::Arc { center, start, .. } => Some([center, start]),
+                _ => line(g, id),
+            };
+            match (segment(*a), segment(*b)) {
+                (Some(u), Some(v)) => Some((
+                    Rule::EqualLength,
+                    u.into_iter().chain(v).flat_map(pair).collect(),
+                )),
+                (Some(u), None) | (None, Some(u)) => {
+                    let circle = if segment(*a).is_none() { *a } else { *b };
+                    Some((
+                        Rule::Circle,
+                        u.into_iter()
+                            .flat_map(pair)
+                            .chain([Radius(circle)])
+                            .collect(),
+                    ))
+                }
+                _ => None,
+            }
+        }
         (K::Distance(value), [Point(a), Point(b)]) => Some((
             Rule::Distance(*value),
             [*a, *b].into_iter().flat_map(pair).collect(),
@@ -209,7 +468,7 @@ pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
                 .is_some_and(|(x, y)| (x - y).abs() <= ACCEPT)
         });
     }
-    equation(g, c).is_some_and(|(rule, vars)| {
+    let accepts = |(rule, vars): (Rule, Vec<Var>)| {
         let mut values = [0.; 8];
         for (slot, v) in values.iter_mut().zip(vars) {
             let Some(value) = v.value(g) else {
@@ -218,7 +477,19 @@ pub(crate) fn satisfied(g: &impl Lookup, c: &Constraint) -> bool {
             *slot = value;
         }
         rule.error(&values).abs() <= ACCEPT
-    })
+    };
+    let Some(eq) = equation(g, c) else {
+        return false;
+    };
+    if let (K::Tangent, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice())
+        && matches!(eq.0, Rule::Perpendicular | Rule::ParallelRadii)
+        && !contact(g, &c.refs)
+            .and_then(|mode| tangent_distance(g, a, b, mode))
+            .is_some_and(accepts)
+    {
+        return false;
+    }
+    accepts(eq)
 }
 
 pub(crate) fn active(g: &Geometry) -> Set<Id> {
@@ -231,6 +502,7 @@ pub(crate) fn active(g: &Geometry) -> Set<Id> {
 
 #[derive(Default)]
 pub(crate) struct Classes {
+    joints: Joints,
     parent: Map<Var, Var>,
     fixed: Map<Var, f64>,
     upper: Map<Var, f64>,
@@ -252,6 +524,7 @@ impl Classes {
         let contains = |r| refs.is_none_or(|set| set.contains(&r));
         let mut classes = Self::default();
         for c in g.constraints.iter().filter(|c| rules.contains(&c.id)) {
+            classes.joints.add(c);
             for (a, b) in equal(g, c).unwrap_or_default() {
                 let (a, b) = (classes.root(a), classes.root(b));
                 if a != b {
@@ -302,6 +575,31 @@ impl Classes {
     }
     pub(crate) fn constant(&self, v: Var) -> bool {
         self.fixed.contains_key(&self.root(v))
+    }
+    pub(crate) fn constant_radius(&self, g: &Geometry, rules: &Set<Id>, id: Id) -> bool {
+        if self.constant(Radius(id)) {
+            return true;
+        }
+        let mut group = Joints::default();
+        for c in &g.constraints {
+            if let (K::Equal, [Ref::Element(a), Ref::Element(b)]) = (&c.kind, c.refs.as_slice())
+                && rules.contains(&c.id)
+            {
+                group.connect(*a, *b);
+            }
+        }
+        let root = group.root(id);
+        let fixed = |p| self.constant(X(p)) && self.constant(Y(p));
+        g.elements.iter().any(|e| {
+            group.root(e.id) == root
+                && match e.shape {
+                    Shape::Circle { .. } => self.constant(Radius(e.id)),
+                    Shape::Arc { center, start, end } => {
+                        fixed(center) && (fixed(start) || fixed(end))
+                    }
+                    _ => false,
+                }
+        })
     }
     fn pin(&mut self, v: Var, value: f64) -> Result<(), SketchError> {
         self.protected.insert(v);
@@ -354,11 +652,38 @@ impl Active {
 }
 
 pub(crate) struct Part {
+    contacts: Map<Id, Contact>,
+    join: Option<(Id, Id)>,
     pub(crate) refs: Set<Ref>,
     pub(crate) rules: Set<Id>,
 }
 
 impl Part {
+    fn mixed(&self, g: &Geometry) -> bool {
+        g.constraints.iter().any(|c| {
+            let [Ref::Element(a), Ref::Element(b)] = c.refs[..] else {
+                return false;
+            };
+            c.kind == K::Equal
+                && self.rules.contains(&c.id)
+                && matches!(
+                    (
+                        g.element(a).map(|e| &e.shape),
+                        g.element(b).map(|e| &e.shape)
+                    ),
+                    (Some(Shape::Arc { .. }), Some(Shape::Circle { .. }))
+                        | (Some(Shape::Circle { .. }), Some(Shape::Arc { .. }))
+                )
+        })
+    }
+
+    fn contact(&self, g: &impl Lookup, c: &Constraint) -> Option<Contact> {
+        self.contacts
+            .get(&c.id)
+            .copied()
+            .or_else(|| contact(g, &c.refs))
+    }
+
     pub(crate) fn new(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Self {
         let mut edges = Map::<Ref, Vec<Ref>>::new();
         let mut connect = |a, b| {
@@ -390,7 +715,12 @@ impl Part {
             .filter(|c| rules.contains(&c.id) && c.refs.iter().any(|r| refs.contains(r)))
             .map(|c| c.id)
             .collect();
-        Self { refs, rules }
+        Self {
+            refs,
+            rules,
+            join: None,
+            contacts: Map::new(),
+        }
     }
 }
 
@@ -452,8 +782,10 @@ impl Row {
 #[derive(Clone, Copy)]
 enum Freedom {
     FixedSweep,
+    KeepRadii,
     FreeEnd(Id),
     FreeSweep,
+    Mixed,
     FreeRadii,
     // A rank check includes the radii that the solution kept constant.
     Rank,
@@ -489,6 +821,9 @@ impl System {
         targets: &[Var],
     ) -> Result<Self, SketchError> {
         let mut classes = Classes::local(g, part)?;
+        if let Some((a, b)) = part.join {
+            classes.joints.connect(a, b);
+        }
         for &r in held {
             for v in variables(g, r)? {
                 classes.pin(v, v.value(g).ok_or(CONFLICT)?)?;
@@ -521,12 +856,61 @@ impl System {
             classes.fixed.insert(root, value);
         }
         // A circle with a Radius dimension has a free radius with one equation.
-        let sized: Set<_> = g
+        let mut sized: Set<_> = g
             .constraints
             .iter()
             .filter(|c| part.rules.contains(&c.id) && matches!(c.kind, K::Radius(_)))
-            .flat_map(|c| c.refs.iter().copied())
+            .filter_map(|c| match c.refs.as_slice() {
+                [Ref::Element(e)] => Some(classes.root(Radius(*e))),
+                _ => None,
+            })
             .collect();
+        // A radius can pass through several arcs before it reaches a circle.
+        let mut links = Map::<Var, Vec<Var>>::new();
+        for c in g
+            .constraints
+            .iter()
+            .filter(|c| part.rules.contains(&c.id) && c.kind == K::Equal)
+        {
+            let [Ref::Element(a), Ref::Element(b)] = c.refs[..] else {
+                continue;
+            };
+            if line(g, a).is_some() {
+                continue;
+            }
+            let [u, v] = [a, b].map(|id| classes.root(Radius(id)));
+            links.entry(u).or_default().push(v);
+            links.entry(v).or_default().push(u);
+            for id in [a, b] {
+                if let Some(Shape::Arc { start, end, .. }) = g.element(id).map(|e| &e.shape)
+                    && (matches!(freedom, Freedom::Mixed)
+                        || [X(*start), Y(*start), X(*end), Y(*end)]
+                            .into_iter()
+                            .any(|v| {
+                                let root = classes.root(v);
+                                given.contains_key(&root)
+                                    || targets.iter().any(|&t| classes.root(t) == root)
+                            }))
+                {
+                    sized.insert(Radius(id));
+                }
+            }
+        }
+        sized.extend(
+            targets
+                .iter()
+                .map(|&v| classes.root(v))
+                .chain(given.keys().copied())
+                .filter(|v| matches!(v, Radius(_))),
+        );
+        let mut stack: Vec<_> = sized.iter().copied().collect();
+        while let Some(v) = stack.pop() {
+            for &next in links.get(&v).into_iter().flatten() {
+                if sized.insert(next) {
+                    stack.push(next)
+                }
+            }
+        }
         let mut vars = Set::new();
         let mut equations = Vec::new();
         let mut slide = Set::new();
@@ -542,17 +926,22 @@ impl System {
                             let v = Radius(id);
                             vars.insert(v);
                             if !matches!(freedom, Freedom::FreeRadii | Freedom::Rank)
-                                && !sized.contains(&r)
-                                && !targets.contains(&v)
-                                && !exact.iter().any(|&(target, _)| target == v)
+                                && !sized.contains(&classes.root(v))
+                                && !classes.constant(v)
                             {
                                 classes.pin(v, radius)?;
                             }
                         }
-                        Shape::Arc { .. } if full_turn(g, e) => {}
                         Shape::Arc { center, start, end } => {
                             let coords =
                                 vec![X(center), Y(center), X(start), Y(start), X(end), Y(end)];
+                            if matches!(freedom, Freedom::KeepRadii) {
+                                let radius = curve(g, id).ok_or(CONFLICT)?.radius;
+                                equations.push((Rule::Distance(radius), coords[..4].to_vec()));
+                            }
+                            if full_turn(g, e) {
+                                continue;
+                            }
                             if freedom.keeps(id) {
                                 let Some(crate::Entity::Arc { sweep_deg, .. }) = g.resolve(e)
                                 else {
@@ -586,7 +975,7 @@ impl System {
             }
         }
         for c in g.constraints.iter().filter(|c| part.rules.contains(&c.id)) {
-            if let Some((rule, v)) = equation(g, c) {
+            if let Some((rule, v)) = equation_for(g, c, Some(&classes.joints), Some(part)) {
                 if c.kind == K::Coincident
                     && let Some(Ref::Point(p)) = c.refs.first()
                 {
@@ -643,6 +1032,55 @@ impl System {
                             initial[i] = v.value(g).ok_or(CONFLICT)? + delta;
                         }
                     }
+                }
+            }
+        }
+        // A new connection can put both radii on the wrong side of the joint.
+        // Start the free arc at the required angle before the first correction.
+        for c in g
+            .constraints
+            .iter()
+            .filter(|c| c.kind == K::Tangent && part.rules.contains(&c.id))
+        {
+            let [Ref::Element(a), Ref::Element(b)] = c.refs[..] else {
+                continue;
+            };
+            let ends = |id| g.element(id)?.shape.ends();
+            let (Some(u), Some(v)) = (ends(a), ends(b)) else {
+                continue;
+            };
+            let Some([p, q]) = classes.joints.shared(u, v) else {
+                continue;
+            };
+            if p == q
+                || g.point(p)
+                    .ok_or(CONFLICT)?
+                    .pos
+                    .distance(g.point(q).ok_or(CONFLICT)?.pos)
+                    <= ACCEPT
+            {
+                continue;
+            }
+            for (fixed, free, s, t) in [(a, b, p, q), (b, a, q, p)] {
+                if line(g, free).is_some() {
+                    continue;
+                }
+                let at = g.point(t).ok_or(CONFLICT)?.pos;
+                let dx = initial[slots[&X(t)]] - at.x;
+                let dy = initial[slots[&Y(t)]] - at.y;
+                if dx == 0. && dy == 0. {
+                    continue;
+                }
+                if let Some((_, target)) =
+                    joint_target(g, fixed, free, [s, t], part.contact(g, c).ok_or(CONFLICT)?)
+                {
+                    for (v, value) in target {
+                        let slot = slots[&v];
+                        if slot < weight.len() {
+                            initial[slot] = value + if matches!(v, X(_)) { dx } else { dy };
+                        }
+                    }
+                    break;
                 }
             }
         }
@@ -719,7 +1157,7 @@ impl System {
                         }
                     }
                 }
-                Rule::Circle | Rule::Arc | Rule::Distance(_)
+                Rule::Circle | Rule::Arc | Rule::Distance(_) | Rule::TangentCurves(..)
                     if x[s[0]] == x[s[2]] && x[s[1]] == x[s[3]] =>
                 {
                     for i in [2, 3, 0, 1] {
@@ -893,11 +1331,11 @@ impl System {
                 }
             }
         }
-        if out
-            .constraints
-            .iter()
-            .any(|c| part.rules.contains(&c.id) && !satisfied(&out, c))
-        {
+        if out.constraints.iter().any(|c| {
+            part.rules.contains(&c.id)
+                && (!satisfied(&out, c)
+                    || c.kind == K::Tangent && part.contact(g, c) != contact(&out, &c.refs))
+        }) {
             return Err(CONFLICT);
         }
         Ok(out)
@@ -944,7 +1382,12 @@ pub(crate) fn settle(
         rules,
         seeds,
         exact,
-        &[(held, FixedSweep), (held, FreeSweep), (held, FreeRadii)],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (held, Mixed),
+            (held, FreeRadii),
+        ],
         &mut Budget(u64::MAX),
         false,
     )
@@ -1206,6 +1649,8 @@ fn reach(
             (held, FreeSweep),
             (&[], FixedSweep),
             (&[], FreeSweep),
+            (held, Mixed),
+            (&[], Mixed),
             (held, FreeRadii),
             (&[], FreeRadii),
         ],
@@ -1336,10 +1781,149 @@ pub(crate) fn add_dimension(
     })
 }
 
+fn equal_target(g: &Geometry, rules: &Set<Id>, seeds: &[Ref]) -> Option<Target> {
+    let [Ref::Element(a), Ref::Element(b)] = *seeds else {
+        return None;
+    };
+    if let Some(t) = turn(g, rules, seeds) {
+        let scale = t.first.0.hypot(t.first.1) / t.at.distance(t.far);
+        return Some((
+            vec![seeds[0], Ref::Point(t.pivot)],
+            vec![
+                (X(t.tip), t.at.x + scale * (t.far.x - t.at.x)),
+                (Y(t.tip), t.at.y + scale * (t.far.y - t.at.y)),
+            ],
+        ));
+    }
+    let radius = measure(g, &K::Radius(1.), &[Ref::Element(a)])?;
+    let probe = Constraint {
+        id: Id(0),
+        kind: K::Radius(radius),
+        refs: vec![Ref::Element(b)],
+        place: None,
+        derived: false,
+    };
+    let (mut held, exact) = dimension_target(g, rules, &probe)?;
+    held.push(seeds[0]);
+    Some((held, exact))
+}
+
+fn tangent_distance(g: &impl Lookup, a: &Id, b: &Id, contact: Contact) -> Option<(Rule, Vec<Var>)> {
+    let pair = |p| [X(p), Y(p)];
+    if let Contact::Line(sign) = contact {
+        let (l, e) = if line(g, *a).is_some() {
+            (*a, *b)
+        } else {
+            (*b, *a)
+        };
+        let u = curve(g, e)?;
+        let mut vars = line(g, l)?
+            .into_iter()
+            .chain([u.center])
+            .flat_map(pair)
+            .collect();
+        u.append_radius(e, &mut vars);
+        Some((Rule::TangentLine(sign, u.start.is_some()), vars))
+    } else {
+        let (u, v) = (curve(g, *a)?, curve(g, *b)?);
+        let mut vars = [u.center, v.center].into_iter().flat_map(pair).collect();
+        u.append_radius(*a, &mut vars);
+        v.append_radius(*b, &mut vars);
+        Some((
+            Rule::TangentCurves(contact, u.start.is_some(), v.start.is_some()),
+            vars,
+        ))
+    }
+}
+
+// Turn the second element about the common end. Keep its size and its sweep.
+fn joint_target(g: &Geometry, a: Id, b: Id, [p, q]: [Id; 2], contact: Contact) -> Option<Target> {
+    let pos = |id| Some(g.point(id)?.pos);
+    let pivot = pos(q)?;
+    let dir = |s, t| {
+        let (u, v) = (pos(s)?, pos(t)?);
+        Some(((v.x - u.x) / u.distance(v), (v.y - u.y) / u.distance(v)))
+    };
+    let (to, tip) = if let Some([s, t]) = line(g, a) {
+        let Contact::Line(sign) = contact else {
+            return None;
+        };
+        let (x, y) = dir(s, t)?;
+        ((-sign * y, sign * x), curve(g, b)?.center)
+    } else {
+        let (x, y) = dir(p, curve(g, a)?.center)?;
+        if let Some([s, t]) = line(g, b) {
+            let Contact::Line(sign) = contact else {
+                return None;
+            };
+            if q == s {
+                ((sign * y, -sign * x), t)
+            } else {
+                ((-sign * y, sign * x), s)
+            }
+        } else {
+            let sign = if contact == Contact::Outside { -1. } else { 1. };
+            ((sign * x, sign * y), curve(g, b)?.center)
+        }
+    };
+    let (x, y) = dir(q, tip)?;
+    let (cos, sin) = (x * to.0 + y * to.1, x * to.1 - y * to.0);
+    let mut exact = vec![];
+    for id in g.element(b)?.shape.points() {
+        if id == q {
+            continue;
+        }
+        let at = pos(id)?;
+        let (x, y) = (at.x - pivot.x, at.y - pivot.y);
+        exact.extend([
+            (X(id), pivot.x + cos * x - sin * y),
+            (Y(id), pivot.y + sin * x + cos * y),
+        ]);
+    }
+    Some((vec![Ref::Element(a), Ref::Point(q)], exact))
+}
+
+fn tangent_target(g: &Geometry, seeds: &[Ref]) -> Option<Target> {
+    let [Ref::Element(a), Ref::Element(b)] = *seeds else {
+        return None;
+    };
+    let pos = |id| Some(g.point(id)?.pos);
+    let contact = contact(g, seeds)?;
+    if let Some(ends) = common_end(g, a, b) {
+        return joint_target(g, a, b, ends, contact);
+    }
+    let (dx, dy) = if let Contact::Line(sign) = contact {
+        let [s, t] = line(g, a).or_else(|| line(g, b))?;
+        let u = curve(g, a).or_else(|| curve(g, b))?;
+        let (p, q, c) = (pos(s)?, pos(t)?, pos(u.center)?);
+        let (nx, ny) = ((p.y - q.y) / p.distance(q), (q.x - p.x) / p.distance(q));
+        let by = sign * u.radius - nx * (c.x - p.x) - ny * (c.y - p.y);
+        let by = if line(g, b).is_some() { -by } else { by };
+        (nx * by, ny * by)
+    } else {
+        let (u, v) = (curve(g, a)?, curve(g, b)?);
+        let (p, q) = (pos(u.center)?, pos(v.center)?);
+        let d = p.distance(q);
+        let by = contact.distance(u.radius, v.radius) - d;
+        if d == 0. {
+            (by, 0.)
+        } else {
+            ((q.x - p.x) * by / d, (q.y - p.y) * by / d)
+        }
+    };
+    let mut exact = vec![];
+    for id in g.element(b)?.shape.points() {
+        let p = pos(id)?;
+        exact.extend([(X(id), p.x + dx), (Y(id), p.y + dy)]);
+    }
+    Some((vec![seeds[0]], exact))
+}
+
 /// Release the preferred hold before a change of radius.
 pub(crate) fn add_rule(
     g: &mut Geometry,
     rules: &Set<Id>,
+    kind: &K,
     seeds: &[Ref],
     hold: Ref,
     budget: &mut Budget,
@@ -1356,7 +1940,64 @@ pub(crate) fn add_rule(
         }
         return Err(CONFLICT);
     }
-    if let Some((pivot, tip, targets)) = turn_targets(g, rules, seeds) {
+    if *kind == K::Tangent {
+        let reverse = [seeds[1], seeds[0]];
+        for pair in [seeds, &reverse] {
+            if let Some((held, exact)) = tangent_target(g, pair) {
+                match attempts(
+                    g,
+                    rules,
+                    seeds,
+                    &exact,
+                    &[(&held, FixedSweep), (&held, KeepRadii)],
+                    budget,
+                    false,
+                ) {
+                    Ok(()) => return Ok(()),
+                    Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+                    Err(_) => {}
+                }
+            }
+            match attempts(
+                g,
+                rules,
+                seeds,
+                &[],
+                &[(&pair[..1], KeepRadii)],
+                budget,
+                false,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+                Err(_) => {}
+            }
+        }
+        match attempts(g, rules, seeds, &[], &[(&[], KeepRadii)], budget, false) {
+            Ok(()) => return Ok(()),
+            Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+            Err(_) => {}
+        }
+    }
+    if *kind == K::Equal
+        && let Some((held, exact)) = equal_target(g, rules, seeds)
+    {
+        match attempts(
+            g,
+            rules,
+            seeds,
+            &exact,
+            &[(&held, FixedSweep), (&held, FreeSweep)],
+            budget,
+            false,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(WORK_LIMIT) => return Err(WORK_LIMIT),
+            Err(_) => {}
+        }
+    }
+    if *kind == K::Perpendicular
+        && let Some((pivot, tip, targets)) = turn_targets(g, rules, seeds)
+    {
         let fixed = &[hold, Ref::Point(pivot)][..];
         for p in targets {
             let exact = [(X(tip), p.x), (Y(tip), p.y)];
@@ -1386,6 +2027,8 @@ pub(crate) fn add_rule(
             (held, FreeSweep),
             (&[], FixedSweep),
             (&[], FreeSweep),
+            (held, Mixed),
+            (&[], Mixed),
             (held, FreeRadii),
             (&[], FreeRadii),
         ],
@@ -1406,6 +2049,43 @@ fn attempts(
     let mut refs = seeds.to_vec();
     refs.extend(exact.iter().map(|(v, _)| v.reference()));
     let part = Part::new(g, rules, &refs);
+    attempts_in(g, &part, exact, options, budget, bend)
+}
+
+pub(crate) fn join_points(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    keep: Id,
+    gone: Id,
+    at: Point,
+) -> Result<(), SketchError> {
+    use Freedom::*;
+    let held = &[Ref::Point(keep)][..];
+    let mut part = Part::new(g, rules, &[Ref::Point(gone), Ref::Point(keep)]);
+    part.join = Some((keep, gone));
+    attempts_in(
+        g,
+        &part,
+        &[(X(gone), at.x), (Y(gone), at.y)],
+        &[
+            (held, FixedSweep),
+            (held, FreeSweep),
+            (held, Mixed),
+            (held, FreeRadii),
+        ],
+        &mut Budget(u64::MAX),
+        false,
+    )
+}
+
+fn attempts_in(
+    g: &mut Geometry,
+    part: &Part,
+    exact: &[(Var, f64)],
+    options: &[(&[Ref], Freedom)],
+    budget: &mut Budget,
+    bend: bool,
+) -> Result<(), SketchError> {
     let mut arc = false;
     let mut circle = false;
     for e in g
@@ -1418,13 +2098,14 @@ fn attempts(
     }
     let mut reason = CONFLICT;
     for &(held, freedom) in options {
-        if (!arc && matches!(freedom, Freedom::FreeSweep))
+        if (matches!(freedom, Freedom::Mixed) && (!circle || !part.mixed(g)))
+            || (!arc && matches!(freedom, Freedom::FreeSweep))
             || (!circle && matches!(freedom, Freedom::FreeRadii))
         {
             continue;
         }
 
-        let sys = match System::new(g, &part, exact, held, freedom, &[]) {
+        let sys = match System::new(g, part, exact, held, freedom, &[]) {
             Ok(sys) => sys,
             Err(error) => {
                 reason = error;
@@ -1436,7 +2117,7 @@ fn attempts(
             sys.bend(&mut x);
         }
         if sys.correct_with(&mut x, 64, budget)? {
-            match sys.result(g, &part, &x) {
+            match sys.result(g, part, &x) {
                 Ok(out) => {
                     *g = out;
                     return Ok(());
@@ -1451,19 +2132,56 @@ fn attempts(
 // Project only the cursor axes onto the null space. A full basis costs more
 // when the sketch has many free coordinates.
 fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
-    let mut basis: Vec<Vec<f64>> = vec![];
-    let remove = |v: &mut [f64], q: &[f64]| {
-        let d: f64 = v.iter().zip(q).map(|(a, b)| a * b).sum();
+    type BasisRow = (Vec<f64>, [std::ops::Range<usize>; 3]);
+    let mut basis: Vec<BasisRow> = vec![];
+    let remove = |v: &mut [f64], (q, ranges): &BasisRow| {
+        let mut d = 0.;
+        for r in ranges {
+            for (a, b) in v[r.clone()].iter().zip(&q[r.clone()]) {
+                d += a * b;
+            }
+        }
         if d != 0. {
-            for (a, b) in v.iter_mut().zip(q) {
-                *a -= d * b;
+            for r in ranges {
+                for (a, b) in v[r.clone()].iter_mut().zip(&q[r.clone()]) {
+                    *a -= d * b;
+                }
             }
         }
     };
-    for row in j.data.chunks_exact(j.cols.max(1)) {
-        let mut v = row.to_vec();
-        let initial = norm2(&v).sqrt();
-        for _ in 0..2 {
+    // The second pass of one row and the first pass of the next row
+    // use the same basis. Keep the order of the products in each sum.
+    let mut rows = j
+        .data
+        .chunks_exact(j.cols.max(1))
+        .map(|r| (r.to_vec(), norm2(r).sqrt()));
+    let mut pending = rows.next();
+    while let Some((mut v, initial)) = pending {
+        pending = rows.next();
+        if let Some((next, _)) = &mut pending {
+            for (q, ranges) in &basis {
+                let (mut d, mut e) = (0., 0.);
+                for r in ranges {
+                    for ((a, b), c) in v[r.clone()].iter().zip(&next[r.clone()]).zip(&q[r.clone()])
+                    {
+                        d += a * c;
+                        e += b * c;
+                    }
+                }
+                if d != 0. || e != 0. {
+                    for r in ranges {
+                        for ((a, b), c) in v[r.clone()]
+                            .iter_mut()
+                            .zip(&mut next[r.clone()])
+                            .zip(&q[r.clone()])
+                        {
+                            *a -= d * c;
+                            *b -= e * c;
+                        }
+                    }
+                }
+            }
+        } else {
             for q in &basis {
                 remove(&mut v, q);
             }
@@ -1473,7 +2191,31 @@ fn directions(j: Mat, axes: &[(usize, f64)]) -> [Vec<f64>; 2] {
             for a in &mut v {
                 *a /= len;
             }
-            basis.push(v);
+            // Skip the two longest runs of zeros in the X and Y coordinates.
+            let (mut first, mut second) = (0..0, 0..0);
+            let mut start = 0;
+            for i in 0..=v.len() {
+                if v.get(i) == Some(&0.) {
+                    continue;
+                }
+                let gap = start..i;
+                if gap.len() > first.len() {
+                    second = first;
+                    first = gap;
+                } else if gap.len() > second.len() {
+                    second = gap;
+                }
+                start = i + 1;
+            }
+            if second.end < first.end {
+                std::mem::swap(&mut first, &mut second);
+            }
+            let ranges = [0..first.start, first.end..second.start, second.end..v.len()];
+            let row = (v, ranges);
+            if let Some((next, _)) = &mut pending {
+                remove(next, &row);
+            }
+            basis.push(row);
         }
     }
     std::array::from_fn(|i| {
@@ -1674,6 +2416,36 @@ fn drag_in(
     vars: &[Var],
     freedom: Freedom,
 ) -> Result<(), SketchError> {
+    let solve = |freedom| drag_solution(g, part, goal, fixed, vars, freedom);
+    let best = solve(freedom);
+    let distance = |model: &Geometry| {
+        goal.iter()
+            .map(|(v, t)| (v.value(model).unwrap_or(f64::INFINITY) - t).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    let error = best.as_ref().map_or(f64::INFINITY, distance);
+    *g = if error > ACCEPT
+        && part.mixed(g)
+        && let Ok(other) = solve(Freedom::Mixed)
+        && distance(&other) + ACCEPT < error
+    {
+        other
+    } else {
+        best?
+    };
+
+    Ok(())
+}
+
+fn drag_solution(
+    g: &Geometry,
+    part: &Part,
+    goal: &[(Var, f64)],
+    fixed: &[Ref],
+    vars: &[Var],
+    freedom: Freedom,
+) -> Result<Geometry, SketchError> {
     let mut sys = System::new(g, part, &[], fixed, freedom, vars)?;
     let mut axes = vec![];
     for &(v, value) in goal {
@@ -1793,8 +2565,7 @@ fn drag_in(
             best = candidate;
         }
     }
-    *g = best;
-    Ok(())
+    Ok(best)
 }
 
 /// Use the same seeds and the same solution for both rank checks.
@@ -2048,7 +2819,12 @@ pub(crate) fn conflict_ids(
                 ids,
                 seeds,
                 exact,
-                &[(&[], FixedSweep), (&[], FreeSweep), (&[], FreeRadii)],
+                &[
+                    (&[], FixedSweep),
+                    (&[], FreeSweep),
+                    (&[], Mixed),
+                    (&[], FreeRadii),
+                ],
                 budget,
                 false,
             ),
@@ -2086,12 +2862,52 @@ pub(crate) fn conflict_ids(
     remaining
 }
 
-pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) {
+/// Active rules and tangent contacts before a projection update.
+pub struct ProjectionState {
+    rules: Set<Id>,
+    contacts: Map<Id, Contact>,
+}
+
+impl Geometry {
+    pub fn projection_state(&self) -> ProjectionState {
+        let rules = active(self);
+        let contacts = self
+            .constraints
+            .iter()
+            .filter(|c| c.kind == K::Tangent && rules.contains(&c.id))
+            .filter_map(|c| Some((c.id, contact(self, &c.refs)?)))
+            .collect();
+        ProjectionState { rules, contacts }
+    }
+}
+
+pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], state: &ProjectionState) {
+    use Freedom::*;
+    let before = &state.rules;
+    let solve = |g: &mut Geometry, part: &Part| {
+        attempts_in(
+            g,
+            part,
+            &[],
+            &[
+                (&[], FixedSweep),
+                (&[], FreeSweep),
+                (&[], Mixed),
+                (&[], FreeRadii),
+            ],
+            &mut Budget(u64::MAX),
+            false,
+        )
+    };
+
     let all: Set<_> = g
         .constraints
         .iter()
-        // A dimension that did not apply before keeps no effect (specification 039).
-        .filter(|c| c.has_effect() && (!c.kind.is_dimension() || before.contains(&c.id)))
+        // An inactive tangent has no reliable side after a failed update.
+        .filter(|c| {
+            c.has_effect()
+                && (!(c.kind.is_dimension() || c.kind == K::Tangent) || before.contains(&c.id))
+        })
         .map(|c| c.id)
         .collect();
     if all.is_empty() {
@@ -2103,9 +2919,14 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
         if visited.contains(&seed) {
             continue;
         }
-        let part = Part::new(g, &all, &[seed]);
+        let mut part = Part::new(g, &all, &[seed]);
+        part.contacts = part
+            .rules
+            .iter()
+            .filter_map(|id| Some((*id, *state.contacts.get(id)?)))
+            .collect();
         visited.extend(part.refs.iter().copied());
-        if part.rules.is_empty() || settle(g, &part.rules, &[seed], &[], &[]).is_ok() {
+        if part.rules.is_empty() || solve(g, &part).is_ok() {
             continue;
         }
         let mut order: Vec<_> = g
@@ -2115,16 +2936,15 @@ pub(crate) fn follow(g: &mut Geometry, moved: &[(Id, Point)], before: &Set<Id>) 
             .map(|c| (c.kind != K::Fixed, !before.contains(&c.id), c.id))
             .collect();
         order.sort_by_key(|&(other, inactive, _)| (other, inactive));
-        let mut accepted = Set::new();
-        let seeds: Vec<_> = part.refs.iter().copied().collect();
+        part.rules.clear();
         let mut best = g.clone();
         for (_, _, id) in order {
-            accepted.insert(id);
+            part.rules.insert(id);
             let mut trial = g.clone();
-            if settle(&mut trial, &accepted, &seeds, &[], &[]).is_ok() {
+            if solve(&mut trial, &part).is_ok() {
                 best = trial;
             } else {
-                accepted.remove(&id);
+                part.rules.remove(&id);
             }
         }
         *g = best;

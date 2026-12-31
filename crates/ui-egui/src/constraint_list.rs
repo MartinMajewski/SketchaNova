@@ -398,6 +398,12 @@ mod tests {
         }
         g.add_constraint(&mut ids, K::Equal, vec![Ref::Element(a), Ref::Element(b)])
             .unwrap();
+        g.add_constraint(
+            &mut ids,
+            K::Parallel,
+            vec![Ref::Element(a), Ref::Element(b)],
+        )
+        .unwrap();
         let ctx = egui::Context::default();
         theme::apply(&ctx, &T);
         let mut out = ctx.run_ui(Default::default(), |ui| {
@@ -442,8 +448,11 @@ mod tests {
                 _ => {}
             }
         }
-        assert_eq!(edges.len(), 2);
-        assert_eq!([edges[0].1, edges[1].1], [T.candidate, T.danger]);
+        assert_eq!(edges.len(), 3);
+        assert_eq!(
+            [edges[0].1, edges[1].1, edges[2].1],
+            [T.candidate, T.danger, T.danger]
+        );
         for (rect, _) in &edges {
             assert_eq!(rect.size(), vec2(28., 28.));
         }
@@ -451,10 +460,11 @@ mod tests {
             .iter()
             .filter(|(rect, _)| rect.center().x == edges[0].0.center().x)
             .collect();
-        assert_eq!(symbols.len(), 3);
+        assert_eq!(symbols.len(), 4);
         for (i, (size, colour)) in [
             (vec2(20., 10.), T.constraint_icon),
             (vec2(10., 20.), T.constraint_icon),
+            (vec2(20., 20.), T.constraint_icon),
             (vec2(20., 20.), T.text_dim),
         ]
         .into_iter()

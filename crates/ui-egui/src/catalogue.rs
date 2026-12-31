@@ -505,19 +505,20 @@ const CONSTRAIN: Category = Category {
             "Tangent",
             icon!("commands/tangent"),
             T,
-            P,
-            "Keep a curve tangent to a different element.",
+            I,
+            "Keep a line tangent to a circle or an arc, or keep two curves tangent.",
         )
         .syn(&["touch"])
-        .on(&["arc", "circle"]),
+        .on(&["line", "arc", "circle"]),
         c(
             "Equal",
             icon!("phosphor/equals"),
             T,
-            P,
+            I,
             "Keep two lengths or two radii equal.",
         )
-        .syn(&["same"]),
+        .syn(&["same"])
+        .on(&["line", "arc", "circle"]),
         c(
             "Symmetric",
             icon!("commands/symmetric"),
@@ -1175,6 +1176,24 @@ mod tests {
             }
         }
         assert_eq!(count, 88);
+    }
+
+    #[test]
+    fn equal_and_tangent_are_available_for_lines_circles_and_arcs() {
+        for label in ["Equal", "Tangent"] {
+            assert_eq!(
+                CATALOGUE[0].find(label).unwrap().status,
+                Status::Implemented
+            );
+            for kind in ["Line", "Circle", "Arc", "Point", "Polygon", "Profile"] {
+                assert_eq!(
+                    commands_for(&CATALOGUE[0], kind)
+                        .iter()
+                        .any(|c| c.label == label),
+                    matches!(kind, "Line" | "Circle" | "Arc")
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Glossary
 
 This file gives the meaning of the project terms. Use these terms in the user interface, the documents, the specifications and the answers.
-The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28. Tool mode and Mode menu are from 2026-12-29. Pin, Derived dimension, Acting dimension and Information area are from 2026-12-30.
+The user approved these terms on 2026-12-23. Page tab, view bar, Scroll back, Scroll forward, Line series, Natural profile, Composed profile and Open element are from 2026-12-27. Build number, Constraint, Coincident, Perpendicular, Constraint list, Constraint symbol, Dimension and Automatic label are from 2026-12-28. Tool mode and Mode menu are from 2026-12-29. Pin, Derived dimension, Acting dimension and Information area are from 2026-12-30. Equal and Tangent are from 2026-12-31.
 
 If a term changes or is new, change this file first. The Help menu of the application shows the tables in "Terms". Thus change `crates/ui-egui/src/glossary.rs` in the same commit. A test compares the two files.
 
@@ -25,6 +25,8 @@ If a term changes or is new, change this file first. The Help menu of the applic
 | **Constraint** | A rule that the geometry must obey, for example Horizontal. | — |
 | **Coincident** | The constraint that keeps a point on a different point, a line, a circle or an arc. | — |
 | **Perpendicular** | The constraint that keeps two lines at an angle of 90 degrees. | — |
+| **Equal** | The constraint that keeps the lengths of two lines equal, or the radii of two circles or arcs. | — |
+| **Tangent** | The constraint that keeps a line and a curve, or two curves, in contact at one point with the same direction. | — |
 | **Constraint list** | The list in the properties panel that shows the constraints of the selected element. | — |
 | **Constraint symbol** | The small symbol on the canvas that shows a constraint. | — |
 | **Dimension** | A constraint with a value: Distance, Radius / Diameter or Angle. | — |

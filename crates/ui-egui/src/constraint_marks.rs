@@ -149,6 +149,8 @@ fn reason(k: &K) -> &'static str {
         K::Horizontal => "The ends have different Y coordinates.",
         K::Vertical => "The ends have different X coordinates.",
         K::Perpendicular => "The angle between the lines is not 90 degrees.",
+        K::Equal => "The lengths or radii are different.",
+        K::Tangent => "The elements do not have one point of contact with the same direction.",
         K::Coincident => "The point is away from the other part.",
         K::Distance(_) | K::Radius(_) | K::Angle(_) => "The geometry does not have this value.",
         _ => "This constraint has no effect yet.",
@@ -454,6 +456,12 @@ mod tests {
     use super::*;
     use sketchanova_doc::Project;
     use sketchanova_io::svg::{SvgOptions, to_svg};
+
+    #[test]
+    fn unequal_sizes_and_missing_contact_have_a_reason() {
+        assert!(reason(&K::Equal).contains("lengths or radii"));
+        assert!(reason(&K::Tangent).contains("point of contact"));
+    }
 
     #[test]
     fn each_stored_kind_has_a_command_icon() {
