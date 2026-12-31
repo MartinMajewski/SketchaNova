@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-31
 
-**Status**: Draft
+**Status**: Approved by the user on 2026-12-31.
 
 **Input**: User description (2026-12-31), from the questions about specification 044 (Polygon tool):
 
