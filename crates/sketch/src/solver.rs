@@ -694,6 +694,7 @@ impl Active {
 }
 
 pub(crate) struct Part {
+    start: Vec<(Var, f64)>,
     contacts: Map<Id, Contact>,
     join: Option<(Id, Id)>,
     pub(crate) refs: Set<Ref>,
@@ -761,6 +762,7 @@ impl Part {
             refs,
             rules,
             join: None,
+            start: Vec::new(),
             contacts: Map::new(),
         }
     }
@@ -1423,11 +1425,26 @@ pub(crate) fn settle(
     exact: &[(Var, f64)],
     held: &[Ref],
 ) -> Result<(), SketchError> {
+    settle_with(g, rules, seeds, exact, held, vec![], &mut Budget(u64::MAX))
+}
+
+pub(crate) fn settle_with(
+    g: &mut Geometry,
+    rules: &Set<Id>,
+    seeds: &[Ref],
+    exact: &[(Var, f64)],
+    held: &[Ref],
+    start: Vec<(Var, f64)>,
+    budget: &mut Budget,
+) -> Result<(), SketchError> {
     use Freedom::*;
-    attempts(
+    let mut refs = seeds.to_vec();
+    refs.extend(exact.iter().map(|(v, _)| v.reference()));
+    let mut part = Part::new(g, rules, &refs);
+    part.start = start;
+    attempts_in(
         g,
-        rules,
-        seeds,
+        &part,
         exact,
         &[
             (held, FixedSweep),
@@ -1435,7 +1452,7 @@ pub(crate) fn settle(
             (held, Mixed),
             (held, FreeRadii),
         ],
-        &mut Budget(u64::MAX),
+        budget,
         false,
     )
 }
@@ -2160,6 +2177,14 @@ fn attempts_in(
             }
         };
         let mut x = sys.start();
+        // A start value must not change a pin, an exact value or a tangent contact.
+        for &(var, value) in &part.start {
+            if let Some(&slot) = sys.slots.get(&var)
+                && slot < sys.weight.len()
+            {
+                x[slot] = value;
+            }
+        }
         if bend {
             sys.bend(&mut x);
         }

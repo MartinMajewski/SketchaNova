@@ -1,0 +1,160 @@
+//! Regression tests for the independent review of specification 044.
+use super::{tests::sample, *};
+use crate::{ConstraintCommand as C, solver};
+use PolygonCircle::*;
+use Ref::{Element as E, Point as P};
+
+fn side(g: &Geometry, i: usize) -> Id {
+    let E(id) = g.constraints[0].refs[i + 1] else {
+        unreachable!()
+    };
+    id
+}
+
+#[test]
+fn finding_1_diameter_can_turn_the_polygon() {
+    for case in 0..3 {
+        let (mut g, mut ids) = (Geometry::default(), Ids::default());
+        let at = if case == 0 {
+            Point::new(75_f64.sqrt(), 5.)
+        } else {
+            Point::new(10., 0.)
+        };
+        g.add_polygon(&mut ids, Point::default(), at, 6, Outer)
+            .unwrap();
+        let p = Parts::read(&g, &g.constraints[0].refs).unwrap();
+        let id = g.constraints[0].id;
+        let a = P(p.corners[0]);
+        match case {
+            0 => {
+                let l = g
+                    .add_line(&mut ids, Point::new(-100., 5.), Point::new(100., 5.))
+                    .unwrap();
+                for q in g.element(l).unwrap().shape.points() {
+                    g.constrain(&mut ids, C::Pin, &[P(q)]).unwrap();
+                }
+                g.constrain(&mut ids, C::Coincident, &[a, E(l)]).unwrap();
+            }
+            1 => {
+                let q = g.add_point(&mut ids, Point::new(20., 0.)).unwrap();
+                g.constrain(&mut ids, C::Pin, &[P(q)]).unwrap();
+                g.add_dimension(&mut ids, K::Distance(10.), vec![a, P(q)], None)
+                    .unwrap();
+            }
+            _ => {
+                let e = g.add_circle(&mut ids, Point::new(0., 15.), 5.).unwrap();
+                let Shape::Circle { center, .. } = g.element(e).unwrap().shape else {
+                    unreachable!()
+                };
+                g.constrain(&mut ids, C::Pin, &[P(center)]).unwrap();
+                g.add_dimension(&mut ids, K::Radius(5.), vec![E(e)], None)
+                    .unwrap();
+                g.constrain(&mut ids, C::Tangent, &[E(side(&g, 1)), E(e)])
+                    .unwrap();
+            }
+        }
+        for mirror in [false, true] {
+            if mirror {
+                for point in &mut g.points {
+                    point.pos.y = -point.pos.y;
+                }
+            }
+            for lock in [false, true] {
+                let mut copy = g.clone();
+                copy.set_polygon_lock(id, lock).unwrap();
+                let diameter = if case == 2 { 16. } else { 30. };
+                let before = copy.clone();
+                let next = ids.next;
+                if case == 2 {
+                    let err = copy.set_polygon_diameter(id, 24.).unwrap_err().to_string();
+                    assert!(err.contains("Tangent") && err.contains("Radius"), "{err}");
+                    assert_eq!(copy, before);
+                    assert_eq!(ids.next, next);
+                }
+                let result = copy.set_polygon_diameter(id, diameter);
+                assert!(result.is_ok(), "{case} {lock} {result:?}");
+                assert_eq!(copy.shown_value(&copy.constraints[0]), Some(diameter));
+                assert_eq!(copy.point(p.center), before.point(p.center));
+                let mut again = before.clone();
+                again.set_polygon_diameter(id, diameter).unwrap();
+                assert_eq!(again, copy);
+                if case == 1 {
+                    assert!(copy.point(p.corners[0]).unwrap().pos.y > 0.);
+                }
+                assert_eq!(p.turn(&copy), p.turn(&before));
+                assert_eq!(
+                    copy.constraints[0].kind,
+                    K::Polygon {
+                        circle: Outer,
+                        locked: lock
+                    }
+                );
+                assert!(copy.constraints.iter().all(|c| solver::satisfied(&copy, c)));
+            }
+        }
+    }
+}
+
+#[test]
+fn finding_9_large_axis_square() {
+    let (mut g, mut ids, _) = sample(Inner, 4);
+    for i in 0..4 {
+        g.add_constraint(
+            &mut ids,
+            if i % 2 == 0 {
+                K::Vertical
+            } else {
+                K::Horizontal
+            },
+            vec![E(side(&g, i))],
+        )
+        .unwrap();
+    }
+    g.set_polygon_diameter(g.constraints[0].id, 1e8).unwrap();
+    assert!(g.constraints.iter().all(|c| solver::satisfied(&g, c)));
+}
+
+#[test]
+fn suspicion_1_the_held_corner_names_the_conflict() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    g.constrain(&mut ids, C::Pin, &[P(p.center)]).unwrap();
+    g.add_constraint(&mut ids, K::Coincident, vec![P(p.corners[0]), E(p.circle)])
+        .unwrap();
+    let err = g
+        .set_polygon_circle(g.constraints[0].id, Inner)
+        .unwrap_err();
+    assert!(err.to_string().contains("Coincident"), "{err}");
+}
+
+#[test]
+fn finding_1_sides_can_turn_when_a_line_holds_a_corner() {
+    let (mut g, mut ids, p) = sample(Outer, 6);
+    let y = g.point(p.corners[1]).unwrap().pos.y;
+    let l = g
+        .add_line(&mut ids, Point::new(-30., y), Point::new(30., y))
+        .unwrap();
+    for q in g.element(l).unwrap().shape.points() {
+        g.constrain(&mut ids, C::Pin, &[P(q)]).unwrap();
+    }
+    g.constrain(&mut ids, C::Coincident, &[P(p.corners[1]), E(l)])
+        .unwrap();
+    let id = g.constraints[0].id;
+    g.set_polygon_lock(id, true).unwrap();
+    g.set_polygon_sides(&mut ids, id, 8).unwrap();
+    assert_eq!(g.shown_value(&g.constraints[0]), Some(20.));
+    assert!(g.constraints.iter().all(|c| solver::satisfied(&g, c)));
+}
+
+#[test]
+#[ignore = "Run alone in release mode"]
+fn polygon_refusal_time() {
+    let (mut g, mut ids, p) = sample(Outer, 64);
+    g.add_dimension(&mut ids, K::Radius(10.), vec![E(p.circle)], None)
+        .unwrap();
+    let now = std::time::Instant::now();
+    let err = g
+        .set_polygon_diameter(g.constraints[0].id, 30.)
+        .unwrap_err();
+    println!("64 sides, refusal: {:?}, {err}", now.elapsed());
+    assert!(err.to_string().contains("Radius"));
+}

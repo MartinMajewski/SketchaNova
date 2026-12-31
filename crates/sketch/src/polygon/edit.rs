@@ -85,7 +85,7 @@ impl Geometry {
             (X(p.center), c.x),
             (Y(p.center), c.y),
         ];
-        for (&corner, pos) in p.corners.iter().zip(positions) {
+        for (&corner, pos) in p.corners.iter().zip(positions.iter().copied()) {
             exact.extend([(X(corner), pos.x), (Y(corner), pos.y)]);
         }
         rules.retain(|&id| g.constraint(id).is_some());
@@ -102,7 +102,7 @@ impl Geometry {
         let mut coordinates = std::collections::BTreeMap::new();
         for (v, value) in &mut exact {
             let first = *coordinates.entry(classes.root(*v)).or_insert(*value);
-            if (*value - first).abs() < 1e-9 {
+            if (*value - first).abs() < 1e-9 + 32. * f64::EPSILON * outer.max(first.abs()) {
                 *value = first;
             }
         }
@@ -114,9 +114,87 @@ impl Geometry {
         if mode != circle {
             exact.truncate(3);
         }
-        if let Err(error) = solver::settle(&mut g, &rules, &[], &exact, &held) {
-            let causes =
-                solver::conflict_ids(&g, &rules, &[], &exact, &mut solver::Budget::command());
+        let mut budget = solver::Budget::command();
+        let mut result =
+            solver::settle_with(&mut g, &rules, &[], &exact, &held, vec![], &mut budget);
+        if result.is_err() && mode == circle {
+            let index = g
+                .constraints
+                .iter()
+                .position(|k| k.id == id)
+                .ok_or(INVALID)?;
+            let mut active = rules.clone();
+            active.insert(id);
+            // At a symmetric start, the derivative of a distance can be zero.
+            for fraction in [0., 1. / 16., 1. / 4.] {
+                if matches!(
+                    result,
+                    Err(solver::WORK_LIMIT | solver::LIMIT | crate::connect::LOCKED)
+                ) {
+                    break;
+                }
+                let mut best: Option<(f64, Geometry)> = None;
+                for sign in [1., -1.] {
+                    if fraction == 0. && sign < 0. {
+                        break;
+                    }
+                    let mut trial = g.clone();
+                    trial.constraints[index].kind = K::Polygon {
+                        circle,
+                        locked: false,
+                    };
+                    let (sin, cos) = (sign * fraction * step.abs()).sin_cos();
+                    let mut start = Vec::with_capacity(n * 2);
+                    for (&q, pos) in p.corners.iter().zip(&positions) {
+                        let (x, y) = (pos.x - c.x, pos.y - c.y);
+                        start.extend([
+                            (X(q), c.x + x * cos - y * sin),
+                            (Y(q), c.y + x * sin + y * cos),
+                        ]);
+                    }
+                    result = solver::settle_with(
+                        &mut trial,
+                        &active,
+                        &[],
+                        &exact[..3],
+                        &[],
+                        start,
+                        &mut budget,
+                    );
+                    if result.is_err() || p.turn(&trial).is_none_or(|t| t.signum() != turn.signum())
+                    {
+                        continue;
+                    }
+                    trial.constraints[index].kind = K::Polygon { circle, locked };
+                    let first = trial.point(p.corners[0]).ok_or(INVALID)?.pos;
+                    let delta = (first.y - c.y).atan2(first.x - c.x) - angle;
+                    let rotation = delta.sin().atan2(delta.cos()).to_degrees();
+                    if best.as_ref().is_none_or(|(old, _)| {
+                        let difference = rotation.abs() - old.abs();
+                        difference < -1e-6 || (difference.abs() <= 1e-6 && rotation > *old)
+                    }) {
+                        best = Some((rotation, trial));
+                    }
+                }
+                if let Some((_, trial)) = best {
+                    g = trial;
+                    result = Ok(());
+                    break;
+                }
+            }
+        }
+        if let Err(error) = result {
+            if matches!(error, solver::WORK_LIMIT | solver::LIMIT) {
+                return Err(error);
+            }
+            // The conflict search must hold the same corners as the command.
+            if mode != circle {
+                for &q in &p.corners {
+                    let pos = g.point(q).ok_or(INVALID)?.pos;
+                    exact.extend([(X(q), pos.x), (Y(q), pos.y)]);
+                }
+            }
+            let causes = solver::conflict_ids(&g, &rules, &[], &exact, &mut budget);
             let names = solver::names(&g, &causes);
             if names.is_empty() {
                 return Err(error);
