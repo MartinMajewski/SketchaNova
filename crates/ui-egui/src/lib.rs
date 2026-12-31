@@ -2310,11 +2310,13 @@ impl eframe::App for SketchApp {
                         .ws()
                         .find(name)
                         .and_then(|cmd| self.ribbon.mode(cmd));
-                    (
+                    properties::DrawProperties {
                         name,
-                        mode.map(|m| m.name),
-                        &mut self.settings.connect_points,
-                    )
+                        mode: mode.map(|m| m.name),
+                        connect: &mut self.settings.connect_points,
+                        sides: (name == draw_tool::POLYGON)
+                            .then_some(&mut self.ribbon.prefs.polygon_sides),
+                    }
                 });
                 properties::show(ui, tab, analyse, tool, draw, &mut hover)
             };
@@ -3022,9 +3024,9 @@ impl SketchApp {
                     DrawKind::Rectangle => {
                         tool.place(point).map(|[a, b]| g.add_rectangle(ids, a, b))
                     }
-                    DrawKind::Polygon(circle) => tool
-                        .place(point)
-                        .map(|[a, b]| g.add_polygon(ids, a, b, 6, circle)),
+                    DrawKind::Polygon(circle) => tool.place(point).map(|[a, b]| {
+                        g.add_polygon(ids, a, b, self.ribbon.prefs.polygon_sides as usize, circle)
+                    }),
                     DrawKind::Circle => tool
                         .place(point)
                         .map(|[a, b]| g.add_circle(ids, a, a.at.distance(b.at))),
@@ -3433,6 +3435,7 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
 mod tests {
     mod arc;
     mod dimension;
+    mod polygon;
 
     use crate::draw_tool::{ARC, ArcMode, CIRCLE, LINE, RECTANGLE};
 

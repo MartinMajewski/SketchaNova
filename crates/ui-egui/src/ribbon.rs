@@ -14,15 +14,28 @@ const MAX_PROMOTED: usize = 4;
 const MAX_HITS: usize = 8;
 
 /// The ribbon settings that the application keeps after a restart (FR-006, FR-002).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RibbonPrefs {
     pub workspace: String,
     pub modes: BTreeMap<String, String>,
+    pub polygon_sides: i32,
     /// Workspace name → name of the last open fixed tab.
     pub last_tab: BTreeMap<String, String>,
     /// "Workspace/Tab/Category" → promoted labels, oldest pin first.
     pub pins: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for RibbonPrefs {
+    fn default() -> Self {
+        Self {
+            workspace: String::new(),
+            modes: BTreeMap::new(),
+            polygon_sides: 6,
+            last_tab: BTreeMap::new(),
+            pins: BTreeMap::new(),
+        }
+    }
 }
 
 pub struct RibbonState {
@@ -75,7 +88,8 @@ fn key(ws: &Workspace, tab: &RibbonTab, cat: &Category) -> String {
 
 impl RibbonState {
     /// Unknown workspace, tab or command names in `prefs` are ignored.
-    pub fn from_prefs(prefs: RibbonPrefs) -> Self {
+    pub fn from_prefs(mut prefs: RibbonPrefs) -> Self {
+        prefs.polygon_sides = prefs.polygon_sides.clamp(3, 64);
         let workspace = CATALOGUE
             .iter()
             .position(|w| w.name == prefs.workspace)

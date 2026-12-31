@@ -190,12 +190,19 @@ fn scroll<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 /// An active Analyse tool shows its content in place of the selection settings (FR-016).
 /// A tree tool shows its own content. `draw` is the name of the active draw tool with its setting
 /// "Connect to existing points" (spec 030, FR-011).
+pub struct DrawProperties<'a> {
+    pub name: &'a str,
+    pub mode: Option<&'a str>,
+    pub connect: &'a mut bool,
+    pub sides: Option<&'a mut i32>,
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     tab: &mut Tab,
     analyse_tool: Option<&Command>,
     tool: Option<&mut TreeTool>,
-    draw: Option<(&str, Option<&str>, &mut bool)>,
+    draw: Option<DrawProperties<'_>>,
     hover: &mut crate::constraint_list::Hover,
 ) -> Ask {
     side_header(ui, "Properties", |_| {});
@@ -215,10 +222,22 @@ pub fn show(
     let unit = tab.project.unit;
     let mut ask = Ask::Nothing;
     scroll(ui, |ui| {
-        if let Some((name, mode, connect)) = draw {
+        if let Some(DrawProperties {
+            name,
+            mode,
+            connect,
+            sides,
+        }) = draw
+        {
             heading(ui, name);
             if let Some(mode) = mode {
                 ui.label(format!("Mode: {mode}"));
+            }
+            if let Some(sides) = sides {
+                ui.horizontal(|ui| {
+                    ui.label("Sides");
+                    number(ui, DragValue::new(sides).range(3..=64));
+                });
             }
             crate::controls::checkbox(ui, connect, CONNECT);
             let text = "On: a click on an existing point connects the new element to this point. \

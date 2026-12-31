@@ -688,6 +688,24 @@ pub fn show(
     let active = tab.active_sketch();
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
+    if matches!(line.as_deref().map(|t| t.kind), Some(DrawKind::Polygon(_)))
+        && !menu_open
+        && !ui.ctx().text_edit_focused()
+        && tab.name_edit.is_none()
+        && response.hover_pos().is_some_and(|p| clear.contains(p))
+    {
+        let delta = ui.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            i32::from(i.consume_key(Modifiers::NONE, Key::ArrowUp))
+                - i32::from(i.consume_key(Modifiers::NONE, Key::ArrowDown))
+        });
+        if delta != 0 {
+            // egui sets the focus direction before the controls read the key.
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            let sides = &mut ribbon.prefs.polygon_sides;
+            *sides = (*sides + delta).clamp(3, 64);
+        }
+    }
     painter.rect_filled(rect, 0, T.canvas);
     // shortcut: the drag uses the camera of the last frame, call it after `handle_input` when a pan or zoom during a drag matters.
     let drag_pos = drag_step(ui, tab, clear);
@@ -1519,7 +1537,7 @@ pub fn show(
                             );
                         }
                         DrawKind::Polygon(circle) => {
-                            let n = 6;
+                            let n = ribbon.prefs.polygon_sides as usize;
                             if let Ok(corners) = circle.corners(a, b, n) {
                                 let radius = ends[0].distance(ends[1]);
                                 let mut pts = circle_points(ends[0], radius);
