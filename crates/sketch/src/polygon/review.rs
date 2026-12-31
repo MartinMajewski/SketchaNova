@@ -408,3 +408,24 @@ fn finding_2_a_removed_side_loses_its_rule_with_a_locked_line() {
     assert!(g.constraint(rule).is_none());
     assert_eq!(g.element(l), deletion.element(l));
 }
+
+#[test]
+fn second_review_1_inactive_dimensions_do_not_replace_the_lock_or_angle() {
+    let (mut g, mut ids, p) = sample(Inner, 6);
+    let id = g.constraints[0].id;
+    g.set_polygon_lock(id, true).unwrap();
+    let pair = g.constraints[0].refs[1..3].to_vec();
+    g.add_constraint(&mut ids, K::Radius(99.), vec![E(p.circle)])
+        .unwrap();
+    g.add_constraint(&mut ids, K::Angle(30.), pair).unwrap();
+    let old = g.constraints[1..].to_vec();
+    g.release_polygon(&mut ids, id).unwrap();
+    assert!(old.iter().all(|c| g.constraint(c.id) == Some(c)));
+    for kind in [K::Radius(10.), K::Angle(60.)] {
+        assert!(
+            g.constraints
+                .iter()
+                .any(|c| c.kind == kind && solver::satisfied(&g, c))
+        );
+    }
+}
