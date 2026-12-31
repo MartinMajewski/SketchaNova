@@ -309,7 +309,7 @@ fn bracket(ids: &mut Ids) -> R<Page> {
         )?;
     }
     if let Some(l) = page.sketch_mut(bid) {
-        l.geometry.delete_element(scrap)?;
+        l.geometry.delete_element(ids, scrap)?;
     }
     page.refresh_projections();
     if let Some(l) = page.sketch_mut(eid) {

@@ -984,7 +984,7 @@ mod tests {
             "The dimension Radius (Circle 1) controls this radius."
         );
         assert_eq!(g, before);
-        g.delete_constraint(id).unwrap();
+        g.delete_constraint(&mut crate::Ids::default(), id).unwrap();
         g.set_shape(circle, shape).unwrap();
     }
 }

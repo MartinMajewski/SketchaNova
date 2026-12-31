@@ -1045,7 +1045,8 @@ mod tests {
             &[(10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0)],
         );
         // The fourth line lies on the right edge of the left square.
-        s.delete_element(right[3]).unwrap();
+        s.delete_element(&mut crate::Ids::default(), right[3])
+            .unwrap();
         let before = s.clone();
         assert_eq!(s.create_profile(&mut ids, &left[..1]), Err(BRANCH));
         assert_eq!(s, before);
@@ -1147,13 +1148,16 @@ mod tests {
         let (mut s, mut ids) = (Geometry::default(), Ids::default());
         let edges = square(&mut s, &mut ids, (0.0, 0.0), 10.0);
         let (profile, _) = s.create_profile(&mut ids, &edges).unwrap();
-        s.delete_element(edges[0]).unwrap();
+        s.delete_element(&mut crate::Ids::default(), edges[0])
+            .unwrap();
         assert_eq!(get(&s, profile).members(), &edges[1..]);
-        s.delete_element(profile).unwrap();
+        s.delete_element(&mut crate::Ids::default(), profile)
+            .unwrap();
         assert_eq!((s.elements.len(), s.points.len()), (3, 4));
         let ring = [2.0, 1.0].map(|r| circle(&mut s, &mut ids, 0.0, 0.0, r));
         let (profile, _) = s.create_profile(&mut ids, &ring).unwrap();
-        s.delete_elements(&ring.into()).unwrap();
+        s.delete_elements(&mut crate::Ids::default(), &ring.into())
+            .unwrap();
         assert_eq!(s.element(profile), None);
     }
 
@@ -1323,7 +1327,10 @@ mod tests {
         s.element_mut(edges[0]).unwrap().locked = true;
         assert!(s.remove_from_profile(profile, &edges[..1]).is_err());
         s.element_mut(profile).unwrap().locked = true;
-        assert!(s.delete_element(profile).is_err());
+        assert!(
+            s.delete_element(&mut crate::Ids::default(), profile)
+                .is_err()
+        );
         assert_ne!(corner, own);
     }
 
@@ -1625,7 +1632,7 @@ mod tests {
         for by_command in [true, false] {
             let remove = |s: &mut Geometry| match by_command {
                 true => s.remove_from_profile(ring, &[hole]).map(|_| ()),
-                false => s.delete_element(hole),
+                false => s.delete_element(&mut crate::Ids::default(), hole),
             };
             let mut s = base.clone();
             remove(&mut s).unwrap();
@@ -1681,7 +1688,8 @@ mod tests {
                 let p = s.element_mut(p).unwrap();
                 (p.fill, p.visible) = (Some([colour; 4]), shown);
             }
-            s.delete_elements(&[h1, h2].into()).unwrap();
+            s.delete_elements(&mut crate::Ids::default(), &[h1, h2].into())
+                .unwrap();
             assert_eq!(s.elements.len(), 1);
             let e = s.element(c).unwrap();
             assert_eq!((e.fill, e.visible), (Some([fill; 4]), visible));

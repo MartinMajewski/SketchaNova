@@ -564,8 +564,13 @@ impl Page {
     }
 
     /// Remove one rule without a change of position.
-    pub fn delete_constraint(&mut self, sketch: Id, id: Id) -> Result<(), SketchError> {
-        self.open_sketch(sketch)?.delete_constraint(id)
+    pub fn delete_constraint(
+        &mut self,
+        ids: &mut Ids,
+        sketch: Id,
+        id: Id,
+    ) -> Result<(), SketchError> {
+        self.open_sketch(sketch)?.delete_constraint(ids, id)
     }
 
     /// Connects the ends of `elements` ([`Geometry::join`]). A projection of a removed point
@@ -631,12 +636,7 @@ impl Page {
 
     /// Removes a profile and keeps its elements (FR-023).
     pub fn dissolve_profile(&mut self, sketch: Id, profile: Id) -> Result<(), SketchError> {
-        let geometry = self.open_sketch(sketch)?;
-        let e = geometry.element(profile).filter(|e| e.is_composed());
-        match e {
-            Some(_) => geometry.delete_element(profile),
-            None => Err(SketchError::NotFound(profile)),
-        }
+        self.open_sketch(sketch)?.dissolve_profile(profile)
     }
 
     /// The front natural or composed profile of the sketch `active` with a visible fill at `p` (FR-042).
@@ -1473,7 +1473,12 @@ mod tests {
                         let id = point(s, &mut rnd);
                         s.move_point(id, Point::new(value(&mut rnd), 1.0)).is_ok()
                     }
-                    _ => s.delete_element(element(s, &mut rnd)).is_ok(),
+                    _ => s
+                        .delete_element(
+                            &mut sketchanova_sketch::Ids::default(),
+                            element(s, &mut rnd),
+                        )
+                        .is_ok(),
                 }
             };
             if ok {
@@ -1987,13 +1992,14 @@ mod tests {
                 Err(SketchError::LockedSketch)
             );
             assert_eq!(
-                copy.delete_constraint(sketch, id),
+                copy.delete_constraint(&mut sketchanova_sketch::Ids::default(), sketch, id),
                 Err(SketchError::LockedSketch)
             );
             assert_eq!(before, copy);
         }
         let points = page.sketch(sketch).unwrap().geometry.points.clone();
-        page.delete_constraint(sketch, id).unwrap();
+        page.delete_constraint(&mut sketchanova_sketch::Ids::default(), sketch, id)
+            .unwrap();
         assert_eq!(page.sketch(sketch).unwrap().geometry.points, points);
         page.sketch_mut(sketch).unwrap().visible = false;
         assert!(page.constrain(ids, sketch, command, &refs).is_err());

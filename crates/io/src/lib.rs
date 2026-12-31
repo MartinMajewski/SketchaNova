@@ -1209,7 +1209,7 @@ mod tests {
                     element: sketch.geometry.elements[rnd(count)].id,
                 }));
             }
-            match page.without(&nodes, &elements) {
+            match page.without(&mut sketchanova_sketch::Ids::default(), &nodes, &elements) {
                 Ok(after) => {
                     assert_ne!(&after, page);
                     project.pages[at] = after;

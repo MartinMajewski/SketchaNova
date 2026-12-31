@@ -1020,7 +1020,7 @@ fn pin_and_deletion_show_the_dimension_name_and_state() {
     );
     let id = f.g().constraints.last().unwrap().id;
     f.app.tabs[0].project.pages[0]
-        .delete_constraint(f.sketch, id)
+        .delete_constraint(&mut sketchanova_sketch::Ids::default(), f.sketch, id)
         .unwrap();
     f.app.ribbon.notice = None;
     f.frame();

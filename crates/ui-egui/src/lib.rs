@@ -2672,7 +2672,7 @@ impl SketchApp {
                     after
                 })
             }
-            None => page.without(&tab.selected_nodes, &tab.selection),
+            None => page.without(&mut tab.project.ids, &tab.selected_nodes, &tab.selection),
         };
         match result {
             Ok(after) => {
@@ -3273,7 +3273,7 @@ impl SketchApp {
                 if let Some(tab) = self.tabs.get_mut(self.active)
                     && let Some(page) = tab.project.pages.get_mut(tab.page)
                 {
-                    match page.delete_constraint(sketch, id) {
+                    match page.delete_constraint(&mut tab.project.ids, sketch, id) {
                         Ok(()) => {
                             tab.step_name = Some("Delete Constraint");
                             self.ribbon.notice = None;
@@ -7424,8 +7424,11 @@ mod tests {
                         .unwrap();
                 }
                 1 if !g.elements.is_empty() => {
-                    g.delete_element(g.elements[seed as usize % g.elements.len()].id)
-                        .unwrap();
+                    g.delete_element(
+                        &mut sketchanova_sketch::Ids::default(),
+                        g.elements[seed as usize % g.elements.len()].id,
+                    )
+                    .unwrap();
                 }
                 2 => {
                     tab.step(false);
@@ -9593,7 +9596,12 @@ mod tests {
         time("check_delete", &mut || {
             page.check_delete(&none, &all).unwrap()
         });
-        time("without", &mut || drop(page.without(&none, &all).unwrap()));
+        time("without", &mut || {
+            drop(
+                page.without(&mut sketchanova_sketch::Ids::default(), &none, &all)
+                    .unwrap(),
+            )
+        });
         time("actions", &mut || drop(actions(page, &all)));
 
         // One profile with all edges of a large outline.
@@ -9834,7 +9842,13 @@ mod tests {
                     sketch,
                     element: e.id,
                 };
-                let after = page.without(&BTreeSet::new(), &[r]).ok()?;
+                let after = page
+                    .without(
+                        &mut sketchanova_sketch::Ids::default(),
+                        &BTreeSet::new(),
+                        &[r],
+                    )
+                    .ok()?;
                 (after.lost_projections() == old).then_some(r)
             })
         });
@@ -10273,7 +10287,9 @@ mod tests {
         edited.element_mut(element).unwrap().name = profile.name.clone();
         assert_eq!(edited.extract(&[pasted]), new);
         edited.element_mut(element).unwrap().fill = None;
-        edited.delete_element(element).unwrap();
+        edited
+            .delete_element(&mut sketchanova_sketch::Ids::default(), element)
+            .unwrap();
         assert_eq!(edited.extract(&[pasted]), new);
         tab.step(false).unwrap();
         assert_eq!(tab.project.pages, before.pages);

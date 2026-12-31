@@ -214,19 +214,22 @@ impl Page {
     /// different profile uses stays. The error tells why the deletion is not possible.
     pub fn without(
         &self,
+        allocator: &mut crate::Ids,
         nodes: &BTreeSet<Id>,
         elements: &[ElementRef],
     ) -> Result<Page, SketchError> {
+        let mut next = allocator.clone();
         let by_sketch = self.deletion(nodes, elements)?;
         let mut page = self.clone();
         for (sketch, ids) in by_sketch {
             page.sketch_mut(sketch)
                 .ok_or(SketchError::NotFound(sketch))?
                 .geometry
-                .delete_elements(&ids)?;
+                .delete_elements(&mut next, &ids)?;
         }
         remove_nodes(&mut page.layers, nodes);
         page.refresh_projections();
+        *allocator = next;
         Ok(page)
     }
 
@@ -335,15 +338,28 @@ mod tests {
         let none = BTreeSet::new();
         let after = check(
             &project,
-            page.without(&none, &[find(page, a, "P")]).unwrap(),
+            page.without(
+                &mut sketchanova_sketch::Ids::default(),
+                &none,
+                &[find(page, a, "P")],
+            )
+            .unwrap(),
         );
         assert_eq!(names(&after, a), ["ab", "bd", "da", "Q", "free"]);
         let both = [find(page, a, "P"), find(page, a, "Q")];
-        let after = check(&project, page.without(&none, &both).unwrap());
+        let after = check(
+            &project,
+            page.without(&mut sketchanova_sketch::Ids::default(), &none, &both)
+                .unwrap(),
+        );
         assert_eq!(names(&after, a), ["free"]);
         // The user selected the shared element: it leaves the other profile.
         let shared = [find(page, a, "P"), find(page, a, "ab")];
-        let after = check(&project, page.without(&none, &shared).unwrap());
+        let after = check(
+            &project,
+            page.without(&mut sketchanova_sketch::Ids::default(), &none, &shared)
+                .unwrap(),
+        );
         assert_eq!(names(&after, a), ["bd", "da", "Q", "free"]);
         assert_eq!(counts(page).0, 7);
         assert_eq!(counts(&after).0, 4);
@@ -363,14 +379,38 @@ mod tests {
         let (project, a, b, group) = page();
         let page = &project.pages[0];
         let free = [find(page, a, "free")];
-        let after = check(&project, page.without(&BTreeSet::new(), &free).unwrap());
+        let after = check(
+            &project,
+            page.without(
+                &mut sketchanova_sketch::Ids::default(),
+                &BTreeSet::new(),
+                &free,
+            )
+            .unwrap(),
+        );
         assert_eq!(counts(&after), (6, 1));
-        let after = check(&project, page.without(&BTreeSet::from([a]), &[]).unwrap());
+        let after = check(
+            &project,
+            page.without(
+                &mut sketchanova_sketch::Ids::default(),
+                &BTreeSet::from([a]),
+                &[],
+            )
+            .unwrap(),
+        );
         assert_eq!(counts(&after), (1, 1));
         // A group and its child count one time, and the sketch in the group goes away.
         assert_eq!(page.outermost(&[group, b].into()), [group].into());
         assert_eq!(page.outermost(&[a, b].into()), [a, b].into());
-        let after = check(&project, page.without(&[group, b].into(), &[]).unwrap());
+        let after = check(
+            &project,
+            page.without(
+                &mut sketchanova_sketch::Ids::default(),
+                &[group, b].into(),
+                &[],
+            )
+            .unwrap(),
+        );
         assert_eq!(after.layers.len(), 1);
         assert_eq!(counts(&after), (6, 0));
     }
@@ -381,7 +421,9 @@ mod tests {
         let page = &mut project.pages[0];
         let why = |page: &Page, nodes: &[Id], elements: &[ElementRef]| {
             let nodes = nodes.iter().copied().collect();
-            let why = page.without(&nodes, elements).unwrap_err();
+            let why = page
+                .without(&mut sketchanova_sketch::Ids::default(), &nodes, elements)
+                .unwrap_err();
             assert_eq!(page.check_delete(&nodes, elements), Err(why.clone()));
             why.to_string()
         };
@@ -412,7 +454,14 @@ mod tests {
         assert_eq!(why(page, &[], &[ab]), p_locked);
         assert_eq!(page.check_element(ab).unwrap_err().to_string(), p_locked);
         assert_eq!(why(page, &[a], &[]), p_locked);
-        assert!(page.without(&BTreeSet::new(), &[free]).is_ok());
+        assert!(
+            page.without(
+                &mut sketchanova_sketch::Ids::default(),
+                &BTreeSet::new(),
+                &[free]
+            )
+            .is_ok()
+        );
         lock(page, p, false);
         page.sketch_mut(a).unwrap().locked = true;
         assert_eq!(
@@ -476,7 +525,11 @@ mod tests {
                 element: hole,
             }];
             let check = page.check_delete(&BTreeSet::new(), &element);
-            let result = page.without(&BTreeSet::new(), &element);
+            let result = page.without(
+                &mut sketchanova_sketch::Ids::default(),
+                &BTreeSet::new(),
+                &element,
+            );
             assert_eq!((check.is_err(), result.is_err()), (locked, locked));
         }
     }

@@ -257,7 +257,10 @@ mod tests {
             s.move_point(pts[0], Point::new(1.0, 1.0)),
             Err(SketchError::ReadOnly(pts[0]))
         );
-        assert_eq!(s.delete_element(el), Err(SketchError::ReadOnly(el)));
+        assert_eq!(
+            s.delete_element(&mut sketchanova_sketch::Ids::default(), el),
+            Err(SketchError::ReadOnly(el))
+        );
         let q = s.add_point(&mut ids, Point::new(3.0, 4.0)).unwrap();
         assert_eq!(
             s.add_element(&mut ids, "x", Shape::Line { a: q, b: pts[0] }),
@@ -425,7 +428,7 @@ mod tests {
         page.sketch_mut(a)
             .unwrap()
             .geometry
-            .delete_element(line)
+            .delete_element(&mut sketchanova_sketch::Ids::default(), line)
             .unwrap();
         assert!(page.refresh_projections());
         let s = &page.sketch(b).unwrap().geometry;

@@ -704,17 +704,28 @@ impl Geometry {
     /// Deletes an element. A profile goes away alone; its elements stay. Else also deletes the
     /// constraints that refer to it, then those of its points that
     /// nothing else uses, with their constraints (spec FR-009, FR-016).
-    pub fn delete_element(&mut self, id: Id) -> Result<(), SketchError> {
-        self.delete_elements(&BTreeSet::from([id]))
+    pub fn delete_element(&mut self, next: &mut Ids, id: Id) -> Result<(), SketchError> {
+        self.delete_elements(next, &BTreeSet::from([id]))
     }
 
     /// As [`Geometry::delete_element`] for many elements. On an error, the sketch stays the same.
-    pub fn delete_elements(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
+    pub fn delete_elements(
+        &mut self,
+        _allocator: &mut Ids,
+        ids: &BTreeSet<Id>,
+    ) -> Result<(), SketchError> {
         let mut next = self.clone();
         next.delete_in(ids)?;
         next.release_last_shapes()?;
         *self = next;
         Ok(())
+    }
+
+    pub fn dissolve_profile(&mut self, id: Id) -> Result<(), SketchError> {
+        if !self.element(id).is_some_and(|e| e.is_composed()) {
+            return Err(SketchError::NotFound(id));
+        }
+        self.delete_in(&BTreeSet::from([id]))
     }
 
     fn delete_in(&mut self, ids: &BTreeSet<Id>) -> Result<(), SketchError> {
@@ -940,7 +951,7 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn delete_constraint(&mut self, id: Id) -> Result<(), SketchError> {
+    pub fn delete_constraint(&mut self, _allocator: &mut Ids, id: Id) -> Result<(), SketchError> {
         if self
             .constraint(id)
             .is_some_and(|c| self.constraint_locked(c))
@@ -1668,11 +1679,11 @@ mod tests {
                 vec![Ref::Element(l[0])],
             )
             .unwrap();
-        s.delete_element(lone).unwrap();
+        s.delete_element(&mut crate::Ids::default(), lone).unwrap();
         assert!(s.point(q[0]).is_none() && s.point(q[1]).is_none());
         assert!(s.constraint(on_lone).is_none());
         // One edge of the square: its corners stay, because the next edges use them.
-        s.delete_element(l[0]).unwrap();
+        s.delete_element(&mut crate::Ids::default(), l[0]).unwrap();
         assert!(s.point(p[0]).is_some() && s.point(p[1]).is_some());
         assert!(s.constraint(on_l0).is_none());
         assert_eq!(s.elements.len(), 3);
@@ -1688,13 +1699,16 @@ mod tests {
             s.move_point(p[0], Point::new(1.0, 1.0)),
             Err(SketchError::ReadOnly(p[0]))
         );
-        assert_eq!(s.delete_element(l[1]), Err(SketchError::ReadOnly(l[1])));
         assert_eq!(
-            s.delete_element(Id(999)),
+            s.delete_element(&mut crate::Ids::default(), l[1]),
+            Err(SketchError::ReadOnly(l[1]))
+        );
+        assert_eq!(
+            s.delete_element(&mut crate::Ids::default(), Id(999)),
             Err(SketchError::NotFound(Id(999)))
         );
         assert_eq!(
-            s.delete_constraint(Id(999)),
+            s.delete_constraint(&mut crate::Ids::default(), Id(999)),
             Err(SketchError::NotFound(Id(999)))
         );
         assert_eq!(s, before);
