@@ -1969,7 +1969,8 @@ impl SketchApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.modal = Some(Modal::ConfirmQuit);
         } else if !close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            // The confirmation prevents a new wait if the pointer moves in the next frame.
+            self.quit(ctx);
         }
     }
 }

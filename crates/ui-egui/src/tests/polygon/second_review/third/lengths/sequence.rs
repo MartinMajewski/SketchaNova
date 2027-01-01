@@ -4,7 +4,12 @@ use egui::{RawInput, ViewportEvent, ViewportId};
 #[cfg(target_os = "macos")]
 use menu_bar::MenuAction;
 
-fn step(app: &mut SketchApp, ctx: &egui::Context, events: Vec<Event>, close: bool) {
+fn step(
+    app: &mut SketchApp,
+    ctx: &egui::Context,
+    events: Vec<Event>,
+    close: bool,
+) -> egui::FullOutput {
     let mut raw = RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             Pos2::ZERO,
@@ -23,6 +28,7 @@ fn step(app: &mut SketchApp, ctx: &egui::Context, events: Vec<Event>, close: boo
     app.raw_input_hook(ctx, &mut raw);
     let mut out = ctx.run_ui(raw, |ui| app.ui(ui, &mut eframe::Frame::_new_kittest()));
     out.textures_delta.clear();
+    out
 }
 
 fn radius(f: &Fixture) -> f64 {
@@ -274,4 +280,54 @@ fn the_menu_waits_for_release_but_close_does_not() {
             assert!(f.app.settings_open);
         }
     }
+}
+
+/// Finding 15: the second request of the app must close the window, also if the pointer moves.
+#[test]
+fn a_clean_project_closes_while_the_pointer_moves() {
+    use egui::ViewportCommand::{CancelClose, Close};
+    for typed in [None, Some("20"), Some("0")] {
+        let mut f = number_fixture("20.0");
+        f.app.tabs[0].saved = f.app.tabs[0].project.clone();
+        if let Some(typed) = typed {
+            edit(&mut f, "20.0", typed);
+        }
+        let mut request = true;
+        let closed = (0..20).any(|i| {
+            let moved = Event::PointerMoved(egui::pos2(200. + i as f32, 200.));
+            let out = step(&mut f.app, &f.ctx, vec![moved], request);
+            let commands = &out.viewport_output[&ViewportId::ROOT].commands;
+            let closes = request && !commands.contains(&CancelClose);
+            request = commands.contains(&Close);
+            closes
+        });
+        assert!(closed && f.app.modal.is_none(), "{typed:?}");
+    }
+}
+
+/// Finding 16: the clipboard reply completes Paste, also after a movement in the same frame.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_movement_before_the_clipboard_reply_keeps_paste_before_undo() {
+    let mut f = menu_edit(true, false);
+    frame_tall(&mut f, vec![]);
+    let before = f.app.tabs[0].project.clone();
+    for command in [MenuAction::Copy, MenuAction::Paste, MenuAction::Undo] {
+        queue(&f, command);
+    }
+    let out = step(&mut f.app, &f.ctx, vec![], false);
+    let copied = out.platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    });
+    step(&mut f.app, &f.ctx, vec![], false);
+    let moved = Event::PointerMoved(egui::pos2(300., 300.));
+    let reply = vec![moved, Event::Paste(copied.unwrap())];
+    step(&mut f.app, &f.ctx, reply, false);
+    // Undo waits in the queue, thus the copy must exist now.
+    assert_ne!(f.app.tabs[0].project.pages, before.pages);
+    for _ in 0..4 {
+        step(&mut f.app, &f.ctx, vec![], false);
+    }
+    assert_eq!(f.app.tabs[0].project.pages, before.pages);
 }

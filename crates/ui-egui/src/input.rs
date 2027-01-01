@@ -74,11 +74,12 @@ impl InputQueue {
         raw.events.drain(..self.given.min(raw.events.len()));
         self.given = 0;
         self.external = false;
+        let reply = |e: &Event| matches!(e, Event::Paste(_));
         if std::mem::take(&mut self.paste_requested)
-            && matches!(raw.events.first(), Some(Event::Paste(_)))
+            && let Some(i) = raw.events.iter().position(reply)
         {
             self.waiting
-                .push_front(Item::Window(raw.time, raw.events.remove(0)));
+                .push_front(Item::Window(raw.time, raw.events.remove(i)));
         }
         for event in raw.events.drain(..) {
             if !self.repeats(&event) {

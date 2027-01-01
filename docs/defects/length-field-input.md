@@ -43,3 +43,6 @@ The regression tests are in `tests/polygon/second_review/third/lengths/sequence.
 
 The test `five_hundred_frame_sequences_match_single_events` uses a fixed seed.
 It compares the project, the saved file and each Undo step for different groups of the same events.
+- Three reviews examined the correction and gave 16 findings. All are corrected. Only the coordinator examined the corrections of findings 15 and 16.
+- Finding 15: a project without changes did not close while the pointer moved. See `a_clean_project_closes_while_the_pointer_moves`.
+- Finding 16: a pointer movement before the clipboard reply changed the sequence of Paste and Undo. See `a_movement_before_the_clipboard_reply_keeps_paste_before_undo`.
