@@ -303,6 +303,26 @@ fn commands(
     }
 }
 
+fn all_commands() -> Vec<(&'static str, Option<MenuAction>, Option<KeyboardShortcut>)> {
+    let mut all = Vec::new();
+    for menu in MENUS {
+        commands(menu.entries, &mut all);
+    }
+    all
+}
+
+/// The search and interface shortcuts also work outside the menu.
+pub(crate) fn ends_edit(key: Key, modifiers: Modifiers) -> bool {
+    if matches!(key, Key::K | Key::Equals) {
+        return true;
+    }
+    all_commands().iter().any(|(_, action, shortcut)| {
+        action.is_some_and(|a| !a.edits_text())
+            && shortcut
+                .is_some_and(|s| key == s.logical_key && modifiers.matches_logically(s.modifiers))
+    })
+}
+
 /// Consumes the shortcut of one enabled command and gives its action (FR-012, FR-013). During the
 /// edit of a text, Undo, Redo, Copy and Paste stay for the text field (spec 022, FR-014). `owned` is true for a
 /// command whose shortcut the system menu handles (spec 038, FR-008).
@@ -311,10 +331,7 @@ pub fn shortcuts(
     editing: bool,
     owned: &dyn Fn(MenuAction) -> bool,
 ) -> Option<MenuAction> {
-    let mut all = Vec::new();
-    for menu in MENUS {
-        commands(menu.entries, &mut all);
-    }
+    let mut all = all_commands();
     all.retain(|(_, a, _)| {
         !(editing && a.is_some_and(MenuAction::edits_text) || a.is_some_and(owned))
     });
@@ -394,12 +411,20 @@ mod tests {
             .collect()
     }
 
-    fn all_commands() -> Vec<(&'static str, Option<MenuAction>, Option<KeyboardShortcut>)> {
-        let mut all = Vec::new();
-        for menu in MENUS {
-            commands(menu.entries, &mut all);
+    #[test]
+    fn only_project_and_interface_commands_end_a_number_edit() {
+        for (_, action, shortcut) in all_commands() {
+            if let (Some(action), Some(s)) = (action, shortcut) {
+                assert_eq!(
+                    ends_edit(s.logical_key, s.modifiers),
+                    !action.edits_text(),
+                    "{action:?}"
+                );
+            }
         }
-        all
+        for key in [Key::A, Key::X, Key::ArrowLeft, Key::ArrowRight] {
+            assert!(!ends_edit(key, Modifiers::COMMAND));
+        }
     }
 
     #[test]

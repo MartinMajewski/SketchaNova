@@ -14,17 +14,9 @@ use sketchanova_doc::{ElementRef, Page};
 use sketchanova_geom::{Point, Unit};
 use sketchanova_sketch::{Entity, Id, Shape};
 
-/// A length field shown in the project unit, stored in millimetres.
+/// A length field shown in the project unit, stored in millimetres. A typed value applies at the
+/// end of the edit, because a constraint can refuse its first digits.
 pub(crate) fn length(ui: &mut egui::Ui, mm: &mut f64, unit: Unit) -> egui::Response {
-    length_input(ui, mm, unit, true)
-}
-
-pub(crate) fn length_input(
-    ui: &mut egui::Ui,
-    mm: &mut f64,
-    unit: Unit,
-    live: bool,
-) -> egui::Response {
     let mut v = unit.from_mm(*mm);
     let field = DragValue::new(&mut v)
         .speed(0.1)
@@ -32,14 +24,11 @@ pub(crate) fn length_input(
         .suffix(format!(" {}", unit.suffix()));
     let mut cancelled = false;
     let response = crate::controls::value_row(ui, None, |ui| {
-        if live {
-            return number(ui, field);
-        }
         let (response, escape) = crate::controls::edit_number(ui, field);
         cancelled = escape;
         response
     });
-    if response.changed() && !cancelled {
+    if ui.is_enabled() && response.changed() && !cancelled {
         *mm = unit.to_mm(v);
     }
     response
@@ -793,12 +782,7 @@ fn element(
                     }),
                     (Shape::Circle { radius, .. }, _) => {
                         row(ui, "Radius", |ui| {
-                            length_input(
-                                ui,
-                                radius,
-                                unit,
-                                crate::polygon::of(geometry, e.id).is_none(),
-                            );
+                            length(ui, radius, unit);
                         });
                     }
                     (Shape::Arc { .. }, Some(Entity::Arc { radius, .. })) => {
@@ -861,7 +845,9 @@ fn element(
                     checkbox(ui, &mut style.construction, "");
                 });
             });
-        if let Some(el) = geometry.element_mut(e.id) {
+        if ui.is_enabled()
+            && let Some(el) = geometry.element_mut(e.id)
+        {
             (el.style, el.fill) = (style, fill);
         }
     });
@@ -1365,7 +1351,11 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         };
-        for (first, typed, want) in [(25.0, None, None), (1.0, Some("1"), Some(1.0))] {
+        for (first, typed, want) in [
+            (25.0, None, None),
+            (1.0, Some("1"), Some(1.0)),
+            (1.0, Some("12"), Some(12.0)),
+        ] {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::theme::fonts(&[]));
             let mut tab = Tab::new(sketchanova_doc::Project::sample("Props"));
@@ -1406,11 +1396,16 @@ mod tests {
                 vec![button(true)],
                 vec![button(false)],
                 vec![],
-                vec![egui::Event::Text(typed.into())],
+                vec![egui::Event::Text(typed[..1].into())],
+                vec![egui::Event::Text(typed[1..].into())],
                 vec![key(egui::Key::Enter)],
                 vec![],
             ] {
+                let typing = matches!(events.first(), Some(egui::Event::Text(_)));
                 props_frame(&ctx, events, &mut tab, None);
+                if typing {
+                    assert_eq!(tab.project, before);
+                }
             }
             let geometry = &tab.project.pages[0].sketch(sketch).unwrap().geometry;
             for e in &edges {

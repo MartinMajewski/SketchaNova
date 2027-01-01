@@ -217,7 +217,7 @@ impl NativeMenu {
         self.focused = focused;
     }
 
-    /// The next selected command. It ignores an unknown id.
+    /// Resolve each selected item before the interface can replace the menu.
     pub fn next(&mut self) -> Option<MenuAction> {
         let mut pending = self.pending.lock().ok()?;
         std::iter::from_fn(|| pending.pop_front()).find_map(|id| self.items.get(&id).copied())
@@ -482,33 +482,14 @@ impl crate::SketchApp {
 
     /// Runs one command from the system menu, if the current state permits it. A command that the
     /// state does not permit goes away.
-    pub(crate) fn run_menu_command(&mut self, ctx: &egui::Context, busy: bool, editing: bool) {
-        // Input of the window that waits came first.
-        if !self.input.is_empty()
-            || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))))
-        {
-            ctx.request_repaint();
-            return;
-        }
-        let Some(menu) = &mut self.active_menu else {
-            return;
-        };
-        let Some(action) = menu.next() else {
-            return;
-        };
-        ctx.request_repaint();
+    pub(crate) fn run_menu_command(&mut self, ctx: &egui::Context, action: MenuAction) {
         let history = matches!(action, MenuAction::Undo | MenuAction::Redo);
         let dragging = self
             .tabs
             .get(self.active)
             .is_some_and(|t| t.tree_drag.is_some() || t.control_drag.is_some());
         let window = crate::window_at_standard(ctx);
-        if busy
-            || dragging
-            || editing && action.edits_text()
-            || self.menu_blocked(action)
-            || self.why_disabled(action, window).is_some()
-        {
+        if dragging || self.menu_blocked(action) || self.why_disabled(action, window).is_some() {
             return;
         }
         // As a click in the window menu, the command ends the edit of a name.
